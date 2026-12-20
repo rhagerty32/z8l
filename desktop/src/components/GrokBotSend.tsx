@@ -84,7 +84,7 @@ export function GrokBotHeaderButton({ conversation }: { conversation: Conversati
         aria-expanded={open}
         onClick={() => openPluginModal({ kind: "grok", conversationId: conversation.id, restore: triggerRef.current })}
       >
-        <img src={grokBotIcon} alt="" width={18} height={18} />
+        <img src={grokBotIcon} alt="" width={18} height={18} draggable={false} />
       </button>
     </>
   );

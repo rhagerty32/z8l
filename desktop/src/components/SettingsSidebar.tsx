@@ -14,7 +14,7 @@ export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: 
   { id: "slash", label: "Slash commands", keywords: "snippets commands quote", icon: Slash },
   { id: "signature", label: "Signature", keywords: "sign-off html template", icon: PenLine },
   { id: "review", label: "Review Window", keywords: "reviewers delay quiet hours", icon: Users },
-  { id: "integrations", label: "Plugins", keywords: "slack hubspot grok linear issue", icon: Plug },
+  { id: "integrations", label: "Plugins", keywords: "slack hubspot grok linear issue ticktick todo", icon: Plug },
   { id: "stats", label: "Stats for nerds", keywords: "stats nerds activity heatmap recipients hours volume emails per day", icon: ChartColumn },
   { id: "accounts", label: "Account", keywords: "google sign-in sign out mailbox sync backfill download history storage updates version build", icon: CircleUser },
 ];

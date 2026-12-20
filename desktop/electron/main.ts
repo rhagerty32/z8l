@@ -69,6 +69,7 @@ import {
   type HubSpotLogPayload,
 } from "./hubspotApi.js";
 import { hubspotTokenStore } from "./hubspotToken.js";
+import { loadPluginSecrets, migratePluginSecrets, savePluginSecret } from "./pluginSecrets.js";
 import {
   disconnectSlack,
   listSlackConversations,
@@ -93,6 +94,17 @@ import { AVATAR_SCHEME, avatarFileForRequest } from "./profilePhotoSync.js";
 import { BLOB_SCHEME } from "./blobStore.js";
 import { blobStore } from "./blobs.js";
 import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
+import { openMuseInbox, postMuseJob, type MusePostPayload } from "./museInbox.js";
+import {
+  allowedTickTickUrl,
+  clearTickTickToken,
+  createTickTickTask,
+  listTickTickProjects,
+  listTickTickTags,
+  setTickTickToken,
+  ticktickStatus,
+  type TickTickCreateInput,
+} from "./ticktickApi.js";
 import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
 import { broadcastToWindows, sendToWebContents } from "./ipcSend.js";
 import { syncWorker } from "./syncWorker.js";
@@ -819,6 +831,28 @@ function registerIpc() {
   ipcMain.handle("z8l:linear-browse", (_event, query: string) => browseLinear(String(query ?? "")));
   ipcMain.handle("z8l:linear-attach", (_event, input: LinearAttachInput) => attachLinearIssue(input));
   ipcMain.handle("z8l:linear-create", (_event, input: LinearCreateInput) => createLinearIssue(input));
+  ipcMain.handle("z8l:ticktick-status", () => ticktickStatus());
+  ipcMain.handle("z8l:ticktick-set-token", (_event, token: string) => setTickTickToken(String(token ?? "")));
+  ipcMain.handle("z8l:ticktick-disconnect", () => clearTickTickToken());
+  ipcMain.handle("z8l:ticktick-projects", () => listTickTickProjects());
+  ipcMain.handle("z8l:ticktick-tags", () => listTickTickTags());
+  ipcMain.handle("z8l:ticktick-create", (_event, input: TickTickCreateInput) =>
+    createTickTickTask({
+      title: String(input?.title ?? ""),
+      projectId: String(input?.projectId ?? ""),
+      content: String(input?.content ?? ""),
+      dueDate: typeof input?.dueDate === "string" ? input.dueDate : "",
+      timeZone: typeof input?.timeZone === "string" ? input.timeZone : "",
+      tags: Array.isArray(input?.tags) ? input.tags.map(String) : [],
+    }),
+  );
+  ipcMain.handle("z8l:open-ticktick-link", (_event, url: unknown) => {
+    if (typeof url !== "string" || !allowedTickTickUrl(url)) return false;
+    return shell.openExternal(url).then(
+      () => true,
+      () => false,
+    );
+  });
   ipcMain.handle("z8l:linear-open-draft", async (_event, input: { title?: string; description?: string }) => {
     const url = await linearDraftUrl({
       title: String(input?.title ?? ""),
@@ -870,6 +904,11 @@ function registerIpc() {
   ipcMain.handle("z8l:set-app-icon", (_event, style: string) => {
     if (!isAppIconStyle(style)) return prefsStore.load().appIcon;
     return setAppIconStyle(style);
+  });
+  ipcMain.handle("z8l:plugin-secrets", () => loadPluginSecrets());
+  ipcMain.handle("z8l:plugin-secret-set", (_event, kind: unknown, key: unknown) => {
+    if (kind !== "grok" && kind !== "muse") return loadPluginSecrets();
+    return savePluginSecret(kind, String(key ?? ""));
   });
   ipcMain.handle("z8l:ui-settings", () => prefsStore.loadUiSettings());
   ipcMain.handle("z8l:set-ui-settings", (_event, settings: unknown, rev: unknown) =>
@@ -978,6 +1017,8 @@ function registerIpc() {
     syncApnsCheckIn();
   });
   ipcMain.handle("z8l:post-webhook", (_event, payload: WebhookPostPayload) => postJsonWebhook(payload));
+  ipcMain.handle("z8l:muse-open", () => openMuseInbox());
+  ipcMain.handle("z8l:muse-post", (_event, payload: MusePostPayload) => postMuseJob(payload));
   ipcMain.handle("z8l:typing", () => typing.snapshot());
   ipcMain.on("z8l:typing-set", (event, payload: unknown) => {
     rememberTypingSender(event.sender);
@@ -1140,6 +1181,7 @@ app.whenReady().then(() => {
   installAppMenu();
   bindAppUpdater();
   setContactOverridesPath(contactOverridesPath);
+  migratePluginSecrets();
   registerIpc();
   primeNotificationCenter();
   primeScheduledNotifications(notificationActivationPath(), () => {

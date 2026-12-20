@@ -19,6 +19,7 @@ Nothing in this folder creates anything by itself. `supabase link`, `db push`, `
 | `functions/gmail-push` | Pub/Sub push endpoint. Verifies Google's OIDC token (signature against Google's certs, audience, service-account email, expiry), decodes `{emailAddress, historyId}`, broadcasts `changed` + `historyId` to that user's private channel. 204 acks, 401/403 on bad auth, 502 (Pub/Sub retries) if Realtime is down. |
 | `functions/gmail-register` | The app sends its Google token. The function verifies it with Google (tokeninfo for an access token, JWKS for an ID token), requires it was issued to one of **our** OAuth client ids and the email is verified, then returns `{channel, topic, jwt, expiresAt, watchTopic}`. |
 | `functions/typing-join` | The app sends its Google token and the open thread's Message-IDs. Returns a one-hour JWT that can send and receive typing broadcasts on the opaque rooms for those ids. |
+| `functions/muse-inbox` | z8l opens an inbox with the user's Google token, then POSTs jobs. Muse polls `GET /watch/<token>` for a count, then reads and acks jobs with the inbox key. |
 | `functions/_shared` | The logic both functions use, plus the tests (`relay.test.ts`, `node:test`, Google and Supabase mocked). |
 | `migrations/20261128000000_gmail_push_channels.sql` | The RLS policy on `realtime.messages` that decides who may join which channel. |
 | `config.toml` | `verify_jwt = false` for both functions (neither takes a Supabase JWT; each verifies a Google token itself). |
@@ -198,6 +199,16 @@ supabase functions deploy linear-oauth --no-verify-jwt
 ```
 supabase functions deploy scheduled-mail --no-verify-jwt
 ```
+
+Muse needs the job inbox. The app opens it with the signed-in Google token. Muse polls the watch URL. Mail bodies stay on the Mac; the inbox stores a Gmail thread id and a prompt.
+
+```bash
+supabase db push
+supabase functions deploy muse-inbox --no-verify-jwt
+```
+
+`muse-inbox` reuses `GOOGLE_OAUTH_CLIENT_IDS`. `SUPABASE_URL` and the service key are injected.
+
 
 A daily GitHub Action (`.github/workflows/supabase-keepalive.yml`) runs three reads of `_keepalive` so the free project is not paused for inactivity. That ping does not send mail. Repository secrets for that workflow are `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
 

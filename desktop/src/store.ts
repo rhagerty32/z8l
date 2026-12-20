@@ -1,5 +1,6 @@
 import { startTransition, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { forwardChildrenByParent } from "./components/ForwardPanel";
+import { forwardSendAttachments } from "./forwardAttachments";
 import { forwardChildSortTimes } from "./forwardUnreadSort.ts";
 import { retainForwardNav } from "./forwardOpenRequest";
 import { createKeyedMemo, createLastValueMemo, sameInputs, type MemoInputs } from "./memoInputs.ts";
@@ -4315,10 +4316,8 @@ export function actions() {
       const signed = signForSend(account.email, html, false);
       const noteHtml = note ? `<p>${escapeMail(note).replaceAll("\n", "<br>")}</p>` : "<p>Forwarded</p>";
       const extraFiles = input.draftID ? (state.draftAttachmentsByThread[input.draftID] ?? []) : [];
-      const attachments = [
-        ...source.flatMap((item) => item.attachments.map(copyAttachment)),
-        ...extraFiles.map(copyAttachment),
-      ];
+      // Source letters keep their own files. The send includes only files added to this forward.
+      const attachments = forwardSendAttachments(extraFiles);
       const message: Message = {
         id: crypto.randomUUID(),
         conversationID: id,

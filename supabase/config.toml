@@ -54,3 +54,8 @@ verify_jwt = false
 [functions.spaces-share]
 enabled = true
 verify_jwt = false
+
+# Muse job inbox. z8l opens with a Google token. Muse polls the watch URL with no key.
+[functions.muse-inbox]
+enabled = true
+verify_jwt = false

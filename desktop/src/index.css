@@ -11297,6 +11297,49 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   color: var(--text-3);
 }
 
+.plugin-header-btns {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.plugin-header-slot {
+  position: relative;
+  display: flex;
+  touch-action: none;
+}
+
+.plugin-header-slot:empty {
+  display: none;
+}
+
+.plugin-header-btns.is-reordering .plugin-header-slot {
+  cursor: grabbing;
+}
+
+.plugin-header-slot.is-dragging {
+  opacity: 0.45;
+}
+
+.plugin-header-slot.is-drop-before::before,
+.plugin-header-slot.is-drop-after::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--text);
+}
+
+.plugin-header-slot.is-drop-before::before {
+  left: -3px;
+}
+
+.plugin-header-slot.is-drop-after::after {
+  right: -3px;
+}
+
 .thread-actions .icon-btn:hover,
 .thread-actions .icon-btn.is-on {
   border: 0;
@@ -16855,6 +16898,60 @@ a.person-popover-row:hover span {
   background: var(--point);
   color: var(--text);
   box-shadow: none;
+}
+
+.sched-cal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 2px 0;
+}
+
+.sched-cal-link {
+  margin: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--action-text);
+  font: inherit;
+  font-size: var(--type-caption);
+  font-weight: 560;
+  cursor: pointer;
+}
+
+.sched-cal-link:hover,
+.sched-cal-link:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.sched-cal-link:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.ticktick-due-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ticktick-due-trigger .is-empty {
+  color: var(--text-3);
+}
+
+.ticktick-due-trigger svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.ticktick-cal-popover {
+  z-index: 90;
 }
 
 .send-later-presets {
@@ -23024,6 +23121,11 @@ mark.attach-find-hit.is-current {
   display: block;
 }
 
+.muse-header-btn img {
+  border-radius: 0;
+  object-fit: contain;
+}
+
 .icon-btn.grok-bot-header-btn:focus,
 .icon-btn.grok-bot-header-btn:focus-visible {
   outline: none;
@@ -23084,6 +23186,11 @@ mark.attach-find-hit.is-current {
   height: 22px;
   border-radius: 6px;
   flex: none;
+}
+
+.muse-bot-root .grok-bot-head img {
+  border-radius: 0;
+  object-fit: contain;
 }
 
 .grok-bot-head-copy {
@@ -23303,6 +23410,105 @@ mark.attach-find-hit.is-current {
   color: var(--text);
   border: 0;
   box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--text) 38%, transparent);
+}
+
+.ticktick-header-btn img {
+  width: 18px;
+  height: 18px;
+  display: block;
+  border-radius: 0;
+}
+
+.ticktick-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ticktick-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 560;
+  cursor: pointer;
+}
+
+.ticktick-tag i {
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  flex: none;
+}
+
+.ticktick-tag.is-on {
+  background: color-mix(in srgb, var(--action-text) 18%, transparent);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--action-text) 42%, transparent);
+}
+
+.ticktick-tag:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.ticktick-include {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 8px;
+  font-size: 0.86rem;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.ticktick-include input {
+  margin: 0;
+}
+
+.ticktick-link {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--action-text);
+  font: inherit;
+  font-weight: 620;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.ticktick-link:hover,
+.ticktick-link:focus-visible {
+  color: var(--text);
+}
+
+.ticktick-link:focus-visible {
+  outline: none;
+  border-radius: 3px;
+  box-shadow: var(--focus-ring);
+}
+
+:root[data-theme="dark"] .ticktick-link,
+:root:not([data-theme="light"]) .ticktick-link {
+  color: color-mix(in srgb, var(--action-text) 42%, #f4f2ed 58%);
+}
+
+:root[data-theme="dark"] .ticktick-link:hover,
+:root[data-theme="dark"] .ticktick-link:focus-visible,
+:root:not([data-theme="light"]) .ticktick-link:hover,
+:root:not([data-theme="light"]) .ticktick-link:focus-visible {
+  color: #f4f2ed;
 }
 
 .slack-header-btn img {
@@ -24288,35 +24494,35 @@ mark.attach-find-hit.is-current {
   object-fit: cover;
 }
 
-/* Status sits on the plugin section. No second clay pill. */
+.plugin-mark-muse,
+.plugin-mark-mark {
+  border-radius: 0;
+  object-fit: contain;
+}
+
+/* Status sits on the plugin section as a light. The word stays on the hover label. */
 .plugin-status-chip {
   flex: none;
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 2px;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  padding: 0;
   border: 0;
-  border-radius: 0;
-  background: transparent;
+  border-radius: 50%;
+  background: var(--text-3);
   box-shadow: none;
-  font-size: var(--type-kicker);
-  font-weight: 640;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-2);
-  line-height: 1;
 }
 
 .plugin-status-chip.is-connected {
-  color: color-mix(in srgb, #34c759 70%, var(--text));
+  background: #34c759;
 }
 
 .plugin-status-chip.is-partial {
-  color: color-mix(in srgb, #e8b84a 68%, var(--text));
+  background: #e8b84a;
 }
 
 .plugin-status-chip.is-off {
-  color: var(--text-3);
+  background: color-mix(in srgb, var(--text-3) 55%, transparent);
 }
 
 /* Facts sit on the plugin section. Hairline only — no second clay well. */
@@ -24380,6 +24586,13 @@ mark.attach-find-hit.is-current {
 .plugin-key-row .settings-text-input {
   flex: 1;
   min-width: 0;
+}
+
+.plugin-key-row .ghost-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
 }
 
 /* Notes sit on the plugin section. Hairline and a quiet tint, no inner well. */

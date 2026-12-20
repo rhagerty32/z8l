@@ -1,4 +1,4 @@
-export type PluginKind = "grok" | "slack" | "linear";
+export type PluginKind = "grok" | "muse" | "slack" | "linear" | "ticktick";
 
 export type PluginModalRequest = {
   kind: PluginKind;

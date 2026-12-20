@@ -89,6 +89,7 @@ export type ShortcutId =
   | "focusSearch"
   | "findInThread"
   | "openGrok"
+  | "openMuse"
   | "openSlack"
   | "openLinear"
   | "openGo"
@@ -584,6 +585,13 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     label: "Ask Grok",
     description: "Open Grok for the selected thread.",
     default: { key: "g", meta: true, shift: true },
+  },
+  {
+    id: "openMuse",
+    section: "thread",
+    label: "Ask Muse",
+    description: "Open Muse for the selected thread.",
+    default: { key: "m", meta: true, shift: true },
   },
   {
     id: "openSlack",
@@ -1208,6 +1216,7 @@ const SCOPES_BY_ID: Record<ShortcutId, readonly ShortcutScope[]> = {
   copyThreadLink: ["list", "thread"],
   popThread: ["list", "thread"],
   openGrok: ["list", "thread"],
+  openMuse: ["list", "thread"],
   openSlack: ["list", "thread"],
   openLinear: ["list", "thread"],
   openConversationMenu: ["list", "thread"],

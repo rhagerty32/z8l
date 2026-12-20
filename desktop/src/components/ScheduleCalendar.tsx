@@ -318,6 +318,259 @@ export type ScheduleWhenFieldHandle = {
   close: () => boolean;
 };
 
+export type DayWhenFieldHandle = {
+  close: () => boolean;
+};
+
+function parseDay(value: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
+  return date;
+}
+
+function dayValue(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function formatDueDay(value: string): string {
+  const date = parseDay(value);
+  if (!date) return "No due date";
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function DayCalendar({
+  value,
+  onChange,
+  onPick,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onPick: () => void;
+}) {
+  const selected = parseDay(value);
+  const today = startOfDay(new Date());
+  const start = selected ?? today;
+  const [cursor, setCursor] = useState(() => ({ year: start.getFullYear(), month: start.getMonth() }));
+  const gridRef = useRef<HTMLDivElement>(null);
+  const days = monthGrid(cursor.year, cursor.month);
+
+  const commit = (next: Date) => {
+    onChange(dayValue(next));
+    setCursor({ year: next.getFullYear(), month: next.getMonth() });
+  };
+
+  const moveDay = (delta: number) => {
+    const base = selected ?? today;
+    const next = new Date(base);
+    next.setDate(next.getDate() + delta);
+    commit(next);
+    gridRef.current?.focus();
+  };
+
+  const onGridKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const delta =
+      event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" ? -7 : event.key === "ArrowDown" ? 7 : 0;
+    if (!delta || event.metaKey || event.ctrlKey || event.altKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    moveDay(delta);
+  };
+
+  return (
+    <div className="sched-cal">
+      <div className="sched-cal-head">
+        <span className="sched-cal-title">{formatMonth(cursor.year, cursor.month)}</span>
+        <div className="sched-cal-nav">
+          <button
+            type="button"
+            className="sched-cal-icon"
+            aria-label="Previous month"
+            onClick={() => setCursor((prev) => ({ year: prev.month === 0 ? prev.year - 1 : prev.year, month: prev.month === 0 ? 11 : prev.month - 1 }))}
+          >
+            <ChevronLeft size={14} strokeWidth={1.75} aria-hidden />
+          </button>
+          <button
+            type="button"
+            className="sched-cal-icon"
+            aria-label="Next month"
+            onClick={() => setCursor((prev) => ({ year: prev.month === 11 ? prev.year + 1 : prev.year, month: prev.month === 11 ? 0 : prev.month + 1 }))}
+          >
+            <ChevronRight size={14} strokeWidth={1.75} aria-hidden />
+          </button>
+        </div>
+      </div>
+      <div className="sched-cal-weekdays" aria-hidden>
+        {WEEKDAY_LABELS.map((label, index) => (
+          <span key={`${label}-${index}`}>{label}</span>
+        ))}
+      </div>
+      <div ref={gridRef} className="sched-cal-grid" role="grid" aria-label="Choose a due date" tabIndex={0} onKeyDown={onGridKeyDown}>
+        {days.map((day) => {
+          const outside = day.getMonth() !== cursor.month;
+          const isSelected = selected ? sameDay(day, selected) : false;
+          const isToday = sameDay(day, today);
+          return (
+            <button
+              key={`${day.getFullYear()}-${day.getMonth()}-${day.getDate()}`}
+              type="button"
+              role="gridcell"
+              className={["sched-cal-day", outside ? "is-outside" : "", isSelected ? "is-selected" : "", isToday ? "is-today" : ""]
+                .filter(Boolean)
+                .join(" ")}
+              aria-label={formatDay(day)}
+              aria-pressed={isSelected}
+              tabIndex={-1}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                commit(day);
+                onPick();
+              }}
+            >
+              {day.getDate()}
+            </button>
+          );
+        })}
+      </div>
+      <div className="sched-cal-foot">
+        <button
+          type="button"
+          className="sched-cal-link"
+          onClick={() => {
+            onChange("");
+            onPick();
+          }}
+        >
+          Clear
+        </button>
+        <button
+          type="button"
+          className="sched-cal-link"
+          onClick={() => {
+            commit(today);
+            onPick();
+          }}
+        >
+          Today
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export const DayWhenField = forwardRef<
+  DayWhenFieldHandle,
+  { value: string; onChange: (value: string) => void; disabled?: boolean; label?: string }
+>(function DayWhenField({ value, onChange, disabled, label = "Due date" }, ref) {
+  const [open, setOpen] = useState(false);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ left: 0, top: 0, placed: false });
+
+  const close = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+
+  useImperativeHandle(ref, () => ({
+    close: () => {
+      if (!openRef.current) return false;
+      close();
+      return true;
+    },
+  }));
+
+  const updatePosition = () => {
+    const trigger = triggerRef.current;
+    const popover = popoverRef.current;
+    if (!trigger || !popover) return;
+    const next = placeCalendar(trigger.getBoundingClientRect(), popover.offsetWidth, popover.offsetHeight);
+    setPos((prev) => (prev.left === next.left && prev.top === next.top && prev.placed ? prev : { ...next, placed: true }));
+  };
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPos((prev) => (prev.placed ? { ...prev, placed: false } : prev));
+      return;
+    }
+    updatePosition();
+    const popover = popoverRef.current;
+    const ro = new ResizeObserver(updatePosition);
+    if (popover) ro.observe(popover);
+    const frame = window.requestAnimationFrame(() => {
+      updatePosition();
+      popover?.querySelector<HTMLElement>(".sched-cal-grid")?.focus();
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      ro.disconnect();
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (popoverRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={open ? "settings-text-input ticktick-due-trigger is-open" : "settings-text-input ticktick-due-trigger"}
+        aria-label={label}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => setOpen((on) => !on)}
+      >
+        <span className={value ? "" : "is-empty"}>{formatDueDay(value)}</span>
+        <Calendar size={14} strokeWidth={1.75} aria-hidden />
+      </button>
+      {open
+        ? createPortal(
+            <div
+              ref={popoverRef}
+              className="sched-cal-popover ticktick-cal-popover"
+              data-z8l-menu=""
+              role="dialog"
+              aria-label="Choose a due date"
+              style={{ left: pos.left, top: pos.top, visibility: pos.placed ? "visible" : "hidden" }}
+            >
+              <DayCalendar value={value} onChange={onChange} onPick={close} />
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
+  );
+});
+
 export const ScheduleWhenField = forwardRef<
   ScheduleWhenFieldHandle,
   { value: string; onChange: (value: string) => void }

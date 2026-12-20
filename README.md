@@ -102,6 +102,8 @@ People land in Inbox, newsletters in Feed, receipts in Paper Trail. Sorting runs
 | **Copy links** | ⇧⌘C copies a link to the focused thread or message |
 | **Compose** | Slash commands, snippets, signatures, rich text and spellcheck |
 | **Grok Bot** | Send a thread to your own bot webhook |
+| **Muse** | Drop a thread in an inbox. Muse picks it up from a watch URL |
+| **TickTick** | Make a TickTick task from a thread |
 | **Typing** | “Is typing” in a thread, over the same relay as instant mail |
 | **Looks** | Light, dark or system, 8 sidebar themes, accent colors, a Dock unread badge |
 | **Updates** | **Settings → General → Updates → Check for updates**, on release builds. |
@@ -172,6 +174,8 @@ All of these are optional and off until you set them up.
 | **HubSpot** | Your HubSpot BCC address, plus a private app token (contacts, companies and deals read, emails write) in **Settings → Plugins** |
 | **Review Window and Send later** | Deploy the Supabase Edge Function `scheduled-mail` and its `pg_cron` job (see `supabase/README.md`). The app finds it from `Z8L_SUPABASE_URL` |
 | **Grok Bot** | A routine webhook URL and its key in **Settings → Plugins** (z8l sends the key as `Authorization: Bearer`). The page has the setup message to copy and a **Send test** button |
+| **Muse** | Deploy the `muse-inbox` Edge Function (see `supabase/README.md`). In **Settings → Plugins → Muse**, create the inbox, then paste the setup message into Muse |
+| **TickTick** | In TickTick web, open **Settings → Account → API Token**. Paste the token in **Settings → Plugins → TickTick** |
 | **Jev tone chips** | A TypeSafe key in **Settings → Plugins** (or `TYPESAFE_API_KEY`). Without one, threads stay in plain time order |
 
 ## Build and checks

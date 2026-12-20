@@ -714,6 +714,22 @@ export type DesktopAPI = {
   }) => Promise<LinearLinkResult>;
   /** Open Linear's own new-issue screen with the title and description filled in. */
   linearOpenDraft?: (input: { title: string; description: string }) => Promise<void>;
+  ticktickStatus?: () => Promise<{ configured: boolean }>;
+  ticktickSetToken?: (token: string) => Promise<{ configured: boolean }>;
+  ticktickDisconnect?: () => Promise<{ configured: boolean }>;
+  ticktickProjects?: () => Promise<{ id: string; name: string }[]>;
+  ticktickTags?: () => Promise<{ name: string; label: string; color: string }[]>;
+  ticktickCreate?: (input: {
+    title: string;
+    projectId: string;
+    content: string;
+    dueDate?: string;
+    timeZone?: string;
+    tags?: string[];
+  }) => Promise<{ id: string; title: string; url: string }>;
+  openTickTickLink?: (url: string) => Promise<boolean>;
+  pluginSecrets?: () => Promise<{ grokKey: string; museKey: string }>;
+  setPluginSecret?: (kind: "grok" | "muse", key: string) => Promise<{ grokKey: string; museKey: string }>;
   setTheme?: (theme: "system" | "light" | "dark") => Promise<void> | void;
   /** True when the display under this window is taller than it is wide. */
   displayPortrait?: () => Promise<boolean>;
@@ -838,6 +854,21 @@ export type DesktopAPI = {
     url: string;
     key: string;
     /** `test` posts the fixed test message and needs no thread. */
+    kind?: "send" | "test";
+    threadId?: string;
+    prompt?: string;
+  }) => Promise<WebhookPostResult>;
+  museOpen?: () => Promise<{
+    ok: boolean;
+    watchUrl?: string;
+    jobsUrl?: string;
+    ackUrl?: string;
+    key?: string;
+    error?: string;
+  }>;
+  musePost?: (payload: {
+    jobsUrl: string;
+    key: string;
     kind?: "send" | "test";
     threadId?: string;
     prompt?: string;

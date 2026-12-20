@@ -57,7 +57,7 @@ export function SlackHeaderButton({
         aria-expanded={open}
         onClick={() => openPluginModal({ kind: "slack", conversationId: conversation.id, restore: triggerRef.current })}
       >
-        <img src={slackIcon} alt="" width={18} height={18} />
+        <img src={slackIcon} alt="" width={18} height={18} draggable={false} />
       </button>
     </>
   );

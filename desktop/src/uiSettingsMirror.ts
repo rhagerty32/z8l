@@ -52,6 +52,7 @@ export const UI_SETTING_KEYS = [
   "z8l.unreadShowBackground",
   "z8l.unreadBold",
   "z8l.integrations",
+  "z8l.pluginHeaderOrder",
   "z8l-signatures",
   "z8l-signature",
   "z8l-color-theme",

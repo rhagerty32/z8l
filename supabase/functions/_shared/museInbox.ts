@@ -1,0 +1,422 @@
+import { RelayError } from "./errors.ts";
+import { bearer } from "./google.ts";
+import { jsonResponse } from "./register.ts";
+
+export const MUSE_PROMPT_MAX = 8_000;
+export const MUSE_PENDING_MAX = 50;
+export const MUSE_TEST_PROMPT =
+  "This is a test from z8l, not a real email. There is no thread to open. Please reply to me that it worked.";
+
+const WATCH_TOKEN = /^[A-Za-z0-9_-]{20,128}$/;
+const THREAD_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const JOB_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type MuseInboxRow = {
+  id: string;
+  googleSub: string;
+  email: string;
+  keyHash: string;
+  watchHash: string;
+};
+
+export type MuseJobRow = {
+  id: string;
+  seq: number;
+  threadId: string;
+  prompt: string;
+  test: boolean;
+  createdAt: string;
+};
+
+export type MuseStore = {
+  inboxBySub(sub: string): Promise<MuseInboxRow | null>;
+  inboxByKeyHash(hash: string): Promise<MuseInboxRow | null>;
+  inboxByWatchHash(hash: string): Promise<MuseInboxRow | null>;
+  upsertInbox(row: { googleSub: string; email: string; keyHash: string; watchHash: string }): Promise<MuseInboxRow>;
+  pendingCount(inboxId: string): Promise<number>;
+  latestPendingSeq(inboxId: string): Promise<number>;
+  insertJob(inboxId: string, job: { threadId: string; prompt: string; test: boolean }): Promise<MuseJobRow>;
+  listPending(inboxId: string): Promise<MuseJobRow[]>;
+  ack(inboxId: string, ids: string[]): Promise<number>;
+};
+
+export type MuseInboxDeps = {
+  verifyIdentity(token: string): Promise<{ email: string; sub: string }>;
+  store: MuseStore | null;
+  publicBase: string | null;
+  log?: (message: string) => void;
+};
+
+const CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "authorization, content-type, apikey",
+  "access-control-allow-methods": "GET, POST, OPTIONS",
+};
+
+export function museJson(status: number, body: unknown): Response {
+  const response = jsonResponse(status, body);
+  for (const [key, value] of Object.entries(CORS)) response.headers.set(key, value);
+  response.headers.set("cache-control", "no-store");
+  return response;
+}
+
+export async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function randomToken(bytes = 32): string {
+  const buf = new Uint8Array(bytes);
+  crypto.getRandomValues(buf);
+  let binary = "";
+  for (const byte of buf) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+export function museFunctionPath(url: URL): string {
+  const marker = "/muse-inbox";
+  const at = url.pathname.indexOf(marker);
+  if (at < 0) return url.pathname;
+  return url.pathname.slice(at + marker.length) || "/";
+}
+
+function hashesEqual(left: string, right: string): boolean {
+  if (left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i += 1) diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  return diff === 0;
+}
+
+async function inboxForKey(store: MuseStore, request: Request): Promise<MuseInboxRow> {
+  let token: string;
+  try {
+    token = bearer(request.headers.get("authorization"));
+  } catch {
+    throw new RelayError(401, "key is missing");
+  }
+  const hash = await sha256Hex(token);
+  const inbox = await store.inboxByKeyHash(hash);
+  if (!inbox || !hashesEqual(inbox.keyHash, hash)) throw new RelayError(401, "key was rejected");
+  return inbox;
+}
+
+function publicUrls(base: string, watchToken: string) {
+  const root = base.replace(/\/+$/, "");
+  return {
+    watchUrl: `${root}/watch/${watchToken}`,
+    jobsUrl: `${root}/jobs`,
+    ackUrl: `${root}/ack`,
+  };
+}
+
+async function readJson(request: Request): Promise<Record<string, unknown>> {
+  const body = (await request.json().catch(() => null)) as unknown;
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new RelayError(400, "JSON body is required");
+  return body as Record<string, unknown>;
+}
+
+export async function handleMuseInbox(request: Request, deps: MuseInboxDeps): Promise<Response> {
+  if (request.method === "OPTIONS") return museJson(204, {});
+  try {
+    if (!deps.store || !deps.publicBase) throw new RelayError(500, "Muse inbox is not configured");
+    const path = museFunctionPath(new URL(request.url));
+    if (request.method === "POST" && (path === "/open" || path === "/open/")) {
+      return await openInbox(request, deps);
+    }
+    if (request.method === "GET" && path.startsWith("/watch/")) {
+      return await watchInbox(path.slice("/watch/".length), deps.store);
+    }
+    if (request.method === "POST" && (path === "/jobs" || path === "/jobs/")) {
+      return await postJob(request, deps.store);
+    }
+    if (request.method === "GET" && (path === "/jobs" || path === "/jobs/")) {
+      return await listJobs(request, deps.store);
+    }
+    if (request.method === "POST" && (path === "/ack" || path === "/ack/")) {
+      return await ackJobs(request, deps.store);
+    }
+    throw new RelayError(404, "not found");
+  } catch (error) {
+    if (error instanceof RelayError) return museJson(error.status, { error: error.message });
+    deps.log?.(error instanceof Error ? error.message : "muse inbox failed");
+    return museJson(500, { error: "Muse inbox failed" });
+  }
+}
+
+async function openInbox(request: Request, deps: MuseInboxDeps): Promise<Response> {
+  const store = deps.store!;
+  let token: string;
+  try {
+    token = bearer(request.headers.get("authorization"));
+  } catch {
+    throw new RelayError(401, "Google token is missing");
+  }
+  const identity = await deps.verifyIdentity(token);
+  const key = `muse_${randomToken(24)}`;
+  const watchToken = randomToken(24);
+  const inbox = await store.upsertInbox({
+    googleSub: identity.sub,
+    email: identity.email,
+    keyHash: await sha256Hex(key),
+    watchHash: await sha256Hex(watchToken),
+  });
+  return museJson(200, {
+    inboxId: inbox.id,
+    key,
+    ...publicUrls(deps.publicBase!, watchToken),
+  });
+}
+
+async function watchInbox(rawToken: string, store: MuseStore): Promise<Response> {
+  const token = decodeURIComponent(rawToken).trim();
+  if (!WATCH_TOKEN.test(token)) throw new RelayError(404, "no inbox at that URL");
+  const hash = await sha256Hex(token);
+  const inbox = await store.inboxByWatchHash(hash);
+  if (!inbox || !hashesEqual(inbox.watchHash, hash)) throw new RelayError(404, "no inbox at that URL");
+  const unread = await store.pendingCount(inbox.id);
+  const cursor = unread > 0 ? await store.latestPendingSeq(inbox.id) : 0;
+  return museJson(200, { unread, cursor, has_unread: unread > 0 });
+}
+
+async function postJob(request: Request, store: MuseStore): Promise<Response> {
+  const inbox = await inboxForKey(store, request);
+  const pending = await store.pendingCount(inbox.id);
+  if (pending >= MUSE_PENDING_MAX) throw new RelayError(429, "too many jobs waiting");
+  const body = await readJson(request);
+  const test = body.test === true;
+  const threadId = typeof body.threadId === "string" ? body.threadId.trim() : "";
+  const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+  if (test) {
+    const job = await store.insertJob(inbox.id, { threadId: "", prompt: MUSE_TEST_PROMPT, test: true });
+    return museJson(200, { ok: true, id: job.id });
+  }
+  if (!THREAD_ID.test(threadId)) throw new RelayError(400, "thread id is missing");
+  if (!prompt) throw new RelayError(400, "prompt is missing");
+  if (prompt.length > MUSE_PROMPT_MAX) throw new RelayError(400, "prompt is too long");
+  const job = await store.insertJob(inbox.id, { threadId, prompt, test: false });
+  return museJson(200, { ok: true, id: job.id });
+}
+
+async function listJobs(request: Request, store: MuseStore): Promise<Response> {
+  const inbox = await inboxForKey(store, request);
+  const jobs = await store.listPending(inbox.id);
+  return museJson(200, {
+    jobs: jobs.map((job) => ({
+      id: job.id,
+      seq: job.seq,
+      threadId: job.threadId,
+      prompt: job.prompt,
+      test: job.test,
+      createdAt: job.createdAt,
+    })),
+  });
+}
+
+async function ackJobs(request: Request, store: MuseStore): Promise<Response> {
+  const inbox = await inboxForKey(store, request);
+  const body = await readJson(request);
+  const raw = Array.isArray(body.ids) ? body.ids : [];
+  const ids = raw.filter((id): id is string => typeof id === "string" && JOB_ID.test(id));
+  if (ids.length === 0) throw new RelayError(400, "job ids are missing");
+  const acked = await store.ack(inbox.id, ids);
+  return museJson(200, { ok: true, acked });
+}
+
+type InboxRecord = MuseInboxRow;
+type JobRecord = MuseJobRow & { inboxId: string; acked: boolean };
+
+/** In-memory store for tests. */
+export function memoryMuseStore(): MuseStore & { jobs: JobRecord[] } {
+  const inboxes: InboxRecord[] = [];
+  const jobs: JobRecord[] = [];
+  let seq = 0;
+  return {
+    jobs,
+    async inboxBySub(sub) {
+      return inboxes.find((row) => row.googleSub === sub) ?? null;
+    },
+    async inboxByKeyHash(hash) {
+      return inboxes.find((row) => row.keyHash === hash) ?? null;
+    },
+    async inboxByWatchHash(hash) {
+      return inboxes.find((row) => row.watchHash === hash) ?? null;
+    },
+    async upsertInbox(row) {
+      const existing = inboxes.find((item) => item.googleSub === row.googleSub);
+      if (existing) {
+        existing.email = row.email;
+        existing.keyHash = row.keyHash;
+        existing.watchHash = row.watchHash;
+        return existing;
+      }
+      const created: InboxRecord = { id: crypto.randomUUID(), ...row };
+      inboxes.push(created);
+      return created;
+    },
+    async pendingCount(inboxId) {
+      return jobs.filter((job) => job.inboxId === inboxId && !job.acked).length;
+    },
+    async latestPendingSeq(inboxId) {
+      return jobs.filter((job) => job.inboxId === inboxId && !job.acked).reduce((max, job) => Math.max(max, job.seq), 0);
+    },
+    async insertJob(inboxId, job) {
+      seq += 1;
+      const row: JobRecord = {
+        id: crypto.randomUUID(),
+        seq,
+        inboxId,
+        threadId: job.threadId,
+        prompt: job.prompt,
+        test: job.test,
+        createdAt: new Date().toISOString(),
+        acked: false,
+      };
+      jobs.push(row);
+      return row;
+    },
+    async listPending(inboxId) {
+      return jobs.filter((job) => job.inboxId === inboxId && !job.acked);
+    },
+    async ack(inboxId, ids) {
+      let count = 0;
+      for (const job of jobs) {
+        if (job.inboxId !== inboxId || job.acked || !ids.includes(job.id)) continue;
+        job.acked = true;
+        count += 1;
+      }
+      return count;
+    },
+  };
+}
+
+type RestInbox = {
+  id: string;
+  google_sub: string;
+  email: string;
+  key_hash: string;
+  watch_hash: string;
+};
+
+type RestJob = {
+  id: string;
+  seq: number;
+  thread_id: string;
+  prompt: string;
+  is_test: boolean;
+  created_at: string;
+};
+
+function asInbox(row: RestInbox): MuseInboxRow {
+  return { id: row.id, googleSub: row.google_sub, email: row.email, keyHash: row.key_hash, watchHash: row.watch_hash };
+}
+
+function asJob(row: RestJob): MuseJobRow {
+  return {
+    id: row.id,
+    seq: row.seq,
+    threadId: row.thread_id,
+    prompt: row.prompt,
+    test: row.is_test,
+    createdAt: row.created_at,
+  };
+}
+
+/** Service-role PostgREST access. RLS blocks everyone else. */
+export function restMuseStore(supabaseUrl: string, serviceKey: string): MuseStore {
+  const rest = async (path: string, init: RequestInit = {}): Promise<Response> => {
+    const response = await fetch(`${supabaseUrl.replace(/\/+$/, "")}/rest/v1/${path}`, {
+      ...init,
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        "Content-Type": "application/json",
+        ...(init.headers ?? {}),
+      },
+    });
+    if (!response.ok) {
+      const detail = await response.text();
+      throw new Error(`muse store ${response.status}: ${detail}`);
+    }
+    return response;
+  };
+
+  const oneInbox = async (query: string): Promise<MuseInboxRow | null> => {
+    const response = await rest(`muse_inboxes?${query}&select=id,google_sub,email,key_hash,watch_hash&limit=1`);
+    const rows = (await response.json()) as RestInbox[];
+    return rows[0] ? asInbox(rows[0]) : null;
+  };
+
+  return {
+    inboxBySub: (sub) => oneInbox(`google_sub=eq.${encodeURIComponent(sub)}`),
+    inboxByKeyHash: (hash) => oneInbox(`key_hash=eq.${encodeURIComponent(hash)}`),
+    inboxByWatchHash: (hash) => oneInbox(`watch_hash=eq.${encodeURIComponent(hash)}`),
+    async upsertInbox(row) {
+      const response = await rest("muse_inboxes?on_conflict=google_sub", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=representation" },
+        body: JSON.stringify({
+          google_sub: row.googleSub,
+          email: row.email.toLowerCase(),
+          key_hash: row.keyHash,
+          watch_hash: row.watchHash,
+          rotated_at: new Date().toISOString(),
+        }),
+      });
+      const rows = (await response.json()) as RestInbox[];
+      if (!rows[0]) throw new Error("muse inbox upsert returned no row");
+      return asInbox(rows[0]);
+    },
+    async pendingCount(inboxId) {
+      const response = await rest(
+        `muse_jobs?inbox_id=eq.${encodeURIComponent(inboxId)}&acked_at=is.null&select=id`,
+        { headers: { Prefer: "count=exact" } },
+      );
+      const range = response.headers.get("content-range");
+      const total = range?.split("/")[1];
+      if (total && total !== "*") return Number(total) || 0;
+      const rows = (await response.json()) as unknown[];
+      return rows.length;
+    },
+    async latestPendingSeq(inboxId) {
+      const response = await rest(
+        `muse_jobs?inbox_id=eq.${encodeURIComponent(inboxId)}&acked_at=is.null&select=seq&order=seq.desc&limit=1`,
+      );
+      const rows = (await response.json()) as { seq: number }[];
+      return rows[0]?.seq ?? 0;
+    },
+    async insertJob(inboxId, job) {
+      const response = await rest("muse_jobs", {
+        method: "POST",
+        headers: { Prefer: "return=representation" },
+        body: JSON.stringify({
+          inbox_id: inboxId,
+          thread_id: job.threadId,
+          prompt: job.prompt,
+          is_test: job.test,
+        }),
+      });
+      const rows = (await response.json()) as RestJob[];
+      if (!rows[0]) throw new Error("muse job insert returned no row");
+      return asJob(rows[0]);
+    },
+    async listPending(inboxId) {
+      const response = await rest(
+        `muse_jobs?inbox_id=eq.${encodeURIComponent(inboxId)}&acked_at=is.null&select=id,seq,thread_id,prompt,is_test,created_at&order=seq.asc`,
+      );
+      return ((await response.json()) as RestJob[]).map(asJob);
+    },
+    async ack(inboxId, ids) {
+      const list = ids.map((id) => `"${id}"`).join(",");
+      const response = await rest(
+        `muse_jobs?inbox_id=eq.${encodeURIComponent(inboxId)}&acked_at=is.null&id=in.(${list})`,
+        {
+          method: "PATCH",
+          headers: { Prefer: "return=representation" },
+          body: JSON.stringify({ acked_at: new Date().toISOString() }),
+        },
+      );
+      const rows = (await response.json()) as unknown[];
+      return rows.length;
+    },
+  };
+}

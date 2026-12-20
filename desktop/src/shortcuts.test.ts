@@ -844,6 +844,7 @@ test("composer menus open from Mac chords and do not collide", () => {
 
   for (const [id, key] of [
     ["openGrok", "g"],
+    ["openMuse", "m"],
     ["openSlack", "s"],
     ["openLinear", "l"],
   ] as const) {

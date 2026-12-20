@@ -168,7 +168,7 @@ export function requestCloseThreadPicker() {
 
 export const THREAD_COMMAND = "z8l-thread-command";
 
-export type ThreadCommand = "rename" | "reset-title" | "toggle-files" | "grok" | "slack" | "linear";
+export type ThreadCommand = "rename" | "reset-title" | "toggle-files" | "grok" | "muse" | "slack" | "linear" | "ticktick";
 
 /** Reading-pane actions that live on the thread header, not the mailbox. */
 export function requestThreadCommand(command: ThreadCommand) {

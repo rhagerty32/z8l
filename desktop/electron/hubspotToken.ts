@@ -1,23 +1,7 @@
-import fs from "node:fs";
-import { safeStorage } from "electron";
 import { hubspotTokenPath } from "./paths.js";
+import { secretFile } from "./secretFile.js";
 
-function decode(raw: Buffer): string | null {
-  try {
-    const text = safeStorage.isEncryptionAvailable()
-      ? safeStorage.decryptString(raw)
-      : raw.toString("utf8");
-    const trimmed = text.trim();
-    return trimmed || null;
-  } catch {
-    try {
-      const trimmed = raw.toString("utf8").trim();
-      return trimmed || null;
-    } catch {
-      return null;
-    }
-  }
-}
+const file = secretFile(hubspotTokenPath);
 
 export const hubspotTokenStore = {
   configured(): boolean {
@@ -25,32 +9,14 @@ export const hubspotTokenStore = {
   },
 
   load(): string | null {
-    try {
-      const raw = fs.readFileSync(hubspotTokenPath());
-      if (!raw.length) return null;
-      return decode(raw);
-    } catch {
-      return null;
-    }
+    return file.load();
   },
 
   save(token: string): void {
-    const trimmed = token.trim();
-    if (!trimmed) {
-      this.clear();
-      return;
-    }
-    const payload = safeStorage.isEncryptionAvailable()
-      ? safeStorage.encryptString(trimmed)
-      : Buffer.from(trimmed, "utf8");
-    fs.writeFileSync(hubspotTokenPath(), payload, { mode: 0o600 });
+    file.save(token);
   },
 
   clear(): void {
-    try {
-      fs.unlinkSync(hubspotTokenPath());
-    } catch {
-      /* ignore */
-    }
+    file.clear();
   },
 };

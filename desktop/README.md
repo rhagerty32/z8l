@@ -108,7 +108,7 @@ Some older Desktop clients also show a client secret. PKCE does not require it; 
 
 Then **Settings → Accounts → Gmail → Connect Google**. Sign-in opens your system browser and returns to z8l over a local loopback port.
 
-Tokens are encrypted with Electron `safeStorage` (macOS Keychain) under `~/Library/Application Support/z8l-desktop/`. Mail is a SQLite file, `mail.sqlite`, in that same folder: one row per person, thread, and message, so a change rewrites those rows. An older `mail.json` is imported once and removed on the following launch. Legacy Postgres data at `~/Library/Application Support/z8l/` is left alone.
+Tokens and plugin keys are encrypted with Electron `safeStorage` (macOS Keychain) under `~/Library/Application Support/z8l-desktop/`. That folder stays in place across restarts and updates. Plugin settings that are not secrets stay in the prefs mirror so an update cannot wipe them. Mail is a SQLite file, `mail.sqlite`, in that same folder: one row per person, thread, and message, so a change rewrites those rows. An older `mail.json` is imported once and removed on the following launch. Legacy Postgres data at `~/Library/Application Support/z8l/` is left alone.
 
 ## Gmail push
 

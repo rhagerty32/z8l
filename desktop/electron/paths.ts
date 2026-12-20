@@ -52,6 +52,18 @@ export function linearTokenPath(): string {
   return path.join(userDataDir(), "linear-token.bin");
 }
 
+export function ticktickTokenPath(): string {
+  return path.join(userDataDir(), "ticktick-token.bin");
+}
+
+export function grokKeyPath(): string {
+  return path.join(userDataDir(), "grok-key.bin");
+}
+
+export function museKeyPath(): string {
+  return path.join(userDataDir(), "muse-key.bin");
+}
+
 export function avatarsDir(): string {
   const dir = path.join(userDataDir(), "avatars");
   fs.mkdirSync(dir, { recursive: true });

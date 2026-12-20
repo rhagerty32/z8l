@@ -146,10 +146,8 @@ import { Composer, scheduleHelpFor } from "./Composer";
 import { getReplyDraft, replyDrafts, useReplyDraftExternal, useReplyDraftHasText } from "../replyDrafts";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { PluginMenuItems } from "./PluginModals";
-import { GrokBotHeaderButton } from "./GrokBotSend";
+import { PluginHeaderButtons } from "./PluginHeaderButtons";
 import { ReviewDetail } from "./ReviewSurfaces";
-import { SlackHeaderButton } from "./SlackHeaderButton";
-import { LinearHeaderButton } from "./LinearSend";
 import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
 import { MessageReactionChips, MessageReactionRow } from "./MessageReactions";
 import { getPendingReactions, reactToMessage } from "../messageReactions";
@@ -1155,7 +1153,7 @@ export function Thread({
         setThreadView((view) => (view === "files" ? "messages" : "files"));
         return;
       }
-      if (name === "grok" || name === "slack" || name === "linear") {
+      if (name === "grok" || name === "muse" || name === "slack" || name === "linear" || name === "ticktick") {
         document
           .querySelector<HTMLButtonElement>(
             `.thread-pane:not(.is-inactive) [data-${name}-opener], #shell-thread-actions [data-${name}-opener], #shell-pop-actions [data-${name}-opener]`,
@@ -1970,9 +1968,7 @@ export function Thread({
         </button>
       ) : null}
       <TodoToggle conversationID={conversation.id} />
-      <GrokBotHeaderButton conversation={conversation} />
-      <SlackHeaderButton conversation={conversation} messages={messages} state={shownState} />
-      <LinearHeaderButton conversation={conversation} messages={messages} state={shownState} />
+      <PluginHeaderButtons conversation={conversation} messages={messages} state={shownState} />
       <button
         ref={moreBtnRef}
         className={headerMenu ? "icon-btn thread-more is-on" : "icon-btn thread-more"}

@@ -54,7 +54,7 @@ export function LinearHeaderButton({
         aria-expanded={open}
         onClick={() => openPluginModal({ kind: "linear", conversationId: conversation.id, restore: triggerRef.current })}
       >
-        <img src={linearIcon} alt="" width={18} height={18} />
+        <img src={linearIcon} alt="" width={18} height={18} draggable={false} />
       </button>
     </>
   );

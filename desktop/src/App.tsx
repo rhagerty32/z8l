@@ -119,7 +119,7 @@ function runHistory(direction: "back" | "forward"): void {
   if (composeNestedOverlayOpen()) return;
   if (
     document.querySelector(
-      "[data-z8l-menu], [data-z8l-snooze], [data-z8l-picker], .command-palette, .keyboard-help, .go-hint, .person-popover, .attach-preview-overlay, .slack-send-root, .grok-bot-root",
+      "[data-z8l-menu], [data-z8l-snooze], [data-z8l-picker], .command-palette, .keyboard-help, .go-hint, .person-popover, .attach-preview-overlay, .slack-send-root, .grok-bot-root, .muse-bot-root, .ticktick-root",
     )
   ) {
     return;
@@ -511,13 +511,20 @@ export function App() {
       }
       if (
         eventMatchesShortcut(e, "openGrok") ||
+        eventMatchesShortcut(e, "openMuse") ||
         eventMatchesShortcut(e, "openSlack") ||
         eventMatchesShortcut(e, "openLinear")
       ) {
         if (state.settingsOpen || e.repeat) return;
         if (document.querySelector("[data-z8l-menu], [data-z8l-snooze], [data-z8l-picker]")) return;
         e.preventDefault();
-        const command = eventMatchesShortcut(e, "openGrok") ? "grok" : eventMatchesShortcut(e, "openSlack") ? "slack" : "linear";
+        const command = eventMatchesShortcut(e, "openGrok")
+          ? "grok"
+          : eventMatchesShortcut(e, "openMuse")
+            ? "muse"
+            : eventMatchesShortcut(e, "openSlack")
+              ? "slack"
+              : "linear";
         requestThreadCommand(command);
         return;
       }

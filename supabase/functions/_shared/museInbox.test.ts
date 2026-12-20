@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { handleMuseInbox, memoryMuseStore, sha256Hex } from "./museInbox.ts";
+
+const BASE = "https://abc.supabase.co/functions/v1/muse-inbox";
+
+function deps(store = memoryMuseStore()) {
+  return {
+    store,
+    publicBase: BASE,
+    verifyIdentity: async (token: string) => {
+      if (token !== "google-ok") throw Object.assign(new Error("bad token"), { status: 401 });
+      return { email: "ryan@example.com", sub: "sub-1" };
+    },
+  };
+}
+
+async function open(store = memoryMuseStore()) {
+  const response = await handleMuseInbox(
+    new Request(`${BASE}/open`, { method: "POST", headers: { Authorization: "Bearer google-ok" } }),
+    deps(store),
+  );
+  const body = (await response.json()) as { key: string; watchUrl: string; jobsUrl: string; ackUrl: string };
+  return { store, response, body };
+}
+
+test("open returns a watch URL, jobs URL, and key", async () => {
+  const { response, body } = await open();
+  assert.equal(response.status, 200);
+  assert.match(body.key, /^muse_/);
+  assert.match(body.watchUrl, /^https:\/\/abc\.supabase\.co\/functions\/v1\/muse-inbox\/watch\/[A-Za-z0-9_-]+$/);
+  assert.equal(body.jobsUrl, `${BASE}/jobs`);
+  assert.equal(body.ackUrl, `${BASE}/ack`);
+});
+
+test("watch URL reports unread count and never returns the prompt", async () => {
+  const { store, body } = await open();
+  const empty = await handleMuseInbox(new Request(body.watchUrl), deps(store));
+  assert.deepEqual(await empty.json(), { unread: 0, cursor: 0, has_unread: false });
+
+  const posted = await handleMuseInbox(
+    new Request(`${BASE}/jobs`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${body.key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ threadId: "thread1", prompt: "summarize this" }),
+    }),
+    deps(store),
+  );
+  assert.equal(posted.status, 200);
+
+  const watch = await handleMuseInbox(new Request(body.watchUrl), deps(store));
+  const seen = (await watch.json()) as { unread: number; cursor: number; has_unread: boolean };
+  assert.equal(seen.unread, 1);
+  assert.equal(seen.has_unread, true);
+  assert.ok(seen.cursor > 0);
+  assert.equal(JSON.stringify(seen).includes("summarize"), false);
+});
+
+test("Muse reads pending jobs with the key, then ack clears the watch", async () => {
+  const { store, body } = await open();
+  await handleMuseInbox(
+    new Request(`${BASE}/jobs`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${body.key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ threadId: "thread1", prompt: "draft a reply" }),
+    }),
+    deps(store),
+  );
+  const listed = await handleMuseInbox(new Request(`${BASE}/jobs`, { headers: { Authorization: `Bearer ${body.key}` } }), deps(store));
+  const payload = (await listed.json()) as { jobs: { id: string; threadId: string; prompt: string }[] };
+  assert.equal(payload.jobs.length, 1);
+  assert.equal(payload.jobs[0]?.threadId, "thread1");
+  assert.equal(payload.jobs[0]?.prompt, "draft a reply");
+
+  const acked = await handleMuseInbox(
+    new Request(`${BASE}/ack`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${body.key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [payload.jobs[0]!.id] }),
+    }),
+    deps(store),
+  );
+  assert.equal(acked.status, 200);
+  const watch = await handleMuseInbox(new Request(body.watchUrl), deps(store));
+  assert.equal(((await watch.json()) as { unread: number }).unread, 0);
+});
+
+test("a wrong key cannot read jobs, and a wrong watch token is 404", async () => {
+  const { store, body } = await open();
+  const denied = await handleMuseInbox(new Request(`${BASE}/jobs`, { headers: { Authorization: "Bearer muse_wrong" } }), deps(store));
+  assert.equal(denied.status, 401);
+  const missing = await handleMuseInbox(new Request(`${BASE}/watch/abcdefghijklmnopqrstuv`), deps(store));
+  assert.equal(missing.status, 404);
+  assert.equal((await sha256Hex(body.key)).length, 64);
+});
+
+test("open without a Google token is 401", async () => {
+  const response = await handleMuseInbox(new Request(`${BASE}/open`, { method: "POST" }), deps());
+  assert.equal(response.status, 401);
+});

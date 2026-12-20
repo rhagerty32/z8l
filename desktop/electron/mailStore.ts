@@ -14,6 +14,7 @@ import { withoutReactionUnread } from "./reactionUnread.js";
 import { withMessageFace } from "./conversationFace.js";
 import { previewLooksLikeReactionNotice } from "./reactionPreview.js";
 import { hasShortcutPrefs, readShortcutPrefs, writeShortcutPrefs, type ShortcutPrefs } from "./shortcutPrefs.js";
+import { stripUiSettingsSecrets } from "./pluginSecretsCore.js";
 import { sanitizeUiSettings } from "./uiSettings.js";
 import type { Conversation, MailCache, Message } from "./types.js";
 
@@ -86,7 +87,7 @@ export const prefsStore = {
     return writeShortcutPrefs(prefsPath(), shortcuts);
   },
   /** Settings that the window keeps in localStorage. Null-safe: a missing file is an empty map. */
-  loadUiSettings(): Record<string, string> {
+  loadUiSettingsRaw(): Record<string, string> {
     try {
       const parsed: unknown = JSON.parse(fs.readFileSync(prefsPath(), "utf8"));
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
@@ -95,10 +96,13 @@ export const prefsStore = {
       return {};
     }
   },
+  loadUiSettings(): Record<string, string> {
+    return stripUiSettingsSecrets(this.loadUiSettingsRaw());
+  },
   saveUiSettings(value: unknown, rev = 0): Record<string, string> {
     if (rev < uiSettingsRev) return this.loadUiSettings();
     uiSettingsRev = rev;
-    const uiSettings = sanitizeUiSettings(value);
+    const uiSettings = stripUiSettingsSecrets(sanitizeUiSettings(value));
     this.save({ uiSettings });
     return uiSettings;
   },

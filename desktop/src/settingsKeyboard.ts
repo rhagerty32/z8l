@@ -147,9 +147,11 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "review", label: "Notify me on Send early votes", keywords: "vote notification" },
   { section: "review", label: "Quiet hours", keywords: "window weekdays timezone send" },
   { section: "integrations", label: "Grok Bot", keywords: "grok summarize" },
+  { section: "integrations", label: "Muse", keywords: "muse summarize cmd shift m" },
   { section: "integrations", label: "HubSpot", keywords: "crm" },
   { section: "integrations", label: "Slack", keywords: "slack channel" },
   { section: "integrations", label: "Linear", keywords: "linear issue attach create" },
+  { section: "integrations", label: "TickTick", keywords: "ticktick todo task token" },
 ];
 
 export function settingsFindId(label: string): string {

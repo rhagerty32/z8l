@@ -1,6 +1,5 @@
-import fs from "node:fs";
-import { safeStorage } from "electron";
 import { slackTokenPath } from "./paths.js";
+import { secretFile } from "./secretFile.js";
 
 export type SlackSession = {
   accessToken: string;
@@ -10,22 +9,7 @@ export type SlackSession = {
   userName: string;
 };
 
-function decode(raw: Buffer): string | null {
-  try {
-    const text = safeStorage.isEncryptionAvailable()
-      ? safeStorage.decryptString(raw)
-      : raw.toString("utf8");
-    const trimmed = text.trim();
-    return trimmed || null;
-  } catch {
-    try {
-      const trimmed = raw.toString("utf8").trim();
-      return trimmed || null;
-    } catch {
-      return null;
-    }
-  }
-}
+const file = secretFile(slackTokenPath);
 
 function parseSession(text: string | null): SlackSession | null {
   if (!text) return null;
@@ -50,27 +34,14 @@ export const slackTokenStore = {
   },
 
   load(): SlackSession | null {
-    try {
-      const raw = fs.readFileSync(slackTokenPath());
-      if (!raw.length) return null;
-      return parseSession(decode(raw));
-    } catch {
-      return null;
-    }
+    return parseSession(file.load());
   },
 
   save(session: SlackSession): void {
-    const payload = safeStorage.isEncryptionAvailable()
-      ? safeStorage.encryptString(JSON.stringify(session))
-      : Buffer.from(JSON.stringify(session), "utf8");
-    fs.writeFileSync(slackTokenPath(), payload, { mode: 0o600 });
+    file.save(JSON.stringify(session));
   },
 
   clear(): void {
-    try {
-      fs.unlinkSync(slackTokenPath());
-    } catch {
-      /* ignore */
-    }
+    file.clear();
   },
 };

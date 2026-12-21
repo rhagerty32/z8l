@@ -7,7 +7,7 @@ import { createKeyedMemo, createLastValueMemo, sameInputs, type MemoInputs } fro
 import { createSelectorReader, shallowEqual } from "./selectorSnapshot.ts";
 import { flushSync } from "react-dom";
 import { isSignedOut, showsMail } from "./signedOut";
-import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type SendMailPayload, type SyncPart, type WriteFailure, type WriteFailureOp } from "./desktopApi";
+import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type QueuedSendRecord, type SendMailPayload, type SendResultEvent, type SyncPart, type WriteFailure, type WriteFailureOp } from "./desktopApi";
 import { profileEnabled, profileGmailSwitch, profileNote } from "./profile";
 import { beginSearchResultsLayout, endSearchResultsLayout, getAppPrefs, isThreadMuted, setThreadMuted, subscribeAppPrefs } from "./appPrefs";
 import { readLayoutMode } from "./verticalLayout";
@@ -162,12 +162,15 @@ import {
   takeDueSnoozes,
 } from "./snooze";
 import {
+  clearPendingScheduleKey,
   conversationHasScheduled,
   conversationIsOnlyScheduled,
   listScheduledSends,
   patchScheduledSend,
+  pendingScheduleKey,
   removeScheduledSend,
   scheduleSnippet,
+  scheduledFailureFromRecord,
   scheduledSendForMessage,
   soonestScheduledAt,
   upsertScheduledSend,
@@ -427,6 +430,8 @@ let state: AppState = {
 const listeners = new Set<() => void>();
 const pendingSends = new Map<string, { kind: "reply" | "new"; messageID: string }>();
 const queuedSends = new Map<string, QueuedSend>();
+/** Drafts whose send is being persisted; a second send press must not queue a duplicate. */
+const queueingSends = new Set<string>();
 const SEND_UNDO_MS = 5000;
 const mailboxUndo = createUndoStack();
 let skipMailboxUndo = false;
@@ -520,9 +525,15 @@ type QueuedSend = {
   messageID: string;
   conversationID: string;
   createdConversation: boolean;
-  timer: ReturnType<typeof setTimeout>;
+  /** Legacy renderer timer; null when the main process owns the deadline. */
+  timer: ReturnType<typeof setTimeout> | null;
+  /** Durable in the main-process outbox (survives quit/crash). */
+  durable: boolean;
+  offlineToasted?: boolean;
   flush: () => void;
   restore: () => void;
+  onSuccess?: (conversationID: string) => void;
+  onFail?: () => void;
 };
 
 function syncQueuedSendIDs() {
@@ -536,7 +547,34 @@ function syncQueuedSendIDs() {
   set({ queuedSendIDs });
 }
 
-function enqueueSend(job: Omit<QueuedSend, "timer">) {
+/**
+ * Queue an undo-send. With the desktop API the payload is persisted in the
+ * main process first and this resolves true only once durable — callers
+ * clear the draft and show the optimistic message after that, never before,
+ * so quit/crash in the undo window cannot lose both. Without it (web /
+ * preview) the old renderer timer runs. False means nothing was queued and
+ * the draft must stay exactly as it is.
+ */
+async function enqueueSend(
+  job: Omit<QueuedSend, "timer" | "durable"> & { payload: SendMailPayload },
+): Promise<boolean> {
+  const api = desktopAPI();
+  if (showsMail(state) && api?.queueSend) {
+    try {
+      await api.queueSend(job.payload, SEND_UNDO_MS);
+    } catch (error) {
+      console.warn("[z8l] could not queue send durably", error);
+      pushActionToast({
+        verb: "Couldn't queue that send — your draft is untouched",
+        undoable: false,
+        tone: "error",
+      });
+      return false;
+    }
+    queuedSends.set(job.messageID, { ...job, timer: null, durable: true });
+    syncQueuedSendIDs();
+    return true;
+  }
   const timer = setTimeout(() => {
     const current = queuedSends.get(job.messageID);
     if (!current) return;
@@ -545,7 +583,107 @@ function enqueueSend(job: Omit<QueuedSend, "timer">) {
     forgetMailboxUndo(`send:${job.messageID}`);
     current.flush();
   }, SEND_UNDO_MS);
-  queuedSends.set(job.messageID, { ...job, timer });
+  queuedSends.set(job.messageID, { ...job, timer, durable: false });
+  syncQueuedSendIDs();
+  return true;
+}
+
+/** Main-process outcome of a durable queued send. */
+function handleSendResult(event: SendResultEvent) {
+  const job = queuedSends.get(event.id);
+  if (event.status === "offline") {
+    if (job && !job.offlineToasted) {
+      job.offlineToasted = true;
+      pushActionToast({
+        verb: "You're offline — this will send when you reconnect",
+        undoable: false,
+      });
+    }
+    return;
+  }
+  if (!job) return; // Queued before a reload; boot recovery owns it.
+  queuedSends.delete(event.id);
+  syncQueuedSendIDs();
+  forgetMailboxUndo(`send:${event.id}`);
+  if (event.status === "sent") {
+    const conversationID = event.conversationID ?? job.conversationID;
+    dropReplacedOptimistic(job.conversationID, conversationID);
+    job.onSuccess?.(conversationID);
+    if (!getState().uiPreview) void recordSuccessfulSend();
+    return;
+  }
+  if (event.ambiguous || /may have gone through/.test(event.error ?? "")) {
+    pushActionToast({
+      verb: "Send may have gone through — check Sent before resending",
+      undoable: false,
+      tone: "error",
+    });
+  }
+  job.onFail?.();
+  void desktopAPI()?.ackFailedSend?.(event.id).catch(() => undefined);
+}
+
+/** Put a failed queued send's text back where the reader can retry it. */
+function restoreDraftFromPayload(payload: SendMailPayload) {
+  const body = payload.html ?? payload.text;
+  if (payload.kind === "reply") {
+    const conversation = state.conversations.find((item) => item.id === payload.optimisticConversationID);
+    if (conversation && !getReplyDraft(payload.optimisticConversationID)) {
+      setReplyDraft(payload.optimisticConversationID, body);
+      return;
+    }
+  }
+  saveComposeDraft(`local-draft:${crypto.randomUUID()}`, {
+    to: payload.to[0] ?? "",
+    toEmails: payload.to,
+    cc: payload.cc,
+    bcc: payload.bcc,
+    subject: payload.subject,
+    body,
+    pendingLabels: [],
+    attachments: [],
+  });
+}
+
+/**
+ * After a reload/relaunch, re-adopt sends the main process still holds:
+ * queued ones get their undo/failure handling back, failed ones restore
+ * their draft and are acked so they do not resurface every launch.
+ */
+async function recoverQueuedSends() {
+  const api = desktopAPI();
+  if (!api?.listQueuedSends || !showsMail(state)) return;
+  let records: QueuedSendRecord[] = [];
+  try {
+    records = (await api.listQueuedSends()) as QueuedSendRecord[];
+  } catch {
+    return;
+  }
+  for (const record of records) {
+    if (!record?.payload || queuedSends.has(record.id)) continue;
+    if (record.state === "failed") {
+      restoreDraftFromPayload(record.payload);
+      pushActionToast({
+        verb: record.ambiguous
+          ? "A message may have sent before the app closed — check Sent; draft restored"
+          : "A queued message didn't send — draft restored",
+        undoable: false,
+        tone: "error",
+      });
+      void api.ackFailedSend?.(record.id).catch(() => undefined);
+      continue;
+    }
+    queuedSends.set(record.id, {
+      messageID: record.id,
+      conversationID: record.payload.optimisticConversationID,
+      createdConversation: record.payload.kind === "new",
+      timer: null,
+      durable: true,
+      flush: () => undefined,
+      restore: () => restoreDraftFromPayload(record.payload),
+      onFail: () => restoreDraftFromPayload(record.payload),
+    });
+  }
   syncQueuedSendIDs();
 }
 
@@ -659,8 +797,10 @@ let otpAutoArchive: OtpAutoArchiveScheduler | null = null;
 
 /**
  * Sign-in code threads archive themselves about 30 seconds after they land
- * (Settings › General). Silent undo: ⌘Z still brings one back, but there is
- * no toast for mail the reader never asked to see. See otpAutoArchive.ts.
+ * (Settings › General), recent and unread only. The archive is announced
+ * with a toast whose Undo brings the thread back; it deliberately does not
+ * enter the ⌘Z stack, where it would bury the reader's own last action.
+ * See otpAutoArchive.ts.
  */
 function observeOtpAutoArchive() {
   if (!showsMail(state)) return;
@@ -680,15 +820,11 @@ function observeOtpAutoArchive() {
       const conversation = state.conversations.find((item) => item.id === id);
       if (!conversation || conversation.mailbox !== "inbox") return;
       applyArchiveMove(id);
-      recordMailboxUndo(
-        {
-          label: "Archived",
-          silent: true,
-          undo: () => applyUnarchiveMove(id),
-          redo: () => applyArchiveMove(id),
-        },
-        null,
-      );
+      pushActionToast({
+        verb: "Archived sign-in code",
+        undoable: false,
+        action: { label: "Undo", run: () => applyUnarchiveMove(id) },
+      });
     },
     loadHandled: () => {
       try {
@@ -2538,8 +2674,55 @@ function pruneMessages(
   return dropped ? next : messages;
 }
 
+let mailDbRecoveryToasted = false;
+let scheduledFailureCheckAt = 0;
+
+/**
+ * A scheduled send the worker gave up on stays as a failed record server-side
+ * (and the sender is mailed). Mirror that here: once a due schedule reads
+ * back failed, toast it and keep the local record so the draft stays visible
+ * as failed instead of quietly disappearing at its send time.
+ */
+function checkScheduledSendFailures() {
+  const api = desktopAPI();
+  if (!api?.getScheduledMail || !showsMail(state)) return;
+  const now = Date.now();
+  if (now - scheduledFailureCheckAt < 60_000) return;
+  const due = listScheduledSends().filter(
+    (record) => record.scheduleId && !record.failure && Date.parse(record.sendAt) <= now,
+  );
+  if (due.length === 0) return;
+  scheduledFailureCheckAt = now;
+  for (const record of due) {
+    void api
+      .getScheduledMail(record.scheduleId!)
+      .then((worker) => {
+        const failure = scheduledFailureFromRecord(worker as Record<string, unknown> | null);
+        if (!failure) return;
+        patchScheduledSend(record.messageID, { failure });
+        pushActionToast({
+          verb: "A scheduled email did not send",
+          detail: "The draft is still in Gmail Drafts.",
+          undoable: false,
+          tone: "error",
+        });
+      })
+      .catch(() => undefined);
+  }
+}
+
 function applySnapshot(boot: Bootstrap, resetSelection = false) {
   if (resetSelection) mailboxUndo.clear();
+  checkScheduledSendFailures();
+  if (boot.mailDbRecovered && !mailDbRecoveryToasted) {
+    mailDbRecoveryToasted = true;
+    pushActionToast({
+      verb: "Local mailbox was corrupt and is rebuilding from Gmail",
+      detail: "The damaged file was kept aside, not deleted.",
+      undoable: false,
+      tone: "error",
+    });
+  }
   mailSeq = boot.seq ?? 0;
   rawMail = showsMail(boot)
     ? { conversations: boot.conversations, messages: boot.messages, people: boot.people, gmailLabels: boot.gmailLabels }
@@ -3307,6 +3490,7 @@ export async function boot() {
     return;
   }
   api.onSnapshot((next) => applySnapshot(next));
+  api.onSendResult?.((result) => handleSendResult(result));
   api.onDelta?.((delta) => applyDelta(delta));
   api.onWriteFailed?.((failure) => showWriteFailure(failure));
   api.onSyncProgress((progress) => {
@@ -3317,6 +3501,7 @@ export async function boot() {
   try {
     const snapshot = await api.bootstrap();
     applySnapshot(snapshot, true);
+    void recoverQueuedSends();
     // UI preview only: a mailbox with files, for the command bar and Files view screens.
     if (filesPreview().seed) {
       const { filesPreviewSnapshot } = await import("./uiPreviewFiles");
@@ -3899,6 +4084,7 @@ export function actions() {
         openReviewEditPrompt(editing);
         return;
       }
+      if (queueingSends.has(`reply:${conversationID}`)) return;
       const html = getReplyDraft(conversationID);
       const attachmentCount = state.draftAttachmentsByThread[conversationID]?.length ?? 0;
       if (!editorCanSend(html, attachmentCount) || !state.account) return;
@@ -3943,43 +4129,50 @@ export function actions() {
       pauseGmailDraft(conversationID);
       bumpGmailDraftEpoch(conversationID);
       const gmailDraftId = peekGmailDraftLink(conversationID)?.draftId;
-      clearReplyDraftText(conversationID);
-      const restAttach = { ...state.draftAttachmentsByThread };
-      delete restAttach[conversationID];
-      const restLabels = { ...state.pendingLabelsByThread };
-      delete restLabels[conversationID];
-      const restReply = { ...state.replyToEmailsByThread };
-      delete restReply[conversationID];
-      const restCc = { ...state.replyCcByThread };
-      delete restCc[conversationID];
-      const restBcc = { ...state.replyBccByThread };
-      delete restBcc[conversationID];
-      set({
-        messages: {
-          ...state.messages,
-          [conversationID]: [...existingMessages, message],
-        },
-        conversations: state.conversations.map((c) =>
-          c.id === conversationID
-            ? { ...c, lastMessageAt: now, unread: false, userLabelIDs }
-            : c,
-        ),
-        draftAttachmentsByThread: restAttach,
-        pendingLabelsByThread: restLabels,
-        replyToEmailsByThread: restReply,
-        replyCcByThread: restCc,
-        replyBccByThread: restBcc,
-      });
       const hubSpot = {
         draftId: conversationID,
         subject: conversation.subject,
         html: signed,
         from: state.account.email,
         ...visibleHubSpotLogRecipients(lanes),
-        associations: takeHubSpotAssociations(conversationID),
+        associations: [] as ReturnType<typeof takeHubSpotAssociations>,
       };
-      if (followUp !== "todo") maybeAutoRemoveTodoOnOutgoing(conversation, message.id);
-      const undoModifiedSend = followModifiedSend(conversationID, followUp);
+      let undoModifiedSend: (() => void) | null = null;
+      // Runs only after the send is durably queued: clearing the draft before
+      // that is what lost mail on quit/crash inside the undo window.
+      const commitSend = () => {
+        if (getReplyDraft(conversationID) === html) clearReplyDraftText(conversationID);
+        const restAttach = { ...state.draftAttachmentsByThread };
+        delete restAttach[conversationID];
+        const restLabels = { ...state.pendingLabelsByThread };
+        delete restLabels[conversationID];
+        const restReply = { ...state.replyToEmailsByThread };
+        delete restReply[conversationID];
+        const restCc = { ...state.replyCcByThread };
+        delete restCc[conversationID];
+        const restBcc = { ...state.replyBccByThread };
+        delete restBcc[conversationID];
+        set({
+          messages: {
+            ...state.messages,
+            [conversationID]: [...(state.messages[conversationID] ?? []), message],
+          },
+          conversations: state.conversations.map((c) =>
+            c.id === conversationID
+              ? { ...c, lastMessageAt: now, unread: false, userLabelIDs }
+              : c,
+          ),
+          draftAttachmentsByThread: restAttach,
+          pendingLabelsByThread: restLabels,
+          replyToEmailsByThread: restReply,
+          replyCcByThread: restCc,
+          replyBccByThread: restBcc,
+        });
+        hubSpot.associations = takeHubSpotAssociations(conversationID);
+        if (followUp !== "todo") maybeAutoRemoveTodoOnOutgoing(conversation, message.id);
+        undoModifiedSend = followModifiedSend(conversationID, followUp);
+        recordSendUndo(message.id);
+      };
       const restoreReply = () => {
         undoModifiedSend?.();
         if (hubSpot.associations.length) {
@@ -4006,52 +4199,54 @@ export function actions() {
             : prev.replyBccByThread,
         }));
       };
-      enqueueSend({
+      const parent = state.conversations.find((c) => c.id === conversation.forkParentID);
+      const payload: SendMailPayload = {
+        kind: "reply",
+        optimisticConversationID: conversationID,
+        optimisticMessage: slimOutgoingMessage(message),
+        gmailDraftId,
+        to: toEmails,
+        cc: ccEmails,
+        bcc: bccEmails,
+        subject: conversation.subject,
+        text: editorPlainText(signed),
+        html: looksLikeHtml(signed) ? signed : undefined,
+        threadId: conversation.gmailThreadID ?? parent?.gmailThreadID,
+        inReplyTo: threading.inReplyTo,
+        references: threading.references,
+        attachments: outgoingAttachments(attachments),
+      };
+      const onSuccess = () => {
+        forgetGmailDraftLink(conversationID);
+        resumeGmailDraft(conversationID);
+        logHubSpotSend(hubSpot);
+      };
+      const onFail = () => {
+        resumeGmailDraft(conversationID);
+        restoreReply();
+        noteComposerSendFailure(conversationID);
+      };
+      queueingSends.add(`reply:${conversationID}`);
+      void enqueueSend({
         messageID: message.id,
         conversationID,
         createdConversation: false,
+        payload,
         restore: restoreReply,
+        onSuccess,
+        onFail,
         flush: () => {
           if (!showsMail(getState())) {
-            forgetGmailDraftLink(conversationID);
-            resumeGmailDraft(conversationID);
-            logHubSpotSend(hubSpot);
+            onSuccess();
             return;
           }
-          const parent = getState().conversations.find((c) => c.id === conversation.forkParentID);
-          fireGmailSend(
-            {
-              kind: "reply",
-              optimisticConversationID: conversationID,
-              optimisticMessage: slimOutgoingMessage(message),
-              gmailDraftId,
-              to: toEmails,
-              cc: ccEmails,
-              bcc: bccEmails,
-              subject: conversation.subject,
-              text: editorPlainText(signed),
-              html: looksLikeHtml(signed) ? signed : undefined,
-              threadId: conversation.gmailThreadID ?? parent?.gmailThreadID,
-              inReplyTo: threading.inReplyTo,
-              references: threading.references,
-              attachments: outgoingAttachments(attachments),
-            },
-            {
-              onSuccess: () => {
-                forgetGmailDraftLink(conversationID);
-                resumeGmailDraft(conversationID);
-                logHubSpotSend(hubSpot);
-              },
-              onFail: () => {
-                resumeGmailDraft(conversationID);
-                restoreReply();
-                noteComposerSendFailure(conversationID);
-              },
-            },
-          );
+          fireGmailSend(payload, { onSuccess, onFail });
         },
+      }).then((queued) => {
+        queueingSends.delete(`reply:${conversationID}`);
+        if (queued) commitSend();
+        else resumeGmailDraft(conversationID);
       });
-      recordSendUndo(message.id);
     },
 
     /** Send a review vote in this thread. The composer stays as it is. */
@@ -4077,50 +4272,51 @@ export function actions() {
         toEmails: [toEmail],
         attachments: [],
       };
-      set({
-        messages: {
-          ...state.messages,
-          [conversationID]: [...existingMessages, message],
-        },
-        conversations: state.conversations.map((item) =>
-          item.id === conversationID ? { ...item, lastMessageAt: now, unread: false } : item,
-        ),
-      });
       const parent = state.conversations.find((item) => item.id === conversation.forkParentID);
-      enqueueSend({
+      const payload: SendMailPayload = {
+        kind: "reply",
+        optimisticConversationID: conversationID,
+        optimisticMessage: slimOutgoingMessage(message),
+        to: [toEmail],
+        cc: [],
+        bcc: [],
+        subject: conversation.subject,
+        text: editorPlainText(signed),
+        html: looksLikeHtml(signed) ? signed : undefined,
+        threadId: conversation.gmailThreadID ?? parent?.gmailThreadID,
+        inReplyTo: threading.inReplyTo,
+        references: threading.references,
+        attachments: [],
+      };
+      const onFail = () => {
+        dropQueuedMessage(conversationID, message.id, false);
+        pushActionToast({ verb: "Couldn't send that review reply", undoable: false, tone: "error" });
+      };
+      void enqueueSend({
         messageID: message.id,
         conversationID,
         createdConversation: false,
+        payload,
         restore: () => dropQueuedMessage(conversationID, message.id, false),
+        onFail,
         flush: () => {
           if (!showsMail(getState())) return;
-          fireGmailSend(
-            {
-              kind: "reply",
-              optimisticConversationID: conversationID,
-              optimisticMessage: slimOutgoingMessage(message),
-              to: [toEmail],
-              cc: [],
-              bcc: [],
-              subject: conversation.subject,
-              text: editorPlainText(signed),
-              html: looksLikeHtml(signed) ? signed : undefined,
-              threadId: conversation.gmailThreadID ?? parent?.gmailThreadID,
-              inReplyTo: threading.inReplyTo,
-              references: threading.references,
-              attachments: [],
-            },
-            {
-              onFail: () => {
-                dropQueuedMessage(conversationID, message.id, false);
-                pushActionToast({ verb: "Couldn't send that review reply", undoable: false, tone: "error" });
-              },
-            },
-          );
+          fireGmailSend(payload, { onFail });
         },
+      }).then((queued) => {
+        if (!queued) return;
+        set({
+          messages: {
+            ...state.messages,
+            [conversationID]: [...(state.messages[conversationID] ?? []), message],
+          },
+          conversations: state.conversations.map((item) =>
+            item.id === conversationID ? { ...item, lastMessageAt: now, unread: false } : item,
+          ),
+        });
+        pushActionToast({ verb: `Sent “${keyword}”`, undoable: false });
+        recordSendUndo(message.id);
       });
-      pushActionToast({ verb: `Sent “${keyword}”`, undoable: false });
-      recordSendUndo(message.id);
     },
 
     setDraftAttachments(threadID: string, files: Attachment[]) {
@@ -4236,6 +4432,7 @@ export function actions() {
         openReviewEditPrompt(editing);
         return;
       }
+      if (queueingSends.has("new")) return;
       const lanes = composeOutgoingLanes(state);
       const toList = lanes.to;
       const cc = lanes.cc;
@@ -4309,25 +4506,31 @@ export function actions() {
         html: signed,
         from: state.account.email,
         ...visibleHubSpotLogRecipients(lanes),
-        associations: takeHubSpotAssociations("new"),
+        associations: [] as ReturnType<typeof takeHubSpotAssociations>,
       };
-      releaseOpenComposeDraft();
-      keepingComposeDraft = true;
-      readingClosed = false;
-      try {
-        set({
-          people: { ...nextPeople, [to]: person },
-          conversations: [conversation, ...state.conversations],
-          messages: { ...state.messages, [id]: [message] },
-          composing: false,
-          compose: emptyCompose,
-          selectedID: id,
-          nav: defaultInboxNav(getAppPrefs().inboxSortMode),
-        });
-      } finally {
-        keepingComposeDraft = false;
-      }
-      const undoModifiedSend = followModifiedSend(id, followUp);
+      let undoModifiedSend: (() => void) | null = null;
+      // Runs only after the send is durably queued (see sendReply).
+      const commitSend = () => {
+        hubSpot.associations = takeHubSpotAssociations("new");
+        releaseOpenComposeDraft();
+        keepingComposeDraft = true;
+        readingClosed = false;
+        try {
+          set({
+            people: { ...state.people, ...nextPeople, [to]: person },
+            conversations: [conversation, ...state.conversations],
+            messages: { ...state.messages, [id]: [message] },
+            composing: false,
+            compose: state.compose.body === html ? emptyCompose : state.compose,
+            selectedID: id,
+            nav: defaultInboxNav(getAppPrefs().inboxSortMode),
+          });
+        } finally {
+          keepingComposeDraft = false;
+        }
+        undoModifiedSend = followModifiedSend(id, followUp);
+        recordSendUndo(message.id);
+      };
       const restoreNew = () => {
         undoModifiedSend?.();
         persistConversationLabels(id, []);
@@ -4342,52 +4545,54 @@ export function actions() {
           selectedID: null,
         }));
       };
-      enqueueSend({
+      const payload: SendMailPayload = {
+        kind: "new",
+        optimisticConversationID: id,
+        optimisticMessage: slimOutgoingMessage(message),
+        gmailDraftId,
+        conversation,
+        people: Object.values(peoplePatch),
+        to: toList,
+        cc,
+        bcc: bccEmails,
+        subject: conversation.subject,
+        text: editorPlainText(signed),
+        html: looksLikeHtml(signed) ? signed : undefined,
+        attachments: outgoingAttachments(attachments),
+      };
+      const onSuccess = (conversationID: string) => {
+        finishComposeSend(parkedComposeKey, true);
+        if (conversationID !== id) {
+          persistConversationLabels(conversationID, userLabelIDs);
+          persistConversationLabels(id, []);
+        }
+        logHubSpotSend(hubSpot);
+      };
+      const onFail = () => {
+        finishComposeSend(parkedComposeKey, false);
+        restoreNew();
+        noteComposerSendFailure("compose");
+      };
+      queueingSends.add("new");
+      void enqueueSend({
         messageID: message.id,
         conversationID: id,
         createdConversation: true,
+        payload,
         restore: restoreNew,
+        onSuccess,
+        onFail,
         flush: () => {
           if (!showsMail(getState())) {
-            finishComposeSend(parkedComposeKey, true);
-            logHubSpotSend(hubSpot);
+            onSuccess(id);
             return;
           }
-          fireGmailSend(
-            {
-              kind: "new",
-              optimisticConversationID: id,
-              optimisticMessage: slimOutgoingMessage(message),
-              gmailDraftId,
-              conversation,
-              people: Object.values(peoplePatch),
-              to: toList,
-              cc,
-              bcc: bccEmails,
-              subject: conversation.subject,
-              text: editorPlainText(signed),
-              html: looksLikeHtml(signed) ? signed : undefined,
-              attachments: outgoingAttachments(attachments),
-            },
-            {
-              onSuccess: (conversationID) => {
-                finishComposeSend(parkedComposeKey, true);
-                if (conversationID !== id) {
-                  persistConversationLabels(conversationID, userLabelIDs);
-                  persistConversationLabels(id, []);
-                }
-                logHubSpotSend(hubSpot);
-              },
-              onFail: () => {
-                finishComposeSend(parkedComposeKey, false);
-                restoreNew();
-                noteComposerSendFailure("compose");
-              },
-            },
-          );
+          fireGmailSend(payload, { onSuccess, onFail });
         },
+      }).then((queued) => {
+        queueingSends.delete("new");
+        if (queued) commitSend();
       });
-      recordSendUndo(message.id);
     },
 
     sendForward(input: {
@@ -4459,53 +4664,54 @@ export function actions() {
           .map((email) => [email, nextPeople[email]!]),
       );
       const lanes = partitionRecipientLanes({ to: toList, cc: ccList, bcc: bccList }, hubspotSendBcc());
-      readingClosed = false;
-      const draftAttachmentsByThread = { ...state.draftAttachmentsByThread };
-      if (input.draftID) delete draftAttachmentsByThread[input.draftID];
-      set({
-        people: nextPeople,
-        conversations: [conversation, ...state.conversations],
-        messages: { ...state.messages, [id]: [message] },
-        draftAttachmentsByThread,
-      });
-      const undoModifiedSend = followModifiedSend(id, input.followUp);
+      let undoModifiedSend: (() => void) | null = null;
       const restore = () => {
         undoModifiedSend?.();
         dropQueuedMessage(id, message.id, true);
       };
-      enqueueSend({
+      const payload: SendMailPayload = {
+        kind: "new",
+        optimisticConversationID: id,
+        optimisticMessage: slimOutgoingMessage({ ...message, body: signed, htmlBody: signed }),
+        conversation,
+        people: Object.values(peoplePatch),
+        to: lanes.to,
+        cc: lanes.cc,
+        bcc: lanes.bcc,
+        subject,
+        text: editorPlainText(signed),
+        html: signed,
+        attachments: outgoingAttachments(attachments),
+      };
+      const onFail = () => {
+        restore();
+        noteComposerSendFailure(parent.id);
+      };
+      void enqueueSend({
         messageID: message.id,
         conversationID: id,
         createdConversation: true,
+        payload,
         restore,
+        onFail,
         flush: () => {
           if (!showsMail(getState())) return;
-          fireGmailSend(
-            {
-              kind: "new",
-              optimisticConversationID: id,
-              optimisticMessage: slimOutgoingMessage({ ...message, body: signed, htmlBody: signed }),
-              conversation,
-              people: Object.values(peoplePatch),
-              to: lanes.to,
-              cc: lanes.cc,
-              bcc: lanes.bcc,
-              subject,
-              text: editorPlainText(signed),
-              html: signed,
-              attachments: outgoingAttachments(attachments),
-            },
-            {
-              onSuccess: () => undefined,
-              onFail: () => {
-                restore();
-                noteComposerSendFailure(parent.id);
-              },
-            },
-          );
+          fireGmailSend(payload, { onFail });
         },
+      }).then((queued) => {
+        if (!queued) return;
+        readingClosed = false;
+        const draftAttachmentsByThread = { ...state.draftAttachmentsByThread };
+        if (input.draftID) delete draftAttachmentsByThread[input.draftID];
+        set({
+          people: { ...state.people, ...nextPeople },
+          conversations: [conversation, ...state.conversations],
+          messages: { ...state.messages, [id]: [message] },
+          draftAttachmentsByThread,
+        });
+        undoModifiedSend = followModifiedSend(id, input.followUp);
+        recordSendUndo(message.id);
       });
-      recordSendUndo(message.id);
     },
 
     scheduleReply(conversationID: string, sendAt: string) {
@@ -4616,6 +4822,7 @@ export function actions() {
       const parent = conversation.forkParentID
         ? state.conversations.find((c) => c.id === conversation.forkParentID)
         : undefined;
+      const scheduleFingerprint = `reply:${conversationID}:${sendAt}:${scheduleSnippet(signed)}`;
       fireGmailSchedule(
         {
           kind: "reply",
@@ -4632,9 +4839,11 @@ export function actions() {
           references: threading.references,
           attachments: outgoingAttachments(attachments),
           sendAt,
+          idempotencyKey: pendingScheduleKey(scheduleFingerprint),
         },
         {
           onSuccess: (result) => {
+            clearPendingScheduleKey(scheduleFingerprint);
             patchScheduledSend(message.id, {
               scheduleId: result.scheduleId,
               draftId: result.draftId,
@@ -4749,6 +4958,7 @@ export function actions() {
       };
       recordScheduleUndo(message.id);
       if (!showsMail(state)) return;
+      const scheduleFingerprint = `new:${toList.join(",")}:${sendAt}:${conversation.subject}:${scheduleSnippet(signed)}`;
       fireGmailSchedule(
         {
           kind: "new",
@@ -4764,9 +4974,11 @@ export function actions() {
           html: looksLikeHtml(signed) ? signed : undefined,
           attachments: outgoingAttachments(attachments),
           sendAt,
+          idempotencyKey: pendingScheduleKey(scheduleFingerprint),
         },
         {
           onSuccess: (result) => {
+            clearPendingScheduleKey(scheduleFingerprint);
             patchScheduledSend(message.id, {
               scheduleId: result.scheduleId,
               draftId: result.draftId,
@@ -5017,7 +5229,27 @@ export function actions() {
     unsend(messageID: string) {
       const job = queuedSends.get(messageID);
       if (!job) return;
-      clearTimeout(job.timer);
+      if (job.durable) {
+        // The main process owns the deadline; only restore once it confirms
+        // the send was cancelled before leaving.
+        void desktopAPI()
+          ?.cancelQueuedSend?.(messageID)
+          .then((cancelled) => {
+            if (!cancelled) {
+              pushActionToast({ verb: "Already sending — too late to unsend", undoable: false });
+              return;
+            }
+            if (queuedSends.get(messageID) !== job) return;
+            queuedSends.delete(messageID);
+            syncQueuedSendIDs();
+            job.restore();
+            restoreTodoAfterUnsend(messageID, addTodoLabel);
+            forgetMailboxUndo(`send:${messageID}`);
+          })
+          .catch(() => undefined);
+        return;
+      }
+      if (job.timer) clearTimeout(job.timer);
       queuedSends.delete(messageID);
       syncQueuedSendIDs();
       job.restore();
@@ -6582,6 +6814,17 @@ function fireGmailSend(
     .catch((error: unknown) => {
       pendingSends.delete(payload.optimisticConversationID);
       console.warn("[z8l] send failed", error);
+      // A 5xx/network failure on messages.send is ambiguous: Gmail may have
+      // committed it. The draft comes back, but warn before a manual resend
+      // turns into a duplicate.
+      const message = error instanceof Error ? error.message : String(error);
+      if (/may have gone through/.test(message)) {
+        pushActionToast({
+          verb: "Send may have gone through — check Sent before resending",
+          undoable: false,
+          tone: "error",
+        });
+      }
       hooks.onFail();
     });
 }
@@ -6669,7 +6912,7 @@ function overlayScheduledSends(boot: {
       continue;
     }
 
-    if (due) {
+    if (due && !record.failure) {
       removeScheduledSend(record.messageID);
       continue;
     }

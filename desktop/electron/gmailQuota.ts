@@ -411,14 +411,40 @@ export function backoffDelayMs(
   return computed;
 }
 
+/**
+ * Whether replaying this Gmail call can create a second copy of something.
+ * GET/PUT/DELETE are idempotent by HTTP semantics. A few POSTs are state
+ * setters (label modify, trash/untrash, watch/stop) and are safe to replay.
+ * Everything else that creates — messages.send, drafts.create, labels.create,
+ * filters.create — is not: Gmail does not dedupe by Message-ID, so a replay
+ * after an ambiguous failure is a duplicate.
+ */
+export function isIdempotentGmailRequest(method: string, path: string): boolean {
+  if (method === "GET" || method === "PUT" || method === "DELETE") return true;
+  if (method === "PATCH") return true; // labels.update sets fields to given values
+  if (method !== "POST") return false;
+  return (
+    path === "users/me/watch" ||
+    path === "users/me/stop" ||
+    path === "users/me/messages/batchModify" ||
+    /^users\/me\/(?:threads|messages)\/[^/]+\/(?:modify|trash|untrash)$/.test(path)
+  );
+}
+
 export function shouldRetry(
   status: number,
   parsed: ParsedGmailError,
   attempt: number,
   retryAfterMs?: number,
+  idempotent = true,
 ): boolean {
   if (attempt >= MAX_ATTEMPTS - 1) return false;
-  if (!isQuotaFailure(status, parsed) && !isTransientStatus(status)) return false;
+  const quota = isQuotaFailure(status, parsed);
+  if (!quota && !isTransientStatus(status)) return false;
+  // A quota rejection happens before Gmail processes the call, so replaying
+  // even a send is safe. A 5xx may arrive after Gmail committed it: only
+  // idempotent calls may be replayed, or the recipient gets duplicates.
+  if (!quota && !idempotent) return false;
   if (retryAfterMs !== undefined && retryAfterMs > MAX_INLINE_WAIT_MS) return false;
   return true;
 }

@@ -454,3 +454,129 @@ test("confirm page is one frame and does not auto-submit", () => {
   assert.equal(html.includes("card"), false);
   assert.equal((html.match(/<main>/g) ?? []).length, 1);
 });
+
+test("a plain schedule carries senderEmail and an idempotency key replays", async () => {
+  const kv = new MemoryKv();
+  const ctx = makeCtx(kv);
+  const body = {
+    draftId: "d1",
+    sendAt: new Date(NOW + 3600_000).toISOString(),
+    refreshToken: "refresh-secret",
+    senderEmail: "Ryan@z8l.app",
+    idempotencyKey: "sched-plain-1",
+  };
+  const post = () =>
+    route(
+      new Request("https://worker.test/schedule", {
+        method: "POST",
+        headers: { Authorization: "Bearer user", "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      ctx,
+    );
+  const first = await post();
+  assert.equal(first.status, 201);
+  const created = (await first.json()) as { id: string; replay?: boolean };
+  const stored = JSON.parse(kv.map.get(`${KV_PREFIX}${created.id}`) ?? "{}") as ScheduleRecord;
+  assert.equal(stored.senderEmail, "ryan@z8l.app");
+
+  // Retry with a fresh draft id (the first ingest response was lost): the
+  // same key replays the original record and names the original draft, so
+  // the client can delete its duplicate draft instead of double-scheduling.
+  body.draftId = "d2-duplicate";
+  const retry = await post();
+  assert.equal(retry.status, 200);
+  const replayed = (await retry.json()) as { id: string; draftId: string; replay?: boolean };
+  assert.equal(replayed.id, created.id);
+  assert.equal(replayed.draftId, "d1");
+  assert.equal(replayed.replay, true);
+  assert.equal([...kv.map.keys()].filter((key) => key.startsWith(KV_PREFIX)).length, 1);
+});
+
+test("a 4xx from Gmail keeps a failed record and mails the sender", async () => {
+  const kv = new MemoryKv();
+  const notices: { to: string; subject: string }[] = [];
+  const ctx = makeCtx(kv, {
+    sendDraft: async () => ({ ok: false, status: 404 }),
+    notify: async (_access, to, subject) => {
+      notices.push({ to, subject });
+    },
+  });
+  kv.map.set(
+    `${KV_PREFIX}gone`,
+    JSON.stringify({
+      draftId: "deleted-draft",
+      sendAt: NOW - 1000,
+      refreshToken: "r",
+      attempts: 0,
+      kind: "send_later",
+      ownerEmail: "ryan@z8l.app",
+    }),
+  );
+  await processDue(ctx);
+  const stored = JSON.parse(kv.map.get(`${KV_PREFIX}gone`) ?? "{}") as ScheduleRecord;
+  assert.equal(stored.state, "failed", "record is kept, not silently deleted");
+  assert.equal(stored.failure?.reason, "gmail_404");
+  assert.deepEqual(notices, [{ to: "ryan@z8l.app", subject: "Scheduled email did not send" }]);
+
+  // Cron does not retry a failed record.
+  await processDue(ctx);
+  assert.equal(notices.length, 1);
+});
+
+test("exhausted attempts keep a failed record and mail the sender", async () => {
+  const kv = new MemoryKv();
+  const notices: string[] = [];
+  const ctx = makeCtx(kv, {
+    sendDraft: async () => ({ ok: false, status: 500 }),
+    notify: async (_access, to) => {
+      notices.push(to);
+    },
+  });
+  kv.map.set(
+    `${KV_PREFIX}flaky`,
+    JSON.stringify({
+      draftId: "d1",
+      sendAt: NOW - 1000,
+      refreshToken: "r",
+      attempts: 4,
+      kind: "send_later",
+      senderEmail: "ryan@z8l.app",
+    }),
+  );
+  await processDue(ctx);
+  const stored = JSON.parse(kv.map.get(`${KV_PREFIX}flaky`) ?? "{}") as ScheduleRecord;
+  assert.equal(stored.state, "failed");
+  assert.equal(stored.attempts, 5);
+  assert.deepEqual(notices, ["ryan@z8l.app"]);
+});
+
+test("a corrupt schedule record is quarantined, not deleted", async () => {
+  const kv = new MemoryKv();
+  const ctx = makeCtx(kv);
+  kv.map.set(`${KV_PREFIX}bad`, "{not json");
+  kv.map.set(`${KV_PREFIX}shapeless`, JSON.stringify({ sendAt: NOW - 1000 }));
+  await processDue(ctx);
+  assert.equal(kv.map.has(`${KV_PREFIX}bad`), false);
+  assert.equal(kv.map.get("corrupt:bad"), "{not json");
+  assert.equal(kv.map.has("corrupt:shapeless"), true);
+  // A second cron pass does not reprocess or lose the quarantined rows.
+  await processDue(ctx);
+  assert.equal(kv.map.get("corrupt:bad"), "{not json");
+});
+
+test("rescheduling a failed record clears the failure for a retry", () => {
+  const failed: ScheduleRecord = {
+    draftId: "d1",
+    sendAt: NOW - 1000,
+    refreshToken: "r",
+    attempts: 5,
+    kind: "send_later",
+    state: "failed",
+    failure: { reason: "gmail_404", at: NOW },
+  };
+  const applied = applyPatch(failed, { state: "scheduled", sendAt: NOW + 3600_000 }, NOW);
+  assert.equal(applied.record.state, "scheduled");
+  assert.equal(applied.record.failure, undefined);
+  assert.equal(applied.record.attempts, 0);
+});

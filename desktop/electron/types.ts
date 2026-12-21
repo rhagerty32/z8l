@@ -347,6 +347,8 @@ export type Bootstrap = {
   syncLabel: string;
   /** A sync is running and the account has never finished one (see SyncProgress). */
   firstSync: boolean;
+  /** This launch quarantined a corrupt mail.sqlite and is rebuilding the mailbox from Gmail. */
+  mailDbRecovered?: boolean;
   /** Unread threads outside spam and trash. Null before Gmail has answered. */
   accountUnread: number | null;
   /** Thread counts for inbox, categories, mailboxes, and user labels. Null before Gmail has answered. */
@@ -480,6 +482,36 @@ export type SendMailResult = {
   conversationID: string;
 };
 
+/**
+ * One undo-send job persisted in the main process before the renderer clears
+ * the draft. Quit/crash inside the undo window no longer loses the send:
+ * queued records flush on quit and complete on relaunch; a record found in
+ * `sending` at launch crashed mid-send and becomes a failed, ambiguous one
+ * (never resent blindly). Failed records stay until the renderer has
+ * restored the draft and acked them.
+ */
+export type QueuedSendRecord = {
+  /** Optimistic message id; also the renderer's undo key. */
+  id: string;
+  payload: SendMailPayload;
+  /** Epoch ms when the undo window ends and the send goes out. */
+  deadline: number;
+  createdAt: number;
+  state: "queued" | "sending" | "failed";
+  attempts: number;
+  error?: string;
+  ambiguous?: boolean;
+};
+
+/** Main → renderer outcome of a queued send. `offline` means it stays queued and will retry. */
+export type SendResultEvent = {
+  id: string;
+  status: "sent" | "failed" | "offline";
+  conversationID?: string;
+  error?: string;
+  ambiguous?: boolean;
+};
+
 export type FetchAttachmentPayload = {
   gmailMessageID: string;
   gmailAttachmentID: string;
@@ -501,6 +533,12 @@ export type FetchAttachmentResult = {
 
 export type ScheduleMailPayload = SendMailPayload & {
   sendAt: string | null;
+  /**
+   * Stable across retries of one user scheduling action (plain sends too,
+   * not just Review Window), so a retry after an ambiguous ingest failure
+   * replays the server record instead of creating a second schedule.
+   */
+  idempotencyKey?: string;
   review?: {
     kind: "review";
     reviewerEmails: string[];

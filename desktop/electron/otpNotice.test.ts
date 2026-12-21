@@ -35,7 +35,8 @@ test("a network reason code is left alone", () => {
     otpCodeInNotice("You have accepted a $24.62 USD dispute", "Network reason code 4837"),
     null,
   );
-  assert.equal(otpCodeInNotice("Your code is 4837"), "4837");
+  // Bare "code" is not sign-in context (door/gate/confirmation codes).
+  assert.equal(otpCodeInNotice("Your code is 4837"), null);
 });
 
 test("an order number, a zip, and a year are left alone", () => {
@@ -47,4 +48,22 @@ test("an order number, a zip, and a year are left alone", () => {
   assert.equal(isOtpCode("482913"), true);
   assert.equal(isOtpCode("2024"), false);
   assert.equal(isOtpCode("hello"), false);
+});
+
+test("non-sign-in codes are left alone", () => {
+  assert.equal(otpCodeInNotice("Your door code is 4821"), null);
+  assert.equal(otpCodeInNotice("Gate code: 884120"), null);
+  assert.equal(otpCodeInNotice("Access code 482193 for the building"), null);
+  assert.equal(otpCodeInNotice("Hotel confirmation code 123456"), null);
+  assert.equal(otpCodeInNotice("Your pickup code is 771204"), null);
+  assert.equal(otpCodeInNotice("Locker code: 902104"), null);
+  assert.equal(otpCodeInNotice("Your code for the meeting is 884120"), null);
+  assert.equal(otpCodeInNotice("Use promo code SAVE20"), null);
+});
+
+test("sign-in context still matches without the word code", () => {
+  assert.equal(otpCodeInNotice("482913 is your verification number"), "482913");
+  assert.equal(otpCodeInNotice("Enter this code to sign in: 482913"), "482913");
+  assert.equal(otpCodeInNotice("Your temporary password is 482913"), "482913");
+  assert.equal(otpCodeInNotice("Confirm your identity with 482913"), "482913");
 });

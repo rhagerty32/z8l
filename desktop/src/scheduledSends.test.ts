@@ -15,9 +15,12 @@ Object.defineProperty(globalThis, "localStorage", {
 });
 
 const {
+  clearPendingScheduleKey,
   conversationHasScheduled,
   conversationIsOnlyScheduled,
   messageIsScheduled,
+  pendingScheduleKey,
+  scheduledFailureFromRecord,
 } = await import("./scheduledSends.ts");
 
 test("ordinary drafts are not scheduled sends", () => {
@@ -38,4 +41,23 @@ test("the Scheduled list only includes threads that actually have a send time", 
   assert.equal(conversationIsOnlyScheduled(scheduledDraft), true);
   assert.equal(conversationHasScheduled("c-mixed", mixed), false);
   assert.equal(conversationIsOnlyScheduled(mixed), false);
+});
+
+test("a pending schedule key is stable across retries until cleared", () => {
+  const fingerprint = "reply:t1:2026-12-21T08:00:00Z:hello";
+  const first = pendingScheduleKey(fingerprint);
+  assert.equal(pendingScheduleKey(fingerprint), first, "retry reuses the key, worker replays");
+  assert.notEqual(pendingScheduleKey("reply:t1:2026-12-22T08:00:00Z:hello"), first);
+  clearPendingScheduleKey(fingerprint);
+  assert.notEqual(pendingScheduleKey(fingerprint), first, "success clears it; a new schedule is a new key");
+});
+
+test("worker failure records surface a reason", () => {
+  assert.equal(scheduledFailureFromRecord(null), null);
+  assert.equal(scheduledFailureFromRecord({ state: "scheduled" }), null);
+  assert.equal(
+    scheduledFailureFromRecord({ state: "failed", failure: { reason: "gmail_404", at: 1 } }),
+    "gmail_404",
+  );
+  assert.equal(scheduledFailureFromRecord({ state: "failed" }), "send_failed");
 });

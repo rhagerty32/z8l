@@ -3,8 +3,14 @@
  * Keep supabase/functions/_shared/otpNotice.ts in step with this file.
  */
 
+/**
+ * Sign-in context only. Bare "code" is deliberately absent: door, gate,
+ * access, confirmation, pickup, and locker codes are not sign-in codes, and
+ * matching them auto-archived real mail. A number near one of these phrases
+ * is a credential; a number near the word "code" alone is not.
+ */
 const KEYWORD =
-  /(?<![\p{L}])(?:otp|2fa|one[-\s]?time(?:\s+(?:password|code|passcode))?|verification(?:\s+code)?|security\s+code|login\s+code|sign[-\s]?in\s+code|auth(?:entication)?\s+code|(?<!zip\s)(?<!area\s)(?<!bar)(?<!error\s)(?<!status\s)(?<!country\s)(?<!discount\s)(?<!promo\s)(?<!coupon\s)(?<!short\s)(?<!reason\s)(?<!network\s)code)(?![\p{L}])/iu;
+  /(?<![\p{L}])(?:otp|2fa|mfa|two[-\s]factor|multi[-\s]factor|one[-\s]?time(?:\s+(?:password|code|passcode|pin))?|verification(?:\s+code)?|security\s+code|login\s+code|sign[-\s]?in\s+code|auth(?:entication)?\s+code|apple\s+id\s+code|temporary\s+(?:password|code|pin)|code\s+to\s+(?:sign\s+in|log\s+in|verify|confirm)|(?:sign\s+in|log\s+in|verify|confirm)\s+(?:with|using)\s+(?:this\s+)?code|enter\s+(?:this\s+)?(?:verification\s+)?code|confirm\s+your\s+(?:identity|account|email)|verify\s+your\s+(?:identity|account|email|sign[-\s]?in|login))(?![\p{L}])/iu;
 
 /** A whole number, including "482 193". A longer run (a phone, a meeting id) is not a slice of it. */
 const DIGIT_RUN = /(?<!\d)(\d+(?:[ \t-]\d+)*)(?!\d)/g;
@@ -77,8 +83,10 @@ function year(digits: string): boolean {
 
 function normalize(raw: string): string | null {
   if (/[A-Za-z]/.test(raw)) {
-    const code = raw.toUpperCase();
-    return isOtpCode(code) ? code : null;
+    // Mixed codes arrive uppercase (AB12CD). A mixed-case token is a meeting
+    // passcode or a word with digits, not a sign-in code.
+    if (/[a-z]/.test(raw)) return null;
+    return isOtpCode(raw) ? raw : null;
   }
   const digits = raw.replace(/[\s-]/g, "");
   if (!/^\d{4,8}$/.test(digits) || year(digits)) return null;

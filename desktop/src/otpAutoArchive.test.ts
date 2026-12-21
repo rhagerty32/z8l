@@ -18,6 +18,7 @@ function candidate(patch: Partial<OtpArchiveCandidate> = {}): OtpArchiveCandidat
     subject: "Your verification code",
     preview: "Your verification code is 482193. It expires in 10 minutes.",
     lastMessageAt: NOW,
+    unread: true,
     pinnedAt: null,
     ...patch,
   };
@@ -53,6 +54,7 @@ function harness(options: { enabled?: boolean; interacting?: boolean } = {}) {
     saveHandled: (keys) => {
       state.savedHandled = keys;
     },
+    now: () => Date.parse(NOW) + clock,
     setTimer: (fn, ms) => {
       const handle = ++seq;
       timers.set(handle, { at: clock + ms, fn });
@@ -228,4 +230,48 @@ test("non-code inbox mail is left alone", () => {
   observe();
   tick(OTP_AUTO_ARCHIVE_DELAY_MS * 2);
   assert.deepEqual(state.archived, []);
+});
+
+test("old code mail is not swept on launch", () => {
+  const { state, tick, observe } = harness();
+  state.conversations = [candidate({ lastMessageAt: "2026-12-18T12:00:00.000Z" })];
+  observe();
+  tick(OTP_AUTO_ARCHIVE_DELAY_MS * 4);
+  assert.deepEqual(state.archived, []);
+});
+
+test("already-read code mail never arms", () => {
+  const { state, tick, observe } = harness();
+  state.conversations = [candidate({ unread: false })];
+  observe();
+  tick(OTP_AUTO_ARCHIVE_DELAY_MS * 4);
+  assert.deepEqual(state.archived, []);
+});
+
+test("reading during the delay still archives once the reader moves on", () => {
+  const { state, tick, observe } = harness();
+  observe();
+  state.conversations = [candidate({ unread: false })];
+  tick(OTP_AUTO_ARCHIVE_DELAY_MS);
+  assert.deepEqual(state.archived, ["t1"]);
+});
+
+test("door, confirmation, and pickup codes are not eligible", () => {
+  for (const preview of [
+    "Your door code is 4821.",
+    "Hotel confirmation code 123456.",
+    "Your pickup code is 771204.",
+    "Access code 482193 for the building.",
+  ]) {
+    assert.equal(isOtpAutoArchiveEligible(candidate({ subject: "Details", preview })), false, preview);
+  }
+});
+
+test("an alphanumeric token is copyable but not auto-archived", () => {
+  assert.equal(
+    isOtpAutoArchiveEligible(
+      candidate({ subject: "Sign in", preview: "Your one-time password is AB12CD." }),
+    ),
+    false,
+  );
 });

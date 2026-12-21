@@ -132,6 +132,16 @@ export function createReviewActions(deps: ReviewActionDeps) {
         deps.removeScheduledSend(current.scheduledMessageId);
         continue;
       }
+      if (record.state === "failed") {
+        // The worker kept the record instead of deleting it silently. Show
+        // the failure; the draft is still in Gmail for a retry.
+        const failure = record.failure as { reason?: unknown } | undefined;
+        patchReviewedSend(current.id, {
+          state: "failed",
+          error: `Scheduled send failed (${typeof failure?.reason === "string" ? failure.reason : "send_failed"}). The draft is still in Gmail Drafts.`,
+        });
+        continue;
+      }
       const votes = Array.isArray(record.sendEarlyVotes) ? record.sendEarlyVotes.map(String) : [];
       const events = [...current.events];
       for (const vote of votes) {

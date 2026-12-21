@@ -8,6 +8,7 @@ import {
   gmailCallLabel,
   gmailUnits,
   GmailLimiter,
+  isIdempotentGmailRequest,
   MAX_ATTEMPTS,
   Priority,
   retryAfterFromMessage,
@@ -387,4 +388,100 @@ test("limiter ordering is stable under many tiny jobs", async () => {
   const order = await drain(clock, limiter, Array.from({ length: 50 }, () => ({ cost: 1 })));
   assert.deepEqual(order, Array.from({ length: 50 }, (_, i) => i));
   await tick();
+});
+
+/* ---- Non-idempotent calls are never blind-retried (duplicate sends) ---- */
+
+test("idempotency classification: creates are not replayable, state setters are", () => {
+  assert.equal(isIdempotentGmailRequest("POST", "users/me/messages/send"), false);
+  assert.equal(isIdempotentGmailRequest("POST", "users/me/drafts"), false);
+  assert.equal(isIdempotentGmailRequest("POST", "users/me/labels"), false);
+  assert.equal(isIdempotentGmailRequest("POST", "users/me/settings/filters"), false);
+  assert.equal(isIdempotentGmailRequest("POST", "users/me/threads/t1/modify"), true);
+  assert.equal(isIdempotentGmailRequest("POST", "users/me/messages/batchModify"), true);
+  assert.equal(isIdempotentGmailRequest("POST", "users/me/threads/t1/trash"), true);
+  assert.equal(isIdempotentGmailRequest("POST", "users/me/watch"), true);
+  assert.equal(isIdempotentGmailRequest("PUT", "users/me/drafts/d1"), true);
+  assert.equal(isIdempotentGmailRequest("DELETE", "users/me/drafts/d1"), true);
+  assert.equal(isIdempotentGmailRequest("GET", "users/me/profile"), true);
+});
+
+test("retry policy: 5xx never retries a non-idempotent call; quota still does", () => {
+  assert.equal(shouldRetry(503, { message: "x" }, 0, undefined, false), false);
+  assert.equal(shouldRetry(500, { message: "x" }, 0, undefined, false), false);
+  assert.equal(shouldRetry(503, { message: "x" }, 0, undefined, true), true);
+  // Quota rejection happens before processing, so even a send may retry.
+  assert.equal(shouldRetry(429, { message: "rate" }, 0, undefined, false), true);
+  const rate = { message: "User-rate limit exceeded.", reason: "userRateLimitExceeded" };
+  assert.equal(shouldRetry(403, rate, 0, undefined, false), true);
+});
+
+test("a 503 on messages.send is not retried and is flagged ambiguous", async () => {
+  const { clock, calls, client } = clientWith(() =>
+    jsonResponse({ error: { message: "Backend unavailable" } }, { status: 503 }),
+  );
+  await assert.rejects(clock.settle(client.sendMessage(Buffer.from("raw"))), (error: unknown) => {
+    assert.ok(error instanceof GmailAPIError);
+    assert.equal(error.ambiguous, true);
+    assert.match(error.message, /may have gone through — check Sent/);
+    return true;
+  });
+  assert.equal(calls.length, 1, "exactly one send attempt reaches Gmail");
+});
+
+test("a quota rejection on messages.send retries, then succeeds once", async () => {
+  const { clock, calls, client } = clientWith((call) =>
+    call === 1
+      ? jsonResponse(
+          { error: { message: "User-rate limit exceeded.", errors: [{ reason: "userRateLimitExceeded" }] } },
+          { status: 403 },
+        )
+      : jsonResponse({ id: "m1", threadId: "t1" }),
+  );
+  const sent = await clock.settle(client.sendMessage(Buffer.from("raw")));
+  assert.equal(sent.id, "m1");
+  assert.equal(calls.length, 2);
+});
+
+test("a 500 on drafts.create is not retried (no duplicate drafts)", async () => {
+  const { clock, calls, client } = clientWith(() =>
+    jsonResponse({ error: { message: "boom" } }, { status: 500 }),
+  );
+  await assert.rejects(clock.settle(client.createDraft(Buffer.from("raw"))), (error: unknown) => {
+    assert.ok(error instanceof GmailAPIError);
+    assert.equal(error.ambiguous, true);
+    assert.match(error.message, /check Drafts/);
+    return true;
+  });
+  assert.equal(calls.length, 1);
+});
+
+test("a network failure on messages.send is not retried and is flagged ambiguous", async () => {
+  const { clock, calls, client } = clientWith(() => {
+    throw new TypeError("fetch failed");
+  });
+  await assert.rejects(clock.settle(client.sendMessage(Buffer.from("raw"))), (error: unknown) => {
+    assert.ok(error instanceof GmailAPIError);
+    assert.equal(error.ambiguous, true);
+    assert.match(error.message, /may have gone through/);
+    return true;
+  });
+  assert.equal(calls.length, 1);
+});
+
+test("idempotent writes still retry 5xx and network failures", async () => {
+  const flaky = clientWith((call) =>
+    call === 1
+      ? jsonResponse({ error: { message: "unavailable" } }, { status: 503 })
+      : new Response(null, { status: 204 }),
+  );
+  await flaky.clock.settle(flaky.client.modifyThread("t1", [], ["INBOX"]));
+  assert.equal(flaky.calls.length, 2);
+
+  const dropped = clientWith((call) => {
+    if (call === 1) throw new TypeError("fetch failed");
+    return new Response(null, { status: 204 });
+  });
+  await dropped.clock.settle(dropped.client.trashThread("t1"));
+  assert.equal(dropped.calls.length, 2);
 });

@@ -220,6 +220,11 @@ function dropStaleTempFiles() {
 }
 
 export const mailStore = {
+  /** True when this launch quarantined a corrupt mail.sqlite and is rebuilding from Gmail. */
+  recoveredFromCorruption(): boolean {
+    return Boolean(database?.recoveredFromCorruption);
+  },
+
   load(): MailCache {
     const stored = loadStoredCache();
     const stamped = stampMissingFaces(stampEmailedPeople(stored));

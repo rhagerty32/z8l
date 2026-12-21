@@ -110,6 +110,16 @@ contextBridge.exposeInMainWorld("z8l", {
   attachmentHashes: (ids) => ipcRenderer.invoke("z8l:attachment-hashes", ids),
   hashAttachments: (items) => ipcRenderer.invoke("z8l:hash-attachments", items),
   sendMail: (payload) => ipcRenderer.invoke("z8l:send-mail", payload),
+  queueSend: (payload, delayMs) => ipcRenderer.invoke("z8l:queue-send", payload, delayMs),
+  cancelQueuedSend: (id) => ipcRenderer.invoke("z8l:cancel-queued-send", id),
+  listQueuedSends: () => ipcRenderer.invoke("z8l:list-queued-sends"),
+  listFailedSends: () => ipcRenderer.invoke("z8l:list-failed-sends"),
+  ackFailedSend: (id) => ipcRenderer.invoke("z8l:ack-failed-send", id),
+  onSendResult: (cb) => {
+    const handler = (_event, result) => cb(result);
+    ipcRenderer.on("z8l:send-result", handler);
+    return () => ipcRenderer.removeListener("z8l:send-result", handler);
+  },
   upsertGmailDraft: (input) => ipcRenderer.invoke("z8l:upsert-gmail-draft", input),
   deleteGmailDraft: (draftId) => ipcRenderer.invoke("z8l:delete-gmail-draft", draftId),
   lookupGmailDraftId: (gmailMessageID) => ipcRenderer.invoke("z8l:lookup-gmail-draft", gmailMessageID),

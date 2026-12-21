@@ -352,7 +352,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
 
         <GeneralSection
           kicker="Sign-in codes"
-          note="Threads carrying a sign-in code archive themselves about 30 seconds after they land, once you have had a chance to copy the code. A thread you have open waits until you move on. Undo with ⌘Z."
+          note="Threads carrying a sign-in code archive themselves about 30 seconds after they land, once you have had a chance to copy the code. Only fresh, unread code mail counts, and a thread you have open waits until you move on. A notice offers Undo."
           extra={
             <PrefSwitch
               label="Auto-archive sign-in codes"

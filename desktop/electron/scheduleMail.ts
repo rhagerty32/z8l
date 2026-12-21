@@ -1,4 +1,6 @@
 import { relayConfig, scheduleConfig } from "./config.js";
+
+export { scheduleIngestAmbiguous } from "./scheduleIngest.js";
 import { validAccessToken } from "./oauth.js";
 
 const TIMEOUT_MS = 20_000;
@@ -32,6 +34,10 @@ export type ScheduleIngestPayload = {
   draftId: string;
   sendAt: string | null;
   refreshToken: string;
+  /** Plain-send idempotency key. Review sends carry theirs inside `review`. */
+  idempotencyKey?: string;
+  /** Sender, so the worker can mail them if the scheduled send ultimately fails. */
+  senderEmail?: string;
   review?: ScheduleReviewMeta;
 };
 
@@ -109,6 +115,10 @@ export async function postScheduleIngest(payload: ScheduleIngestPayload): Promis
         draftId,
         sendAt,
         refreshToken,
+        ...(payload.senderEmail ? { senderEmail: payload.senderEmail } : {}),
+        ...(payload.idempotencyKey && !payload.review
+          ? { idempotencyKey: payload.idempotencyKey }
+          : {}),
         ...(payload.review
           ? {
               kind: payload.review.kind,

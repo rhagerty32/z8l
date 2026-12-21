@@ -4,6 +4,12 @@ import { DatabaseSync } from "node:sqlite";
 import { INVITE_SCHEMA, InviteStore } from "./inviteStore.js";
 import { SUMMARY_SCHEMA, SummaryStore } from "./summaryStore.js";
 import { normalizeLabelCounts } from "./labelCounts.js";
+import {
+  isSqliteCorruption,
+  quarantineSqliteFile,
+  sqliteCorruptionError,
+  sqliteIntegrityOk,
+} from "./sqliteRecovery.js";
 import { buildContactHistory, type ContactHistory } from "./contactHistory.js";
 import { addCountedMessage, createStatsFacts, type StatsFacts } from "./statsFacts.js";
 import { normalizeAccountUnread } from "./unreadAccount.js";
@@ -265,6 +271,8 @@ export class MailDatabase {
   readonly invites: InviteStore;
   /** Apple Intelligence summary cache (ai_summaries). */
   readonly summaries: SummaryStore;
+  /** Set when open() quarantined a corrupt file and rebuilt empty; the path it was moved to. */
+  recoveredFromCorruption: string | null = null;
 
   private constructor(
     private readonly filePath: string,
@@ -294,15 +302,52 @@ export class MailDatabase {
     this.snap = indexCache(this.readCache(false));
   }
 
+  /**
+   * Open the mailbox, rebuilding from Gmail when the file is corrupt. A
+   * corrupt mail.sqlite used to throw here and brick the app until the user
+   * deleted files by hand; now the file is quarantined with a timestamp
+   * (never deleted) and an empty database takes its place, which the sync
+   * layer refills because it has no history id. Non-corruption failures
+   * (permissions, disk full) still throw — quarantining would not help.
+   */
   static open(filePath: string): MailDatabase {
-    if (filePath !== ":memory:") fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    if (filePath === ":memory:") return MailDatabase.openOnce(filePath);
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    try {
+      return MailDatabase.openOnce(filePath);
+    } catch (error) {
+      if (!isSqliteCorruption(error)) throw error;
+      const quarantined = quarantineSqliteFile(filePath);
+      console.log(
+        `[z8l] mail.sqlite was corrupt (${error instanceof Error ? error.message : error}); ` +
+          `moved to ${quarantined} and rebuilding from Gmail`,
+      );
+      const rebuilt = MailDatabase.openOnce(filePath);
+      rebuilt.recoveredFromCorruption = quarantined;
+      return rebuilt;
+    }
+  }
+
+  private static openOnce(filePath: string): MailDatabase {
     const db = new DatabaseSync(filePath);
-    db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
-    db.exec(SCHEMA);
-    db.exec(INVITE_SCHEMA);
-    db.exec(SUMMARY_SCHEMA);
-    restrict(filePath);
-    return new MailDatabase(filePath, db);
+    try {
+      db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
+      if (filePath !== ":memory:" && fs.existsSync(filePath) && fs.statSync(filePath).size > 0) {
+        if (!sqliteIntegrityOk(db)) throw sqliteCorruptionError("integrity_check failed");
+      }
+      db.exec(SCHEMA);
+      db.exec(INVITE_SCHEMA);
+      db.exec(SUMMARY_SCHEMA);
+      restrict(filePath);
+      return new MailDatabase(filePath, db);
+    } catch (error) {
+      try {
+        db.close();
+      } catch {
+        /* Already closed. */
+      }
+      throw error;
+    }
   }
 
   meta(key: string): string | null {

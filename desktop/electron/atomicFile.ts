@@ -5,7 +5,7 @@ import fs from "node:fs";
  * by the main process and by the sync worker. A reader that lands in that gap gets nothing, falls back to
  * the defaults (icon System) and a later save writes those defaults over the user's choices.
  */
-export function writeFileAtomic(file: string, data: string, mode = 0o600): void {
+export function writeFileAtomic(file: string, data: string | Buffer, mode = 0o600): void {
   const temp = `${file}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(temp, data, { mode });

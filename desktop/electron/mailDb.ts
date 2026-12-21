@@ -847,7 +847,7 @@ export class MailDatabase {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.exec(
-        "DELETE FROM messages; DELETE FROM conversations; DELETE FROM people; DELETE FROM attachment_hashes; DELETE FROM meta; DELETE FROM calendar_invites; DELETE FROM invite_scan; DELETE FROM invite_rsvp;",
+        "DELETE FROM messages; DELETE FROM conversations; DELETE FROM people; DELETE FROM attachment_hashes; DELETE FROM meta; DELETE FROM calendar_invites; DELETE FROM invite_scan; DELETE FROM invite_rsvp; DELETE FROM ai_summaries;",
       );
       this.setMeta(SOURCE, "sqlite");
       this.setMeta(CONFIRM_LEGACY, "0");

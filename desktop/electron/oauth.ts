@@ -1,4 +1,5 @@
 import http from "node:http";
+import { timedFetch, OAUTH_FETCH_TIMEOUT_MS } from "./fetchTimeout.js";
 import { BrowserWindow, session, shell } from "electron";
 import { googleConfig, googleMissingClientMessage } from "./config.js";
 import { buildAuthorizationURL, buildDriveFolderPickerURL } from "./oauthUrl.js";
@@ -504,11 +505,11 @@ export async function validAccessToken(forceRefresh = false): Promise<string> {
 }
 
 async function postToken(body: URLSearchParams): Promise<TokenResponse> {
-  const response = await fetch("https://oauth2.googleapis.com/token", {
+  const response = await timedFetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
-  });
+  }, OAUTH_FETCH_TIMEOUT_MS, "Google sign-in");
   const text = await response.text();
   if (!response.ok) {
     throw new GoogleAuthError(`Google token exchange failed: ${text || response.status}`);
@@ -521,9 +522,9 @@ async function loadProfile(
   idToken?: string,
 ): Promise<{ email: string; name: string; picture?: string }> {
   try {
-    const response = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+    const response = await timedFetch("https://openidconnect.googleapis.com/v1/userinfo", {
       headers: { Authorization: `Bearer ${accessToken}` },
-    });
+    }, OAUTH_FETCH_TIMEOUT_MS, "Google profile");
     if (response.ok) {
       const payload = (await response.json()) as { email?: string; name?: string; picture?: string };
       if (payload.email) {

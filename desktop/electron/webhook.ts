@@ -1,3 +1,4 @@
+import { timedFetch } from "./fetchTimeout.js";
 const MAX_PROMPT = 8_000;
 const TIMEOUT_MS = 20_000;
 
@@ -73,7 +74,7 @@ function failureFor(status: number): { failure: WebhookFailure; error: string } 
 
 export async function postJsonWebhook(
   payload: WebhookPostPayload,
-  fetchImpl: FetchLike = fetch as unknown as FetchLike,
+  fetchImpl: FetchLike = timedFetch as unknown as FetchLike,
 ): Promise<WebhookPostResult> {
   if (!payload || typeof payload !== "object") {
     return { ok: false, failure: "invalid", error: "Invalid request." };

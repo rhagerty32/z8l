@@ -1,4 +1,5 @@
 import { slackTokenStore } from "./slackToken.js";
+import { timedFetch } from "./fetchTimeout.js";
 import { slackOAuthConfigured } from "./slackOAuth.js";
 
 export type SlackConversation = {
@@ -68,7 +69,7 @@ async function slackFetch<T>(
     headers.set("Content-Type", "application/x-www-form-urlencoded");
   }
 
-  const response = await fetch(`https://slack.com/api/${method}`, {
+  const response = await timedFetch(`https://slack.com/api/${method}`, {
     method: init.method ?? "POST",
     headers,
     body: body.toString() || init.body,
@@ -262,7 +263,7 @@ async function uploadFile(args: {
     length: args.bytes.length,
   });
 
-  const upload = await fetch(urlPayload.upload_url, {
+  const upload = await timedFetch(urlPayload.upload_url, {
     method: "POST",
     headers: { "Content-Type": args.mimeType || "application/octet-stream" },
     body: new Uint8Array(args.bytes),
@@ -279,7 +280,7 @@ async function uploadFile(args: {
   completeBody.set("channel_id", args.channelId);
   if (args.initialComment) completeBody.set("initial_comment", args.initialComment);
 
-  const complete = await fetch("https://slack.com/api/files.completeUploadExternal", {
+  const complete = await timedFetch("https://slack.com/api/files.completeUploadExternal", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,

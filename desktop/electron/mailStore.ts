@@ -175,16 +175,31 @@ function writeError(error: unknown) {
   console.log("[z8l] cache write failed:", error instanceof Error ? error.message : error);
 }
 
+let writeFailures = 0;
+let writeRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
 function writePending() {
   if (!dirty || !pending) return;
   const cache = pending;
   dirty = false;
   try {
     databaseOrOpen().apply(cache);
+    writeFailures = 0;
   } catch (error) {
     dirty = true;
     pending = cache;
     writeError(error);
+    // Retry with backoff instead of waiting for the next unrelated schedule:
+    // a transient SQLite lock should not leave the cache unwritten until quit.
+    writeFailures += 1;
+    if (!writeRetryTimer) {
+      const wait = Math.min(60_000, 2_000 * 2 ** Math.min(writeFailures - 1, 5));
+      writeRetryTimer = setTimeout(() => {
+        writeRetryTimer = null;
+        writePending();
+      }, wait);
+      writeRetryTimer.unref?.();
+    }
   }
 }
 

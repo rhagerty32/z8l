@@ -8,13 +8,13 @@ const RECENT_KEY = "z8l.mailSearchRecent";
 
 export const MAIL_SEARCH_RECENT_LIMIT = 5;
 
-const OPERATORS = ["from", "to", "subject", "label", "has", "is", "in", "type", "filename"] as const;
+const OPERATORS = ["from", "to", "cc", "bcc", "subject", "label", "has", "is", "in", "type", "filename", "before", "after", "older_than", "newer_than", "larger", "smaller"] as const;
 
 export type MailOperator = (typeof OPERATORS)[number];
 
 export type MailQueryToken =
-  | { kind: "text"; value: string }
-  | { kind: "op"; op: MailOperator; value: string };
+  | { kind: "text"; value: string; negated?: boolean }
+  | { kind: "op"; op: MailOperator; value: string; negated?: boolean };
 
 export type MailSuggestion = {
   id: string;
@@ -46,9 +46,17 @@ const OPERATOR_HINT: Record<MailOperator, string> = {
   in: "Mailbox",
   type: "pdf, image, doc, or sheet",
   filename: "Words in a file name",
+  cc: "Cc recipient",
+  bcc: "Bcc recipient",
+  before: "Date, e.g. 2026/01/31",
+  after: "Date, e.g. 2026/01/31",
+  older_than: "Age, e.g. 30d, 6m, 1y",
+  newer_than: "Age, e.g. 7d",
+  larger: "Size, e.g. 10M",
+  smaller: "Size, e.g. 500K",
 };
 
-const IS_VALUES = ["unread", "read", "pinned"] as const;
+const IS_VALUES = ["unread", "read", "pinned", "starred"] as const;
 const IN_VALUES = ["inbox", "sent", "drafts", "archive", "spam", "trash", "snoozed"] as const;
 
 export function readRecentSearches(): string[] {
@@ -79,9 +87,17 @@ export function tokenizeMailQuery(query: string): MailQueryToken[] {
   const raw = query.trim();
   if (!raw) return [];
   return raw.split(/\s+/).map((part) => {
-    const match = /^(from|to|subject|label|has|is|in|type|filename):(.*)$/i.exec(part);
-    if (!match) return { kind: "text", value: part };
-    return { kind: "op", op: match[1].toLowerCase() as MailOperator, value: match[2] };
+    const negated = part.length > 1 && part.startsWith("-");
+    const bare = negated ? part.slice(1) : part;
+    const match = new RegExp(`^(${OPERATORS.join("|")}):(.*)$`, "i").exec(bare);
+    if (!match) return negated ? { kind: "text", value: bare, negated } : { kind: "text", value: part };
+    const token: MailQueryToken = {
+      kind: "op",
+      op: match[1].toLowerCase() as MailOperator,
+      value: match[2],
+    };
+    if (negated) token.negated = true;
+    return token;
   });
 }
 
@@ -111,7 +127,7 @@ export function mailOperatorSuggestions(
 ): MailSuggestion[] {
   const token = activeMailToken(query);
   if (!token) return [];
-  const split = /^(from|to|subject|label|has|is|in|type|filename):(.*)$/i.exec(token);
+  const split = new RegExp(`^(${OPERATORS.join("|")}):(.*)$`, "i").exec(token.replace(/^-/, ""));
   if (!split) {
     const prefix = token.toLowerCase();
     return OPERATORS.filter((op) => op.startsWith(prefix)).map((op) => ({
@@ -126,7 +142,7 @@ export function mailOperatorSuggestions(
   const op = split[1].toLowerCase();
   if (!isOperator(op)) return [];
   const value = split[2].toLowerCase();
-  if (op === "from" || op === "to") return personSuggestions(op, value, input);
+  if (op === "from" || op === "to" || op === "cc" || op === "bcc") return personSuggestions(op, value, input);
   if (op === "label") return labelSuggestions(value, input.labels);
   if (op === "type") {
     // A finished type (type:pdf) needs no suggestion: the Files section already shows the result.
@@ -141,7 +157,7 @@ export function mailOperatorSuggestions(
     return enumSuggestions(
       op,
       value,
-      IS_VALUES.map((id) => ({ id, title: id, subtitle: id === "pinned" ? "Pinned threads" : id === "unread" ? "Unread threads" : "Read threads" })),
+      IS_VALUES.map((id) => ({ id, title: id, subtitle: id === "pinned" ? "Pinned threads" : id === "starred" ? "Starred threads" : id === "unread" ? "Unread threads" : "Read threads" })),
     );
   }
   if (op === "in") {
@@ -171,7 +187,7 @@ function enumSuggestions(
 }
 
 function personSuggestions(
-  op: "from" | "to",
+  op: "from" | "to" | "cc" | "bcc",
   value: string,
   input: { people: { name: string; email: string }[]; self?: { name: string; email: string } | null },
 ): MailSuggestion[] {
@@ -387,12 +403,17 @@ export function mailMatches(
         ],
         token.value,
       );
+      if (token.negated) {
+        if (hit) return null;
+        continue;
+      }
       if (!hit) return null;
       score += hit.score;
       for (const index of hit.indexes) indexes.add(index);
       continue;
     }
-    if (!operatorMatches(conversation, messages, scope, token.op, token.value)) return null;
+    const matched = operatorMatches(conversation, messages, scope, token.op, token.value);
+    if (token.negated ? matched : !matched) return null;
     score += 36;
   }
   return { score, titleIndexes: [...indexes].sort((a, b) => a - b) };
@@ -416,7 +437,31 @@ function operatorMatches(
   const needle = value.trim().toLowerCase();
   if (!needle) return false;
   if (op === "from") return addressMatch(messages.map((message) => message.from), scope, needle);
-  if (op === "to") return addressMatch(messages.flatMap((message) => message.recipientEmails), scope, needle);
+  if (op === "to") return addressMatch(messages.flatMap((message) => message.toEmails ?? message.recipientEmails), scope, needle);
+  if (op === "cc") return addressMatch(messages.flatMap((message) => message.ccEmails ?? []), scope, needle);
+  if (op === "bcc") return addressMatch(messages.flatMap((message) => message.bccEmails ?? []), scope, needle);
+  if (op === "before" || op === "after") {
+    const when = parseSearchDate(needle);
+    if (when === null) return false;
+    const at = Date.parse(conversation.lastMessageAt);
+    return op === "before" ? at < when : at >= when;
+  }
+  if (op === "older_than" || op === "newer_than") {
+    const ageMs = parseSearchAge(needle);
+    if (ageMs === null) return false;
+    const at = Date.parse(conversation.lastMessageAt);
+    return op === "older_than" ? Date.now() - at > ageMs : Date.now() - at <= ageMs;
+  }
+  if (op === "larger" || op === "smaller") {
+    const limit = parseSearchSize(needle);
+    if (limit === null) return false;
+    const size = messages.reduce(
+      (sum, message) =>
+        sum + message.body.length + message.attachments.reduce((n, file) => n + (file.byteCount ?? 0), 0),
+      0,
+    );
+    return op === "larger" ? size > limit : size < limit;
+  }
   if (op === "subject") {
     return `${conversation.subject} ${conversation.localTitle ?? ""}`.toLowerCase().includes(needle);
   }
@@ -457,6 +502,7 @@ function isMatch(conversation: Conversation, needle: string): boolean {
   if (id === "unread") return conversation.unread;
   if (id === "read") return !conversation.unread;
   if (id === "pinned") return Boolean(conversation.pinnedAt);
+  if (id === "starred") return Boolean(conversation.starred);
   return false;
 }
 
@@ -465,4 +511,36 @@ function inMatch(conversation: Conversation, snoozed: boolean, needle: string): 
   if (!id) return false;
   if (id === "snoozed") return snoozed;
   return conversation.mailbox === id;
+}
+
+/** Gmail-style date: 2026/01/31 or 2026-01-31 (local midnight). */
+export function parseSearchDate(value: string): number | null {
+  const match = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/.exec(value.trim());
+  if (!match) return null;
+  const at = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).getTime();
+  return Number.isFinite(at) ? at : null;
+}
+
+/** Gmail-style age: 30d, 2w, 6m, 1y (also bare days). */
+export function parseSearchAge(value: string): number | null {
+  const match = /^(\d+)([dwmy])?$/.exec(value.trim().toLowerCase());
+  if (!match) return null;
+  const n = Number(match[1]);
+  const day = 24 * 60 * 60_000;
+  switch (match[2] ?? "d") {
+    case "d": return n * day;
+    case "w": return n * 7 * day;
+    case "m": return n * 30 * day;
+    case "y": return n * 365 * day;
+    default: return null;
+  }
+}
+
+/** Gmail-style size: 500K, 10M, 1G, or bare bytes. A leading >/< is tolerated. */
+export function parseSearchSize(value: string): number | null {
+  const match = /^[><]?(\d+(?:\.\d+)?)([kmg])?b?$/.exec(value.trim().toLowerCase());
+  if (!match) return null;
+  const n = Number(match[1]);
+  const mult = match[2] === "g" ? 1e9 : match[2] === "m" ? 1e6 : match[2] === "k" ? 1e3 : 1;
+  return n * mult;
 }

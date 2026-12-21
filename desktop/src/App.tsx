@@ -62,6 +62,7 @@ import { acceptNavRepeat } from "./holdRepeat";
 import { ActionToasts, focusLatestActionToast } from "./components/ActionToasts";
 import { DriveFolderHost } from "./components/DriveFolderModal";
 import { PluginModalsHost } from "./components/PluginModals";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { closeRenameDialog, getRenameDialog } from "./renameDialog";
 import { ThreadActionPicker } from "./components/ThreadActionPicker";
 import { ConversationList } from "./components/ConversationList";
@@ -1105,10 +1106,10 @@ export function App() {
     return (
       <>
         <SignedOutScreen />
-        {state.settingsOpen ? <SettingsModal /> : null}
+        {state.settingsOpen ? <ErrorBoundary label="Settings"><SettingsModal /></ErrorBoundary> : null}
         <ActionToasts />
         <DriveFolderHost />
-        <PluginModalsHost />
+        <ErrorBoundary label="A plugin"><PluginModalsHost /></ErrorBoundary>
       </>
     );
   }
@@ -1119,10 +1120,10 @@ export function App() {
         <div className="shell is-pop">
           <ShellChrome bare />
           <div className="mail-main is-list-closed is-pop">
-            <ThreadWorkspace />
+            <ErrorBoundary label="The thread view"><ThreadWorkspace /></ErrorBoundary>
           </div>
         </div>
-        {state.settingsOpen ? <SettingsModal /> : null}
+        {state.settingsOpen ? <ErrorBoundary label="Settings"><SettingsModal /></ErrorBoundary> : null}
         {paletteOpen ? (
           <CommandPalette
             initialQuery={paletteSeed.query}
@@ -1159,7 +1160,7 @@ export function App() {
         <ThreadActionPicker />
         <ActionToasts />
         <DriveFolderHost />
-        <PluginModalsHost />
+        <ErrorBoundary label="A plugin"><PluginModalsHost /></ErrorBoundary>
       </>
     );
   }
@@ -1209,12 +1210,12 @@ export function App() {
               </>
             )}
             {vertical && !state.spacesOpen ? <VerticalSplit /> : null}
-            {state.spacesOpen || showSinglePaneList ? null : <ThreadWorkspace />}
+            {state.spacesOpen || showSinglePaneList ? null : <ErrorBoundary label="The thread view"><ThreadWorkspace /></ErrorBoundary>}
             {state.spacesOpen ? null : <ThreadInspector open={inspectorOpen && !showSinglePaneList} />}
           </SidebarInset>
         </SidebarProvider>
       </div>
-      {state.settingsOpen ? <SettingsModal /> : null}
+      {state.settingsOpen ? <ErrorBoundary label="Settings"><SettingsModal /></ErrorBoundary> : null}
       <SharedModalGate />
       {paletteOpen ? (
         <CommandPalette
@@ -1252,7 +1253,7 @@ export function App() {
       <ThreadActionPicker />
       <ActionToasts />
       <DriveFolderHost />
-      <PluginModalsHost />
+      <ErrorBoundary label="A plugin"><PluginModalsHost /></ErrorBoundary>
     </>
   );
 }

@@ -1,4 +1,5 @@
 import type { IpcMain } from "electron";
+import { timedFetch } from "./fetchTimeout.js";
 import { sharedSpacesDbPath } from "./paths.js";
 import { SharedSpaces } from "./sharedSpaces.js";
 import { SharedSpacesDb } from "./sharedSpacesDb.js";
@@ -24,7 +25,7 @@ function sharedSpaces(worker: typeof SyncWorkerInstance): SharedSpaces {
     ownAddresses: () => worker.ownAddresses(),
     upload: async (url, headers, bytes) => {
       try {
-        const response = await fetch(url, { method: "PUT", headers, body: bytes });
+        const response = await timedFetch(url, { method: "PUT", headers, body: bytes });
         // 412: this exact object is already there (If-None-Match), which is what we wanted.
         return response.ok || response.status === 412;
       } catch {
@@ -33,7 +34,7 @@ function sharedSpaces(worker: typeof SyncWorkerInstance): SharedSpaces {
     },
     download: async (url) => {
       try {
-        const response = await fetch(url);
+        const response = await timedFetch(url);
         return response.ok ? new Uint8Array(await response.arrayBuffer()) : null;
       } catch {
         return null;

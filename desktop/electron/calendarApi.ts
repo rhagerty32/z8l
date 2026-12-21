@@ -1,3 +1,4 @@
+import { timedFetch } from "./fetchTimeout.js";
 /**
  * Google Calendar on the one signed-in Google account (never a second account).
  *
@@ -191,7 +192,7 @@ export function calendarAuthFailure(status: number, body: string): CalendarScope
 export async function fetchCalendarEvents(
   token: string,
   window: { timeMin: string; timeMax: string },
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = timedFetch as typeof fetch,
 ): Promise<CalendarEventRow[]> {
   const out: CalendarEventRow[] = [];
   let pageToken: string | undefined;

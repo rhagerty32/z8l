@@ -161,7 +161,10 @@ export type WriteFailureOp =
   | "markRead"
   | "markUnread"
   | "setSpam"
-  | "unspam";
+  | "unspam"
+  | "labels"
+  | "star"
+  | "unstar";
 
 /** A Gmail write failed after its optimistic change was shown; main already rolled it back. */
 export type WriteFailure = {
@@ -217,6 +220,8 @@ export type SendMailPayload = {
   inReplyTo?: string;
   references?: string;
   attachments: SendMailAttachment[];
+  /** Send-as alias to send from. Must be one of the account's verified aliases. */
+  fromEmail?: string;
   /** Unsent Gmail draft for this composer. Deleted after the message sends. */
   gmailDraftId?: string;
 };
@@ -277,6 +282,8 @@ export type FetchAttachmentResult = {
   mimeType: string;
   /** SHA-256 of the decoded bytes. Present once a download has been hashed. */
   sha256?: string;
+  /** User-facing failure (e.g. over the size limit); dataURL is empty. */
+  error?: string;
 };
 
 export type ScheduleQuietHours = {
@@ -600,6 +607,31 @@ export type SharedThreadPlanWire = {
 
 export type SyncPart = "all" | "mail" | "labels" | "drafts" | "counts";
 
+export type FilterDraftWire = {
+  from?: string;
+  to?: string;
+  subject?: string;
+  query?: string;
+  hasAttachment?: boolean;
+  skipInbox?: boolean;
+  markRead?: boolean;
+  star?: boolean;
+  trash?: boolean;
+  labelId?: string;
+};
+
+export type VacationWire = {
+  enableAutoReply: boolean;
+  responseSubject: string;
+  responseBodyPlainText: string;
+  restrictToContacts: boolean;
+  restrictToDomain: boolean;
+  startTime?: string;
+  endTime?: string;
+};
+
+export type SendAsWire = { email: string; name: string; isDefault: boolean; isPrimary: boolean };
+
 export type DesktopAPI = {
   platform: string;
   bootstrap: () => Promise<Bootstrap>;
@@ -740,8 +772,26 @@ export type DesktopAPI = {
     target: AutoReadTarget,
     on: boolean,
   ) => Promise<{ ok: true; status: AutoReadStatus } | { ok: false; error: string }>;
+  listFilterRules?: () => Promise<{ id: string; description: string; block: boolean }[]>;
+  createFilterRule?: (draft: FilterDraftWire) => Promise<{ ok: true } | { ok: false; error: string }>;
+  deleteFilterRule?: (id: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+  blockSender?: (email: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+  vacationSettings?: () => Promise<{ ok: true; value: VacationWire } | { ok: false; error: string }>;
+  updateVacationSettings?: (settings: VacationWire) => Promise<{ ok: true } | { ok: false; error: string }>;
+  sendAsIdentities?: () => Promise<SendAsWire[]>;
   markUnread: (id: string) => Promise<void>;
   pin: (id: string, pinned: boolean) => Promise<void>;
+  /** Star/unstar, synced to Gmail's STARRED label. */
+  setStarred?: (id: string, starred: boolean) => Promise<void>;
+  /** Mirror snooze/mute as a z8l/* Gmail label. */
+  syncThreadTag?: (id: string, tag: "snoozed" | "muted", on: boolean) => Promise<void>;
+  /** Print a thread, or save it as .eml/PDF. Returns the saved path, or null. */
+  exportThread?: (payload: {
+    format: "eml" | "pdf" | "print";
+    filename: string;
+    eml: string;
+    html: string;
+  }) => Promise<string | null>;
   /** Delete a Gmail user label. The main process removes it from the catalog and every cached thread. */
   deleteUserLabel?: (id: string) => Promise<void>;
   /** Rename a Gmail user label. Device-only labels are renamed in the window. */

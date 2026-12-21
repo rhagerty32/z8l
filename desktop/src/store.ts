@@ -7,6 +7,9 @@ import { createKeyedMemo, createLastValueMemo, sameInputs, type MemoInputs } fro
 import { createSelectorReader, shallowEqual } from "./selectorSnapshot.ts";
 import { flushSync } from "react-dom";
 import { isSignedOut, showsMail } from "./signedOut";
+import { preferredFromEmail } from "./sendAs";
+import { buildThreadEml, buildThreadPrintHtml, exportFilename } from "./threadExport";
+import { clearReplyReminder, setReplyReminder, takeDueReplyReminders } from "./remindIfNoReply";
 import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type QueuedSendRecord, type SendMailPayload, type SendResultEvent, type SyncPart, type WriteFailure, type WriteFailureOp } from "./desktopApi";
 import { profileEnabled, profileGmailSwitch, profileNote } from "./profile";
 import { beginSearchResultsLayout, endSearchResultsLayout, getAppPrefs, isThreadMuted, setThreadMuted, subscribeAppPrefs } from "./appPrefs";
@@ -304,6 +307,8 @@ export type AppState = {
   gmailLabels: GmailLabel[];
   labelHotkeys: Record<string, ShortcutBinding>;
   queuedSendIDs: string[];
+  /** Offline/undo send queue status for the sidebar indicator. */
+  sendQueue: { queued: number; sending: number; failed: number };
   /** Thread that stays in To do until selection moves on after auto-remove on reply. */
   todoLingerId: string | null;
 };
@@ -425,6 +430,7 @@ let state: AppState = {
   gmailLabels: loadGmailLabels(),
   labelHotkeys: loadLabelHotkeys(),
   queuedSendIDs: [],
+  sendQueue: { queued: 0, sending: 0, failed: 0 },
   todoLingerId: null,
 };
 
@@ -537,6 +543,14 @@ type QueuedSend = {
   onFail?: () => void;
 };
 
+let failedSendCount = 0;
+function syncSendQueue() {
+  const next = { queued: queuedSends.size, sending: pendingSends.size, failed: failedSendCount };
+  const prev = state.sendQueue;
+  if (prev.queued === next.queued && prev.sending === next.sending && prev.failed === next.failed) return;
+  set({ sendQueue: next });
+}
+
 function syncQueuedSendIDs() {
   const queuedSendIDs = [...queuedSends.keys()];
   if (
@@ -546,6 +560,7 @@ function syncQueuedSendIDs() {
     return;
   }
   set({ queuedSendIDs });
+  syncSendQueue();
 }
 
 /**
@@ -743,9 +758,13 @@ function modifiedSendEffects() {
     mute: (id: string) => {
       if (isThreadMuted(id)) return false;
       setThreadMuted(id, true);
+      void desktopAPI()?.syncThreadTag?.(id, "muted", true);
       return true;
     },
-    unmute: (id: string) => setThreadMuted(id, false),
+    unmute: (id: string) => {
+      setThreadMuted(id, false);
+      void desktopAPI()?.syncThreadTag?.(id, "muted", false);
+    },
     pin: (id: string) => {
       const conversation = state.conversations.find((item) => item.id === id);
       if (!conversation || conversation.pinnedAt) return false;
@@ -3141,6 +3160,16 @@ function retryWrite(op: WriteFailureOp, id: string) {
     case "markUnread":
       void api?.markUnread(id);
       break;
+    case "star":
+      void api?.setStarred?.(id, true);
+      break;
+    case "unstar":
+      void api?.setStarred?.(id, false);
+      break;
+    case "labels":
+      // The label delta is not carried on the failure; reopening the label
+      // picker is the retry. Nothing to re-run blindly.
+      break;
   }
 }
 
@@ -3423,7 +3452,20 @@ function pushThreadLabelDiff(conversationID: string, before: string[], after: st
 
 function applyDueSnoozes() {
   const ids = takeDueSnoozes();
+  for (const id of ids) void desktopAPI()?.syncThreadTag?.(id, "snoozed", false);
   if (ids.length) actions().resurfaceSnoozed(ids);
+  // Remind-if-no-reply: due + still unanswered resurfaces like a snooze.
+  const inbound = new Map<string, string[]>();
+  for (const [id, list] of Object.entries(state.messages)) {
+    inbound.set(
+      id,
+      list
+        .filter((m) => !m.fromSelf && !m.isDraft && m.gmailMessageID)
+        .map((m) => m.gmailMessageID as string),
+    );
+  }
+  const due = takeDueReplyReminders(inbound);
+  if (due.length) actions().resurfaceSnoozed(due.map((r) => r.conversationID));
 }
 
 function snoozeNotificationCopy(id: string): { title: string; body: string } {
@@ -5371,6 +5413,7 @@ export function actions() {
       const previous = getSnoozedUntil(id);
       const snap = captureSelection();
       setSnoozeUntil(id, until);
+      void desktopAPI()?.syncThreadTag?.(id, "snoozed", true);
       pushSnoozeNotification(id);
       if (state.selectedID === id || layoutHasID(state.threadLayout, id)) {
         set((prev) => {
@@ -5400,6 +5443,7 @@ export function actions() {
       if (!isSnoozed(id) || !previous) return;
       const snap = captureSelection();
       clearSnoozeUntil(id);
+      void desktopAPI()?.syncThreadTag?.(id, "snoozed", false);
       void desktopAPI()?.cancelSnoozeNotification?.(id);
       if (state.selectedID === id) {
         const listed = listedConversations();
@@ -5523,6 +5567,82 @@ export function actions() {
         },
         snap,
       );
+    },
+
+    toggleStar(id: string) {
+      const conversation = state.conversations.find((c) => c.id === id);
+      if (!conversation) return;
+      const next = !conversation.starred;
+      const snap = captureSelection();
+      set({
+        conversations: state.conversations.map((c) => (c.id === id ? { ...c, starred: next } : c)),
+      });
+      if (showsMail(state)) void desktopAPI()?.setStarred?.(id, next);
+      recordMailboxUndo(
+        {
+          label: next ? "Starred" : "Unstarred",
+          undo: () => actions().toggleStar(id),
+          redo: () => actions().toggleStar(id),
+        },
+        snap,
+      );
+    },
+
+    async blockSender(id: string) {
+      const conversation = state.conversations.find((c) => c.id === id);
+      const sender = [...(state.messages[id] ?? [])].reverse().find((m) => !m.fromSelf)?.from;
+      if (!conversation || !sender) return;
+      const result = await desktopAPI()?.blockSender?.(sender);
+      pushActionToast({
+        verb: result?.ok ? `Blocked ${sender}` : (result?.error ?? "Couldn't block that sender"),
+        undoable: false,
+        tone: result?.ok ? undefined : "error",
+      });
+      if (result?.ok) actions().setSpam(id, true);
+    },
+
+    async exportThread(id: string, format: "eml" | "pdf" | "print") {
+      const conversation = state.conversations.find((c) => c.id === id);
+      if (!conversation) return;
+      const messages = state.messages[id] ?? [];
+      const saved = await desktopAPI()?.exportThread?.({
+        format,
+        filename: exportFilename(conversation, format === "pdf" ? "pdf" : "eml"),
+        eml: buildThreadEml(conversation, messages, state.people),
+        html: buildThreadPrintHtml(conversation, messages, state.people),
+      });
+      if (saved) {
+        pushActionToast({ verb: `Saved ${saved.split("/").at(-1)}`, undoable: false });
+      }
+    },
+
+    remindIfNoReply(id: string, days = 3) {
+      const known = (state.messages[id] ?? [])
+        .map((m) => m.gmailMessageID)
+        .filter((value): value is string => Boolean(value));
+      setReplyReminder({
+        conversationID: id,
+        at: Date.now() + days * 24 * 60 * 60_000,
+        knownMessageIDs: known,
+      });
+      pushActionToast({ verb: `Will remind in ${days} days if no reply`, undoable: false });
+    },
+
+    cancelReplyReminder(id: string) {
+      clearReplyReminder(id);
+    },
+
+    /** Send everything in the undo window now (offline-queue "Send now"). */
+    flushSendQueue() {
+      for (const job of [...queuedSends.values()]) {
+        if (job.timer) clearTimeout(job.timer);
+        queuedSends.delete(job.messageID);
+        forgetMailboxUndo(`send:${job.messageID}`);
+        job.flush();
+      }
+      syncQueuedSendIDs();
+      failedSendCount = 0;
+      syncSendQueue();
     },
 
     renamePerson(email: string, name: string) {
@@ -6816,16 +6936,20 @@ function fireGmailSend(
     kind: payload.kind,
     messageID: payload.optimisticMessage.id,
   });
+  syncSendQueue();
   void api
-    .sendMail(payload)
+    .sendMail({ ...payload, fromEmail: payload.fromEmail ?? preferredFromEmail() })
     .then((result) => {
       pendingSends.delete(payload.optimisticConversationID);
+      syncSendQueue();
       dropReplacedOptimistic(payload.optimisticConversationID, result.conversationID);
       hooks.onSuccess?.(result.conversationID);
       if (!getState().uiPreview) void recordSuccessfulSend();
     })
     .catch((error: unknown) => {
       pendingSends.delete(payload.optimisticConversationID);
+      failedSendCount += 1;
+      syncSendQueue();
       console.warn("[z8l] send failed", error);
       // A 5xx/network failure on messages.send is ambiguous: Gmail may have
       // committed it. The draft comes back, but warn before a manual resend

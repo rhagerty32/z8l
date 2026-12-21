@@ -10,6 +10,9 @@ const COPY: Record<WriteFailureOp, string> = {
   markRead: "Couldn’t mark as read",
   markUnread: "Couldn’t mark as unread",
   setSpam: "Couldn’t mark as spam",
+  labels: "Couldn’t apply labels",
+  star: "Couldn’t star",
+  unstar: "Couldn’t unstar",
   unspam: "Couldn’t mark as not spam",
 };
 

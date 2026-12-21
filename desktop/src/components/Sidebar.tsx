@@ -423,6 +423,7 @@ const SIDEBAR_KEYS = [
   "accountUnread",
   "labelCounts",
   "listFill",
+  "sendQueue",
 ] as const;
 
 export const Sidebar = memo(function Sidebar() {
@@ -1430,6 +1431,22 @@ export const Sidebar = memo(function Sidebar() {
           <SidebarIndexSlot activity={indexActivity} settled={indexSettled} connected={indexConnected} />
           {state.listFill ? (
             <SidebarSync fill={state.listFill} />
+          ) : null}
+          {state.sendQueue.queued + state.sendQueue.sending + state.sendQueue.failed > 0 ? (
+            <div className="sidebar-send-queue" role="status">
+              <span>
+                {state.sendQueue.failed > 0
+                  ? `${state.sendQueue.failed} send${state.sendQueue.failed === 1 ? "" : "s"} failed — draft restored`
+                  : state.sendQueue.sending > 0
+                    ? `Sending ${state.sendQueue.sending}…`
+                    : `${state.sendQueue.queued} queued to send`}
+              </span>
+              {state.sendQueue.queued > 0 ? (
+                <button type="button" className="ghost-chip" onClick={() => actions().flushSendQueue()}>
+                  Send now
+                </button>
+              ) : null}
+            </div>
           ) : null}
           <SidebarUpdateCard />
           <button

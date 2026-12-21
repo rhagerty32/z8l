@@ -1,4 +1,5 @@
 import type { IpcMain } from "electron";
+import { timedFetch } from "./fetchTimeout.js";
 import { spaceIconsDir, spacesDbPath } from "./paths.js";
 import { SpacesDb, type SpacesSnapshot } from "./spacesDb.js";
 import type { syncWorker as SyncWorkerInstance } from "./syncWorker.js";
@@ -18,7 +19,7 @@ export function spacesCloud(): SpacesCloud {
     config: uiPreviewConfig.isEnabled() ? null : relayConfig.get(),
     account: () => tokenStore.load()?.email ?? null,
     accessToken: () => validAccessToken(),
-    fetch: (url, init) => fetch(url, init),
+    fetch: (url, init) => timedFetch(url, init),
     nowSec: () => Math.floor(Date.now() / 1000),
   });
   return cloud;

@@ -1,4 +1,5 @@
 import { bearerHeader, webhookSecretToken } from "./webhook.js";
+import { timedFetch } from "./fetchTimeout.js";
 
 const TIMEOUT_MS = 20_000;
 const MAX_PROMPT = 8_000;
@@ -56,7 +57,7 @@ function failureFor(status: number): Pick<MusePostResult, "failure" | "error"> {
   return { failure: "server", error: `The Muse inbox returned ${status}.` };
 }
 
-export async function openMuseInbox(fetchImpl: FetchLike = fetch): Promise<MuseOpenResult> {
+export async function openMuseInbox(fetchImpl: FetchLike = timedFetch as FetchLike): Promise<MuseOpenResult> {
   const { relayConfig } = await import("./config.js");
   const { validAccessToken } = await import("./oauth.js");
   const relay = relayConfig.get();
@@ -100,7 +101,7 @@ export async function openMuseInbox(fetchImpl: FetchLike = fetch): Promise<MuseO
   }
 }
 
-export async function postMuseJob(payload: MusePostPayload, fetchImpl: FetchLike = fetch): Promise<MusePostResult> {
+export async function postMuseJob(payload: MusePostPayload, fetchImpl: FetchLike = timedFetch as FetchLike): Promise<MusePostResult> {
   const url = typeof payload.jobsUrl === "string" ? payload.jobsUrl.trim() : "";
   const parsed = isAllowedUrl(url);
   if (!parsed) return { ok: false, failure: "invalid", error: "Muse jobs URL needs to be a valid http(s) address." };

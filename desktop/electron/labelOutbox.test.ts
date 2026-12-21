@@ -590,3 +590,38 @@ test("syncWorker routes archive through the outbox and guards every cache write"
   assert.doesNotMatch(source, /this\.modify\("unarchive"/);
   assert.match(source, /\.modifyThread\(intent\.threadID, add, remove\)/);
 });
+
+test("trash/spam/read/labels/star intents reconcile over stale reads and coexist per thread", () => {
+  const clock = new FakeClock();
+  const outbox = new LabelOutbox(memoryStorage(), clock);
+  outbox.enqueue(input(1, "trash"));
+  outbox.enqueue(input(1, "read", { prev: { mailbox: "inbox", inboxTab: "primary", unread: true } }));
+  outbox.enqueue(input(1, "star"));
+  outbox.enqueue(input(1, "labels", { add: ["Label_9"], remove: ["Label_1"] }));
+  assert.equal(outbox.size, 4, "independent groups coexist");
+  const stale = cacheOf([
+    conversation(1, { mailbox: "inbox", unread: true, starred: false, userLabelIDs: ["Label_1"] }),
+  ]);
+  const next = outbox.reconcile(stale).conversations[0]!;
+  assert.equal(next.mailbox, "trash");
+  assert.equal(next.unread, false);
+  assert.equal(next.starred, true);
+  assert.deepEqual(next.userLabelIDs, ["Label_9"]);
+  // A newer mailbox intent replaces the older one in its group only.
+  outbox.enqueue(input(1, "untrash", { prev: { mailbox: "inbox", inboxTab: "primary" } }));
+  assert.equal(outbox.size, 4);
+  assert.equal(outbox.get("t1", "untrash")?.kind, "untrash");
+  const restored = outbox.reconcile(cacheOf([conversation(1, { mailbox: "trash", inboxTab: null })]));
+  assert.equal(restored.conversations[0]!.mailbox, "inbox");
+});
+
+test("new intent kinds survive a storage round-trip; junk kinds are dropped", () => {
+  const clock = new FakeClock();
+  const storage = memoryStorage();
+  const outbox = new LabelOutbox(storage, clock);
+  outbox.enqueue(input(2, "spam"));
+  outbox.enqueue(input(3, "labels", { add: ["Label_2"] }));
+  const reloaded = new LabelOutbox(storage, clock);
+  assert.equal(reloaded.size, 2);
+  assert.equal(reloaded.get("t3", "labels")?.add?.[0], "Label_2");
+});

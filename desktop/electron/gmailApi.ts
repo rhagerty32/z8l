@@ -14,6 +14,7 @@ import {
   type PriorityValue,
 } from "./gmailQuota.js";
 import { accountUnreadThreads } from "./unreadAccount.js";
+import { fetchWithTimeout, gmailTimeoutMs } from "./fetchTimeout.js";
 import type { GmailLabel } from "./types.js";
 
 /** A Gmail settings filter. Criteria and action stay open so we can tell ours from the user's. */
@@ -21,6 +22,29 @@ export type GmailSettingsFilter = {
   id?: string;
   criteria?: Record<string, unknown>;
   action?: Record<string, unknown>;
+};
+
+export type GmailFilterRule = {
+  criteria: Record<string, unknown>;
+  action: Record<string, unknown>;
+};
+
+export type SendAsIdentity = {
+  email: string;
+  name: string;
+  isDefault: boolean;
+  isPrimary: boolean;
+};
+
+export type VacationSettings = {
+  enableAutoReply: boolean;
+  responseSubject: string;
+  responseBodyPlainText: string;
+  restrictToContacts: boolean;
+  restrictToDomain: boolean;
+  /** Epoch ms as a string, per Gmail's API. */
+  startTime?: string;
+  endTime?: string;
 };
 
 const QUOTA_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded"]);
@@ -617,6 +641,34 @@ export class GmailAPIClient {
     );
   }
 
+  /** Send-as identities with display names, for the composer From picker. */
+  async listSendAsDetails(): Promise<SendAsIdentity[]> {
+    const page = await this.get<{
+      sendAs?: {
+        sendAsEmail?: string;
+        displayName?: string;
+        isDefault?: boolean;
+        isPrimary?: boolean;
+        verificationStatus?: string;
+      }[];
+    }>("users/me/settings/sendAs", undefined, gmailUnits("settings.sendAs.list"));
+    const seen = new Set<string>();
+    const out: SendAsIdentity[] = [];
+    for (const entry of page.sendAs ?? []) {
+      const email = entry.sendAsEmail?.trim().toLowerCase() ?? "";
+      if (!email.includes("@") || seen.has(email)) continue;
+      if (entry.verificationStatus && entry.verificationStatus !== "accepted") continue;
+      seen.add(email);
+      out.push({
+        email,
+        name: entry.displayName?.trim() ?? "",
+        isDefault: Boolean(entry.isDefault),
+        isPrimary: Boolean(entry.isPrimary),
+      });
+    }
+    return out.sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.email.localeCompare(b.email));
+  }
+
   /** The user's send-as addresses (aliases), lowercase. Needs only the gmail.modify scope sign-in already asks for. */
   async listSendAs(): Promise<string[]> {
     const page = await this.get<{ sendAs?: { sendAsEmail?: string }[] }>(
@@ -722,6 +774,53 @@ export class GmailAPIClient {
 
   deleteFilter(id: string): Promise<void> {
     return this.del(`users/me/settings/filters/${encodeURIComponent(id)}`, gmailUnits("settings.filters.delete"));
+  }
+
+  /** General filter: criteria + action as Gmail's settings API takes them. */
+  createFilterRule(rule: GmailFilterRule): Promise<{ id?: string }> {
+    return this.post(
+      "users/me/settings/filters",
+      { criteria: rule.criteria, action: rule.action },
+      gmailUnits("settings.filters.create"),
+    );
+  }
+
+  /**
+   * True Block sender, the way Gmail web does it: a filter from that address
+   * that skips the inbox and deletes. Existing mail is untouched.
+   */
+  blockSender(email: string): Promise<{ id?: string }> {
+    const from = email.trim().toLowerCase();
+    if (!from.includes("@")) throw new GmailAPIError(0, "Enter a sender email to block.");
+    return this.createFilterRule({
+      criteria: { from },
+      action: { removeLabelIds: ["INBOX"], addLabelIds: ["TRASH"] },
+    });
+  }
+
+  async getVacation(): Promise<VacationSettings> {
+    const body = await this.get<VacationSettings>(
+      "users/me/settings/vacation",
+      undefined,
+      gmailUnits("settings.getVacation"),
+    );
+    return {
+      enableAutoReply: Boolean(body.enableAutoReply),
+      responseSubject: body.responseSubject ?? "",
+      responseBodyPlainText: body.responseBodyPlainText ?? "",
+      restrictToContacts: Boolean(body.restrictToContacts),
+      restrictToDomain: Boolean(body.restrictToDomain),
+      startTime: body.startTime,
+      endTime: body.endTime,
+    };
+  }
+
+  async updateVacation(settings: VacationSettings): Promise<VacationSettings> {
+    return this.put<VacationSettings>(
+      "users/me/settings/vacation",
+      settings,
+      gmailUnits("settings.updateVacation"),
+    );
   }
 
   /**
@@ -950,7 +1049,7 @@ export class GmailAPIClient {
       try {
         response = await this.limiter.run(
           spec.cost,
-          () => this.fetchImpl(url, { method: spec.method, headers, body }),
+          () => fetchWithTimeout(this.fetchImpl, url, { method: spec.method, headers, body }, gmailTimeoutMs(spec.method, spec.path), "Gmail"),
           this.priority,
           gmailCallLabel(spec.path, spec.query?.get("format") ?? null),
         );

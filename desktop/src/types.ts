@@ -229,6 +229,8 @@ export type Conversation = {
   pinnedAt: string | null;
   gmailThreadID?: string;
   userLabelIDs?: string[];
+  /** Gmail STARRED on any message in the thread. */
+  starred?: boolean;
   forkParentID?: string;
   forkMessageIDs?: string[];
   /** This thread lives inside another thread, like a Slack thread. It stays off the mailbox list. */

@@ -42,6 +42,8 @@ export type LabelBatcherOptions<Meta> = {
   onWriting?: (entries: BatchEntry<Meta>[]) => void;
   /** Called once per failed Gmail call with every entry in it. */
   onFailed: (entries: BatchEntry<Meta>[], message: string) => void;
+  /** Called once per successful Gmail call (durable-outbox confirmation). */
+  onSucceeded?: (entries: BatchEntry<Meta>[]) => void;
 };
 
 type Pending<Meta> = { entry: BatchEntry<Meta>; key: string; done: () => void };
@@ -185,6 +187,7 @@ export class LabelBatcher<Meta = unknown> {
   private finish(items: Pending<Meta>[], failure: string | null): void {
     try {
       if (failure !== null) this.options.onFailed(items.map((item) => item.entry), failure);
+      else this.options.onSucceeded?.(items.map((item) => item.entry));
     } finally {
       for (const item of items) item.done();
     }

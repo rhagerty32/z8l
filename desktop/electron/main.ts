@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent, type NativeImage, type WebContents } from "electron";
+import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent, type NativeImage, type WebContents } from "electron";
 import fs from "node:fs";
 import { AttachmentFileDragStore, decodeAttachmentDataURL } from "./attachmentFileDrag.js";
 import { downloadPathAllowed, isSilentDownloadURL, resolveDownloadDir, uniqueSavePath } from "./downloadSave.js";
@@ -25,6 +25,7 @@ import { googleConfig, relayConfig } from "./config.js";
 import { allowedSupportUrl, githubStarOffer, starRepository } from "./githubStar.js";
 import { registerDriveIpc } from "./driveIpc.js";
 import { realClock } from "./gmailQuota.js";
+import { timedFetch } from "./fetchTimeout.js";
 import { validAccessToken } from "./oauth.js";
 import { attachEditorKeyBridge } from "./editorKeyBridge.js";
 import { setTypingBinder } from "./typingBridge.js";
@@ -141,7 +142,8 @@ import {
 import { NotificationOpenRouter } from "./notificationOpenRouter.js";
 import { loadContactNotes, saveContactNotes, setContactNotesPath } from "./contactNotesStore.js";
 import { loadContactOverrides, saveContactOverrides, setContactOverridesPath } from "./contactOverridesStore.js";
-import { contactNotesPath, contactOverridesPath, prefsPath } from "./paths.js";
+import { contactNotesPath, contactOverridesPath, prefsPath, userDataDir } from "./paths.js";
+import { installAppLog, installCrashHandlers } from "./appLog.js";
 import {
   capturePlacement,
   launchFrame,
@@ -239,7 +241,7 @@ function attachDisplayWatch(win: BrowserWindow) {
 const typing = createTypingPresence({
   config: () => relayConfig.get(),
   accessToken: (force) => validAccessToken(force),
-  fetch: (url, init) => fetch(url, init),
+  fetch: (url, init) => timedFetch(url, init),
   clock: realClock,
   onChange: (snapshot) => broadcastToWindows("z8l:typing", snapshot),
   log: (message) => console.log(`[z8l] ${message}`),
@@ -425,6 +427,23 @@ function attachWindowPlacement(win: BrowserWindow) {
   });
 }
 
+/** Reload a window whose renderer died, capped so a crash loop cannot spin. */
+const rendererReloads = new WeakMap<BrowserWindow, number[]>();
+function reloadAfterRendererGone(win: BrowserWindow, reason: string) {
+  console.log(`[z8l] renderer gone (${reason}); reloading`);
+  notificationOpens.markRendererGone();
+  if (win.isDestroyed()) return;
+  const now = Date.now();
+  const recent = (rendererReloads.get(win) ?? []).filter((at) => now - at < 60_000);
+  if (recent.length >= 3) {
+    console.log("[z8l] renderer crashed repeatedly; not reloading again");
+    return;
+  }
+  recent.push(now);
+  rendererReloads.set(win, recent);
+  win.webContents.reload();
+}
+
 function createWindow() {
   const icon = loadAppIcon(prefsStore.load().appIcon);
   const frame = launchFrame(readWindowPlacement(prefsPath()), currentDisplays());
@@ -458,7 +477,7 @@ function createWindow() {
   win.webContents.on("did-start-navigation", (details) => {
     if (details.isMainFrame && !details.isSameDocument) notificationOpens.markRendererGone();
   });
-  win.webContents.on("render-process-gone", () => notificationOpens.markRendererGone());
+  win.webContents.on("render-process-gone", (_event, details) => reloadAfterRendererGone(win, details.reason));
   win.on("closed", () => {
     if (mainWindow === win) mainWindow = null;
     notificationOpens.markRendererGone();
@@ -521,6 +540,7 @@ function openThreadWindow(conversationID: string) {
   win.on("focus", () => {
     void syncWorker.poll();
   });
+  win.webContents.on("render-process-gone", (_event, details) => reloadAfterRendererGone(win, details.reason));
   win.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);
     return { action: "deny" };
@@ -776,8 +796,48 @@ function registerIpc() {
   ipcMain.handle("z8l:set-auto-read", (_event, target: unknown, on: unknown) =>
     syncWorker.setAutoRead(target, on === true),
   );
+  ipcMain.handle("z8l:list-filter-rules", () => syncWorker.listFilterRules());
+  ipcMain.handle("z8l:create-filter-rule", (_event, draft: unknown) => syncWorker.createFilterRule(draft));
+  ipcMain.handle("z8l:delete-filter-rule", (_event, id: unknown) => syncWorker.deleteFilterRule(id));
+  ipcMain.handle("z8l:block-sender", (_event, email: unknown) => syncWorker.blockSender(email));
+  ipcMain.handle("z8l:vacation-settings", () => syncWorker.vacationSettings());
+  ipcMain.handle("z8l:update-vacation-settings", (_event, settings: unknown) =>
+    syncWorker.updateVacationSettings(settings),
+  );
+  ipcMain.handle("z8l:send-as-identities", () => syncWorker.sendAsIdentities());
   ipcMain.handle("z8l:mark-unread", (_event, id: string) => syncWorker.markUnread(id));
   ipcMain.handle("z8l:pin", (_event, id: string, pinned: boolean) => syncWorker.pin(id, pinned));
+  ipcMain.handle("z8l:set-starred", (_event, id: string, starred: boolean) => syncWorker.setStarred(id, starred === true));
+  ipcMain.handle("z8l:sync-thread-tag", (_event, id: string, tag: unknown, on: boolean) =>
+    syncWorker.syncThreadTag(id, tag, on === true),
+  );
+  ipcMain.handle("z8l:export-thread", async (_event, payload: unknown) => {
+    const body = (payload ?? {}) as { format?: unknown; filename?: unknown; eml?: unknown; html?: unknown };
+    const format = body.format === "pdf" || body.format === "print" ? body.format : "eml";
+    const filename = typeof body.filename === "string" && body.filename ? body.filename : "thread.eml";
+    const html = typeof body.html === "string" ? body.html : "";
+    if (format === "eml") {
+      const picked = await dialog.showSaveDialog({ defaultPath: filename });
+      if (picked.canceled || !picked.filePath) return null;
+      fs.writeFileSync(picked.filePath, typeof body.eml === "string" ? body.eml : "", "utf8");
+      return picked.filePath;
+    }
+    const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
+    try {
+      await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+      if (format === "print") {
+        await new Promise<void>((resolve) => win.webContents.print({}, () => resolve()));
+        return null;
+      }
+      const picked = await dialog.showSaveDialog({ defaultPath: filename });
+      if (picked.canceled || !picked.filePath) return null;
+      const pdf = await win.webContents.printToPDF({ printBackground: true });
+      fs.writeFileSync(picked.filePath, pdf);
+      return picked.filePath;
+    } finally {
+      if (!win.isDestroyed()) win.destroy();
+    }
+  });
   ipcMain.handle("z8l:delete-user-label", (_event, id: unknown) =>
     syncWorker.deleteUserLabel(typeof id === "string" ? id : ""),
   );
@@ -1237,6 +1297,18 @@ function stripImageReferrers(ses: Electron.Session) {
     delete requestHeaders.referer;
     callback({ requestHeaders });
   });
+}
+
+// Observability first: a packaged build's console goes to a rotating log
+// file, native crashes are captured locally (never uploaded), and main
+// exceptions/rejections are logged instead of vanishing.
+try {
+  const logFile = installAppLog(path.join(userDataDir(), "logs"));
+  installCrashHandlers();
+  crashReporter.start({ uploadToServer: false, compress: true });
+  console.log(`[z8l] logging to ${logFile}`);
+} catch (error) {
+  console.log("[z8l] log setup failed:", error instanceof Error ? error.message : error);
 }
 
 const mailWatchProcess = process.argv.includes("--mailwatch");

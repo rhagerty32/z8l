@@ -302,3 +302,63 @@ test("ordinary messages with reaction metadata are summarizable; emoji reactions
   assert.match(prompts[0]!, /Body of m2/);
   assert.doesNotMatch(prompts[0]!, /👍/);
 });
+
+test("culled snippet bodies are never summarized", async () => {
+  const culled = harness([message("m1", { isPartial: true, body: "snippet…" })]);
+  assert.equal((await getOrGenerateSummary(culled.deps, { conversationID: "c1" })).status, "empty");
+  assert.equal(culled.calls(), 0);
+  const mixed = harness([
+    message("m1", { isPartial: true, body: "old snippet…" }),
+    message("m2", { body: "Full current body." }),
+  ]);
+  const outcome = await getOrGenerateSummary(mixed.deps, { conversationID: "c1" });
+  assert.equal(outcome.status, "ok");
+  assert.doesNotMatch(mixed.prompts[0]!, /old snippet/);
+  assert.match(mixed.prompts[0]!, /Full current body/);
+});
+
+test("a force refresh does not join a stale in-flight run", async () => {
+  const { deps } = harness([message("m1")]);
+  let calls = 0;
+  const releases: ((value: GeneratedSummary) => void)[] = [];
+  deps.generate = () => {
+    calls += 1;
+    return new Promise<GeneratedSummary>((resolve) => releases.push(resolve));
+  };
+  const first = getOrGenerateSummary(deps, { conversationID: "c1" });
+  const forced = getOrGenerateSummary(deps, { conversationID: "c1", force: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls, 2);
+  releases[0]!({ summary: "First." });
+  releases[1]!({ summary: "Forced." });
+  const [a, b] = await Promise.all([first, forced]);
+  assert.equal(a.status === "ok" && a.summary, "First.");
+  assert.equal(b.status === "ok" && b.summary, "Forced.");
+});
+
+test("concurrent generations are capped", async () => {
+  let running = 0;
+  let peak = 0;
+  const releases: (() => void)[] = [];
+  const runs = Array.from({ length: 6 }, (_, i) => {
+    const { deps } = harness([message("m1")]);
+    deps.generate = () =>
+      new Promise<GeneratedSummary>((resolve) => {
+        running += 1;
+        peak = Math.max(peak, running);
+        releases.push(() => {
+          running -= 1;
+          resolve({ summary: `S${i}.` });
+        });
+      });
+    return getOrGenerateSummary(deps, { conversationID: `cap-${i}` });
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(peak <= 2, `peak ${peak}`);
+  while (releases.length) {
+    releases.shift()!();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  const outcomes = await Promise.all(runs);
+  assert.ok(outcomes.every((o) => o.status === "ok"));
+});

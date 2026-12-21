@@ -1,4 +1,5 @@
 import { BrowserWindow, dialog, shell } from "electron";
+import { timedFetch } from "./fetchTimeout.js";
 import { buildRfc822 } from "./gmailOutgoing.js";
 import type { GmailAPIClient } from "./gmailApi.js";
 import { runUnsubscribe, type Mailto, type UnsubscribeResult } from "./unsubscribe.js";
@@ -20,7 +21,7 @@ export async function unsubscribeMessage(args: {
   withSendClient: <T>(fn: (client: GmailAPIClient) => Promise<T>) => Promise<T>;
 }): Promise<UnsubscribeResult> {
   return runUnsubscribe(args.message?.unsubscribe, args.bodyLink, args.sender, {
-    fetchImpl: (input, init) => fetch(input, init),
+    fetchImpl: (input, init) => timedFetch(input as string | URL, init),
     confirmMailto: async (mailto: Mailto) => {
       const window = BrowserWindow.getFocusedWindow() ?? undefined;
       const options = {

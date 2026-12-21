@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
-type Props = { children: ReactNode };
+type Props = { children: ReactNode; /** Compact inline fallback for one view/plugin, not the whole window. */ label?: string };
 type State = { error: Error | null };
 
 function errorText(error: Error) {
@@ -62,6 +62,16 @@ export class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (this.state.error) {
+      if (this.props.label) {
+        return (
+          <div className="view-crash" role="alert">
+            <p>{this.props.label} hit an error.</p>
+            <button type="button" className="crash-btn" onClick={this.retry}>
+              Try again
+            </button>
+          </div>
+        );
+      }
       return <CrashScreen error={this.state.error} onRetry={this.retry} />;
     }
     return this.props.children;

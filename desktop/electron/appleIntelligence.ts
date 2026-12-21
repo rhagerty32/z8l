@@ -37,9 +37,16 @@ function runHelper(args: string[], stdin?: string, timeoutMs = 12_000): Promise<
     const child = spawn(bin, args, { stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
+    let settled = false;
+    const settle = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
-      reject(new Error("Apple Intelligence timed out."));
+      settle(() => reject(new Error("Apple Intelligence timed out.")));
     }, timeoutMs);
     child.stdout.on("data", (chunk) => {
       stdout += String(chunk);
@@ -47,16 +54,20 @@ function runHelper(args: string[], stdin?: string, timeoutMs = 12_000): Promise<
     child.stderr.on("data", (chunk) => {
       stderr += String(chunk);
     });
-    child.on("error", (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      resolve({ stdout, stderr, code: code ?? 1 });
-    });
-    if (stdin) child.stdin.write(stdin);
-    child.stdin.end();
+    // A helper that exits early closes stdin; writing to it raises EPIPE on
+    // the stream, which is an uncaught exception in main if unhandled. The
+    // close/error handlers below report the real outcome.
+    child.stdin.on("error", () => undefined);
+    child.stdout.on("error", () => undefined);
+    child.stderr.on("error", () => undefined);
+    child.on("error", (error) => settle(() => reject(error)));
+    child.on("close", (code) => settle(() => resolve({ stdout, stderr, code: code ?? 1 })));
+    try {
+      if (stdin) child.stdin.write(stdin);
+      child.stdin.end();
+    } catch {
+      /* stdin already gone; close handler settles */
+    }
   });
 }
 

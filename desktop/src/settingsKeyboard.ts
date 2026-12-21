@@ -154,6 +154,8 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "integrations", label: "TickTick", keywords: "integrations ticktick todo task token" },
   { section: "stats", label: "Stats for nerds", keywords: "heatmap recipients hours volume emails per day activity" },
   { section: "accounts", label: "Google", keywords: "sign in sign out mailbox sync" },
+  { section: "accounts", label: "Filters", keywords: "filter rule block sender skip inbox mark read label delete automation" },
+  { section: "accounts", label: "Vacation responder", keywords: "vacation auto reply out of office responder away" },
   { section: "accounts", label: "Local search", keywords: "search local hybrid semantic gmail index" },
   { section: "accounts", label: "Downloads", keywords: "download folder attachments save" },
   { section: "accounts", label: "Updates", keywords: "version build check github release" },

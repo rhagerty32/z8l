@@ -927,6 +927,7 @@ function mapThread(
       pinnedAt: null,
       gmailThreadID: thread.id,
       userLabelIDs: userLabelIDs(allLabels),
+      starred: allLabels.has("STARRED"),
     },
     mapped,
   );

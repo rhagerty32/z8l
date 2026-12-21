@@ -162,7 +162,7 @@ export function fetchGmailAttachment(file: Attachment, message?: Message): Promi
     byteCount: file.byteCount,
     mimeType: file.mimeType,
   }).then((result) => {
-    if (!result) {
+    if (!result || result.error) {
       fetchCache.delete(key);
       return result;
     }

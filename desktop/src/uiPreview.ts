@@ -892,7 +892,7 @@ export function filesPreview(): FilesPreview {
 }
 
 /**
- * Settings > Updates fixtures in UI preview: `?update=checking|available|downloading|verifying|ready|restarting|error|current`.
+ * Settings › General › Updates fixtures in UI preview: `?update=checking|available|downloading|verifying|ready|restarting|error|current`.
  * `percent` moves the downloading bar (default 36). Null outside preview and without the param.
  */
 export function updatePreview(): AppUpdateStatus | null {

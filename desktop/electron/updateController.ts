@@ -1,5 +1,5 @@
 /**
- * The update state machine. It owns every phase the Settings > Updates row can show and knows nothing
+ * The update state machine. It owns every phase the Settings › General › Updates row can show and knows nothing
  * about Electron, so node --test can drive it with a fake updater and a fake clock.
  *
  *   idle -> checking -> current

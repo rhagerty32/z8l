@@ -115,9 +115,10 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "general", label: "Separate Sent folder", keywords: "legacy sent mailbox folder mailboxes" },
   { section: "general", label: "Crash reports", keywords: "send crash reports diagnostics privacy opt in telemetry" },
   { section: "general", label: "Usage statistics", keywords: "share usage statistics analytics counts privacy opt in telemetry" },
+  { section: "general", label: "Updates", keywords: "version build check github release" },
   { section: "compose", label: "Send shortcut", keywords: "modified send shift enter send archive unread todo mute pin done next review" },
   { section: "compose", label: "@ mentions", keywords: "mention cc remove deleted name" },
-  { section: "compose", label: "Apple Intelligence", keywords: "ai summaries drafted replies draft on-device" },
+  { section: "compose", label: "Apple Intelligence", keywords: "ai summaries drafted replies draft on-device auto-fill autofill suggestions ghost tab" },
   { section: "compose", label: "Signature", keywords: "sign-off signoff template html" },
   { section: "compose", label: "Slash commands", keywords: "slash snippets built-in commands quote" },
   { section: "compose", label: "Built-in commands", keywords: "slash quote" },
@@ -161,7 +162,6 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "accounts", label: "Vacation responder", keywords: "vacation auto reply out of office responder away" },
   { section: "accounts", label: "Local search", keywords: "search local hybrid semantic gmail index" },
   { section: "accounts", label: "Downloads", keywords: "download folder attachments save" },
-  { section: "accounts", label: "Updates", keywords: "version build check github release" },
   { section: "integrations", label: "GoHighLevel", keywords: "integrations gohighlevel ghl highlevel crm contacts private integration token location" },
 ];
 

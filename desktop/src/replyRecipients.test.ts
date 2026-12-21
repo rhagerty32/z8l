@@ -114,8 +114,10 @@ test("a no-reply address cannot take a reply", () => {
   assert.equal(isNoReplyAddress("no-reply@prescientassurance.com"), true);
   assert.equal(isNoReplyAddress("noreply@x.com"), true);
   assert.equal(isNoReplyAddress("googleaistudio-noreply@google.com"), true);
+  assert.equal(isNoReplyAddress("no-reply@figma.com"), true);
   assert.equal(isNoReplyAddress("ryan@spotparking.com"), false);
   assert.equal(replyTargetsAreNoReply({ to: ["no-reply@prescientassurance.com"], cc: [] }), true);
+  assert.equal(replyTargetsAreNoReply({ to: ["no-reply@figma.com"], cc: [] }), true);
   assert.equal(replyTargetsAreNoReply({ to: ["no-reply@x.com"], cc: ["ryan@x.com"] }), false);
   assert.equal(replyTargetsAreNoReply({ to: [], cc: [] }), false);
 });

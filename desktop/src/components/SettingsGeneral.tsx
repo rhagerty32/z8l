@@ -21,9 +21,12 @@ import {
 } from "../appPrefs";
 import { sendTestNotification } from "../mailNotifications";
 import { conversationTitle } from "../format";
-import { desktopAPI } from "../desktopApi";
+import { desktopAPI, type AppUpdateStatus } from "../desktopApi";
 import { defaultInboxNav } from "../inboxSort";
 import { settingsFindId } from "../settingsKeyboard";
+import { version as appBuild } from "../../package.json";
+import { isUiPreviewEnv, updatePreview } from "../uiPreview";
+import { updateRowView } from "../updateRow";
 import { ReviewFieldMenu } from "./ReviewBar";
 import { stepPersonItem } from "../personPopoverNav";
 import { actions, type AppState } from "../store";
@@ -223,7 +226,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
       <header className="settings-header">
         <div>
           <h2>General</h2>
-          <p>Notifications, waiting, mutes, and automation.</p>
+          <p>Notifications, waiting, mutes, automation, and updates.</p>
         </div>
       </header>
       <div ref={generalBodyRef} className="settings-body settings-general-body">
@@ -407,6 +410,8 @@ export function SettingsGeneral({ state }: { state: AppState }) {
           }
         />
 
+        <UpdatesSection />
+
       </div>
       </div>
       {page ? (
@@ -578,7 +583,7 @@ export function AppleIntelligenceSetting() {
       note={
         status && !status.available
           ? status.help
-          : "On-device drafting and summaries. Turn this off to stop all Apple Intelligence features in z8l."
+          : "On-device drafting, auto-fill suggestions, and summaries. Turn this off to stop all Apple Intelligence features in z8l."
       }
       extra={
         <PrefSwitch
@@ -596,6 +601,11 @@ export function AppleIntelligenceSetting() {
             onChange={(on) => patch({ draftedReplies: on })}
           />
           <ToggleRow
+            label="Auto-fill suggestions"
+            on={ai.replySuggestions}
+            onChange={(on) => patch({ replySuggestions: on })}
+          />
+          <ToggleRow
             label="Summaries"
             on={ai.summaries}
             onChange={(on) => patch({ summaries: on })}
@@ -603,6 +613,98 @@ export function AppleIntelligenceSetting() {
         </div>
       ) : null}
     </GeneralSection>
+  );
+}
+
+export function UpdatesSection() {
+  const [status, setStatus] = useState<AppUpdateStatus | null>(() => updatePreview());
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    const api = desktopAPI();
+    let live = true;
+    void api?.appVersion?.().then((info) => {
+      if (live) setStatus((current) => current ?? info);
+    });
+    const cancel =
+      api?.onUpdateStatus?.((next) => {
+        setStatus(next);
+        setPending(false);
+      }) ?? (() => {});
+    const preview = (event: Event) => {
+      setStatus((event as CustomEvent<AppUpdateStatus>).detail);
+      setPending(false);
+    };
+    if (isUiPreviewEnv()) window.addEventListener("z8l-preview-update", preview);
+    return () => {
+      live = false;
+      cancel();
+      if (isUiPreviewEnv()) window.removeEventListener("z8l-preview-update", preview);
+    };
+  }, []);
+
+  const view = updateRowView(status, pending);
+  const build = status?.current || appBuild;
+
+  async function act() {
+    const api = desktopAPI();
+    if (view.button.disabled || !view.button.action) return;
+    try {
+      if (view.button.action === "install") {
+        if (!api?.installUpdate) return;
+        setStatus(await api.installUpdate());
+        return;
+      }
+      if (!api?.checkForUpdates || !status?.packaged) return;
+      setPending(true);
+      setStatus(await api.checkForUpdates());
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Couldn't check for updates.";
+      setStatus((current) => ({
+        phase: "error",
+        version: current?.version ?? "",
+        current: current?.current ?? "",
+        packaged: current?.packaged ?? true,
+        message,
+      }));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section className="general-settings-well" data-settings-find={settingsFindId("Updates")}>
+      <div className="general-settings-section-head is-split">
+        <div>
+          <h3 className="general-settings-kicker">Updates</h3>
+          <p className="account-build-number">Build {build}</p>
+          <p className={view.warn ? "general-settings-note is-warn" : "general-settings-note"}>{view.note}</p>
+        </div>
+        <button
+          className={view.button.primary ? "ghost-chip is-primary" : "ghost-chip"}
+          type="button"
+          disabled={view.button.disabled}
+          onClick={() => void act()}
+        >
+          {view.button.label}
+        </button>
+      </div>
+      {view.bar ? (
+        <div
+          className={view.bar.fraction === null ? "update-progress is-indeterminate" : "update-progress"}
+          role="progressbar"
+          aria-label={view.bar.label}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          {...(view.bar.fraction === null ? {} : { "aria-valuenow": Math.round(view.bar.fraction * 100) })}
+        >
+          <span
+            className="update-progress-fill"
+            style={view.bar.fraction === null ? undefined : { transform: `scaleX(${view.bar.fraction})` }}
+          />
+        </div>
+      ) : null}
+    </section>
   );
 }
 

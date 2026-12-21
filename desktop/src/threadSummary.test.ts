@@ -106,3 +106,8 @@ test("peek cover fits line count, zero when off or dismissed", () => {
   assert.equal(summaryPeekCover(false, false, 2), 0);
   assert.equal(summaryPeekCover(true, true, 2), 0);
 });
+
+test("summaries off (toggle or no-reply) reserves no peek cover even with a ready strip", () => {
+  assert.equal(summaryPeekCover(false, false, 1), 0);
+  assert.equal(summaryPeekCover(false, false, 2), 0);
+});

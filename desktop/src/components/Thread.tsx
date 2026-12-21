@@ -14,7 +14,7 @@ import { UnsubscribeBar } from "./UnsubscribeBar";
 import { SummaryPeek, useThreadSummary } from "./ThreadSummary";
 import { summaryPeekCover } from "../threadSummary";
 import { PreviewDockContext, type PreviewDock } from "../previewDock";
-import { appleIntelligenceFeatureEnabled } from "../appleIntelligencePrefs";
+import { appleIntelligenceOnThread } from "../appleIntelligencePrefs";
 import { CopyLinkItems } from "./CopyLinkItems";
 import { findForwardChild, forwardDraftID, forwardThreadIDs, listForwardThreads } from "./ForwardPanel";
 import { playForwardChromeMorph, shotForwardChrome } from "../forwardChromeMorph";
@@ -590,10 +590,6 @@ export function Thread({
   const navState = useAppPick(["nav", "gmailLabels", "search"]);
   const searchQuery = navState.search;
   const prefs = useAppPrefs();
-  const draftedRepliesEnabled = appleIntelligenceFeatureEnabled(
-    prefs.appleIntelligence,
-    "draftedReplies",
-  );
   useShortcutBindings();
   const splitDrag = useSplitDrag();
   const [attachLanded, setAttachLanded] = useState(false);
@@ -618,9 +614,38 @@ export function Thread({
     () => shownThreadMessages(allMessages),
     [allMessages],
   );
+  const room = uniquedEmails(others.map((person) => person.email));
+  const lastOther = [...messages].reverse().find((message) => !isOwnMessage(message, selfEmails));
+  const storedTo = state.replyToEmailsByThread[conversation.id];
+  const addressingCustomized = Object.hasOwn(state.replyToEmailsByThread, conversation.id);
+  const defaultAddressing = {
+    ...(lastOther
+      ? replyAllFromMessage(lastOther, state.account?.email)
+      : replyAddressing({ mode: "replyAll", room, primary: room[0] })),
+    bcc: [] as string[],
+  };
+  const addressing = addressingCustomized
+    ? {
+        to: uniquedEmails(storedTo ?? []),
+        cc: uniquedEmails(state.replyCcByThread?.[conversation.id] ?? []),
+        bcc: uniquedEmails(state.replyBccByThread?.[conversation.id] ?? []),
+      }
+    : defaultAddressing;
+  const noReplyThread = replyTargetsAreNoReply(addressing);
+  const draftedRepliesEnabled = appleIntelligenceOnThread(
+    prefs.appleIntelligence,
+    "draftedReplies",
+    { noReply: noReplyThread },
+  );
+  const replySuggestionsEnabled = appleIntelligenceOnThread(
+    prefs.appleIntelligence,
+    "replySuggestions",
+    { noReply: noReplyThread },
+  );
   const threadSummary = useThreadSummary(
     conversation.id,
     `${messages.length}:${messages[messages.length - 1]?.id ?? ""}`,
+    noReplyThread,
   );
   const draftHasText = useReplyDraftHasText(conversation.id);
   const typers = useThreadTypers(conversation, messages);
@@ -1892,7 +1917,11 @@ export function Thread({
   }, [messages, state.people, state.account]);
 
   useEffect(() => {
-    if (!active || !draftedRepliesEnabled || !state.draftReplyAvailable || dismissed) return;
+    if (!active || !replySuggestionsEnabled || !state.draftReplyAvailable || dismissed) {
+      setSuggestedHTML(null);
+      setSuggesting(false);
+      return;
+    }
     if (draftHasText) return;
     const last = messages.at(-1);
     if (!last || isOwnMessage(last, selfEmails)) {
@@ -1923,14 +1952,14 @@ export function Thread({
     messages.length,
     messages.at(-1)?.id,
     state.draftReplyAvailable,
-    draftedRepliesEnabled,
+    replySuggestionsEnabled,
     dismissed,
     active,
   ]);
 
   const showsSuggestion =
     active &&
-    draftedRepliesEnabled &&
+    replySuggestionsEnabled &&
     state.draftReplyAvailable &&
     !dismissed &&
     !draftHasText &&
@@ -1938,7 +1967,7 @@ export function Thread({
     (suggesting || Boolean(suggestedHTML));
 
   const runDraft = async () => {
-    if (drafting || !draftedRepliesEnabled) return;
+    if (drafting || !draftedRepliesEnabled || noReplyThread) return;
     setDrafting(true);
     setDraftError(null);
     try {
@@ -1984,23 +2013,6 @@ export function Thread({
     threadMotionRuntime()?.flushExpandMotion(scroller.current);
   }, [expandedBranchIDs, expandedDigestIDs]);
   const findQueryActive = findOpen ? findQuery : "";
-  const room = uniquedEmails(others.map((person) => person.email));
-  const lastOther = [...messages].reverse().find((message) => !isOwnMessage(message, selfEmails));
-  const storedTo = state.replyToEmailsByThread[conversation.id];
-  const addressingCustomized = Object.hasOwn(state.replyToEmailsByThread, conversation.id);
-  const defaultAddressing = {
-    ...(lastOther
-      ? replyAllFromMessage(lastOther, state.account?.email)
-      : replyAddressing({ mode: "replyAll", room, primary: room[0] })),
-    bcc: [] as string[],
-  };
-  const addressing = addressingCustomized
-    ? {
-        to: uniquedEmails(storedTo ?? []),
-        cc: uniquedEmails(state.replyCcByThread?.[conversation.id] ?? []),
-        bcc: uniquedEmails(state.replyBccByThread?.[conversation.id] ?? []),
-      }
-    : defaultAddressing;
   const replyMode = addressingCustomized ? inferReplyMode(addressing, room) : "replyAll";
   const childOthers = forwardChild
     ? uniquedEmails(
@@ -2386,9 +2398,9 @@ export function Thread({
         ref={composerDock}
         aria-hidden={previewCount > 0 && !prefs.composerDuringPreview || undefined}
       >
-      <SummaryPeek summary={threadSummary} />
+      {noReplyThread ? null : <SummaryPeek summary={threadSummary} />}
       {draftError ? <div className="draft-reply-error">{draftError}</div> : null}
-      {!forwardPanel && replyTargetsAreNoReply(addressing) ? (
+      {!forwardPanel && noReplyThread ? (
         <div className="composer-card composer-noreply" role="status">
           <p>
             <span className="composer-parked-kicker">No reply</span>
@@ -2416,17 +2428,20 @@ export function Thread({
         }
         hubspotDraftId={forwardChild?.id ?? conversation.id}
         onDraftReply={
-          !draftedRepliesEnabled || (forwardPanel && !forwardChild)
+          noReplyThread || !draftedRepliesEnabled || (forwardPanel && !forwardChild)
             ? undefined
             : () => void runDraft()
         }
         isDraftingReply={drafting}
         draftReplyEnabled={
-          draftedRepliesEnabled && !(forwardPanel && !forwardChild) && state.draftReplyAvailable
+          !noReplyThread &&
+          draftedRepliesEnabled &&
+          !(forwardPanel && !forwardChild) &&
+          state.draftReplyAvailable
         }
         draftReplyHelp={state.draftReplyHelp}
-        suggestionHtml={!forwardPanel && showsSuggestion ? suggestedHTML : null}
-        suggestionPending={!forwardPanel && showsSuggestion && suggesting}
+        suggestionHtml={!noReplyThread && !forwardPanel && showsSuggestion ? suggestedHTML : null}
+        suggestionPending={!noReplyThread && !forwardPanel && showsSuggestion && suggesting}
         onAcceptSuggestion={() => {
           if (!suggestedHTML) return;
           actions().setThreadDraft(conversation.id, suggestedHTML);

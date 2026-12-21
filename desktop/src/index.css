@@ -5648,7 +5648,7 @@ button.theme-color-swatch:focus-visible {
   color: color-mix(in srgb, var(--danger) 62%, var(--text-2));
 }
 
-/* Settings > Updates download bar: thin, determinate, fills left to right. */
+/* Settings › General › Updates download bar: thin, determinate, fills left to right. */
 .update-progress {
   position: relative;
   height: 3px;

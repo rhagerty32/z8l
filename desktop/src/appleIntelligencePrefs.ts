@@ -1,5 +1,5 @@
 /**
- * Apple Intelligence feature switches. Settings › General ›
+ * Apple Intelligence feature switches. Settings › Compose ›
  * Apple Intelligence. The master switch turns every on-device model
  * feature off; each feature can also be turned off on its own.
  */
@@ -7,8 +7,10 @@
 export type AppleIntelligencePrefs = {
   /** Master switch. Off means no model calls at all. */
   enabled: boolean;
-  /** Drafted replies: composer button, slash item, palette, suggestions. */
+  /** On-device AI prompts: composer button, slash item, command palette. */
   draftedReplies: boolean;
+  /** Auto-fill / inline ghost text in an empty composer. Tab accepts it. */
+  replySuggestions: boolean;
   /** Thread summaries: the peek strip above the composer. */
   summaries: boolean;
 };
@@ -16,6 +18,7 @@ export type AppleIntelligencePrefs = {
 export const DEFAULT_APPLE_INTELLIGENCE_PREFS: AppleIntelligencePrefs = {
   enabled: true,
   draftedReplies: true,
+  replySuggestions: true,
   summaries: true,
 };
 
@@ -24,14 +27,22 @@ export function sanitizeAppleIntelligencePrefs(value: unknown): AppleIntelligenc
   const raw = value as Partial<Record<keyof AppleIntelligencePrefs, unknown>>;
   const bool = (input: unknown, fallback: boolean) =>
     typeof input === "boolean" ? input : fallback;
+  const draftedReplies = bool(raw.draftedReplies, DEFAULT_APPLE_INTELLIGENCE_PREFS.draftedReplies);
   return {
     enabled: bool(raw.enabled, DEFAULT_APPLE_INTELLIGENCE_PREFS.enabled),
-    draftedReplies: bool(raw.draftedReplies, DEFAULT_APPLE_INTELLIGENCE_PREFS.draftedReplies),
+    draftedReplies,
+    // Reply suggestions used to ship inside drafted replies. An existing
+    // opt-out of drafted replies stays an opt-out of auto-fill until the
+    // user sets this switch themselves.
+    replySuggestions: bool(
+      raw.replySuggestions,
+      typeof raw.draftedReplies === "boolean" ? draftedReplies : DEFAULT_APPLE_INTELLIGENCE_PREFS.replySuggestions,
+    ),
     summaries: bool(raw.summaries, DEFAULT_APPLE_INTELLIGENCE_PREFS.summaries),
   };
 }
 
-export type AppleIntelligenceFeature = "draftedReplies" | "summaries";
+export type AppleIntelligenceFeature = "draftedReplies" | "replySuggestions" | "summaries";
 
 /** A feature runs only when the master switch and its own switch are on. */
 export function appleIntelligenceFeatureEnabled(
@@ -39,4 +50,16 @@ export function appleIntelligenceFeatureEnabled(
   feature: AppleIntelligenceFeature,
 ): boolean {
   return prefs.enabled && prefs[feature];
+}
+
+/**
+ * On-device AI stays off on no-reply threads: there is nothing to draft
+ * or auto-fill, and the summary peek would sit above a dead composer.
+ */
+export function appleIntelligenceOnThread(
+  prefs: AppleIntelligencePrefs,
+  feature: AppleIntelligenceFeature,
+  input: { noReply: boolean },
+): boolean {
+  return !input.noReply && appleIntelligenceFeatureEnabled(prefs, feature);
 }

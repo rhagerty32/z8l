@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState }
 import { RefreshCw, X } from "lucide-react";
 import { desktopAPI } from "../desktopApi";
 import { useAppPrefs } from "../appPrefs";
-import { appleIntelligenceFeatureEnabled } from "../appleIntelligencePrefs";
+import { appleIntelligenceOnThread } from "../appleIntelligencePrefs";
 import { AppleIntelligenceIcon } from "./AppleIntelligenceIcon";
 import {
   SUMMARY_DISMISSALS_KEY,
@@ -25,10 +25,13 @@ import {
  * a new message arrives. Generation and caching live in the main process
  * (electron/summaries.ts); summaries are on-device and never leave the Mac.
  */
-export function useThreadSummary(conversationID: string, threadKey: string) {
-  const summariesEnabled = appleIntelligenceFeatureEnabled(
+export function useThreadSummary(conversationID: string, threadKey: string, noReply = false) {
+  // Settings › Compose › Apple Intelligence › Summaries, and never on a
+  // no-reply thread (the peek would sit above a composer that cannot send).
+  const summariesEnabled = appleIntelligenceOnThread(
     useAppPrefs().appleIntelligence,
     "summaries",
+    { noReply },
   );
   const lastMessageID = threadKey.includes(":") ? threadKey.slice(threadKey.indexOf(":") + 1) : "";
   const [state, dispatch] = useReducer(reduceSummary, initialSummaryState);

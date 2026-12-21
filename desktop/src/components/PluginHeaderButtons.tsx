@@ -10,6 +10,7 @@ import {
   usePluginHeaderOrder,
   type PluginHeaderId,
 } from "../pluginHeaderOrder";
+import { GoHighLevelHeaderButton } from "./GoHighLevelSend";
 import { GrokBotHeaderButton } from "./GrokBotSend";
 import { LinearHeaderButton } from "./LinearSend";
 import { MuseHeaderButton } from "./MuseSend";
@@ -106,6 +107,7 @@ export function PluginHeaderButtons({
     if (id === "muse") return <MuseHeaderButton conversation={conversation} />;
     if (id === "slack") return <SlackHeaderButton conversation={conversation} messages={messages} state={state} />;
     if (id === "linear") return <LinearHeaderButton conversation={conversation} messages={messages} state={state} />;
+    if (id === "gohighlevel") return <GoHighLevelHeaderButton conversation={conversation} />;
     return <TickTickHeaderButton conversation={conversation} />;
   };
 

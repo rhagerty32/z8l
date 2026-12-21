@@ -1,5 +1,6 @@
 import { Plug } from "lucide-react";
 import { useSyncExternalStore } from "react";
+import gohighlevelIcon from "../assets/gohighlevel.svg";
 import grokBotIcon from "../assets/grokbot.png";
 import linearIcon from "../assets/linear.svg";
 import museIcon from "../assets/muse.svg";
@@ -9,6 +10,7 @@ import { closePluginModal, openPluginModal, pluginModalSnapshot, subscribePlugin
 import { usePluginHeaderOrder, type PluginHeaderId } from "../pluginHeaderOrder";
 import { getState, subscribe } from "../store";
 import { restoreContextMenuFocus, MenuItem, MenuSubmenu } from "./ContextMenu";
+import { GoHighLevelPopover } from "./GoHighLevelSend";
 import { GrokBotSendModal } from "./GrokBotSend";
 import { LinearPopover } from "./LinearSend";
 import { MuseSendModal } from "./MuseSend";
@@ -67,6 +69,16 @@ export function PluginModalsHost() {
       />
     );
   }
+  if (request.kind === "gohighlevel") {
+    return (
+      <GoHighLevelPopover
+        conversation={conversation}
+        messages={messages}
+        triggerRef={{ current: restore }}
+        onClose={() => finish(true, restore)}
+      />
+    );
+  }
   return (
     <LinearPopover
       conversation={conversation}
@@ -101,6 +113,7 @@ export function PluginMenuItems({
     slack: { label: "Slack", icon: slackIcon },
     linear: { label: "Linear", icon: linearIcon },
     ticktick: { label: "TickTick", icon: ticktickIcon },
+    gohighlevel: { label: "GoHighLevel", icon: gohighlevelIcon },
   };
   return (
     <MenuSubmenu label="Plugins" icon={<Plug size={14} strokeWidth={1.75} />}>

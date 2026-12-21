@@ -157,6 +157,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "accounts", label: "Local search", keywords: "search local hybrid semantic gmail index" },
   { section: "accounts", label: "Downloads", keywords: "download folder attachments save" },
   { section: "accounts", label: "Updates", keywords: "version build check github release" },
+  { section: "integrations", label: "GoHighLevel", keywords: "integrations gohighlevel ghl highlevel crm contacts private integration token location" },
 ];
 
 export function settingsFindId(label: string): string {

@@ -1,3 +1,4 @@
+import { gohighlevelTokenStore } from "./gohighlevelToken.js";
 import { hubspotTokenStore } from "./hubspotToken.js";
 import { linearTokenStore } from "./linearToken.js";
 import { prefsStore } from "./mailStore.js";
@@ -39,5 +40,6 @@ export function migratePluginSecrets(): PluginSecretBundle {
   slackTokenStore.load();
   linearTokenStore.load();
   ticktickTokenStore.load();
+  gohighlevelTokenStore.load();
   return loadPluginSecrets();
 }

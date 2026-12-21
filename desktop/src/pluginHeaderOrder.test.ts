@@ -16,7 +16,7 @@ test("an empty save keeps Grok, Muse, Slack, Linear, then TickTick", () => {
 
 test("a saved order wins and unknown ids are dropped", () => {
   assert.deepEqual(sanitizePluginHeaderOrder(["linear", "nope", "muse", "muse"]), ["linear", "muse"]);
-  assert.deepEqual(orderedPluginHeaderIds(["linear", "muse"]), ["linear", "muse", "grok", "slack", "ticktick"]);
+  assert.deepEqual(orderedPluginHeaderIds(["linear", "muse"]), ["linear", "muse", "grok", "slack", "ticktick", "gohighlevel"]);
 });
 
 test("moving an icon uses the slot in the visible row", () => {
@@ -25,9 +25,10 @@ test("moving an icon uses the slot in the visible row", () => {
 });
 
 test("a hidden plugin keeps its place when the visible icons move", () => {
-  assert.deepEqual(mergePluginHeaderOrder(["grok", "muse", "slack", "linear", "ticktick"], ["linear", "grok", "muse"]), [
+  assert.deepEqual(mergePluginHeaderOrder(["grok", "muse", "slack", "linear", "ticktick", "gohighlevel"], ["linear", "grok", "muse"]), [
     "linear",
     "ticktick",
+    "gohighlevel",
     "grok",
     "muse",
     "slack",

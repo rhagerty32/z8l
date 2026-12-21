@@ -1,0 +1,110 @@
+import { useSyncExternalStore } from "react";
+import { desktopAPI } from "./desktopApi";
+import { isUiPreviewEnv } from "./uiPreview";
+
+export type GoHighLevelState = {
+  configured: boolean;
+  locationId: string;
+  /** Composer toggle: log sent mail as a note on matched GoHighLevel contacts. */
+  logOnSend: boolean;
+};
+
+const LOG_KEY = "z8l.gohighlevelLogOnSend";
+
+function loadLogOnSend(): boolean {
+  try {
+    return localStorage.getItem(LOG_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+const listeners = new Set<() => void>();
+let snapshot: GoHighLevelState = {
+  configured: isUiPreviewEnv(),
+  locationId: "",
+  logOnSend: loadLogOnSend(),
+};
+
+function emit() {
+  for (const listener of listeners) listener();
+}
+
+function setState(patch: Partial<GoHighLevelState>) {
+  snapshot = { ...snapshot, ...patch };
+  emit();
+}
+
+export function subscribeGoHighLevel(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function getGoHighLevel(): GoHighLevelState {
+  return snapshot;
+}
+
+export async function refreshGoHighLevelStatus() {
+  if (isUiPreviewEnv()) {
+    setState({ configured: true });
+    return;
+  }
+  const api = desktopAPI();
+  if (!api?.gohighlevelStatus) {
+    setState({ configured: false, locationId: "" });
+    return;
+  }
+  try {
+    const status = await api.gohighlevelStatus();
+    setState({ configured: Boolean(status?.configured), locationId: status?.locationId ?? "" });
+  } catch {
+    setState({ configured: false, locationId: "" });
+  }
+}
+
+export async function saveGoHighLevelCredentials(token: string, locationId: string) {
+  const api = desktopAPI();
+  if (!api?.gohighlevelSetCredentials) throw new Error("GoHighLevel needs the Electron app.");
+  const status = await api.gohighlevelSetCredentials(token, locationId);
+  setState({ configured: Boolean(status?.configured), locationId: status?.locationId ?? "" });
+}
+
+export async function disconnectGoHighLevel() {
+  const api = desktopAPI();
+  if (api?.gohighlevelDisconnect) {
+    const status = await api.gohighlevelDisconnect();
+    setState({ configured: Boolean(status?.configured), locationId: status?.locationId ?? "" });
+  } else {
+    setState({ configured: false, locationId: "" });
+  }
+}
+
+export function setGoHighLevelLogOnSend(on: boolean) {
+  try {
+    localStorage.setItem(LOG_KEY, on ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+  setState({ logOnSend: on });
+}
+
+export function useGoHighLevel() {
+  return useSyncExternalStore(subscribeGoHighLevel, getGoHighLevel, getGoHighLevel);
+}
+
+export const GOHIGHLEVEL_PREVIEW_CONTACTS = [
+  {
+    id: "preview-1",
+    name: "Sam Lee",
+    email: "sam@example.com",
+    phone: "",
+    companyName: "Acme",
+    tags: ["vip", "lead"],
+    assignedTo: "",
+  },
+];
+
+export const GOHIGHLEVEL_PREVIEW_WORKFLOWS = [
+  { id: "preview-w1", name: "Welcome sequence", status: "published" },
+  { id: "preview-w2", name: "Reactivation", status: "draft" },
+];

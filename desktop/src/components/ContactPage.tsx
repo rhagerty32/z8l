@@ -15,8 +15,9 @@ import {
   relativeDayLabel,
   typicalReplyLabel,
 } from "../contactPageData";
-import { desktopAPI, type ContactHistory, type HubSpotRecord } from "../desktopApi";
+import { desktopAPI, type ContactHistory, type GoHighLevelContact, type HubSpotRecord } from "../desktopApi";
 import { useHubSpot } from "../hubspotStore";
+import { refreshGoHighLevelStatus, useGoHighLevel } from "../gohighlevelStore";
 import { addMutedSender, isSenderMuted, removeMutedSender, useAppPrefs } from "../appPrefs";
 import { selfEmailSet } from "../person";
 import { actions, detectedPerson, getState, useAppPick } from "../store";
@@ -40,12 +41,14 @@ export function ContactPage({ email }: { email: string }) {
   const notes = useContactNotes();
   const prefs = useAppPrefs();
   const hubspot = useHubSpot();
+  const gohighlevel = useGoHighLevel();
   const [history, setHistory] = useState<ContactHistory | null>(null);
   const [query, setQuery] = useState("");
   const [showAllThreads, setShowAllThreads] = useState(false);
   const [showAllFiles, setShowAllFiles] = useState(false);
   const [draft, setDraft] = useState<ContactEditDraft | null>(null);
   const [hubspotRecords, setHubspotRecords] = useState<HubSpotRecord[]>([]);
+  const [gohighlevelContacts, setGoHighLevelContacts] = useState<GoHighLevelContact[]>([]);
   const firstFieldRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLElement>(null);
 
@@ -119,6 +122,29 @@ export function ContactPage({ email }: { email: string }) {
       cancelled = true;
     };
   }, [email, hubspot.apiConfigured]);
+
+  useEffect(() => {
+    void refreshGoHighLevelStatus();
+  }, []);
+
+  useEffect(() => {
+    if (!gohighlevel.configured) {
+      setGoHighLevelContacts([]);
+      return;
+    }
+    let cancelled = false;
+    desktopAPI()
+      ?.gohighlevelLookup?.([email])
+      .then((contacts) => {
+        if (!cancelled) setGoHighLevelContacts(contacts ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setGoHighLevelContacts([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [email, gohighlevel.configured]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -331,7 +357,7 @@ export function ContactPage({ email }: { email: string }) {
               </section>
             ) : null}
 
-            {links.length > 0 || hubspotRecords.length > 0 ? (
+            {links.length > 0 || hubspotRecords.length > 0 || gohighlevelContacts.length > 0 ? (
               <section aria-label="Links">
                 <span className="person-popover-kicker">Links</span>
                 <div className="contact-page-links">
@@ -342,6 +368,17 @@ export function ContactPage({ email }: { email: string }) {
                       </span>
                       <span>{link.label}</span>
                     </a>
+                  ))}
+                  {gohighlevelContacts.map((contact) => (
+                    <span key={contact.id} className="contact-page-link is-static">
+                      <span className="contact-page-link-badge is-gohighlevel" aria-hidden>
+                        GoHighLevel
+                      </span>
+                      <span>
+                        Contact · {contact.name}
+                        {contact.tags.length ? ` · ${contact.tags.join(", ")}` : ""}
+                      </span>
+                    </span>
                   ))}
                   {hubspotRecords.map((record) => (
                     <span key={`${record.kind}:${record.id}`} className="contact-page-link is-static">

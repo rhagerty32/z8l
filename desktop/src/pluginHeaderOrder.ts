@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { mergeSidebarOrder, moveSidebarItem, orderSidebarItems, sanitizeSidebarIdOrder } from "./sidebarOrder.ts";
 
-export const PLUGIN_HEADER_IDS = ["grok", "muse", "slack", "linear", "ticktick"] as const;
+export const PLUGIN_HEADER_IDS = ["grok", "muse", "slack", "linear", "ticktick", "gohighlevel"] as const;
 export type PluginHeaderId = (typeof PLUGIN_HEADER_IDS)[number];
 
 const STORAGE_KEY = "z8l.pluginHeaderOrder";

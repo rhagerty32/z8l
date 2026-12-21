@@ -33058,6 +33058,10 @@ a.contact-page-link:hover {
   color: #ff7a59;
 }
 
+.contact-page-link-badge.is-gohighlevel {
+  color: #2e8bff;
+}
+
 .contact-page-notes-scope {
   color: var(--text-3);
   font-size: var(--type-kicker);

@@ -140,6 +140,8 @@ import {
 import { allowReplyFieldFocus, replyFocusShouldStick, shouldFocusReplyOnButtonClick } from "../replyFocus";
 import { beginOverlayGesture, overlayPointerHeld } from "../recipientGesture";
 import { hubspotAddressConfigured, refreshHubSpotApi, useHubSpot } from "../hubspotStore";
+import { refreshGoHighLevelStatus, setGoHighLevelLogOnSend, useGoHighLevel } from "../gohighlevelStore";
+import gohighlevelIcon from "../assets/gohighlevel.svg";
 import { isUiPreviewEnv } from "../uiPreview";
 import { SendLaterMenu } from "./SendLaterMenu";
 import { ReviewMenu } from "./ReviewBar";
@@ -576,6 +578,8 @@ export function Composer({
   const mentionDropCc = useAppPrefs().mentionDropCc;
   const snippets = useSlashSnippets();
   const hubspot = useHubSpot();
+  const gohighlevel = useGoHighLevel();
+  const showGoHighLevel = gohighlevel.configured;
   const showHubSpot = hubspotAddressConfigured(hubspot.bccAddress) || hubspot.apiConfigured;
   const hubspotEmails = uniquedEmails([
     ...(addressing?.to ?? []),
@@ -672,6 +676,7 @@ export function Composer({
 
   useEffect(() => {
     refreshHubSpotApi();
+    void refreshGoHighLevelStatus();
   }, []);
 
   useEffect(() => {
@@ -2940,6 +2945,20 @@ export function Composer({
                   ) : null}
                   {showHubSpot ? (
                     <ComposerHubSpotMenu draftId={hubspotDraftId} recipientEmails={hubspotEmails} />
+                  ) : null}
+                  {showGoHighLevel ? (
+                    <button
+                      className={gohighlevel.logOnSend ? "composer-tool is-active" : "composer-tool"}
+                      type="button"
+                      data-composer-tool=""
+                      title={gohighlevel.logOnSend ? "Logging to GoHighLevel on send" : "Log to GoHighLevel on send"}
+                      aria-label="Log to GoHighLevel on send"
+                      aria-pressed={gohighlevel.logOnSend}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setGoHighLevelLogOnSend(!gohighlevel.logOnSend)}
+                    >
+                      <img src={gohighlevelIcon} alt="" width={15} height={15} draggable={false} />
+                    </button>
                   ) : null}
                 </div>
                 {editorSettings.showBold ||

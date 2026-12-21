@@ -20,7 +20,7 @@ import {
   isRecordingShortcut,
   isTypingTarget,
 } from "../shortcuts";
-import { actions, useAppState, type AppState, type SettingsSection } from "../store";
+import { actions, useAppSelector, type AppState, type SettingsSection } from "../store";
 import { labelPreview, settingsPreview, settingsPreviewFocusKey } from "../uiPreview";
 import { restoreContextMenuFocus } from "./ContextMenu";
 import { Icon } from "../icons";
@@ -124,8 +124,20 @@ function settingsReturnTarget(stored: HTMLElement | null): HTMLElement | null {
 }
 
 /** Mounted only while Settings is open. */
+// Only the slices Settings actually renders. Background sync ticks
+// (syncFraction, send queue, selection, compose…) must not repaint the modal.
+const SETTINGS_KEYS = [
+  "account", "settingsSection", "settingsOpen", "people", "conversations",
+  "syncLabel", "google", "nav", "gmailLabels", "uiPreview", "oauthConfigured",
+  "electron", "messages", "listFill", "authError", "signingIn",
+  "listPrefixes", "labelHotkeys",
+] as const;
+
 export function SettingsModal() {
-  const state = useAppState();
+  const state = useAppSelector(
+    (s) => s,
+    (a, b) => SETTINGS_KEYS.every((key) => Object.is(a[key], b[key])),
+  );
   return <SettingsModalView state={state} />;
 }
 

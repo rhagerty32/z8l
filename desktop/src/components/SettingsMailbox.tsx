@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { desktopAPI, type FilterDraftWire, type VacationWire } from "../desktopApi";
 import { settingsFindId } from "../settingsKeyboard";
 import type { AppState } from "../store";
+import { sidebarUserLabels } from "../todo";
+import { ToggleRow } from "./SettingsGeneral";
 
 /** Gmail filters + vacation responder, in Account settings. Gmail is the store; z8l is a form over it. */
 
@@ -46,7 +48,7 @@ export function SettingsMailbox({ state }: { state: AppState }) {
     }
   };
 
-  const labels = state.gmailLabels.filter((label) => label.id.startsWith("Label_"));
+  const labels = sidebarUserLabels(state.gmailLabels).filter((label) => label.id.startsWith("Label_"));
 
   return (
     <>
@@ -82,58 +84,34 @@ export function SettingsMailbox({ state }: { state: AppState }) {
         ) : (
           <p className="account-settings-note">No filters yet, or Gmail settings access hasn't been granted.</p>
         )}
-        <div className="pref-control-stack">
+        <div className="pref-control-stack mailbox-form">
           <input
+            className="settings-text-input"
             aria-label="Filter from"
             placeholder="From (email or domain)"
             value={draft.from ?? ""}
             onChange={(e) => setDraft({ ...draft, from: e.target.value })}
           />
           <input
+            className="settings-text-input"
             aria-label="Filter subject"
             placeholder="Subject contains"
             value={draft.subject ?? ""}
             onChange={(e) => setDraft({ ...draft, subject: e.target.value })}
           />
           <input
+            className="settings-text-input"
             aria-label="Filter search terms"
             placeholder="Search terms (Gmail syntax)"
             value={draft.query ?? ""}
             onChange={(e) => setDraft({ ...draft, query: e.target.value })}
           />
-          <label>
-            <input
-              type="checkbox"
-              checked={Boolean(draft.skipInbox)}
-              onChange={(e) => setDraft({ ...draft, skipInbox: e.target.checked })}
-            />{" "}
-            Skip inbox (archive)
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={Boolean(draft.markRead)}
-              onChange={(e) => setDraft({ ...draft, markRead: e.target.checked })}
-            />{" "}
-            Mark as read
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={Boolean(draft.star)}
-              onChange={(e) => setDraft({ ...draft, star: e.target.checked })}
-            />{" "}
-            Star it
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={Boolean(draft.trash)}
-              onChange={(e) => setDraft({ ...draft, trash: e.target.checked })}
-            />{" "}
-            Delete it
-          </label>
+          <ToggleRow label="Skip inbox (archive)" on={Boolean(draft.skipInbox)} onChange={(on) => setDraft({ ...draft, skipInbox: on })} />
+          <ToggleRow label="Mark as read" on={Boolean(draft.markRead)} onChange={(on) => setDraft({ ...draft, markRead: on })} />
+          <ToggleRow label="Star it" on={Boolean(draft.star)} onChange={(on) => setDraft({ ...draft, star: on })} />
+          <ToggleRow label="Delete it" on={Boolean(draft.trash)} onChange={(on) => setDraft({ ...draft, trash: on })} />
           <select
+            className="settings-text-input mailbox-select"
             aria-label="Apply label"
             value={draft.labelId ?? ""}
             onChange={(e) => setDraft({ ...draft, labelId: e.target.value || undefined })}
@@ -146,7 +124,7 @@ export function SettingsMailbox({ state }: { state: AppState }) {
             ))}
           </select>
           <button
-            className="ghost-chip is-primary"
+            className="primary-chip mailbox-submit"
             type="button"
             disabled={busy}
             onClick={() =>
@@ -166,38 +144,26 @@ export function SettingsMailbox({ state }: { state: AppState }) {
           <p className="account-settings-note">Gmail auto-replies while this is on.</p>
         </div>
         {vacation ? (
-          <div className="pref-control-stack">
-            <label>
-              <input
-                type="checkbox"
-                checked={vacation.enableAutoReply}
-                onChange={(e) => setVacation({ ...vacation, enableAutoReply: e.target.checked })}
-              />{" "}
-              Vacation responder on
-            </label>
+          <div className="pref-control-stack mailbox-form">
+            <ToggleRow label="Vacation responder on" on={vacation.enableAutoReply} onChange={(on) => setVacation({ ...vacation, enableAutoReply: on })} />
             <input
+              className="settings-text-input"
               aria-label="Auto-reply subject"
               placeholder="Subject"
               value={vacation.responseSubject}
               onChange={(e) => setVacation({ ...vacation, responseSubject: e.target.value })}
             />
             <textarea
+              className="settings-text-input mailbox-textarea"
               aria-label="Auto-reply message"
               placeholder="Message"
               rows={5}
               value={vacation.responseBodyPlainText}
               onChange={(e) => setVacation({ ...vacation, responseBodyPlainText: e.target.value })}
             />
-            <label>
-              <input
-                type="checkbox"
-                checked={vacation.restrictToContacts}
-                onChange={(e) => setVacation({ ...vacation, restrictToContacts: e.target.checked })}
-              />{" "}
-              Only reply to my contacts
-            </label>
+            <ToggleRow label="Only reply to my contacts" on={vacation.restrictToContacts} onChange={(on) => setVacation({ ...vacation, restrictToContacts: on })} />
             <button
-              className="ghost-chip is-primary"
+              className="primary-chip mailbox-submit"
               type="button"
               disabled={busy}
               onClick={() =>

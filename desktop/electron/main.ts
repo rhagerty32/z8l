@@ -437,6 +437,8 @@ function attachWindowPlacement(win: BrowserWindow) {
   });
 }
 
+const mailWatchProcess = process.argv.includes("--mailwatch");
+
 // --- Opt-in telemetry: crash reports + usage statistics (both off by default) ---
 // Settings › General toggles publish here; state + queue live under
 // <userData>/crash-reports/, counters in <userData>/usage-stats.json.
@@ -489,6 +491,7 @@ const recentErrorFingerprints = new Map<string, number>();
 
 /** Usage "errors" counter, deduped so a crash loop counts once per 10 minutes. */
 function noteErrorForUsage(input: CrashCaptureInput): void {
+  if (mailWatchProcess) return; // watcher shares userData; main app owns counters
   try {
     const error = input.error instanceof Error ? input.error : null;
     const fingerprint = crashFingerprint({
@@ -528,7 +531,12 @@ async function countedPlugin<T>(plugin: string, run: () => Promise<T>): Promise<
   const result = await run();
   const ok =
     result == null || typeof result !== "object" || !("ok" in result) || (result as { ok: unknown }).ok !== false;
-  if (ok) countUsage(usageDeps(), { plugin });
+  if (ok) {
+    const counted = countUsage(usageDeps(), { plugin });
+    console.log(`[z8l] usage: plugin ${plugin} ${counted ? "counted" : "not counted (opted out or unconfigured)"}`);
+  } else {
+    console.log(`[z8l] usage: plugin ${plugin} not counted (action failed)`);
+  }
   return result;
 }
 
@@ -543,10 +551,13 @@ function startTelemetry(): void {
   if (telemetryStarted) return;
   telemetryStarted = true;
   syncWorker.onReceivedMail = (count) => countUsage(usageDeps(), "emails_received", count);
+  syncWorker.onEmailSent = () => countUsage(usageDeps(), "emails_sent");
   countUsage(usageDeps(), "launches");
   const flushAll = () => {
     void flushCrashQueue(crashDeps());
-    void flushUsageStats(usageDeps());
+    // Include today's partial batch so stats land within the hour, not
+    // only at quit/midnight; subtract-on-ack prevents double counting.
+    void flushUsageStats(usageDeps(), { includeToday: true });
   };
   const launchTimer = setTimeout(flushAll, 15_000);
   launchTimer.unref?.();
@@ -890,11 +901,7 @@ function registerIpc() {
   ipcMain.handle("z8l:hash-attachments", (_event, items: unknown) =>
     syncWorker.hashAttachments(Array.isArray(items) ? (items as FetchAttachmentPayload[]) : []),
   );
-  ipcMain.handle("z8l:send-mail", async (_event, payload: SendMailPayload) => {
-    const result = await syncWorker.sendMail(payload);
-    countUsage(usageDeps(), "emails_sent");
-    return result;
-  });
+  ipcMain.handle("z8l:send-mail", (_event, payload: SendMailPayload) => syncWorker.sendMail(payload));
   ipcMain.handle("z8l:queue-send", (_event, payload: SendMailPayload, delayMs: number) =>
     syncWorker.queueSend(payload, typeof delayMs === "number" ? delayMs : 5000),
   );
@@ -1483,7 +1490,6 @@ try {
   console.log("[z8l] log setup failed:", error instanceof Error ? error.message : error);
 }
 
-const mailWatchProcess = process.argv.includes("--mailwatch");
 
 app.whenReady().then(() => {
   if (mailWatchProcess) {
@@ -1589,7 +1595,6 @@ app.on("before-quit", (event) => {
   dragReleaseTimers.clear();
   attachmentFiles?.clear();
   clearAppPresence();
-  void flushUsageStats(usageDeps(), { includeToday: true });
   syncWorker.flushCache();
   typing.stop();
   if (apnsQuietSent) return;
@@ -1600,7 +1605,14 @@ app.on("before-quit", (event) => {
   // still unsent at the cap completes on next launch, and an offline Mac
   // must not hold up quitting (Squirrel can't swap the app until z8l exits).
   void Promise.race([
-    Promise.allSettled([markApnsQuiet(), syncWorker.flushQueuedSends()]),
+    Promise.allSettled([
+      markApnsQuiet(),
+      syncWorker.flushQueuedSends(),
+      // Awaited (bounded by the race cap): fire-and-forget here lost the
+      // upload whenever APNs/queue settled before the fetch finished.
+      flushUsageStats(usageDeps(), { includeToday: true }),
+      flushCrashQueue(crashDeps()),
+    ]),
     new Promise<void>((resolve) => setTimeout(resolve, 15_000)),
   ]).finally(() => app.quit());
 });

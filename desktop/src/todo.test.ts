@@ -7,6 +7,7 @@ import {
   findTodoLabel,
   applyHeldLabelRemoves,
   inTodoList,
+  isSystemLabelName,
   isTodoBackingLabel,
   isTodoBackingLabelName,
   labelsForRowChips,
@@ -23,6 +24,12 @@ test("backing label name and hiding from sidebar labels", () => {
   assert.equal(isTodoBackingLabel(todoLabel), true);
   assert.equal(isTodoBackingLabel(work), false);
   assert.deepEqual(sidebarUserLabels([todoLabel, work]), [work]);
+  // Snooze/mute mirrors and any future z8l/* label hide the same way.
+  const snoozed: GmailLabel = { id: "Label_snoozed", name: "z8l/Snoozed", type: "user" };
+  const muted: GmailLabel = { id: "Label_muted", name: "Z8L/Muted", type: "user" };
+  assert.equal(isSystemLabelName("z8l/To do"), true);
+  assert.equal(isSystemLabelName("Work/z8l"), false);
+  assert.deepEqual(sidebarUserLabels([todoLabel, snoozed, muted, work]), [work]);
   assert.deepEqual(labelsForRowChips([todoLabel, work]), [work]);
   assert.deepEqual(findTodoLabel([work, todoLabel]), todoLabel);
   assert.equal(resolveTodoLabelId([work]), null);

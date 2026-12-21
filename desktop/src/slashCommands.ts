@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { editorPlainText } from "./editorSettings";
 import type { GmailLabel, Person } from "./types";
+import { isSystemLabelName } from "./todo";
 
 export const SLASH_RESERVED = new Set(["quote", "unquote", "solo", "all", "label", "draft"]);
 
@@ -300,7 +301,7 @@ function soloItems(query: string, people: Person[]): SlashMenuItem[] {
 function labelItems(query: string, labels: SlashLabel[]): SlashMenuItem[] {
   const q = query.trim();
   const key = q.toLowerCase();
-  const matches = labels.filter((label) => !key || label.name.toLowerCase().includes(key));
+  const matches = labels.filter((label) => !isSystemLabelName(label.name) && (!key || label.name.toLowerCase().includes(key)));
   const items: SlashMenuItem[] = matches.slice(0, 7).map((label) => ({
     id: `label-${label.id || label.name}`,
     title: `/label ${label.name}`,
@@ -308,7 +309,7 @@ function labelItems(query: string, labels: SlashLabel[]): SlashMenuItem[] {
     icon: "label",
     payload: { kind: "label", label },
   }));
-  if (q && !matches.some((label) => label.name.toLowerCase() === key)) {
+  if (q && !isSystemLabelName(q) && !matches.some((label) => label.name.toLowerCase() === key)) {
     items.unshift({
       id: `label-new-${key}`,
       title: `/label ${q}`,

@@ -360,7 +360,7 @@ export function PersonProfilePopover({
       if (target && document.activeElement !== target) target.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(id);
-  }, [placed, person.email, files.length, previewSeed]);
+  }, [placed, person.email, previewSeed]); // files.length excluded: sync adding a file must not steal focus
 
   useEffect(() => {
     const onDown = (event: MouseEvent) => {

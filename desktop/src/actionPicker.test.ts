@@ -51,6 +51,10 @@ test("label options toggle, filter, and offer create when nothing matches", () =
   assert.equal(created[0]?.kind, "create");
   assert.equal(created[0]?.label, "Create “Travel”");
   assert.equal(labelPickerOptions(labels, selected, "work")[0]?.kind, "option");
+  // z8l system labels never appear in the manual picker.
+  const withSystem = [...labels, { id: "todo", name: "z8l/To do" }, { id: "snoozed", name: "z8l/Snoozed" }];
+  assert.deepEqual(labelPickerOptions(withSystem, selected, "").map((row) => row.id), ["invoices", "work"]);
+  assert.deepEqual(labelPickerOptions(withSystem, selected, "z8l/to").map((row) => row.id), []);
 });
 
 test("label edits are the add and remove delta", () => {

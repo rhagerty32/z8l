@@ -15,7 +15,12 @@ import { useAppSelector } from "../../store";
 /** Configure (Figma S6). Every change applies right away and only backfills what is new. */
 export function SpaceConfigure({ space, data }: { space: Space; data: SpaceData }) {
   const [name, setName] = useState(space.name);
-  useEffect(() => setName(space.name), [space.id, space.name]);
+  const syncedName = useRef(space.name);
+  useEffect(() => {
+    // A shared pull must not overwrite an in-progress edit.
+    if (name === syncedName.current) setName(space.name);
+    syncedName.current = space.name;
+  }, [space.id, space.name]);
   const commitName = () => {
     if (name.trim() && name !== space.name) spacesActions.rename(space.id, name);
     else setName(space.name);

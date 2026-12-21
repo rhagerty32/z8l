@@ -118,6 +118,8 @@ import { EmptyState, SurfaceHint } from "./EmptyState";
 import { goSequenceParts, goTargetForShortcut, type GoContext } from "../goTo";
 import { requestComposerCommand, type ComposerCommand } from "../composerCommands";
 import { arriveAtNav } from "../mailboxLanding";
+import { sidebarUserLabels } from "../todo";
+import { useActivePlugins, type ActivePlugins } from "../pluginActive";
 import { requestSettingsNav } from "../settingsKeyboard";
 import { defaultInboxNav, shortcutNavLabel } from "../inboxSort";
 import {
@@ -500,6 +502,7 @@ function CommandPaletteView({
   const activeRef = useRef<HTMLButtonElement>(null);
   const seededQuery = useRef<string | null>(openingQuery);
   const multi = useThreadMultiSelect();
+  const activePlugins = useActivePlugins();
   useShortcutBindings();
   const multiKey = multi.ids.join("\0");
   const [filesExpanded, setFilesExpanded] = useState(false);
@@ -528,10 +531,10 @@ function CommandPaletteView({
   const queryKey = query.trim();
   // The command catalog allocates every icon. Build it when mail or the selection changes, not on each character.
   const commands = useMemo(
-    () => paletteCommands(state, () => helpRef.current(), () => goRef.current(), multi.ids),
+    () => paletteCommands(state, () => helpRef.current(), () => goRef.current(), multi.ids, activePlugins),
     // Callbacks are read from refs so a new function identity does not rebuild the catalog.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state, multiKey, vertical],
+    [state, multiKey, vertical, activePlugins],
   );
   const [fileHeld, setFileHeld] = useState<{ key: string; hits: FileHit[]; total: number } | null>(null);
   const [mailHeld, setMailHeld] = useState<{
@@ -608,9 +611,11 @@ function CommandPaletteView({
     setFilesExpanded(false);
   }, [query]);
 
+  // Scroll only when the active index moves — rows rebuild on every sync tick
+  // and must not yank the list back while the user mouse-scrolls.
   useLayoutEffect(() => {
     activeRef.current?.scrollIntoView({ block: "nearest" });
-  }, [activeIndex, rows]);
+  }, [activeIndex]);
 
   // Once the user moves to a mail row, a late `final` stage keeps that row where it is.
   useEffect(() => {
@@ -1186,7 +1191,7 @@ function paletteTarget(state: AppState, multiIds: string[]): {
   };
 }
 
-function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteCommand[] {
+function threadPaletteCommands(state: AppState, multiIds: string[], active: ActivePlugins): PaletteCommand[] {
   const target = paletteTarget(state, multiIds);
   const selected = target?.anchor ?? null;
   const id = selected?.id ?? null;
@@ -1676,7 +1681,7 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
     },
   );
 
-  for (const label of state.gmailLabels) {
+  for (const label of sidebarUserLabels(state.gmailLabels)) {
     const on = applied.has(label.id);
     const hotkey = state.labelHotkeys[label.id];
     commands.push({
@@ -1720,55 +1725,65 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
           },
         ]
       : []),
-    {
-      id: "ask-grok",
-      title: "Ask Grok",
-      subtitle: "Open Grok for this thread",
-      icon: <Sparkles size={14} strokeWidth={1.75} />,
-      keepFocus: true,
-      group: "thread",
-      shortcut: "openGrok",
-      run: laterThread("grok"),
-    },
-    {
-      id: "ask-muse",
-      title: "Ask Muse",
-      subtitle: "Open Muse for this thread",
-      icon: <Sparkles size={14} strokeWidth={1.75} />,
-      keepFocus: true,
-      group: "thread",
-      shortcut: "openMuse",
-      run: laterThread("muse"),
-    },
-    {
-      id: "send-slack",
-      title: "Send to Slack",
-      subtitle: "Share this thread in Slack",
-      icon: <Icon name="sent" size={14} />,
-      keepFocus: true,
-      group: "thread",
-      shortcut: "openSlack",
-      run: laterThread("slack"),
-    },
-    {
-      id: "open-linear",
-      title: "Linear",
-      subtitle: "Open Linear for this thread",
-      icon: <Icon name="todo" size={14} />,
-      keepFocus: true,
-      group: "thread",
-      shortcut: "openLinear",
-      run: laterThread("linear"),
-    },
-    {
-      id: "add-ticktick",
-      title: "TickTick",
-      subtitle: "Add this thread to TickTick",
-      icon: <Icon name="todo" size={14} />,
-      keepFocus: true,
-      group: "thread",
-      run: laterThread("ticktick"),
-    },
+    ...(active.grok ? [
+      {
+        id: "ask-grok",
+        title: "Ask Grok",
+        subtitle: "Open Grok for this thread",
+        icon: <Sparkles size={14} strokeWidth={1.75} />,
+        keepFocus: true,
+        group: "thread" as const,
+        shortcut: "openGrok" as const,
+        run: laterThread("grok"),
+      },
+    ] : []),
+    ...(active.muse ? [
+      {
+        id: "ask-muse",
+        title: "Ask Muse",
+        subtitle: "Open Muse for this thread",
+        icon: <Sparkles size={14} strokeWidth={1.75} />,
+        keepFocus: true,
+        group: "thread" as const,
+        shortcut: "openMuse" as const,
+        run: laterThread("muse"),
+      },
+    ] : []),
+    ...(active.slack ? [
+      {
+        id: "send-slack",
+        title: "Send to Slack",
+        subtitle: "Share this thread in Slack",
+        icon: <Icon name="sent" size={14} />,
+        keepFocus: true,
+        group: "thread" as const,
+        shortcut: "openSlack" as const,
+        run: laterThread("slack"),
+      },
+    ] : []),
+    ...(active.linear ? [
+      {
+        id: "open-linear",
+        title: "Linear",
+        subtitle: "Open Linear for this thread",
+        icon: <Icon name="todo" size={14} />,
+        keepFocus: true,
+        group: "thread" as const,
+        shortcut: "openLinear" as const,
+        run: laterThread("linear"),
+      },
+    ] : []),
+    ...(active.ticktick ? [
+      {
+        id: "add-ticktick",
+        title: "TickTick",
+        subtitle: "Add this thread to TickTick",
+        icon: <Icon name="todo" size={14} />,
+        keepFocus: true,
+        group: "thread" as const,
+        run: laterThread("ticktick"),
+      },
+    ] : []),
     {
       id: "copy-message",
       title: "Copy message",
@@ -1933,7 +1948,7 @@ function buildRows(
   const suggestions: PaletteRow[] = query
     ? mailOperatorSuggestions(query, {
         people,
-        labels: state.gmailLabels.map((label) => label.name),
+        labels: sidebarUserLabels(state.gmailLabels).map((label) => label.name),
         self: state.account ? { name: state.account.displayName, email: state.account.email } : null,
       }).map((item) => ({ kind: "suggestion", item }))
     : [];
@@ -2052,7 +2067,7 @@ function buildRows(
   return [...recentSearches, ...recent, ...rest];
 }
 
-function composerPaletteCommands(state: AppState): PaletteCommand[] {
+function composerPaletteCommands(state: AppState, active: ActivePlugins): PaletteCommand[] {
   if (!state.composing && !state.selectedID) return [];
   const home = state.composing;
   const later = (command: ComposerCommand) => () => {
@@ -2164,16 +2179,18 @@ function composerPaletteCommands(state: AppState): PaletteCommand[] {
       group: "compose",
       run: later("send-later"),
     },
-    {
-      id: "hubspot-menu",
-      title: "HubSpot",
-      subtitle: "Open tracking and records when HubSpot is connected",
-      shortcut: "openHubSpot",
-      icon: <HubSpotIcon size={14} />,
-      keepFocus: true,
-      group: "compose",
-      run: later("hubspot"),
-    },
+    ...(active.hubspot ? [
+      {
+        id: "hubspot-menu",
+        title: "HubSpot",
+        subtitle: "Open tracking and records when HubSpot is connected",
+        shortcut: "openHubSpot" as const,
+        icon: <HubSpotIcon size={14} />,
+        keepFocus: true,
+        group: "compose" as const,
+        run: later("hubspot"),
+      },
+    ] : []),
     {
       id: "bold",
       title: "Bold",
@@ -2477,6 +2494,7 @@ function paletteCommands(
   showKeyboardHelp: () => void,
   onOpenGo: () => void,
   multiIds: string[],
+  active: ActivePlugins,
 ): PaletteCommand[] {
   const prefs = getAppPrefs();
   const target = paletteTarget(state, multiIds);
@@ -2500,7 +2518,7 @@ function paletteCommands(
   ];
 
   return [
-    ...threadPaletteCommands(state, multiIds),
+    ...threadPaletteCommands(state, multiIds, active),
     {
       id: "compose",
       title: "New message",
@@ -2512,7 +2530,7 @@ function paletteCommands(
       group: "compose",
       run: () => actions().beginCompose(),
     },
-    ...composerPaletteCommands(state),
+    ...composerPaletteCommands(state, active),
     {
       id: "nav-unread",
       title: "Go to Unread",
@@ -2771,7 +2789,7 @@ function paletteCommands(
       group: "navigate",
       run: () => arriveAtNav({ kind: "scheduled" }),
     },
-    ...state.gmailLabels.map((label) => ({
+    ...sidebarUserLabels(state.gmailLabels).map((label) => ({
       id: `label-${label.id}`,
       title: label.name,
       subtitle: "Go to label",

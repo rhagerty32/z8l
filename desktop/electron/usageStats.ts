@@ -18,8 +18,8 @@ import type { RelayConfig } from "./relayConfig.js";
  *
  * Counters accumulate per local day in <userData>/usage-stats.json and upload
  * as append-only batch rows to public.usage_stats (anon INSERT only):
- * completed days on launch / hourly, today's partial batch best-effort on
- * quit. A day's counters are subtracted only after the server acks that
+ * completed days plus today's partial batch on launch / hourly / quit
+ * (subtract-on-ack keeps one logical row per day across partial uploads). A day's counters are subtracted only after the server acks that
  * batch, so a failed upload retries next time and increments that land
  * during an upload are never lost. With no relay config (dev builds)
  * nothing accumulates and nothing uploads.
@@ -62,6 +62,46 @@ const MAX_LOCAL_DAYS = 90;
 
 function countersPath(dir: string): string {
   return path.join(dir, "usage-stats.json");
+}
+
+/**
+ * Cross-process lock for the counters file. The main app, a dev-restart
+ * successor, and the quit-time mail watcher can briefly overlap; without a
+ * lock their read-modify-write cycles clobber each other's increments
+ * (observed: launches stuck at 1 and plugin counts vanishing across
+ * restarts). Best-effort: a stale lock is broken, and if the lock cannot be
+ * taken promptly the write proceeds unlocked rather than blocking the app.
+ */
+function withCountersLock<T>(dir: string, run: () => T): T {
+  const lockDir = path.join(dir, "usage-stats.lock");
+  let locked = false;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const deadline = Date.now() + 2_000;
+    for (;;) {
+      try {
+        fs.mkdirSync(lockDir);
+        locked = true;
+        break;
+      } catch {
+        try {
+          if (Date.now() - fs.statSync(lockDir).mtimeMs > 10_000) {
+            fs.rmSync(lockDir, { recursive: true, force: true });
+            continue;
+          }
+        } catch { /* lock vanished; retry */ }
+        if (Date.now() >= deadline) break;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+      }
+    }
+  } catch { /* proceed unlocked */ }
+  try {
+    return run();
+  } finally {
+    if (locked) {
+      try { fs.rmSync(lockDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+  }
 }
 
 /** Local calendar day, YYYY-MM-DD. Counters roll over at the user's midnight. */
@@ -124,7 +164,7 @@ function writeUsageCounters(dir: string, days: Record<string, DayCounters>): voi
 /** Opting out deletes whatever had accumulated but not yet uploaded. */
 export function clearUsageCounters(dir: string): void {
   try {
-    fs.rmSync(countersPath(dir), { force: true });
+    withCountersLock(dir, () => fs.rmSync(countersPath(dir), { force: true }));
   } catch {
     /* ignore */
   }
@@ -143,6 +183,7 @@ export function countUsage(deps: UsageStatsDeps, event: UsageEvent, amount = 1):
     if (!Number.isFinite(amount) || amount <= 0) return false;
     if (typeof event === "object" && !(USAGE_PLUGINS as readonly string[]).includes(event.plugin)) return false;
     if (!usageActive(deps)) return false;
+    return withCountersLock(deps.dir, () => {
     const days = readUsageCounters(deps.dir);
     const key = usageDayKey((deps.now ?? Date.now)());
     const day = days[key] ?? emptyDay();
@@ -155,6 +196,7 @@ export function countUsage(deps: UsageStatsDeps, event: UsageEvent, amount = 1):
     days[key] = day;
     writeUsageCounters(deps.dir, days);
     return true;
+    });
   } catch {
     return false;
   }
@@ -222,7 +264,7 @@ let flushing = false;
 
 /**
  * Upload accumulated day batches, oldest first. Completed days always;
- * today's partial batch only with `includeToday` (quit). Each batch is
+ * today's partial batch only with `includeToday` (launch/hourly/quit). Each batch is
  * subtracted from the local counters only after a 2xx ack. Never throws,
  * never overlaps itself.
  */
@@ -236,7 +278,14 @@ export async function flushUsageStats(
   try {
     const config = deps.config();
     const state = readTelemetryState(deps.telemetryDir);
-    if (!config || !state.usageEnabled || !state.installId) return result;
+    if (!config || !state.usageEnabled || !state.installId) {
+      if (Object.keys(readUsageCounters(deps.dir)).length > 0) {
+        console.log(
+          `[z8l] usage stats upload skipped: ${!config ? "no relay config" : !state.usageEnabled ? "opted out" : "no install id"}`,
+        );
+      }
+      return result;
+    }
     const today = usageDayKey((deps.now ?? Date.now)());
     const snapshot = readUsageCounters(deps.dir);
     const due = Object.keys(snapshot)
@@ -263,13 +312,20 @@ export async function flushUsageStats(
         );
         if (!response.ok) throw new Error(`usage_stats insert failed: ${response.status}`);
         result.sent += 1;
+        console.log(`[z8l] usage stats uploaded for ${day} (status ${response.status})`);
         // Subtract exactly what was acked; anything counted since stays.
-        const current = readUsageCounters(deps.dir);
-        if (current[day]) {
-          current[day] = subtractDay(current[day], snapshot[day]);
-          writeUsageCounters(deps.dir, current);
-        }
-      } catch {
+        withCountersLock(deps.dir, () => {
+          const current = readUsageCounters(deps.dir);
+          if (current[day]) {
+            current[day] = subtractDay(current[day], snapshot[day]);
+            writeUsageCounters(deps.dir, current);
+          }
+        });
+      } catch (error) {
+        console.warn(
+          `[z8l] usage stats upload failed for ${day}:`,
+          error instanceof Error ? error.message : error,
+        );
         result.failed += 1;
         break; // Offline or server down: keep the rest for next time, in order.
       }

@@ -437,6 +437,8 @@ class SyncWorker {
   private mailboxListeners = new Set<() => void>();
   /** Opt-in usage statistics: genuinely new incoming messages per applied history delta. */
   onReceivedMail: ((count: number) => void) | null = null;
+  /** Opt-in usage statistics: one per message Gmail accepted, any send path. */
+  onEmailSent: (() => void) | null = null;
   /** Calendar invites: detection at sync, the background scanner, Calendar RSVP state. */
   private inviteSyncInstance: InviteSync | null = null;
 
@@ -840,6 +842,9 @@ class SyncWorker {
         references: payload.references,
       });
       const sent = await this.withSendClient((client) => client.sendMessage(rfc822, payload.threadId));
+      // Count here, not in the send-mail IPC handler: normal sends go
+      // through the durable undo queue and never touch that handler.
+      try { this.onEmailSent?.(); } catch { /* statistics must never break sending */ }
       const threadId = sent.threadId || payload.threadId || sent.id;
       console.log(`[z8l] sent ${sent.id} thread ${threadId}`);
       await this.discardSentDraft(payload.gmailDraftId);

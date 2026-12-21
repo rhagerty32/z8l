@@ -80,6 +80,7 @@ export function TickTickPopover({
 
   useLayoutEffect(() => {
     if (phase === "done" || edited.current) return;
+    if (popoverRef.current?.contains(document.activeElement) && document.activeElement !== inputRef.current) return;
     inputRef.current?.focus();
     inputRef.current?.select();
   }, [phase]);

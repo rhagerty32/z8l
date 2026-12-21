@@ -15,6 +15,7 @@ export type DriveReader = {
 };
 
 export type DriveFolderAsk = {
+  token: number;
   fileLabel: string;
   readers: DriveReader[];
   upload: (folder: DriveFolderChoice, shares: DriveShare[]) => Promise<boolean>;
@@ -22,6 +23,7 @@ export type DriveFolderAsk = {
 };
 
 let pending: DriveFolderAsk | null = null;
+let askToken = 0;
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -35,7 +37,7 @@ export function askDriveFolder(input: {
 }): Promise<boolean> {
   if (pending) pending.resolve(false);
   return new Promise((resolve) => {
-    pending = { ...input, resolve };
+    pending = { ...input, token: ++askToken, resolve };
     emit();
   });
 }

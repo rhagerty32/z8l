@@ -1219,6 +1219,8 @@ export function App() {
       </div>
       {state.settingsOpen ? <ErrorBoundary label="Settings"><SettingsModal /></ErrorBoundary> : null}
       {!state.settingsOpen &&
+      !state.composing &&
+      !paletteOpen &&
       shouldShowTelemetryConsent({
         signedIn: Boolean(state.account) && !state.uiPreview,
         consentVersion: prefs.telemetryConsentVersion,

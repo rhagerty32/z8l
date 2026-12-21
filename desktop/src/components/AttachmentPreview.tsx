@@ -1038,7 +1038,8 @@ export function AttachmentPreview({
       return;
     }
     let cancelled = false;
-    setStatus("loading");
+    // Snapshot rebuilds churn object identity; only show loading on first load.
+    setStatus((prev) => (prev === "ready" ? prev : "loading"));
     void fetchGmailAttachment(attachment, message).then((result) => {
       if (cancelled) return;
       if (result?.dataURL) {
@@ -1052,7 +1053,7 @@ export function AttachmentPreview({
     return () => {
       cancelled = true;
     };
-  }, [attachment, message, src]);
+  }, [attachment.id, message?.id, src]); // ids, not object identity: sync rebuilds objects
 
   const download = () => {
     if (!previewSrc) return;

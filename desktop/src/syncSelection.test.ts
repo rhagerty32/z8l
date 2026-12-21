@@ -86,3 +86,30 @@ test("a removed thread follows the list", () => {
     "next",
   );
 });
+
+test("a finished send does not close Settings or navigate under a modal", () => {
+  // Reply in the open thread, then open Settings during the queue window.
+  assert.equal(
+    followSyncFocus({
+      focusId: "sent",
+      openId: "sent",
+      readingClosed: false,
+      composing: false,
+      openStillPresent: true,
+      modalOpen: true,
+    }),
+    false,
+  );
+  // New message sent, reading pane closed, Settings open.
+  assert.equal(
+    followSyncFocus({
+      focusId: "sent",
+      openId: null,
+      readingClosed: true,
+      composing: false,
+      openStillPresent: false,
+      modalOpen: true,
+    }),
+    false,
+  );
+});

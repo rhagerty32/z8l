@@ -40,7 +40,7 @@ export function MuseHeaderButton({ conversation }: { conversation: Conversation 
   const modal = useSyncExternalStore(subscribePluginModal, pluginModalSnapshot);
   const open = modal?.kind === "muse" && modal.conversationId === conversation.id;
   const triggerRef = useRef<HTMLButtonElement>(null);
-  if (!muse.enabled) return null;
+  if (!(muse.enabled && museConfigured(muse))) return null;
   return (
     <button
       ref={triggerRef}
@@ -114,6 +114,7 @@ export function MuseSendModal({
   const canCompose = !warnCopy;
 
   useLayoutEffect(() => {
+    if (modalRef.current?.contains(document.activeElement)) return;
     if (!canCompose) {
       const settings = modalRef.current?.querySelector<HTMLElement>('[data-muse-key="settings"]');
       const cancel = modalRef.current?.querySelector<HTMLElement>('[data-muse-key="cancel"]');

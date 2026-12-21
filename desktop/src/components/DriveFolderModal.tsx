@@ -69,7 +69,7 @@ export function DriveShareTabs({
 export function DriveFolderHost() {
   const ask = useDriveFolderAsk();
   if (!ask) return null;
-  return <DriveFolderModal ask={ask} />;
+  return <DriveFolderModal key={ask.token} ask={ask} />;
 }
 
 function DriveFolderModal({ ask }: { ask: NonNullable<ReturnType<typeof useDriveFolderAsk>> }) {

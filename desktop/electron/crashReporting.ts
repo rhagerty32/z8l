@@ -369,7 +369,12 @@ export async function flushCrashQueue(deps: CrashReportingDeps): Promise<CrashFl
         if (!response.ok) throw new Error(`crash_reports insert failed: ${response.status}`);
         fs.rmSync(entry.file, { force: true });
         result.sent += 1;
-      } catch {
+        console.log(`[z8l] crash report uploaded (status ${response.status})`);
+      } catch (error) {
+        console.warn(
+          "[z8l] crash report upload failed:",
+          error instanceof Error ? error.message : error,
+        );
         result.failed += 1;
         const attempts = entry.report.attempts + 1;
         try {

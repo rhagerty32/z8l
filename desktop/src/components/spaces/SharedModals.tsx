@@ -51,11 +51,11 @@ export function SharedModalHost() {
   const local = "localId" in modal ? (spaces.find((s) => s.id === modal.localId) ?? null) : null;
   const close = () => sharedActions.open(null);
   let body: ReactNode = null;
-  if (modal.kind === "invite" && local) body = local.shared ? <InviteModal local={local} view={sharedView(local.shared.spaceId)} onClose={close} /> : <JoinModal mode="create" local={local} onClose={close} />;
-  else if (modal.kind === "join") body = <JoinModal mode="join" inviteId={modal.inviteId} onClose={close} />;
-  else if (modal.kind === "add" && local) body = <AddModal local={local} threadId={modal.threadId} onClose={close} />;
-  else if (modal.kind === "exclude" && local) body = <ExcludeModal local={local} threadId={modal.threadId} onClose={close} />;
-  else if (modal.kind === "leave" && local) body = <LeaveModal local={local} view={sharedView(local.shared?.spaceId)} onClose={close} />;
+  if (modal.kind === "invite" && local) body = local.shared ? <InviteModal key={`invite:${modal.localId}`} local={local} view={sharedView(local.shared.spaceId)} onClose={close} /> : <JoinModal key={`create:${modal.localId}`} mode="create" local={local} onClose={close} />;
+  else if (modal.kind === "join") body = <JoinModal key={`join:${modal.inviteId}`} mode="join" inviteId={modal.inviteId} onClose={close} />;
+  else if (modal.kind === "add" && local) body = <AddModal key={`add:${modal.localId}:${modal.threadId}`} local={local} threadId={modal.threadId} onClose={close} />;
+  else if (modal.kind === "exclude" && local) body = <ExcludeModal key={`exclude:${modal.localId}:${modal.threadId}`} local={local} threadId={modal.threadId} onClose={close} />;
+  else if (modal.kind === "leave" && local) body = <LeaveModal key={`leave:${modal.localId}`} local={local} view={sharedView(local.shared?.spaceId)} onClose={close} />;
   if (!body) return null;
   return createPortal(
     <div

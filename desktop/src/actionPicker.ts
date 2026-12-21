@@ -1,4 +1,5 @@
 import { parseNaturalWhen } from "./naturalWhen.ts";
+import { isSystemLabelName } from "./todo.ts";
 
 export type PickerMode = "label" | "single";
 
@@ -89,7 +90,7 @@ export function labelPickerOptions(
   query: string,
 ): PickerOption[] {
   const rows: PickerOption[] = labels
-    .filter((label) => includesQuery(label.name, query))
+    .filter((label) => !isSystemLabelName(label.name) && includesQuery(label.name, query))
     .map((label) => ({
       id: label.id,
       label: label.name,
@@ -98,7 +99,7 @@ export function labelPickerOptions(
     }));
   const typed = query.trim();
   const exact = labels.some((label) => label.name.toLowerCase() === typed.toLowerCase());
-  if (typed && rows.length === 0 && !exact) {
+  if (typed && rows.length === 0 && !exact && !isSystemLabelName(typed)) {
     rows.push({ id: "create", label: `Create “${typed}”`, kind: "create" });
   }
   return rows;

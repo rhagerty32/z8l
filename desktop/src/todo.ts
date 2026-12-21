@@ -15,9 +15,23 @@ export function isTodoBackingLabel(label: Pick<GmailLabel, "name">): boolean {
   return isTodoBackingLabelName(label.name);
 }
 
-/** Hide the backing label from sidebar Labels and row chips. */
+/**
+ * Internal labels z8l manages itself under the z8l/ namespace: the To do
+ * backing label plus the snooze/mute mirrors (z8l/Snoozed, z8l/Muted).
+ * They are applied/removed by their own features, never by hand, so they
+ * stay out of every label picker, sidebar list, and settings list.
+ */
+export function isSystemLabelName(name: string): boolean {
+  return name.trim().toLowerCase().startsWith("z8l/");
+}
+
+export function isSystemLabel(label: Pick<GmailLabel, "name">): boolean {
+  return isSystemLabelName(label.name);
+}
+
+/** User-facing labels only: hide z8l system labels from lists and pickers. */
 export function sidebarUserLabels(labels: readonly GmailLabel[]): GmailLabel[] {
-  return labels.filter((label) => !isTodoBackingLabel(label));
+  return labels.filter((label) => !isSystemLabel(label));
 }
 
 export function findTodoLabel(labels: readonly GmailLabel[]): GmailLabel | null {

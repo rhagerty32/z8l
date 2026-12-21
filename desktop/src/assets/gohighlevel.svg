@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
-  <rect x="2" y="2" width="36" height="36" rx="9" fill="#2E8BFF"/>
-  <path d="M28.5 14.2A9.5 9.5 0 1 0 29.6 22H21" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+  <!-- HighLevel mark: three upward arrows, yellow / blue / green. -->
+  <path d="M8 34V10M3.5 14.5 8 10l4.5 4.5" stroke="#F2A900" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M20 34V18M15.5 22.5 20 18l4.5 4.5" stroke="#1B7FE0" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M32 34V10M27.5 14.5 32 10l4.5 4.5" stroke="#22B573" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

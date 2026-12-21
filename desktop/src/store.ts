@@ -144,7 +144,7 @@ import { remoteNavCount, type LabelCounts } from "./sidebarCounts";
 import {
   findTodoLabel,
   inTodoList,
-  isTodoBackingLabel,
+  isSystemLabel,
   resolveTodoLabelId,
   TODO_GMAIL_LABEL_NAME,
   applyHeldLabelRemoves,
@@ -1278,6 +1278,15 @@ function sameGoogle(a: AppState["google"], b: AppState["google"]): boolean {
 
 function set(patch: Partial<AppState> | ((prev: AppState) => AppState)) {
   const prev = state;
+  // No-op patches (identical sync-progress ticks, flags-only deltas) must not
+  // emit: every listener re-renders, which flickers open modals.
+  if (typeof patch !== "function") {
+    let changed = false;
+    for (const key of Object.keys(patch) as (keyof AppState)[]) {
+      if (!Object.is(prev[key], patch[key])) { changed = true; break; }
+    }
+    if (!changed) return;
+  }
   state = typeof patch === "function" ? patch(state) : { ...state, ...patch };
   // A sync clones the account on every push. Keep the object the rows already hold.
   if (state.account !== prev.account && sameAccount(prev.account, state.account)) state = { ...state, account: prev.account };
@@ -2443,7 +2452,7 @@ export function userLabelsOn(conversation: Conversation, labels: GmailLabel[] = 
       const byName = labels.find((label) => label.name.toLowerCase() === needle);
       return byName ?? { id, name: id, type: "user" };
     })
-    .filter((label) => !isTodoBackingLabel(label));
+    .filter((label) => !isSystemLabel(label));
 }
 
 function withLockedNames(people: Record<string, Person>): Record<string, Person> {
@@ -2796,6 +2805,7 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     readingClosed,
     composing: state.composing,
     openStillPresent,
+    modalOpen: state.settingsOpen || state.spacesOpen || Boolean(state.contactPageEmail),
   });
   let selectedID: string | null;
   if (locked) {
@@ -2840,7 +2850,7 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
   if (rawMail) rawMail = { ...rawMail, messages };
   set({
     ...flags,
-    ...(focused ? { nav: navForConversation(focused), composing: false, settingsOpen: false } : {}),
+    ...(focused ? { nav: navForConversation(focused), composing: false } : {}),
     account: boot.account,
     people: withLockedNames(enrichPeopleFromMessages(boot.people, messages, boot.account)),
     conversations: drafted.conversations,

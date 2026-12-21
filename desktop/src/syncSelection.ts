@@ -9,8 +9,10 @@ export function followSyncFocus(input: {
   readingClosed: boolean;
   composing: boolean;
   openStillPresent: boolean;
+  /** Settings/contact/spaces surface open: a background send must not close or navigate under it. */
+  modalOpen?: boolean;
 }): boolean {
-  if (!input.focusId || input.composing) return false;
+  if (!input.focusId || input.composing || input.modalOpen) return false;
   if (input.readingClosed || !input.openId || !input.openStillPresent) return true;
   return input.openId === input.focusId;
 }

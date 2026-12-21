@@ -210,3 +210,42 @@ test("no relay config: no accumulation, no upload", async () => {
     h.cleanup();
   }
 });
+
+test("partial-day flush uploads today and subtracts only the acked batch", async () => {
+  const h = harness();
+  try {
+    setTelemetryEnabled(h.crashDeps, "usage", true);
+    countUsage(h.deps, "emails_sent");
+    countUsage(h.deps, { plugin: "grok" });
+    const first = await flushUsageStats(h.deps, { includeToday: true });
+    assert.equal(first.sent, 1);
+    assert.equal(readUsageCounters(h.root)[usageDayKey(DAY1)], undefined);
+    // More activity later the same day uploads as a second partial row.
+    countUsage(h.deps, "emails_sent");
+    const second = await flushUsageStats(h.deps, { includeToday: true });
+    assert.equal(second.sent, 1);
+    const bodies = h.calls.map((c) => JSON.parse(String(c.init.body)));
+    assert.equal(bodies[0].emails_sent, 1);
+    assert.equal(bodies[0].plugin_grok, 1);
+    assert.equal(bodies[1].emails_sent, 1);
+    assert.equal(bodies[1].plugin_grok, 0);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("stale counters lock is broken, fresh lock times out without losing the count", () => {
+  const h = harness();
+  try {
+    setTelemetryEnabled(h.crashDeps, "usage", true);
+    const lockDir = path.join(h.root, "usage-stats.lock");
+    fs.mkdirSync(lockDir);
+    const stale = new Date(Date.now() - 60_000);
+    fs.utimesSync(lockDir, stale, stale);
+    assert.equal(countUsage(h.deps, "launches"), true);
+    assert.equal(readUsageCounters(h.root)[usageDayKey(DAY1)].launches, 1);
+    assert.equal(fs.existsSync(lockDir), false);
+  } finally {
+    h.cleanup();
+  }
+});

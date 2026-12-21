@@ -1434,7 +1434,7 @@ export const Sidebar = memo(function Sidebar() {
           ) : null}
           {state.sendQueue.queued + state.sendQueue.sending + state.sendQueue.failed > 0 ? (
             <div className="sidebar-send-queue" role="status">
-              <span>
+              <span className="sidebar-send-queue-label">
                 {state.sendQueue.failed > 0
                   ? `${state.sendQueue.failed} send${state.sendQueue.failed === 1 ? "" : "s"} failed — draft restored`
                   : state.sendQueue.sending > 0
@@ -1442,7 +1442,7 @@ export const Sidebar = memo(function Sidebar() {
                     : `${state.sendQueue.queued} queued to send`}
               </span>
               {state.sendQueue.queued > 0 ? (
-                <button type="button" className="ghost-chip" onClick={() => actions().flushSendQueue()}>
+                <button type="button" className="sidebar-send-queue-btn" onClick={() => actions().flushSendQueue()}>
                   Send now
                 </button>
               ) : null}

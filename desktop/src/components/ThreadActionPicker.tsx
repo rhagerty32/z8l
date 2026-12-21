@@ -99,7 +99,7 @@ function PickerFrame() {
 
   useLayoutEffect(() => {
     activeRef.current?.scrollIntoView({ block: "nearest" });
-  }, [activeIndex, rows]);
+  }, [activeIndex]); // rows rebuild on sync; don't yank scroll
 
   useEffect(() => {
     if (!request) return;

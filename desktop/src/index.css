@@ -566,7 +566,10 @@ html.electron .settings-pane {
 }
 
 .telemetry-note a {
-  color: var(--accent);
+  color: var(--action);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .telemetry-actions {
@@ -590,12 +593,13 @@ html.electron .settings-pane {
 
 .telemetry-btn.is-primary {
   border-color: transparent;
-  background: var(--accent);
-  color: #fff;
+  background: var(--action);
+  color: var(--action-ink);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.22);
 }
 
 .telemetry-btn.is-primary:hover {
-  background: color-mix(in srgb, var(--accent) 88%, #fff);
+  background: var(--action-hover);
 }
 
 @keyframes settings-modal-in {
@@ -3047,7 +3051,8 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   padding: 0;
   border: 0;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--text) 20%, var(--bg-elev));
+  background: color-mix(in srgb, var(--text) 34%, var(--bg-elev));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 22%, transparent);
   transition: background var(--motion-med) var(--ease-out);
 }
 
@@ -3060,12 +3065,13 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   height: 14px;
   border-radius: 50%;
   background: #fff;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.28);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.18), 0 1px 3px rgb(0 0 0 / 0.35);
   transition: transform var(--motion-med) var(--ease-out);
 }
 
 .pref-switch.is-on {
-  background: color-mix(in srgb, var(--accent) 88%, #fff 8%);
+  background: color-mix(in srgb, var(--unread-accent, #8dbe9f) 82%, #fff 8%);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.14);
 }
 
 .pref-switch.is-on::after {
@@ -3073,11 +3079,11 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
 }
 
 .pref-switch:hover {
-  background: color-mix(in srgb, var(--text) 28%, var(--bg-elev));
+  background: color-mix(in srgb, var(--text) 44%, var(--bg-elev));
 }
 
 .pref-switch.is-on:hover {
-  background: color-mix(in srgb, var(--accent) 86%, #fff);
+  background: color-mix(in srgb, var(--unread-accent, #8dbe9f) 86%, #fff);
 }
 
 .pref-switch:disabled {
@@ -3110,7 +3116,7 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
 :root[data-theme="dark"] .settings-theme .pref-switch.is-on:hover,
 :root[data-theme="dark"] .settings-plugins .pref-switch.is-on,
 :root[data-theme="dark"] .settings-plugins .pref-switch.is-on:hover {
-  background: var(--accent);
+  background: var(--action);
   box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.22);
 }
 
@@ -3138,7 +3144,7 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   :root:not([data-theme="light"]) .settings-theme .pref-switch.is-on:hover,
   :root:not([data-theme="light"]) .settings-plugins .pref-switch.is-on,
   :root:not([data-theme="light"]) .settings-plugins .pref-switch.is-on:hover {
-    background: var(--accent);
+    background: var(--action);
     box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.22);
   }
 }
@@ -6299,6 +6305,45 @@ button.theme-color-swatch:focus-visible {
 .settings-accounts .account-connect .empty-state-actions {
   justify-content: center;
   margin-top: 8px;
+}
+
+/* Filters + vacation responder forms (SettingsMailbox) match the rest of
+   Account settings: filled text fields, switch rows, primary-chip submit. */
+.settings-accounts .mailbox-form {
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.settings-accounts .mailbox-form .pref-toggle-row {
+  max-width: 520px;
+}
+
+.settings-accounts .mailbox-select {
+  appearance: none;
+  cursor: pointer;
+  padding-right: 28px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%),
+    linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
+  background-position: calc(100% - 16px) 55%, calc(100% - 11px) 55%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+
+.settings-accounts .mailbox-textarea {
+  resize: vertical;
+  min-height: 96px;
+  line-height: 1.45;
+}
+
+.settings-accounts .mailbox-submit {
+  align-self: flex-start;
+  margin-top: 2px;
+  cursor: pointer;
+}
+
+.settings-accounts .mailbox-submit:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .settings-accounts .primary-chip {
@@ -11731,6 +11776,12 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   -webkit-app-region: no-drag;
 }
 
+/* Header buttons never shrink or wrap their labels (narrow pop-out window);
+   the row wraps as whole buttons instead. */
+.thread-actions > * {
+  flex: none;
+}
+
 /* Header tools. Same borderless treatment as More — the wash sits only under the glyph. */
 .thread-actions .icon-btn {
   width: 28px;
@@ -11809,6 +11860,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   box-shadow: none;
   font-weight: 560;
   color: var(--text-2);
+  white-space: nowrap;
 }
 
 .thread-actions .ghost-chip:hover:not(.is-on):not(.is-selected):not(:focus):not(:focus-visible) {
@@ -11849,6 +11901,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   font-size: 12px;
   font-weight: 560;
   letter-spacing: -0.01em;
+  white-space: nowrap;
   -webkit-app-region: no-drag;
   cursor: default;
   transition: background 160ms ease, border-color 160ms ease, color 160ms ease;
@@ -28443,6 +28496,51 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
     0 12px 28px rgb(0 0 0 / 0.28);
 }
 
+/* Hovering (or focusing) a toast pauses dismissal (ActionToasts) and
+   expands truncated copy to the full text, growing height smoothly. */
+.action-toast {
+  interpolate-size: allow-keywords;
+}
+
+.action-toast:hover,
+.action-toast:focus-within {
+  height: auto;
+  min-height: 36px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  transition:
+    height 240ms var(--ease-out),
+    padding 240ms var(--ease-out),
+    margin-top 420ms var(--ease-sidebar),
+    transform 420ms var(--ease-sidebar),
+    opacity 240ms var(--ease-out);
+}
+
+.action-toast:hover .action-toast-copy,
+.action-toast:focus-within .action-toast-copy {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.sidebar-toast-anchor .action-toast:hover,
+.sidebar-toast-anchor .action-toast:focus-within {
+  height: auto;
+  min-height: 26px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+  align-items: flex-start;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .action-toast:hover,
+  .action-toast:focus-within {
+    transition: none;
+  }
+}
+
 .action-toast-copy {
   margin: 0;
   flex: 1 1 auto;
@@ -33216,11 +33314,46 @@ a.contact-page-link:hover {
 .sidebar-send-queue {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  padding: 6px 10px;
+  margin: 4px 8px;
+  padding: 6px 8px 6px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
   font-size: var(--type-caption, 12px);
-  color: var(--text-muted, inherit);
+  color: var(--text-2, inherit);
+}
+
+.sidebar-send-queue-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 560;
+}
+
+.sidebar-send-queue-btn {
+  flex: none;
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--action);
+  color: var(--action-ink);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 620;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--motion-fast) ease;
+}
+
+.sidebar-send-queue-btn:hover {
+  background: var(--action-hover);
+}
+
+.sidebar-send-queue-btn:active {
+  background: var(--action-press);
 }
 
 .composer-from-picker {

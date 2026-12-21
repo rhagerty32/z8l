@@ -29,7 +29,7 @@ import { selfEmailSet } from "../person";
 import { sortLabels } from "../labelStorage";
 import { LabelTagIcon } from "./LabelTag";
 import { SpaceMenuItems } from "./spaces/SharedLite";
-import { conversationHasTodo, resolveTodoLabelId } from "../todo";
+import { conversationHasTodo, resolveTodoLabelId, sidebarUserLabels } from "../todo";
 
 const MOVE_FOLDERS: { id: Mailbox; label: string; icon: "primary" | "archive" | "spam" | "trash" }[] = [
   { id: "inbox", label: "Inbox", icon: "primary" },
@@ -63,7 +63,7 @@ export function ConversationActionsMenu({
   const waiting = conversationWaitingStatus(conversation, state);
   const canArchive = conversation.mailbox === "inbox" || conversation.mailbox === "sent";
   const canRemind = conversation.mailbox !== "trash" && conversation.mailbox !== "spam";
-  const labels = sortLabels(getState().gmailLabels);
+  const labels = sortLabels(sidebarUserLabels(getState().gmailLabels));
   const onLabels = new Set(conversation.userLabelIDs ?? []);
   const todoOn = conversationHasTodo(conversation, resolveTodoLabelId(getState().gmailLabels));
   const threadMessages = state.messages[conversation.id] ?? [];

@@ -69,7 +69,7 @@ export function GrokBotHeaderButton({ conversation }: { conversation: Conversati
   }, [previewSeed]);
 
   // Preview ?grok=off keeps the trigger so the disconnected warn is reachable.
-  if (!grokBot.enabled && !(preview && previewMode === "off")) return null;
+  if (!(grokBot.enabled && grokBotConfigured(grokBot)) && !(preview && previewMode === "off")) return null;
 
   return (
     <>
@@ -165,6 +165,8 @@ export function GrokBotSendModal({
 
   useLayoutEffect(() => {
     if (!pos.placed) return;
+    // canCompose can flip when sync lands; never steal focus mid-interaction.
+    if (modalRef.current?.contains(document.activeElement)) return;
     if (!canCompose) {
       const settings = modalRef.current?.querySelector<HTMLElement>('[data-grok-key="settings"]');
       const cancel = modalRef.current?.querySelector<HTMLElement>('[data-grok-key="cancel"]');

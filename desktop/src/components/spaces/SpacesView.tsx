@@ -296,7 +296,11 @@ function SpaceTopBar({ space, data, selected, onClear, onDone }: { space: Space;
 
 function SpaceIntro({ space, detail, compact }: { space: Space; detail?: string; compact?: boolean }) {
   const [draft, setDraft] = useState(space.description);
-  useEffect(() => setDraft(space.description), [space.id, space.description]);
+  const syncedDraft = useRef(space.description);
+  useEffect(() => {
+    if (draft === syncedDraft.current) setDraft(space.description);
+    syncedDraft.current = space.description;
+  }, [space.id, space.description]);
   return (
     <div className="sp-intro" style={compact ? { paddingBottom: 12 } : undefined}>
       <div className="sp-intro-row">
@@ -959,7 +963,11 @@ function OverviewRail({ space, data, onTopic }: { space: Space; data: SpaceData;
   const latest = data.match.threads[0] ?? null;
   const members = data.roster.members;
   const [note, setNote] = useState(space.note);
-  useEffect(() => setNote(space.note), [space.id, space.note]);
+  const syncedNote = useRef(space.note);
+  useEffect(() => {
+    if (note === syncedNote.current) setNote(space.note);
+    syncedNote.current = space.note;
+  }, [space.id, space.note]);
   const synced = cloud.status !== "off";
   return (
     <>

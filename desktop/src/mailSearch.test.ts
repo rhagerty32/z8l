@@ -49,10 +49,10 @@ const conversation: Conversation = {
   inboxTab: "primary",
   subject: "Q4 offsite",
   participantEmails: ["maya@northline.co", "ryan@z8l.app"],
-  lastMessageAt: "2026-10-20T00:00:00.000Z",
+  lastMessageAt: "2026-10-20T12:00:00.000Z",
   unread: true,
   localTitle: null,
-  pinnedAt: "2026-10-20T00:00:00.000Z",
+  pinnedAt: "2026-10-20T12:00:00.000Z",
   userLabelIDs: ["local-work"],
 };
 
@@ -61,7 +61,7 @@ const messages: Message[] = [
     id: "m",
     conversationID: "1",
     from: "maya@northline.co",
-    sentAt: "2026-10-20T00:00:00.000Z",
+    sentAt: "2026-10-20T12:00:00.000Z",
     body: "Lodge photo for the invite.",
     recipientEmails: ["ryan@z8l.app"],
     attachments: [{ id: "f", filename: "lodge.jpg", byteCount: 10, kind: "image" }],

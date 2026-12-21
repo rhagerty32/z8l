@@ -102,13 +102,13 @@ import {
   attachLinearIssue,
   browseLinear,
   createLinearIssue,
-  disconnectLinear,
   linearDraftUrl,
-  linearStatus,
+  updateLinearIssueTeam,
   type LinearAttachInput,
   type LinearCreateInput,
 } from "./linearApi.js";
 import { cancelLinearSignIn, linearOAuthConfigured, signInWithLinear } from "./linearOAuth.js";
+import { linearStatus, linearTokenStore } from "./linearToken.js";
 import { mailStore, prefsStore } from "./mailStore.js";
 import { AVATAR_SCHEME, avatarFileForRequest } from "./profilePhotoSync.js";
 import { BLOB_SCHEME } from "./blobStore.js";
@@ -1120,13 +1120,19 @@ function registerIpc() {
     await signInWithLinear();
     return linearStatus(linearOAuthConfigured());
   });
-  ipcMain.handle("z8l:linear-disconnect", () => disconnectLinear());
+  ipcMain.handle("z8l:linear-disconnect", () => {
+    linearTokenStore.clear();
+    return linearStatus(linearOAuthConfigured());
+  });
   ipcMain.handle("z8l:linear-cancel", () => {
     cancelLinearSignIn();
   });
   ipcMain.handle("z8l:linear-browse", (_event, query: string) => browseLinear(String(query ?? "")));
   ipcMain.handle("z8l:linear-attach", (_event, input: LinearAttachInput) => countedPlugin("linear", () => attachLinearIssue(input)));
   ipcMain.handle("z8l:linear-create", (_event, input: LinearCreateInput) => countedPlugin("linear", () => createLinearIssue(input)));
+  ipcMain.handle("z8l:linear-update-team", (_event, input: { issueId?: string; teamId?: string }) =>
+    countedPlugin("linear", () => updateLinearIssueTeam(String(input?.issueId ?? ""), String(input?.teamId ?? ""))),
+  );
   ipcMain.handle("z8l:ticktick-status", () => ticktickStatus());
   ipcMain.handle("z8l:ticktick-set-token", (_event, token: string) => setTickTickToken(String(token ?? "")));
   ipcMain.handle("z8l:ticktick-disconnect", () => clearTickTickToken());
@@ -1151,10 +1157,11 @@ function registerIpc() {
       () => false,
     );
   });
-  ipcMain.handle("z8l:linear-open-draft", async (_event, input: { title?: string; description?: string }) => {
+  ipcMain.handle("z8l:linear-open-draft", async (_event, input: { title?: string; description?: string; teamId?: string }) => {
     const url = await linearDraftUrl({
       title: String(input?.title ?? ""),
       description: String(input?.description ?? ""),
+      teamId: typeof input?.teamId === "string" ? input.teamId : "",
     });
     try {
       await shell.openExternal(url);

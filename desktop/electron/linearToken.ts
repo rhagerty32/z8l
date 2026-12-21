@@ -26,6 +26,23 @@ function parseSession(text: string | null): LinearSession | null {
   }
 }
 
+export type LinearStatus = {
+  configured: boolean;
+  oauthConfigured: boolean;
+  userName?: string;
+  organizationName?: string;
+};
+
+export function linearStatus(oauthConfigured: boolean): LinearStatus {
+  const session = linearTokenStore.load();
+  return {
+    configured: Boolean(session),
+    oauthConfigured,
+    userName: session?.userName || undefined,
+    organizationName: session?.organizationName || undefined,
+  };
+}
+
 export const linearTokenStore = {
   configured(): boolean {
     return Boolean(this.load());

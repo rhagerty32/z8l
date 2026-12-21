@@ -154,7 +154,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "integrations", label: "Muse", keywords: "integrations muse summarize cmd shift m" },
   { section: "integrations", label: "HubSpot", keywords: "integrations crm" },
   { section: "integrations", label: "Slack", keywords: "integrations slack channel" },
-  { section: "integrations", label: "Linear", keywords: "integrations linear issue attach create" },
+  { section: "integrations", label: "Linear", keywords: "integrations linear issue attach create team default" },
   { section: "integrations", label: "TickTick", keywords: "integrations ticktick todo task token" },
   { section: "stats", label: "Stats for nerds", keywords: "heatmap recipients hours volume emails per day activity" },
   { section: "accounts", label: "Google", keywords: "sign in sign out mailbox sync" },

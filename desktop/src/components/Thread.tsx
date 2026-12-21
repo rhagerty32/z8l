@@ -9,7 +9,7 @@ import { DRIVE_FILE_LIMIT, driveReaders } from "../driveDrop";
 import { AttachDropOverlay } from "./AttachDropOverlay";
 import { createPortal, flushSync } from "react-dom";
 import { desktopAPI } from "../desktopApi";
-import { useLinear } from "../linearStore";
+import { getLinear, useLinear } from "../linearStore";
 import { UnsubscribeBar } from "./UnsubscribeBar";
 import { SummaryPeek, useThreadSummary } from "./ThreadSummary";
 import { summaryPeekCover } from "../threadSummary";
@@ -4131,7 +4131,7 @@ function makeLinearNote(event: { target: EventTarget | null; preventDefault(): v
     try {
       const open = desktopAPI()?.linearOpenDraft;
       if (!open) throw new Error("Linear needs the Electron app.");
-      await open({ title, description });
+      await open({ title, description, teamId: getLinear().defaultTeamId });
       link.dataset.phase = "";
       link.textContent = "Linear";
     } catch {

@@ -1,7 +1,5 @@
 import { linearNewIssueUrl } from "./linearDraft.js";
-import { timedFetch } from "./fetchTimeout.js";
-import { linearOAuthConfigured } from "./linearOAuth.js";
-import { linearTokenStore } from "./linearToken.js";
+import { timedFetch, UPLOAD_FETCH_TIMEOUT_MS, type FetchImpl } from "./fetchTimeout.js";
 
 export { linearNewIssueUrl };
 
@@ -25,13 +23,6 @@ export type LinearBrowse = {
   issues: LinearIssue[];
 };
 
-export type LinearStatus = {
-  configured: boolean;
-  oauthConfigured: boolean;
-  userName?: string;
-  organizationName?: string;
-};
-
 export type LinearFile = {
   filename: string;
   markdown: string;
@@ -50,6 +41,13 @@ export type LinearLinkResult = {
   identifier: string;
   url: string;
   already: boolean;
+  id?: string;
+  team?: LinearTeam;
+};
+
+export type LinearRequestOpts = {
+  fetchImpl?: FetchImpl;
+  token?: string;
 };
 
 class LinearError extends Error {
@@ -61,10 +59,18 @@ class LinearError extends Error {
 
 type Graphql = { data?: Record<string, unknown>; errors?: Array<{ message?: string }> };
 
-async function graphql<T>(query: string, variables?: Record<string, unknown>): Promise<T> {
+async function accessToken(opts?: LinearRequestOpts): Promise<string> {
+  if (opts?.token) return opts.token;
+  const { linearTokenStore } = await import("./linearToken.js");
   const token = linearTokenStore.load()?.accessToken;
   if (!token) throw new LinearError("Connect Linear in Settings → Plugins.");
-  const response = await timedFetch("https://api.linear.app/graphql", {
+  return token;
+}
+
+async function graphql<T>(query: string, variables?: Record<string, unknown>, opts?: LinearRequestOpts): Promise<T> {
+  const token = await accessToken(opts);
+  const fetchImpl = opts?.fetchImpl ?? ((input: string | URL, init?: RequestInit) => timedFetch(input, init));
+  const response = await fetchImpl("https://api.linear.app/graphql", {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ query, variables }),
@@ -95,7 +101,13 @@ function issueNode(raw: {
   };
 }
 
-const ISSUE_FIELDS = "id identifier title url state { name } team { id }";
+const ISSUE_FIELDS = "id identifier title url state { name } team { id name key }";
+const ISSUE_LINK_FIELDS = "id identifier url team { id name key }";
+
+function issueTeam(raw?: { id?: string; name?: string; key?: string }): LinearTeam | undefined {
+  if (!raw?.id) return undefined;
+  return { id: raw.id, key: raw.key ?? "", name: raw.name ?? "" };
+}
 
 /** `3009` and `SPOT-3009` are issue numbers. A title is not. */
 function issueNumber(term: string): number | null {
@@ -103,21 +115,6 @@ function issueNumber(term: string): number | null {
   if (!match) return null;
   const value = Number(match[1]);
   return Number.isSafeInteger(value) && value > 0 ? value : null;
-}
-
-export function linearStatus(oauthConfigured: boolean): LinearStatus {
-  const session = linearTokenStore.load();
-  return {
-    configured: Boolean(session),
-    oauthConfigured,
-    userName: session?.userName || undefined,
-    organizationName: session?.organizationName || undefined,
-  };
-}
-
-export function disconnectLinear(): LinearStatus {
-  linearTokenStore.clear();
-  return linearStatus(linearOAuthConfigured());
 }
 
 export async function browseLinear(query: string): Promise<LinearBrowse> {
@@ -191,7 +188,7 @@ async function issueFileState(issueId: string, filename: string): Promise<{ iden
   };
 }
 
-async function uploadMarkdown(file: LinearFile): Promise<string> {
+async function uploadMarkdown(file: LinearFile, opts?: LinearRequestOpts): Promise<string> {
   const filename = file.filename.trim() || "email-thread.md";
   const markdown = file.markdown.trim();
   if (!markdown) throw new LinearError("This thread has no text to attach.");
@@ -208,6 +205,7 @@ async function uploadMarkdown(file: LinearFile): Promise<string> {
       }
     }`,
     { filename, contentType: "text/markdown", size: bytes.length },
+    opts,
   );
   const upload = data.fileUpload?.uploadFile;
   if (!upload?.uploadUrl || !upload.assetUrl) throw new LinearError("Linear did not accept the file.");
@@ -217,7 +215,9 @@ async function uploadMarkdown(file: LinearFile): Promise<string> {
   }
   if (!headers.has("Content-Type")) headers.set("Content-Type", "text/markdown");
   headers.set("Content-Length", String(bytes.length));
-  const put = await timedFetch(upload.uploadUrl, { method: "PUT", headers, body: bytes });
+  const put = await (opts?.fetchImpl
+    ? opts.fetchImpl(upload.uploadUrl, { method: "PUT", headers, body: bytes })
+    : timedFetch(upload.uploadUrl, { method: "PUT", headers, body: bytes }, UPLOAD_FETCH_TIMEOUT_MS));
   if (!put.ok) throw new LinearError("Linear did not store the file.");
   return upload.assetUrl;
 }
@@ -244,14 +244,19 @@ export async function attachLinearIssue(input: LinearAttachInput): Promise<Linea
   return { identifier: current.identifier, url: current.url, already: false };
 }
 
-export async function linearDraftUrl(input: { title: string; description: string }): Promise<string> {
+export async function linearDraftUrl(
+  input: { title: string; description: string; teamId?: string },
+  opts?: LinearRequestOpts,
+): Promise<string> {
   const title = input.title.trim().slice(0, 200);
   if (!title) throw new LinearError("Add a title for the issue.");
   const payload = await graphql<{
     organization?: { urlKey?: string };
-    teams?: { nodes?: Array<{ key?: string }> };
-  }>("query { organization { urlKey } teams { nodes { key } } }");
-  const teamKey = payload.teams?.nodes?.find((team) => team.key)?.key ?? "";
+    teams?: { nodes?: Array<{ id?: string; key?: string }> };
+  }>("query { organization { urlKey } teams { nodes { id key } } }", undefined, opts);
+  const nodes = payload.teams?.nodes ?? [];
+  const preferred = input.teamId?.trim() ? nodes.find((team) => team.id === input.teamId?.trim()) : undefined;
+  const teamKey = preferred?.key || nodes.find((team) => team.key)?.key || "";
   if (!teamKey) throw new LinearError("Linear did not return a team.");
   return linearNewIssueUrl({
     urlKey: payload.organization?.urlKey ?? "",
@@ -261,14 +266,23 @@ export async function linearDraftUrl(input: { title: string; description: string
   });
 }
 
-export async function createLinearIssue(input: LinearCreateInput): Promise<LinearLinkResult> {
+export async function createLinearIssue(input: LinearCreateInput, opts?: LinearRequestOpts): Promise<LinearLinkResult> {
   const title = input.title.trim().slice(0, 200);
   if (!title) throw new LinearError("Add a title for the issue.");
   if (!input.teamId) throw new LinearError("Pick a Linear team.");
   const filename = input.filename.trim() || "email-thread.md";
-  const assetUrl = await uploadMarkdown(input);
-  const created = await graphql<{ issueCreate?: { issue?: { id?: string; identifier?: string; url?: string } } }>(
-    "mutation($input: IssueCreateInput!) { issueCreate(input: $input) { issue { id identifier url } } }",
+  const assetUrl = await uploadMarkdown(input, opts);
+  const created = await graphql<{
+    issueCreate?: {
+      issue?: {
+        id?: string;
+        identifier?: string;
+        url?: string;
+        team?: { id?: string; name?: string; key?: string };
+      };
+    };
+  }>(
+    `mutation($input: IssueCreateInput!) { issueCreate(input: $input) { issue { ${ISSUE_LINK_FIELDS} } } }`,
     {
       input: {
         teamId: input.teamId,
@@ -276,8 +290,57 @@ export async function createLinearIssue(input: LinearCreateInput): Promise<Linea
         description: fileLine(filename, assetUrl),
       },
     },
+    opts,
   );
   const issue = created.issueCreate?.issue;
   if (!issue?.id || !issue.identifier) throw new LinearError("Linear did not create the issue.");
-  return { identifier: issue.identifier, url: issue.url ?? "", already: false };
+  return {
+    id: issue.id,
+    identifier: issue.identifier,
+    url: issue.url ?? "",
+    already: false,
+    team: issueTeam(issue.team),
+  };
+}
+
+export async function updateLinearIssueTeam(
+  issueId: string,
+  teamId: string,
+  opts?: LinearRequestOpts,
+): Promise<LinearLinkResult> {
+  const id = issueId.trim();
+  const nextTeamId = teamId.trim();
+  if (!id) throw new LinearError("That issue is not available.");
+  if (!nextTeamId) throw new LinearError("Pick a Linear team.");
+  const payload = await graphql<{
+    issueUpdate?: {
+      success?: boolean;
+      issue?: {
+        id?: string;
+        identifier?: string;
+        url?: string;
+        team?: { id?: string; name?: string; key?: string };
+      };
+    };
+  }>(
+    `mutation($id: String!, $input: IssueUpdateInput!) {
+      issueUpdate(id: $id, input: $input) {
+        success
+        issue { ${ISSUE_LINK_FIELDS} }
+      }
+    }`,
+    { id, input: { teamId: nextTeamId } },
+    opts,
+  );
+  const issue = payload.issueUpdate?.issue;
+  if (!payload.issueUpdate?.success || !issue?.id || !issue.identifier) {
+    throw new LinearError("Linear did not move the issue.");
+  }
+  return {
+    id: issue.id,
+    identifier: issue.identifier,
+    url: issue.url ?? "",
+    already: false,
+    team: issueTeam(issue.team),
+  };
 }

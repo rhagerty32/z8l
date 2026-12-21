@@ -61,6 +61,7 @@ export const UI_SETTING_KEYS = [
   "z8l.reviewWindow",
   "z8l.schedulePresets",
   "z8l-hubspot",
+  "z8l-linear",
   "z8l-theme",
   "z8l-traffic-lights",
   "z8l-slash-snippets",

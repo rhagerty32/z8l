@@ -8,7 +8,7 @@ import { applyLayoutVars, isMultiLayout, zoneKey, type ThreadLayout } from "../t
 import { setSplitDropTarget, useSplitDrag } from "../threadSplitDrag";
 import { useWorkspaceFind } from "../workspaceFind";
 import { ComposeNew } from "./ComposeNew";
-import { ContactPage } from "./ContactPage";
+import { ContactPage } from "./lazyViews";
 import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { Thread } from "./Thread";
 import { ThreadSplitHandle } from "./ThreadSplitHandle";

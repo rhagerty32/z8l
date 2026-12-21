@@ -215,14 +215,14 @@ test("CSS keeps the same truncation order", () => {
   assert.match(css, /grid-template-columns: 176px minmax\(0, 1fr\) auto 64px;/);
 });
 
-test("Appearance no longer has thread-row settings; Thread list sits under Sidebar", () => {
+test("Appearance no longer has thread-row settings; Thread list sits under Appearance", () => {
   const theme = read("./components/SettingsTheme.tsx");
   for (const gone of ["unreadShowDot", "unreadShowBackground", "unreadBold", "Unread dot", "Bold unread text", 'kicker="Thread list"', "UnreadPreview"]) {
     assert.equal(theme.includes(gone), false, `Appearance still has ${gone}`);
   }
   const sidebar = read("./components/SettingsSidebar.tsx");
   const order = [...sidebar.matchAll(/\{ id: "(\w+)", label:/g)].map((m) => m[1]);
-  assert.equal(order[order.indexOf("sidebar") + 1], "threadlist");
+  assert.equal(order[order.indexOf("theme") + 1], "threadlist");
   const prefs = read("./appPrefs.ts");
   assert.equal(/persistBool\(PREF_KEYS\.unread(ShowDot|ShowBackground|Bold)/.test(prefs), false);
   assert.match(prefs, /threadList: "z8l\.threadList"/);

@@ -12,6 +12,7 @@ export const ComposerHubSpotMenu = lazyView(() => import("./ComposerHubSpotMenu"
 export const RawHtmlViewer = lazyView(() => import("./RawHtmlViewer"), "RawHtmlViewer");
 export const HtmlPreviewModal = lazyView(() => import("./RawHtmlViewer"), "HtmlPreviewModal");
 export const SpacesView = lazyView(() => import("./spaces/SpacesView"), "SpacesView");
+export const ContactPage = lazyView(() => import("./ContactPage"), "ContactPage");
 
 export function preloadLazyViews(): void {
   for (const preload of [
@@ -20,6 +21,7 @@ export function preloadLazyViews(): void {
     RawHtmlViewer.preload,
     HtmlPreviewModal.preload,
     SpacesView.preload,
+    ContactPage.preload,
     preloadSlackSend,
     preloadAttachmentPreview,
     preloadInlineImageViewer,

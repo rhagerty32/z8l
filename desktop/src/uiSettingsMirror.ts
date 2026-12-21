@@ -18,6 +18,7 @@ export const UI_SETTING_KEYS = [
   "z8l.unreadAccent",
   "z8l.outgoingAccent",
   "z8l.legacySentMailbox",
+  "z8l.foldHiddenCategories",
   "z8l.teamEmails",
   "z8l.threadRunStyle",
   "z8l.threadQuoteStyle",

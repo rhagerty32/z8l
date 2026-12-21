@@ -2,7 +2,7 @@ import { memo, useSyncExternalStore } from "react";
 import { toggleInspector, toggleSidebar, useAppPrefs } from "../appPrefs";
 import { Icon } from "../icons";
 import { toggleFilterNav } from "../inboxSort";
-import { hiddenCategoryTabs } from "../hiddenNotice";
+import { foldedInboxTabs } from "../hiddenNotice";
 import { pulseStops, pulseUnreadCount } from "../pulseUnread";
 import { remoteInboxUnread, remoteUnreadForNav } from "../sidebarCounts";
 import { sidebarItemOn } from "../sidebarOrder";
@@ -124,7 +124,7 @@ function InboxPulse() {
     remoteUnread: stop.overlaps
       ? null
       : stop.id === "view:primary"
-        ? remoteInboxUnread(state.labelCounts, hiddenCategoryTabs(prefs.sidebarItems))
+        ? remoteInboxUnread(state.labelCounts, foldedInboxTabs(prefs))
         : remoteUnreadForNav(state.labelCounts, stop.nav),
     overlaps: stop.overlaps,
   }));

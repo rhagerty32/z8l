@@ -8,7 +8,7 @@ export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: 
   { id: "theme", label: "Appearance", keywords: "theme color dark mode light window gradient icon layout traffic lights composer glass attachment preview", icon: SunMoon },
   { id: "threadlist", label: "Thread list", keywords: "rows inbox sort z8l gmail double-click double click middle-click middle click wheel read unread archive trash delete todo hover actions gutter rename pop out preset classic subject first compact conversation custom preview density read dot bold background avatars attachment reply count behavior", icon: List },
   { id: "reading", label: "Reading", keywords: "threads profile pictures pfp avatar sender icons bubbles quotes width comfortable wide full column messages length collapse long runs team teammates domain work email people alignment right side", icon: BookOpen },
-  { id: "sidebar", label: "Sidebar", keywords: "pages tabs hide show feed paper trail unread waiting sent drafts spam trash labels reorder", icon: PanelLeft },
+  { id: "sidebar", label: "Sidebar", keywords: "pages tabs hide show feed paper trail unread waiting sent drafts spam trash labels reorder unified inbox fold hidden categories promotions updates social forums", icon: PanelLeft },
   { id: "shortcuts", label: "Keyboard shortcuts", keywords: "keyboard rebind chords keys copy writes", icon: Keyboard },
   { id: "labels", label: "Labels", keywords: "tags color hotkey sidebar show hide", icon: Tag },
   { id: "review", label: "Review Window", keywords: "reviewers delay quiet hours", icon: Users },

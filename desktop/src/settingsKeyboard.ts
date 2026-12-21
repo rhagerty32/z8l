@@ -143,6 +143,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "reading", label: "Collapse long messages after", keywords: "message preview length collapse long message" },
   { section: "reading", label: "Your team", keywords: "team members teammates domain work email alignment right side" },
   { section: "shortcuts", label: "What Copy writes", keywords: "copy thread link clipboard target" },
+  { section: "sidebar", label: "Fold hidden categories into Inbox", keywords: "unified inbox fold hidden category categories primary promotions updates social forums" },
   { section: "labels", label: "Your labels", keywords: "tags color hotkey sidebar show hide" },
   { section: "review", label: "Reviewer groups", keywords: "members reviewers" },
   { section: "review", label: "Default delay", keywords: "15 min 1 hr 3 hr until approved" },

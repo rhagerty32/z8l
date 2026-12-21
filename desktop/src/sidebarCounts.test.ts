@@ -22,7 +22,7 @@ test("sidebar rows use Gmail's thread counts", () => {
   assert.equal(remoteNavCount(counts, { kind: "label", id: "Label_9" }), 3);
 });
 
-test("Inbox unread adds hidden category tabs, or the whole mailbox when they are all off", () => {
+test("Inbox unread stays Primary unless hidden category tabs are folded in", () => {
   const withCategories: LabelCounts = {
     ...counts,
     CATEGORY_PERSONAL: { threadsUnread: 4, threadsTotal: 9 },

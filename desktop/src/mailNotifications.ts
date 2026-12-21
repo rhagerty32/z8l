@@ -6,7 +6,7 @@ import {
 } from "./format";
 import { esignDocumentTitle, esignListLine, esignSenderName, parseEsignNotice } from "./esign/parse";
 import { getAppPrefs, isSenderMuted, isThreadMuted, requestDesktopNotifications } from "./appPrefs";
-import { hiddenCategoryTabs, inboxHoldsConversation } from "./hiddenNotice";
+import { foldedInboxTabs, inboxHoldsConversation, parkedInboxTabs, skipsHiddenCategory } from "./hiddenNotice";
 import { z8lBucketFor } from "./inboxSort";
 import { shouldShowLocalMailBanner } from "./mailNotificationPolicy";
 import type { Conversation, Message, Person } from "./types";
@@ -184,7 +184,9 @@ async function notifyNewMail(
       continue;
     }
     if (isThreadMuted(conversation.id)) continue;
-    const folded = hiddenCategoryTabs(getAppPrefs().sidebarItems);
+    const prefs = getAppPrefs();
+    if (skipsHiddenCategory(conversation, parkedInboxTabs(prefs))) continue;
+    const folded = foldedInboxTabs(prefs);
     const inUnifiedInbox =
       inboxHoldsConversation(conversation, folded) && (conversation.inboxTab || "primary") !== "primary";
     if (!inUnifiedInbox && getAppPrefs().inboxSortMode === "z8l") {

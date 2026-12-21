@@ -14,7 +14,7 @@ import { focusOpenMailboxRow } from "../listFocus";
 import { sidebarKeyAction, type SidebarCommand, type SidebarStop } from "../sidebarNav";
 import { rememberSurfaceFocus } from "../surfaceFocus";
 import { FOLDERS, TABS, actions, dropHeldLocalLabel, draftCount, holdLocalLabel, scheduledCount, todoCount, unreadConversationIds, unreadCount, useDeferredAppPick, useListInputsVersion } from "../store";
-import { hiddenCategoryTabs } from "../hiddenNotice";
+import { foldedInboxTabs } from "../hiddenNotice";
 import { markReadSweeps } from "../markReadQuery";
 import { resolveTodoLabelId, sidebarUserLabels } from "../todo";
 import { bindSidebarDragHover } from "../sidebarDragHover";
@@ -1541,7 +1541,7 @@ export const Sidebar = memo(function Sidebar() {
                 setSideMenu(null);
                 if (!nav) return;
                 bulkMarkRead(unreadConversationIds(nav));
-                for (const sweep of markReadSweeps(nav, resolveTodoLabelId(state.gmailLabels), hiddenCategoryTabs(prefs.sidebarItems))) {
+                for (const sweep of markReadSweeps(nav, resolveTodoLabelId(state.gmailLabels), foldedInboxTabs(prefs))) {
                   void desktopAPI()?.markQueryRead?.(sweep.query, sweep.labelIds);
                 }
               }}

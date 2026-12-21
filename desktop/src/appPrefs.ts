@@ -15,6 +15,7 @@ import { PANEL_LAYOUT, PANEL_CSS_VARS, readPanelWidth } from "./panelLayout";
 import { applyColorTheme } from "./colorTheme";
 import { applyStoredLayoutVars, readSplitRatio } from "./threadSplit";
 import { COPY_SHORTCUT_TARGETS, type CopyShortcutTarget } from "./copyLinks";
+import { hiddenCategoryLabelIds, parkedInboxTabs } from "./hiddenNotice";
 import { sanitizeSidebarIdOrder, sanitizeSidebarItems, sanitizeSidebarMailboxOrder } from "./sidebarOrder";
 import type { InboxSortMode } from "./types";
 import {
@@ -93,6 +94,8 @@ export type AppPrefs = {
   unreadAccent: UnreadAccent;
   outgoingAccent: OutgoingAccent;
   legacySentMailbox: boolean;
+  /** Settings › Sidebar. Off: hiding a category parks it. On: that unarchived mail lands in Inbox. */
+  foldHiddenCategories: boolean;
   teamEmails: string[];
   threadRunStyle: ThreadRunStyle;
   threadQuoteStyle: ThreadQuoteStyle;
@@ -184,6 +187,7 @@ export const PREF_KEYS = {
   unreadAccent: "z8l.unreadAccent",
   outgoingAccent: "z8l.outgoingAccent",
   legacySentMailbox: "z8l.legacySentMailbox",
+  foldHiddenCategories: "z8l.foldHiddenCategories",
   teamEmails: "z8l.teamEmails",
   threadRunStyle: "z8l.threadRunStyle",
   threadQuoteStyle: "z8l.threadQuoteStyle",
@@ -299,6 +303,7 @@ const DEFAULTS: AppPrefs = {
   unreadAccent: "blue",
   outgoingAccent: "z8l",
   legacySentMailbox: false,
+  foldHiddenCategories: false,
   teamEmails: [],
   threadRunStyle: "spine",
   threadQuoteStyle: "chips",
@@ -441,6 +446,7 @@ function loadPrefs(): AppPrefs {
       DEFAULTS.outgoingAccent,
     ),
     legacySentMailbox: readBool(PREF_KEYS.legacySentMailbox, DEFAULTS.legacySentMailbox),
+    foldHiddenCategories: readBool(PREF_KEYS.foldHiddenCategories, DEFAULTS.foldHiddenCategories),
     teamEmails: Array.isArray(teamEmails) ? teamEmails.map(normalizeEmail) : [],
     threadRunStyle: readRunStyle(),
     threadQuoteStyle: readQuoteStyle(),
@@ -716,6 +722,7 @@ function commit(next: AppPrefs) {
   persistString(PREF_KEYS.unreadAccent, next.unreadAccent);
   persistString(PREF_KEYS.outgoingAccent, next.outgoingAccent);
   persistBool(PREF_KEYS.legacySentMailbox, next.legacySentMailbox);
+  persistBool(PREF_KEYS.foldHiddenCategories, next.foldHiddenCategories);
   persistJSON(PREF_KEYS.teamEmails, next.teamEmails);
   persistString(PREF_KEYS.threadRunStyle, next.threadRunStyle);
   persistString(PREF_KEYS.threadQuoteStyle, next.threadQuoteStyle);
@@ -765,7 +772,7 @@ function publishMailWatchPrefs(next: AppPrefs) {
     enabled: next.desktopNotificationsEnabled,
     mutedSenders: next.mutedSenders,
     mutedThreadIDs: next.mutedThreadIDs,
-    skipLabelIds: [],
+    skipLabelIds: hiddenCategoryLabelIds(parkedInboxTabs(next)),
   });
 }
 

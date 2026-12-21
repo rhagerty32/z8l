@@ -137,7 +137,7 @@ import {
   type WaitingStatus,
 } from "./waiting";
 import { defaultInboxNav, resolveNav, z8lBucketFor } from "./inboxSort";
-import { hiddenCategoryTabs, inboxHoldsConversation, inboxHoldsTab, inboxPrefixKey, isInboxPrefixKey } from "./hiddenNotice.ts";
+import { foldedInboxTabs, inboxHoldsConversation, inboxHoldsTab, inboxPrefixKey, isInboxPrefixKey } from "./hiddenNotice.ts";
 import { listPrefixKey } from "./olderMail";
 import { readClearOnSelect, readClearsOnNav } from "./unreadAdvance";
 import { followSyncFocus, selectedIdAfterSync } from "./syncSelection";
@@ -1789,7 +1789,7 @@ function placeConversation(cache: ListCache, conversation: Conversation, s: List
   }
   const prefs = getAppPrefs();
   const foldSent = !prefs.legacySentMailbox;
-  const foldTabs = hiddenCategoryTabs(prefs.sidebarItems);
+  const foldTabs = foldedInboxTabs(prefs);
   const waitingOn = prefs.waitingEnabled;
   const keys: string[] = [];
   const add = (key: string) => {
@@ -2105,7 +2105,7 @@ function computeListedConversations(s: ListState): Conversation[] {
       )
       .map((entry) => entry.conversation);
   }
-  const prefixKey = listPrefixKey(s.nav, hiddenCategoryTabs(getAppPrefs().sidebarItems));
+  const prefixKey = listPrefixKey(s.nav, foldedInboxTabs(getAppPrefs()));
   const prefix = prefixKey ? s.listPrefixes?.[prefixKey] : undefined;
   const onPrefix = prefix ? new Set(prefix) : null;
   const matches = s.conversations.filter((c) => {
@@ -2140,7 +2140,7 @@ export function navForConversation(c: Conversation): Nav {
   const foldSent = !prefs.legacySentMailbox;
   if (c.mailbox === "inbox") {
     const tab = c.inboxTab ?? "primary";
-    if (tab !== "primary" && inboxHoldsTab(tab, hiddenCategoryTabs(prefs.sidebarItems))) {
+    if (tab !== "primary" && inboxHoldsTab(tab, foldedInboxTabs(prefs))) {
       return { kind: "tab", tab: "primary" };
     }
     return { kind: "tab", tab };
@@ -2184,7 +2184,7 @@ function inNav(c: Conversation, nav: Nav, s: CountState): boolean {
   }
   if (resolved.kind === "tab") {
     if (foldSent && resolved.tab === "primary" && c.mailbox === "sent") return true;
-    if (resolved.tab === "primary") return inboxHoldsConversation(c, hiddenCategoryTabs(prefs.sidebarItems));
+    if (resolved.tab === "primary") return inboxHoldsConversation(c, foldedInboxTabs(prefs));
     return c.mailbox === "inbox" && c.inboxTab === resolved.tab;
   }
   if (resolved.kind === "label") return (c.userLabelIDs ?? []).includes(resolved.id);
@@ -2206,7 +2206,7 @@ export function unreadCount(s: CountState & { accountUnread?: number | null; lab
   // Gmail's total, including threads this window has not downloaded yet.
   const remote =
     resolved.kind === "tab" && resolved.tab === "primary"
-      ? remoteInboxUnread(s.labelCounts, hiddenCategoryTabs(getAppPrefs().sidebarItems))
+      ? remoteInboxUnread(s.labelCounts, foldedInboxTabs(getAppPrefs()))
       : remoteNavCount(s.labelCounts, resolved);
   if (remote !== null) return remote;
   if (resolved.kind === "unread" && typeof s.accountUnread === "number") return s.accountUnread;

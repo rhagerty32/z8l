@@ -9,7 +9,7 @@ import {
   type BackfillPref,
 } from "../backfillPlan";
 import { desktopAPI } from "../desktopApi";
-import { hiddenCategoryTabs } from "../hiddenNotice";
+import { foldedInboxTabs } from "../hiddenNotice";
 import { listPrefixKey } from "../olderMail";
 import type { AppState } from "../store";
 
@@ -75,7 +75,7 @@ export function SettingsBackfill({ state }: { state: AppState }) {
   const storedThreads = usage?.threads ?? state.conversations.length;
   const storedMessages =
     usage?.messages ?? state.conversations.reduce((sum, conversation) => sum + (conversation.messageCount ?? 0), 0);
-  const key = listPrefixKey(state.nav, hiddenCategoryTabs(prefs.sidebarItems));
+  const key = listPrefixKey(state.nav, foldedInboxTabs(prefs));
   const have = key ? (state.listPrefixes?.[key]?.length ?? 0) : 0;
   const times = state.conversations.map((conversation) => Date.parse(conversation.lastMessageAt));
   const now = Date.now();

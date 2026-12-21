@@ -28,7 +28,7 @@ import { desktopAPI } from "../desktopApi";
 import { backfillWire } from "../backfillPlan";
 import { backTopWanted } from "../listBackTop";
 import { LIST_MOTION_TIMING, planListMotion, shouldAnimateListMotion } from "../listMotion";
-import { hiddenCategoryTabs } from "../hiddenNotice";
+import { foldedInboxTabs } from "../hiddenNotice";
 import { listPrefixKey, loadOlderRequest, OLDER_MISS_CAP, OLDER_NEAR_PX, olderFollowUp } from "../olderMail";
 import { remoteNavCount } from "../sidebarCounts";
 import { showsMail } from "../signedOut";
@@ -251,9 +251,9 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
       state.remoteSearch && state.remoteSearch.query === query
         ? { query: state.remoteSearch.query, exhausted: state.remoteSearch.exhausted }
         : null;
-    const request = loadOlderRequest(state.nav, query, remote, hiddenCategoryTabs(prefs.sidebarItems));
+    const request = loadOlderRequest(state.nav, query, remote, foldedInboxTabs(prefs));
     return request ? JSON.stringify(request) : "";
-  }, [state.nav, state.search, state.remoteSearch, prefs.sidebarItems]);
+  }, [state.nav, state.search, state.remoteSearch, prefs.sidebarItems, prefs.foldHiddenCategories]);
   const restIndex = useMemo(() => indexById(rest.map((c) => c.id)), [rest]);
   const rowPeople = useMemo<RowPeople>(
     () => ({ account: state.account, google: state.google, people: state.people }),
@@ -436,7 +436,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     state.remoteSearch && state.remoteSearch.query === searchQuery
       ? { query: state.remoteSearch.query, exhausted: state.remoteSearch.exhausted }
       : null;
-  const olderRequest = loadOlderRequest(state.nav, searchQuery, remoteForPage, hiddenCategoryTabs(prefs.sidebarItems));
+  const olderRequest = loadOlderRequest(state.nav, searchQuery, remoteForPage, foldedInboxTabs(prefs));
   const searchLoadingRef = useRef(false);
   searchLoadingRef.current = Boolean(state.remoteSearch?.loading);
   const olderRequestRef = useRef(olderRequest);
@@ -526,7 +526,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     if (!olderKey) return;
     const request = olderRequestRef.current;
     if (!request || request.kind === "search") return;
-    const prefixKey = listPrefixKey(state.nav, hiddenCategoryTabs(prefs.sidebarItems));
+    const prefixKey = listPrefixKey(state.nav, foldedInboxTabs(prefs));
     const have = prefixKey ? (state.listPrefixes?.[prefixKey]?.length ?? 0) : 0;
     const times =
       backfill.mode === "days"

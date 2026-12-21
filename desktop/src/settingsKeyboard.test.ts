@@ -27,6 +27,8 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(middleClick[0]?.section, "threadlist");
   assert.equal(settingsFindId(middleClick[0]?.label ?? ""), "middle-click-a-thread");
   assert.equal(settingsFindsMatching("forums")[0]?.label, "Inbox sort");
+  assert.equal(settingsFindsMatching("unified inbox")[0]?.label, "Fold hidden categories into Inbox");
+  assert.equal(settingsFindsMatching("unified inbox")[0]?.section, "sidebar");
   assert.equal(settingsFindsMatching("quiet")[0]?.label, "Quiet hours");
   assert.equal(settingsFindsMatching("teammates")[0]?.section, "reading");
   assert.equal(settingsFindsMatching("apple intelligence")[0]?.section, "compose");

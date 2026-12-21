@@ -51,3 +51,15 @@ export function appleIntelligenceFeatureEnabled(
 ): boolean {
   return prefs.enabled && prefs[feature];
 }
+
+/**
+ * On-device AI stays off on no-reply threads: there is nothing to draft
+ * or auto-fill, and the summary peek would sit above a dead composer.
+ */
+export function appleIntelligenceOnThread(
+  prefs: AppleIntelligencePrefs,
+  feature: AppleIntelligenceFeature,
+  input: { noReply: boolean },
+): boolean {
+  return !input.noReply && appleIntelligenceFeatureEnabled(prefs, feature);
+}

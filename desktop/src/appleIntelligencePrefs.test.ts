@@ -3,8 +3,10 @@ import test from "node:test";
 import {
   DEFAULT_APPLE_INTELLIGENCE_PREFS,
   appleIntelligenceFeatureEnabled,
+  appleIntelligenceOnThread,
   sanitizeAppleIntelligencePrefs,
 } from "./appleIntelligencePrefs.ts";
+import { replyTargetsAreNoReply } from "./replyRecipients.ts";
 
 test("sanitize defaults everything on for missing or malformed values", () => {
   assert.deepEqual(sanitizeAppleIntelligencePrefs(undefined), DEFAULT_APPLE_INTELLIGENCE_PREFS);
@@ -66,4 +68,34 @@ test("feature runs only when master and feature switches are on", () => {
   assert.equal(appleIntelligenceFeatureEnabled(summariesOff, "draftedReplies"), true);
   assert.equal(appleIntelligenceFeatureEnabled(summariesOff, "replySuggestions"), true);
   assert.equal(appleIntelligenceFeatureEnabled(summariesOff, "summaries"), false);
+});
+
+test("no-reply threads suppress every on-device feature regardless of settings", () => {
+  const on = { enabled: true, draftedReplies: true, replySuggestions: true, summaries: true };
+  assert.equal(appleIntelligenceOnThread(on, "draftedReplies", { noReply: false }), true);
+  assert.equal(appleIntelligenceOnThread(on, "replySuggestions", { noReply: false }), true);
+  assert.equal(appleIntelligenceOnThread(on, "summaries", { noReply: false }), true);
+
+  assert.equal(appleIntelligenceOnThread(on, "draftedReplies", { noReply: true }), false);
+  assert.equal(appleIntelligenceOnThread(on, "replySuggestions", { noReply: true }), false);
+  assert.equal(appleIntelligenceOnThread(on, "summaries", { noReply: true }), false);
+
+  const draftsOff = { ...on, draftedReplies: false };
+  assert.equal(appleIntelligenceOnThread(draftsOff, "draftedReplies", { noReply: false }), false);
+  assert.equal(appleIntelligenceOnThread(draftsOff, "summaries", { noReply: false }), true);
+
+  const summariesOff = { ...on, summaries: false };
+  assert.equal(appleIntelligenceOnThread(summariesOff, "summaries", { noReply: false }), false);
+  assert.equal(appleIntelligenceOnThread(summariesOff, "draftedReplies", { noReply: false }), true);
+
+  assert.equal(appleIntelligenceOnThread({ ...on, enabled: false }, "summaries", { noReply: false }), false);
+});
+
+test("a Figma no-reply thread keeps summaries, drafts, and auto-fill off", () => {
+  const noReply = replyTargetsAreNoReply({ to: ["no-reply@figma.com"], cc: [] });
+  assert.equal(noReply, true);
+  const on = DEFAULT_APPLE_INTELLIGENCE_PREFS;
+  assert.equal(appleIntelligenceOnThread(on, "summaries", { noReply }), false);
+  assert.equal(appleIntelligenceOnThread(on, "draftedReplies", { noReply }), false);
+  assert.equal(appleIntelligenceOnThread(on, "replySuggestions", { noReply }), false);
 });

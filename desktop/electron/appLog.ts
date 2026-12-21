@@ -76,13 +76,24 @@ export function installAppLog(dir: string): string {
  * instead of dying silently (or, for rejections, with no trace at all).
  * The app keeps running; state on disk is already durable by design.
  */
-export function installCrashHandlers(log: (level: string, args: unknown[]) => void = (l, a) =>
-  console[l as "log" | "warn" | "error"](...a),
+export function installCrashHandlers(
+  log: (level: string, args: unknown[]) => void = (l, a) => console[l as "log" | "warn" | "error"](...a),
+  /** Opt-in crash reporting hook. Wrapped: a reporting failure must not take the app down. */
+  onCrash?: (kind: "uncaughtException" | "unhandledRejection", error: unknown) => void,
 ): void {
+  const report = (kind: "uncaughtException" | "unhandledRejection", error: unknown) => {
+    try {
+      onCrash?.(kind, error);
+    } catch {
+      /* crash reporting is best-effort */
+    }
+  };
   process.on("uncaughtException", (error) => {
     log("error", ["[z8l] uncaught exception in main:", error]);
+    report("uncaughtException", error);
   });
   process.on("unhandledRejection", (reason) => {
     log("error", ["[z8l] unhandled rejection in main:", reason]);
+    report("unhandledRejection", reason);
   });
 }

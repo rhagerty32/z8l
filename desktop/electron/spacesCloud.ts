@@ -34,7 +34,7 @@ const SESSION_SLACK_SEC = 120;
 export const MAX_PUSH_ROWS = 500;
 
 export function restUrlFor(config: RelayConfig): string {
-  return config.functionsUrl.replace(/\/functions\/v1$/, "/rest/v1");
+  return config.restUrl;
 }
 
 class CloudError extends Error {

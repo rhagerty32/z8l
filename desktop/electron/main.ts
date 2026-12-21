@@ -1,5 +1,6 @@
 import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent, type NativeImage, type WebContents } from "electron";
 import fs from "node:fs";
+import os from "node:os";
 import { AttachmentFileDragStore, decodeAttachmentDataURL } from "./attachmentFileDrag.js";
 import { downloadPathAllowed, isSilentDownloadURL, resolveDownloadDir, uniqueSavePath } from "./downloadSave.js";
 import { registerSpacesIpc } from "./spacesIpc.js";
@@ -144,6 +145,15 @@ import { loadContactNotes, saveContactNotes, setContactNotesPath } from "./conta
 import { loadContactOverrides, saveContactOverrides, setContactOverridesPath } from "./contactOverridesStore.js";
 import { contactNotesPath, contactOverridesPath, prefsPath, userDataDir } from "./paths.js";
 import { installAppLog, installCrashHandlers } from "./appLog.js";
+import {
+  captureCrash,
+  flushCrashQueue,
+  setTelemetryEnabled,
+  type CrashCaptureInput,
+  type CrashReportingDeps,
+} from "./crashReporting.js";
+import { crashFingerprint } from "./crashScrub.js";
+import { clearUsageCounters, countUsage, flushUsageStats, type UsageStatsDeps } from "./usageStats.js";
 import {
   capturePlacement,
   launchFrame,
@@ -427,10 +437,139 @@ function attachWindowPlacement(win: BrowserWindow) {
   });
 }
 
+// --- Opt-in telemetry: crash reports + usage statistics (both off by default) ---
+// Settings › General toggles publish here; state + queue live under
+// <userData>/crash-reports/, counters in <userData>/usage-stats.json.
+let crashLogFile: string | null = null;
+
+function telemetryOsVersion(): string {
+  const getSystemVersion = (process as { getSystemVersion?: () => string }).getSystemVersion;
+  try {
+    return getSystemVersion?.() ?? os.release();
+  } catch {
+    return os.release();
+  }
+}
+
+function crashDeps(): CrashReportingDeps {
+  return {
+    dir: path.join(userDataDir(), "crash-reports"),
+    config: () => relayConfig.get(),
+    appVersion: app.getVersion(),
+    osVersion: telemetryOsVersion(),
+    arch: process.arch,
+    homeDir: os.homedir(),
+    logFile: crashLogFile,
+  };
+}
+
+function usageDeps(): UsageStatsDeps {
+  return {
+    dir: userDataDir(),
+    telemetryDir: path.join(userDataDir(), "crash-reports"),
+    config: () => relayConfig.get(),
+    appVersion: app.getVersion(),
+    osVersion: telemetryOsVersion(),
+  };
+}
+
+/** A native minidump is noted in the report, never uploaded. */
+function nativeMinidumpNote(): { present: boolean; at: string | null } {
+  try {
+    const last = crashReporter.getLastCrashReport();
+    if (!last) return { present: false, at: null };
+    const at = last.date instanceof Date ? last.date : new Date(last.date);
+    return { present: Date.now() - at.getTime() < 7 * 24 * 60 * 60 * 1000, at: at.toISOString() };
+  } catch {
+    return { present: false, at: null };
+  }
+}
+
+const recentErrorFingerprints = new Map<string, number>();
+
+/** Usage "errors" counter, deduped so a crash loop counts once per 10 minutes. */
+function noteErrorForUsage(input: CrashCaptureInput): void {
+  try {
+    const error = input.error instanceof Error ? input.error : null;
+    const fingerprint = crashFingerprint({
+      errorType: input.errorType,
+      errorName: input.errorName ?? error?.name ?? null,
+      message: input.message ?? error?.message ?? null,
+      stack: input.stack ?? error?.stack ?? null,
+    });
+    const now = Date.now();
+    if (now - (recentErrorFingerprints.get(fingerprint) ?? 0) < 10 * 60_000) return;
+    recentErrorFingerprints.set(fingerprint, now);
+    for (const [key, at] of recentErrorFingerprints) {
+      if (now - at > 10 * 60_000) recentErrorFingerprints.delete(key);
+    }
+    countUsage(usageDeps(), "errors");
+  } catch {
+    /* statistics must never break the app */
+  }
+}
+
+/** Capture one crash (scrubbed, queued, uploaded opportunistically). Never throws. */
+function reportCrash(input: CrashCaptureInput): void {
+  try {
+    noteErrorForUsage(input);
+    const payload = captureCrash(crashDeps(), {
+      ...input,
+      nativeMinidump: input.nativeMinidump ?? nativeMinidumpNote(),
+    });
+    if (payload) void flushCrashQueue(crashDeps());
+  } catch {
+    /* crash reporting is best-effort */
+  }
+}
+
+/** Count a plugin action only after it succeeds. Unknown names are dropped in usageStats. */
+async function countedPlugin<T>(plugin: string, run: () => Promise<T>): Promise<T> {
+  const result = await run();
+  const ok =
+    result == null || typeof result !== "object" || !("ok" in result) || (result as { ok: unknown }).ok !== false;
+  if (ok) countUsage(usageDeps(), { plugin });
+  return result;
+}
+
+let telemetryStarted = false;
+
+/**
+ * Launch counting, queued-report + completed-day uploads, hourly retry, and
+ * foreground session minutes. Everything here is gated inside crashReporting
+ * / usageStats on the user's opt-in, so this is inert while both are off.
+ */
+function startTelemetry(): void {
+  if (telemetryStarted) return;
+  telemetryStarted = true;
+  syncWorker.onReceivedMail = (count) => countUsage(usageDeps(), "emails_received", count);
+  countUsage(usageDeps(), "launches");
+  const flushAll = () => {
+    void flushCrashQueue(crashDeps());
+    void flushUsageStats(usageDeps());
+  };
+  const launchTimer = setTimeout(flushAll, 15_000);
+  launchTimer.unref?.();
+  const hourly = setInterval(flushAll, 60 * 60_000);
+  hourly.unref?.();
+  const minute = setInterval(() => {
+    if (BrowserWindow.getFocusedWindow()) countUsage(usageDeps(), "session_minutes");
+  }, 60_000);
+  minute.unref?.();
+}
+
 /** Reload a window whose renderer died, capped so a crash loop cannot spin. */
 const rendererReloads = new WeakMap<BrowserWindow, number[]>();
-function reloadAfterRendererGone(win: BrowserWindow, reason: string) {
+function reloadAfterRendererGone(win: BrowserWindow, details: { reason: string; exitCode?: number }) {
+  const reason = details.reason;
   console.log(`[z8l] renderer gone (${reason}); reloading`);
+  if (reason !== "clean-exit") {
+    reportCrash({
+      errorType: "render-process-gone",
+      message: `Renderer process gone: ${reason}${details.exitCode != null ? ` (exit ${details.exitCode})` : ""}`,
+      source: win === mainWindow ? "main window" : "thread window",
+    });
+  }
   notificationOpens.markRendererGone();
   if (win.isDestroyed()) return;
   const now = Date.now();
@@ -477,7 +616,7 @@ function createWindow() {
   win.webContents.on("did-start-navigation", (details) => {
     if (details.isMainFrame && !details.isSameDocument) notificationOpens.markRendererGone();
   });
-  win.webContents.on("render-process-gone", (_event, details) => reloadAfterRendererGone(win, details.reason));
+  win.webContents.on("render-process-gone", (_event, details) => reloadAfterRendererGone(win, details));
   win.on("closed", () => {
     if (mainWindow === win) mainWindow = null;
     notificationOpens.markRendererGone();
@@ -540,7 +679,7 @@ function openThreadWindow(conversationID: string) {
   win.on("focus", () => {
     void syncWorker.poll();
   });
-  win.webContents.on("render-process-gone", (_event, details) => reloadAfterRendererGone(win, details.reason));
+  win.webContents.on("render-process-gone", (_event, details) => reloadAfterRendererGone(win, details));
   win.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);
     return { action: "deny" };
@@ -751,7 +890,11 @@ function registerIpc() {
   ipcMain.handle("z8l:hash-attachments", (_event, items: unknown) =>
     syncWorker.hashAttachments(Array.isArray(items) ? (items as FetchAttachmentPayload[]) : []),
   );
-  ipcMain.handle("z8l:send-mail", (_event, payload: SendMailPayload) => syncWorker.sendMail(payload));
+  ipcMain.handle("z8l:send-mail", async (_event, payload: SendMailPayload) => {
+    const result = await syncWorker.sendMail(payload);
+    countUsage(usageDeps(), "emails_sent");
+    return result;
+  });
   ipcMain.handle("z8l:queue-send", (_event, payload: SendMailPayload, delayMs: number) =>
     syncWorker.queueSend(payload, typeof delayMs === "number" ? delayMs : 5000),
   );
@@ -929,7 +1072,7 @@ function registerIpc() {
   ipcMain.handle("z8l:hubspot-suggest", (_event, emails: string[]) =>
     suggestHubSpot(Array.isArray(emails) ? emails.map(String) : []),
   );
-  ipcMain.handle("z8l:hubspot-log-email", (_event, payload: HubSpotLogPayload) => logHubSpotEmail(payload));
+  ipcMain.handle("z8l:hubspot-log-email", (_event, payload: HubSpotLogPayload) => countedPlugin("hubspot", () => logHubSpotEmail(payload)));
   ipcMain.handle("z8l:gohighlevel-status", () => gohighlevelStatus());
   ipcMain.handle("z8l:gohighlevel-set-credentials", (_event, token: string, locationId: string) =>
     verifyAndSaveGoHighLevel(String(token ?? ""), String(locationId ?? "")),
@@ -964,7 +1107,7 @@ function registerIpc() {
   ipcMain.handle("z8l:slack-list-conversations", (_event, query: string) =>
     listSlackConversations(String(query ?? "")),
   );
-  ipcMain.handle("z8l:slack-send", (_event, payload: SlackSendPayload) => sendEmailToSlack(payload));
+  ipcMain.handle("z8l:slack-send", (_event, payload: SlackSendPayload) => countedPlugin("slack", () => sendEmailToSlack(payload)));
   ipcMain.handle("z8l:linear-status", () => linearStatus(linearOAuthConfigured()));
   ipcMain.handle("z8l:linear-connect", async () => {
     await signInWithLinear();
@@ -975,22 +1118,24 @@ function registerIpc() {
     cancelLinearSignIn();
   });
   ipcMain.handle("z8l:linear-browse", (_event, query: string) => browseLinear(String(query ?? "")));
-  ipcMain.handle("z8l:linear-attach", (_event, input: LinearAttachInput) => attachLinearIssue(input));
-  ipcMain.handle("z8l:linear-create", (_event, input: LinearCreateInput) => createLinearIssue(input));
+  ipcMain.handle("z8l:linear-attach", (_event, input: LinearAttachInput) => countedPlugin("linear", () => attachLinearIssue(input)));
+  ipcMain.handle("z8l:linear-create", (_event, input: LinearCreateInput) => countedPlugin("linear", () => createLinearIssue(input)));
   ipcMain.handle("z8l:ticktick-status", () => ticktickStatus());
   ipcMain.handle("z8l:ticktick-set-token", (_event, token: string) => setTickTickToken(String(token ?? "")));
   ipcMain.handle("z8l:ticktick-disconnect", () => clearTickTickToken());
   ipcMain.handle("z8l:ticktick-projects", () => listTickTickProjects());
   ipcMain.handle("z8l:ticktick-tags", () => listTickTickTags());
   ipcMain.handle("z8l:ticktick-create", (_event, input: TickTickCreateInput) =>
-    createTickTickTask({
+    countedPlugin("ticktick", () =>
+      createTickTickTask({
       title: String(input?.title ?? ""),
       projectId: String(input?.projectId ?? ""),
       content: String(input?.content ?? ""),
       dueDate: typeof input?.dueDate === "string" ? input.dueDate : "",
       timeZone: typeof input?.timeZone === "string" ? input.timeZone : "",
-      tags: Array.isArray(input?.tags) ? input.tags.map(String) : [],
-    }),
+        tags: Array.isArray(input?.tags) ? input.tags.map(String) : [],
+      }),
+    ),
   );
   ipcMain.handle("z8l:open-ticktick-link", (_event, url: unknown) => {
     if (typeof url !== "string" || !allowedTickTickUrl(url)) return false;
@@ -1055,6 +1200,26 @@ function registerIpc() {
   ipcMain.handle("z8l:plugin-secret-set", (_event, kind: unknown, key: unknown) => {
     if (kind !== "grok" && kind !== "muse") return loadPluginSecrets();
     return savePluginSecret(kind, String(key ?? ""));
+  });
+  ipcMain.handle("z8l:set-crash-reports-enabled", (_event, on: unknown) => {
+    setTelemetryEnabled(crashDeps(), "crash", on === true);
+    if (on === true) void flushCrashQueue(crashDeps());
+  });
+  ipcMain.handle("z8l:set-usage-stats-enabled", (_event, on: unknown) => {
+    setTelemetryEnabled(crashDeps(), "usage", on === true);
+    if (on === true) void flushUsageStats(usageDeps());
+    else clearUsageCounters(userDataDir());
+  });
+  ipcMain.on("z8l:renderer-error", (_event, payload: unknown) => {
+    const raw = (payload ?? {}) as { name?: unknown; message?: unknown; stack?: unknown; source?: unknown };
+    const text = (value: unknown, max: number) => (typeof value === "string" ? value.slice(0, max) : null);
+    reportCrash({
+      errorType: "renderer-error",
+      errorName: text(raw.name, 200),
+      message: text(raw.message, 2_000),
+      stack: text(raw.stack, 32_000),
+      source: text(raw.source, 80),
+    });
   });
   ipcMain.handle("z8l:ui-settings", () => prefsStore.loadUiSettings());
   ipcMain.handle("z8l:set-ui-settings", (_event, settings: unknown, rev: unknown) =>
@@ -1162,9 +1327,9 @@ function registerIpc() {
     syncMailWatchAgent(next.enabled);
     syncApnsCheckIn();
   });
-  ipcMain.handle("z8l:post-webhook", (_event, payload: WebhookPostPayload) => postJsonWebhook(payload));
+  ipcMain.handle("z8l:post-webhook", (_event, payload: WebhookPostPayload) => countedPlugin("grok", () => postJsonWebhook(payload)));
   ipcMain.handle("z8l:muse-open", () => openMuseInbox());
-  ipcMain.handle("z8l:muse-post", (_event, payload: MusePostPayload) => postMuseJob(payload));
+  ipcMain.handle("z8l:muse-post", (_event, payload: MusePostPayload) => countedPlugin("muse", () => postMuseJob(payload)));
   ipcMain.handle("z8l:typing", () => typing.snapshot());
   ipcMain.on("z8l:typing-set", (event, payload: unknown) => {
     rememberTypingSender(event.sender);
@@ -1304,7 +1469,14 @@ function stripImageReferrers(ses: Electron.Session) {
 // exceptions/rejections are logged instead of vanishing.
 try {
   const logFile = installAppLog(path.join(userDataDir(), "logs"));
-  installCrashHandlers();
+  crashLogFile = logFile;
+  installCrashHandlers(undefined, (kind, error) =>
+    reportCrash({
+      errorType: kind === "uncaughtException" ? "main-uncaught" : "main-unhandled-rejection",
+      error,
+      source: "main",
+    }),
+  );
   crashReporter.start({ uploadToServer: false, compress: true });
   console.log(`[z8l] logging to ${logFile}`);
 } catch (error) {
@@ -1342,6 +1514,7 @@ app.whenReady().then(() => {
   setContactNotesPath(contactNotesPath);
   migratePluginSecrets();
   registerIpc();
+  startTelemetry();
   primeNotificationCenter();
   primeScheduledNotifications(notificationActivationPath(), () => {
     const watched = takePendingConversationOpen();
@@ -1416,6 +1589,7 @@ app.on("before-quit", (event) => {
   dragReleaseTimers.clear();
   attachmentFiles?.clear();
   clearAppPresence();
+  void flushUsageStats(usageDeps(), { includeToday: true });
   syncWorker.flushCache();
   typing.stop();
   if (apnsQuietSent) return;

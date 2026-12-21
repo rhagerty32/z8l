@@ -279,7 +279,7 @@ const FIELDS = {
   messageParts:
     "id,threadId,labelIds,snippet,internalDate,payload(partId,mimeType,filename,headers,body(attachmentId,size,data),parts(partId,mimeType,filename,body(attachmentId,size,data),parts(partId,mimeType,filename,body(attachmentId,size,data),parts(partId,mimeType,filename,body(attachmentId,size,data),parts(partId,mimeType,filename,body(attachmentId,size,data),parts(partId,mimeType,filename,body(attachmentId,size,data)))))))",
   history:
-    "history(id,messages(id,threadId),messagesAdded(message(id,threadId)),messagesDeleted(message(id,threadId)),labelsAdded(message(id,threadId),labelIds),labelsRemoved(message(id,threadId),labelIds)),nextPageToken,historyId",
+    "history(id,messages(id,threadId),messagesAdded(message(id,threadId,labelIds)),messagesDeleted(message(id,threadId)),labelsAdded(message(id,threadId),labelIds),labelsRemoved(message(id,threadId),labelIds)),nextPageToken,historyId",
 } as const;
 
 const METADATA_HEADERS = [

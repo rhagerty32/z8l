@@ -435,6 +435,8 @@ class SyncWorker {
   private syncChain: Promise<void> = Promise.resolve();
   /** Called after every push that changed the mailbox, so a waiting banner click can open. */
   private mailboxListeners = new Set<() => void>();
+  /** Opt-in usage statistics: genuinely new incoming messages per applied history delta. */
+  onReceivedMail: ((count: number) => void) | null = null;
   /** Calendar invites: detection at sync, the background scanner, Calendar RSVP state. */
   private inviteSyncInstance: InviteSync | null = null;
 
@@ -3357,6 +3359,13 @@ class SyncWorker {
   }
 
   private applyHistoryDelta(email: string, delta: SyncedDelta): void {
+    if (delta.receivedCount) {
+      try {
+        this.onReceivedMail?.(delta.receivedCount);
+      } catch {
+        /* statistics must never break sync */
+      }
+    }
     this.notePendingRequired(delta);
     const pending = delta.pendingThreadIDs;
     const had = new Set(this.cache.pendingThreadIDs ?? []);

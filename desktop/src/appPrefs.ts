@@ -149,6 +149,12 @@ export type AppPrefs = {
   appleIntelligence: AppleIntelligencePrefs;
   /** Keep the composer (and summary peek) visible while previewing an attachment. */
   composerDuringPreview: boolean;
+  /** Opt-in crash reports to Supabase. Off unless the user turns it on. */
+  crashReportsEnabled: boolean;
+  /** Opt-in aggregate usage statistics. Off unless the user turns it on. */
+  usageStatsEnabled: boolean;
+  /** Telemetry disclosure version the user last answered. 0 = never asked. */
+  telemetryConsentVersion: number;
 };
 
 export { MODIFIED_SEND_ACTIONS };
@@ -213,6 +219,9 @@ export const PREF_KEYS = {
   modifiedSend: "z8l.modifiedSend",
   appleIntelligence: "z8l.appleIntelligence",
   composerDuringPreview: "z8l.composerDuringPreview",
+  crashReportsEnabled: "z8l.crashReportsEnabled",
+  usageStatsEnabled: "z8l.usageStatsEnabled",
+  telemetryConsentVersion: "z8l.telemetryConsentVersion",
 } as const;
 
 export const UNREAD_ACCENTS: { id: UnreadAccent; title: string; hex: string }[] = [
@@ -325,11 +334,16 @@ const DEFAULTS: AppPrefs = {
   modifiedSend: "review",
   appleIntelligence: DEFAULT_APPLE_INTELLIGENCE_PREFS,
   composerDuringPreview: true,
+  crashReportsEnabled: false,
+  usageStatsEnabled: false,
+  telemetryConsentVersion: 0,
 };
 
 const listeners = new Set<() => void>();
+let publishedTelemetry: { crash: boolean; usage: boolean } | null = null;
 let prefs: AppPrefs = loadPrefs();
 publishMailWatchPrefs(prefs);
+publishTelemetryPrefs(prefs);
 /** Layout to restore after a search list. Null means the user was already in single pane. */
 let searchLayoutReturn: LayoutMode | null = null;
 
@@ -482,6 +496,9 @@ function loadPrefs(): AppPrefs {
     modifiedSend: sanitizeModifiedSend(readStoredString(PREF_KEYS.modifiedSend)),
     appleIntelligence: sanitizeAppleIntelligencePrefs(readJSON(PREF_KEYS.appleIntelligence, null)),
     composerDuringPreview: readBool(PREF_KEYS.composerDuringPreview, DEFAULTS.composerDuringPreview),
+    crashReportsEnabled: readBool(PREF_KEYS.crashReportsEnabled, DEFAULTS.crashReportsEnabled),
+    usageStatsEnabled: readBool(PREF_KEYS.usageStatsEnabled, DEFAULTS.usageStatsEnabled),
+    telemetryConsentVersion: readConsentVersion(),
   };
 }
 
@@ -593,6 +610,15 @@ function readGlassOpacity(key: string): number {
     return clampGlassOpacity(Number(raw));
   } catch {
     return 80;
+  }
+}
+
+function readConsentVersion(): number {
+  try {
+    const raw = Number(localStorage.getItem(PREF_KEYS.telemetryConsentVersion));
+    return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+  } catch {
+    return 0;
   }
 }
 
@@ -725,8 +751,12 @@ function commit(next: AppPrefs) {
   persistString(PREF_KEYS.modifiedSend, next.modifiedSend);
   persistJSON(PREF_KEYS.appleIntelligence, next.appleIntelligence);
   persistBool(PREF_KEYS.composerDuringPreview, next.composerDuringPreview);
+  persistBool(PREF_KEYS.crashReportsEnabled, next.crashReportsEnabled);
+  persistBool(PREF_KEYS.usageStatsEnabled, next.usageStatsEnabled);
+  persistNumber(PREF_KEYS.telemetryConsentVersion, next.telemetryConsentVersion);
   applyListChrome(next);
   publishMailWatchPrefs(next);
+  publishTelemetryPrefs(next);
   emit();
 }
 
@@ -738,6 +768,21 @@ function publishMailWatchPrefs(next: AppPrefs) {
     mutedThreadIDs: next.mutedThreadIDs,
     skipLabelIds: hiddenCategoryLabelIds(hiddenCategoryTabs(next.sidebarItems)),
   });
+}
+
+/** Tell main about the telemetry toggles, only when they actually change. */
+function publishTelemetryPrefs(next: AppPrefs) {
+  const crash = next.crashReportsEnabled;
+  const usage = next.usageStatsEnabled;
+  if (publishedTelemetry?.crash === crash && publishedTelemetry?.usage === usage) return;
+  publishedTelemetry = { crash, usage };
+  if (typeof window === "undefined") return;
+  const api = desktopAPI();
+  if (!api) return;
+  // Main's handler is a no-op for unchanged toggles, so the first publish
+  // after launch only repairs drift between prefs and main's state file.
+  void api.setCrashReportsEnabled?.(crash);
+  void api.setUsageStatsEnabled?.(usage);
 }
 
 export function subscribeAppPrefs(listener: () => void) {

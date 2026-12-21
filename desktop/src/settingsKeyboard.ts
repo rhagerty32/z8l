@@ -113,6 +113,8 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "general", label: "Waiting", keywords: "reply sent last done control mark done dismiss automation" },
   { section: "general", label: "Sign-in codes", keywords: "otp verification code 2fa two factor auto-archive archive automation" },
   { section: "general", label: "Separate Sent folder", keywords: "legacy sent mailbox folder mailboxes" },
+  { section: "general", label: "Crash reports", keywords: "send crash reports diagnostics privacy opt in telemetry" },
+  { section: "general", label: "Usage statistics", keywords: "share usage statistics analytics counts privacy opt in telemetry" },
   { section: "compose", label: "Send shortcut", keywords: "modified send shift enter send archive unread todo mute pin done next review" },
   { section: "compose", label: "@ mentions", keywords: "mention cc remove deleted name" },
   { section: "compose", label: "Apple Intelligence", keywords: "ai summaries drafted replies draft on-device" },

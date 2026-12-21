@@ -65,6 +65,10 @@ export const UI_SETTING_KEYS = [
   "z8l-slash-snippets",
   "z8l.pinnedReactions",
   "z8l-locked-names",
+  "z8l.crashReportsEnabled",
+  "z8l.usageStatsEnabled",
+  "z8l.telemetryConsentVersion",
+  "z8l.composerDuringPreview",
 ] as const;
 
 const ALLOWED = new Set<string>(UI_SETTING_KEYS);

@@ -9,6 +9,8 @@ export type RelayConfig = {
   functionsUrl: string;
   /** wss://<ref>.supabase.co/realtime/v1/websocket */
   realtimeUrl: string;
+  /** https://<ref>.supabase.co/rest/v1 — PostgREST. Crash reports insert here with the anon key. */
+  restUrl: string;
   /** The public anon key (only used as the Realtime `apikey`; it can read nothing without a relay JWT). */
   anonKey: string;
 };
@@ -29,6 +31,7 @@ export function parseRelayConfig(supabaseUrl: string | null | undefined, anonKey
   return {
     functionsUrl: `${url.origin}/functions/v1`,
     realtimeUrl: `wss://${url.host}/realtime/v1/websocket`,
+    restUrl: `${url.origin}/rest/v1`,
     anonKey: key,
   };
 }

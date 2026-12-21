@@ -119,3 +119,23 @@ test("old entries are pruned when new ones are noted", () => {
   echoes.note(["new"], [], ["INBOX"], ECHO_TTL_MS + 10);
   assert.equal(echoes.size, 1);
 });
+
+test("countReceivedMessages counts only new incoming mail", async () => {
+  const { countReceivedMessages } = await import("./historyEchoes.js");
+  const added = (id: string, labelIds?: string[]) => ({ messagesAdded: [{ message: { id, threadId: "t", labelIds } }] });
+  assert.equal(
+    countReceivedMessages([
+      added("m1", ["INBOX", "UNREAD"]),
+      added("m1", ["INBOX"]), // duplicate record
+      added("m2", ["SENT"]),
+      added("m3", ["DRAFT"]),
+      added("m4", ["SPAM"]),
+      added("m5", ["TRASH"]),
+      added("m6"), // no labels reported: counts
+      { labelsAdded: [{ message: { id: "m7", threadId: "t" }, labelIds: ["INBOX"] }] },
+      { messages: [{ id: "m8", threadId: "t" }] },
+    ]),
+    2,
+  );
+  assert.equal(countReceivedMessages([]), 0);
+});

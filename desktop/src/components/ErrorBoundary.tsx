@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { desktopAPI } from "../desktopApi";
 
 type Props = { children: ReactNode; /** Compact inline fallback for one view/plugin, not the whole window. */ label?: string };
 type State = { error: Error | null };
@@ -54,6 +55,18 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error("App crashed", error, info.componentStack);
+    // Opt-in crash reporting: main scrubs and queues this only if the user
+    // turned it on. The component stack is deliberately not sent.
+    try {
+      desktopAPI()?.reportRendererError?.({
+        name: error.name,
+        message: error.message,
+        stack: error.stack ?? null,
+        source: this.props.label ?? "App",
+      });
+    } catch {
+      /* reporting must never break the fallback UI */
+    }
   }
 
   private retry = () => {

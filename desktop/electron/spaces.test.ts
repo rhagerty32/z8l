@@ -199,7 +199,7 @@ test("thread meta for Spaces carries headers and a short excerpt, never HTML or 
   assert.equal(n, SPACE_META_MAX_IDS);
 });
 
-const CONFIG = { functionsUrl: "https://ref.supabase.co/functions/v1", realtimeUrl: "wss://ref.supabase.co/realtime/v1/websocket", anonKey: "anon" };
+const CONFIG = { functionsUrl: "https://ref.supabase.co/functions/v1", realtimeUrl: "wss://ref.supabase.co/realtime/v1/websocket", restUrl: "https://ref.supabase.co/rest/v1", anonKey: "anon" };
 const USER = "11111111-2222-4333-8444-555555555555";
 
 function fakeCloud(handler: (url: string, init: RequestInit) => Response | Promise<Response>, account: string | null = "me@gmail.com") {

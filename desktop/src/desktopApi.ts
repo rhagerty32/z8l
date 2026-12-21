@@ -549,6 +549,8 @@ export type LinearLinkResult = {
   identifier: string;
   url: string;
   already: boolean;
+  id?: string;
+  team?: LinearTeamHit;
 };
 
 export type UnsubscribePayload = {
@@ -869,8 +871,9 @@ export type DesktopAPI = {
     filename: string;
     markdown: string;
   }) => Promise<LinearLinkResult>;
+  linearUpdateTeam?: (input: { issueId: string; teamId: string }) => Promise<LinearLinkResult>;
   /** Open Linear's own new-issue screen with the title and description filled in. */
-  linearOpenDraft?: (input: { title: string; description: string }) => Promise<void>;
+  linearOpenDraft?: (input: { title: string; description: string; teamId?: string }) => Promise<void>;
   ticktickStatus?: () => Promise<{ configured: boolean }>;
   ticktickSetToken?: (token: string) => Promise<{ configured: boolean }>;
   ticktickDisconnect?: () => Promise<{ configured: boolean }>;

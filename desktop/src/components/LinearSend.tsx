@@ -3,6 +3,13 @@ import { createPortal } from "react-dom";
 import linearIcon from "../assets/linear.svg";
 import { desktopAPI, type LinearIssueHit, type LinearTeamHit } from "../desktopApi";
 import { friendlyLinearError, linearDraftTitle, nextLinearIndex } from "../linearKeys";
+import {
+  applyLinearIssueTeamUpdate,
+  linearIssueFromLink,
+  linearTeamLabel,
+  resolveDefaultTeam,
+  type LinearIssueRef,
+} from "../linearTeam";
 import { linearThreadFile } from "../linearThreadFile";
 import {
   LINEAR_PREVIEW_ISSUES,
@@ -10,7 +17,9 @@ import {
   cancelLinearConnect,
   connectLinear,
   disconnectLinear,
+  getLinear,
   refreshLinearStatus,
+  setLinearDefaultTeamId,
   useLinear,
 } from "../linearStore";
 import { openPluginModal, pluginModalSnapshot, subscribePluginModal } from "../pluginModal";
@@ -71,18 +80,26 @@ export function LinearPopover({
   onClose: () => void;
 }) {
   const preview = isUiPreviewEnv();
+  const linear = useLinear();
   const [query, setQuery] = useState("");
   const [issues, setIssues] = useState<LinearIssueHit[]>(preview ? LINEAR_PREVIEW_ISSUES : []);
   const [teams, setTeams] = useState<LinearTeamHit[]>(preview ? LINEAR_PREVIEW_TEAMS : []);
+  const [selectedTeamId, setSelectedTeamId] = useState(
+    () => resolveDefaultTeam(preview ? LINEAR_PREVIEW_TEAMS : [], linear.defaultTeamId)?.id ?? "",
+  );
   const [index, setIndex] = useState(0);
   const [phase, setPhase] = useState<"idle" | "loading" | "saving" | "done">("loading");
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState("");
+  const [busyLabel, setBusyLabel] = useState("Attaching the thread…");
+  const [created, setCreated] = useState<LinearIssueRef | null>(null);
+  const [movingTeamId, setMovingTeamId] = useState<string | null>(null);
   const [placed] = useState<{ left: number; top: number } | null>({ left: 0, top: 0 });
   const [frameHeight, setFrameHeight] = useState<number | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const closeTimer = useRef<number | null>(null);
   const subject = conversation.subject.trim() || "Email thread";
 
 
@@ -115,6 +132,7 @@ export function LinearPopover({
           if (cancel) return;
           setIssues(result.issues);
           setTeams(result.teams);
+          setSelectedTeamId((current) => resolveDefaultTeam(result.teams, current || getLinear().defaultTeamId)?.id ?? "");
           setIndex(0);
           setError(null);
           setPhase("idle");
@@ -143,6 +161,12 @@ export function LinearPopover({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
+  useEffect(() => {
+    return () => {
+      if (closeTimer.current != null) window.clearTimeout(closeTimer.current);
+    };
+  }, []);
+
   const threadFile = () =>
     linearThreadFile({
       subject,
@@ -156,25 +180,34 @@ export function LinearPopover({
         })),
     });
 
-  const finish = (identifier: string, already: boolean) => {
+  const finishAttach = (identifier: string, already: boolean) => {
+    setCreated(null);
     setDone(already ? `Already on ${identifier}` : `Attached to ${identifier}`);
     setPhase("done");
-    window.setTimeout(onClose, 1400);
+    if (closeTimer.current != null) window.clearTimeout(closeTimer.current);
+    closeTimer.current = window.setTimeout(onClose, 1400);
+  };
+
+  const finishCreate = (issue: LinearIssueRef) => {
+    setCreated(issue);
+    setDone(`Created ${issue.identifier}`);
+    setPhase("done");
   };
 
   const attach = async (issue: LinearIssueHit) => {
     if (phase === "saving" || phase === "done") return;
     if (preview) {
-      finish(issue.identifier, false);
+      finishAttach(issue.identifier, false);
       return;
     }
+    setBusyLabel("Attaching the thread…");
     setPhase("saving");
     setError(null);
     try {
       const file = threadFile();
       const result = await desktopAPI()?.linearAttach?.({ issueId: issue.id, ...file });
       if (!result) throw new Error("Linear needs the Electron app.");
-      finish(result.identifier, result.already);
+      finishAttach(result.identifier, result.already);
     } catch (err) {
       setPhase("idle");
       setError(friendlyLinearError(err));
@@ -184,15 +217,25 @@ export function LinearPopover({
   const create = async () => {
     if (phase === "saving" || phase === "done") return;
     const title = linearDraftTitle(query, subject);
-    const teamId = issues[index]?.teamId || teams[0]?.id || "";
+    const team = resolveDefaultTeam(teams, selectedTeamId || linear.defaultTeamId);
+    const teamId = team?.id || "";
     if (!preview && !teamId) {
       setError("Linear did not return a team.");
       return;
     }
     if (preview) {
-      finish("LIN-201", false);
+      const previewTeam = team ?? LINEAR_PREVIEW_TEAMS[0];
+      finishCreate({
+        id: "preview-new",
+        identifier: `${previewTeam.key}-201`,
+        url: "",
+        teamId: previewTeam.id,
+        teamName: previewTeam.name,
+        teamKey: previewTeam.key,
+      });
       return;
     }
+    setBusyLabel("Creating the issue…");
     setPhase("saving");
     setError(null);
     const file = threadFile();
@@ -203,10 +246,47 @@ export function LinearPopover({
         ...file,
       });
       if (!result) throw new Error("Linear needs the Electron app.");
-      finish(result.identifier, false);
+      const issue = linearIssueFromLink(result) ?? {
+        id: result.id ?? "",
+        identifier: result.identifier,
+        url: result.url,
+        teamId,
+        teamName: team?.name ?? "",
+        teamKey: team?.key ?? "",
+      };
+      finishCreate(issue);
     } catch (err) {
       setPhase("idle");
       setError(friendlyLinearError(err));
+    }
+  };
+
+  const changeCreatedTeam = async (teamId: string) => {
+    if (!created || movingTeamId || teamId === created.teamId) return;
+    const team = teams.find((item) => item.id === teamId);
+    if (preview) {
+      if (!team) return;
+      setCreated(
+        applyLinearIssueTeamUpdate(created, {
+          identifier: `${team.key}-34`,
+          team,
+        }),
+      );
+      setDone(`Created ${team.key}-34`);
+      return;
+    }
+    setMovingTeamId(teamId);
+    setError(null);
+    try {
+      const result = await desktopAPI()?.linearUpdateTeam?.({ issueId: created.id, teamId });
+      if (!result) throw new Error("Linear needs the Electron app.");
+      const next = applyLinearIssueTeamUpdate(created, result);
+      setCreated(next);
+      setDone(`Created ${next.identifier}`);
+    } catch (err) {
+      setError(friendlyLinearError(err));
+    } finally {
+      setMovingTeamId(null);
     }
   };
 
@@ -247,7 +327,7 @@ export function LinearPopover({
       parseFloat(style.borderTopWidth) +
       parseFloat(style.borderBottomWidth);
     setFrameHeight(Math.ceil(stage.offsetHeight + extra));
-  }, [phase, issues.length, error, done, query]);
+  }, [phase, issues.length, error, done, query, created, selectedTeamId, movingTeamId, teams.length]);
 
   return createPortal(
     <div className="slack-send-root">
@@ -271,12 +351,41 @@ export function LinearPopover({
         </header>
 
         {phase === "done" ? (
-          <div className="linear-success" role="status">
+          <div className={created ? "linear-success is-created" : "linear-success"} role="status">
             <svg className="linear-check" viewBox="0 0 52 52" aria-hidden>
               <circle cx="26" cy="26" r="23" />
               <path d="M15 27.5 22.5 35 37 18" />
             </svg>
-            <strong>{done}</strong>
+            {created?.url ? (
+              <a className="linear-success-id" href={created.url} target="_blank" rel="noreferrer">
+                {done}
+              </a>
+            ) : (
+              <strong className="linear-success-id">{done}</strong>
+            )}
+            {created ? (
+              <label className="linear-team-switch">
+                <span>Team</span>
+                <select
+                  className="settings-text-input linear-team-select"
+                  value={movingTeamId ?? created.teamId}
+                  aria-label="Move to another team"
+                  disabled={Boolean(movingTeamId) || (teams.length === 0 && !created.teamId)}
+                  onChange={(event) => void changeCreatedTeam(event.target.value)}
+                >
+                  {created.teamId && !teams.some((team) => team.id === created.teamId) ? (
+                    <option value={created.teamId}>{linearTeamLabel({ name: created.teamName, key: created.teamKey })}</option>
+                  ) : null}
+                  {teams.map((team) => (
+                    <option key={team.id} value={team.id}>
+                      {linearTeamLabel(team)}
+                    </option>
+                  ))}
+                </select>
+                {movingTeamId ? <span className="linear-spinner" /> : null}
+              </label>
+            ) : null}
+            {created && error ? <p className="linear-send-error">{error}</p> : null}
           </div>
         ) : (
           <>
@@ -319,12 +428,30 @@ export function LinearPopover({
             {phase === "saving" ? (
               <div className="linear-saving" role="status">
                 <span className="linear-spinner" />
-                Attaching the thread…
+                {busyLabel}
               </div>
             ) : null}
             </div>
             {error ? <p className="linear-send-error">{error}</p> : null}
             <footer className="linear-send-foot slack-send-actions">
+              {teams.length > 0 ? (
+                <label className="linear-team-pick">
+                  <span className="sr-only">Team</span>
+                  <select
+                    className="settings-text-input linear-team-select"
+                    value={selectedTeamId}
+                    aria-label="Team for new issue"
+                    disabled={busy || phase === "loading"}
+                    onChange={(event) => setSelectedTeamId(event.target.value)}
+                  >
+                    {teams.map((team) => (
+                      <option key={team.id} value={team.id}>
+                        {linearTeamLabel(team)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
               <button className="ghost-chip" type="button" disabled={busy} onClick={() => void create()}>
                 {phase === "saving" ? "Attaching…" : "New issue"}
               </button>
@@ -353,10 +480,49 @@ export function LinearCard() {
   const linear = useLinear();
   const preview = isUiPreviewEnv();
   const [error, setError] = useState<string | null>(null);
+  const [teams, setTeams] = useState<LinearTeamHit[]>(preview ? LINEAR_PREVIEW_TEAMS : []);
+  const [teamsLoading, setTeamsLoading] = useState(false);
 
   useEffect(() => {
     void refreshLinearStatus();
   }, []);
+
+  useEffect(() => {
+    if (preview) {
+      const resolved = resolveDefaultTeam(LINEAR_PREVIEW_TEAMS, getLinear().defaultTeamId);
+      if (resolved && resolved.id !== getLinear().defaultTeamId) setLinearDefaultTeamId(resolved.id);
+      setTeams(LINEAR_PREVIEW_TEAMS);
+      return;
+    }
+    if (!linear.configured) {
+      setTeams([]);
+      setTeamsLoading(false);
+      return;
+    }
+    const api = desktopAPI()?.linearBrowse;
+    if (!api) {
+      setTeamsLoading(false);
+      return;
+    }
+    let cancel = false;
+    setTeamsLoading(true);
+    void api("")
+      .then((result) => {
+        if (cancel) return;
+        setTeams(result.teams);
+        const resolved = resolveDefaultTeam(result.teams, getLinear().defaultTeamId);
+        if (resolved && resolved.id !== getLinear().defaultTeamId) setLinearDefaultTeamId(resolved.id);
+        setTeamsLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (cancel) return;
+        setError(friendlyLinearError(err));
+        setTeamsLoading(false);
+      });
+    return () => {
+      cancel = true;
+    };
+  }, [preview, linear.configured]);
 
   const connect = async () => {
     setError(null);
@@ -366,6 +532,8 @@ export function LinearCard() {
       setError(friendlyLinearError(err));
     }
   };
+
+  const defaultTeamId = resolveDefaultTeam(teams, linear.defaultTeamId)?.id ?? "";
 
   return (
     <div className="plugin-settings-well">
@@ -408,6 +576,29 @@ export function LinearCard() {
             </button>
           </div>
         )}
+        {linear.configured ? (
+          <div className="plugin-fields">
+            <label className="plugin-field" data-plugin-field="linear-default-team">
+              <span>Default team</span>
+              <select
+                className={`settings-text-input linear-settings-team${teamsLoading ? " is-loading" : ""}`}
+                value={defaultTeamId}
+                aria-label="Default Linear team"
+                disabled={teamsLoading || teams.length === 0}
+                onChange={(event) => setLinearDefaultTeamId(event.target.value)}
+              >
+                {teams.length === 0 ? (
+                  <option value="">{teamsLoading ? "Loading teams…" : "No teams"}</option>
+                ) : null}
+                {teams.map((team) => (
+                  <option key={team.id} value={team.id}>
+                    {linearTeamLabel(team)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        ) : null}
         {error ? <p className="plugin-note is-plain">{error}</p> : null}
         <p className="plugin-settings-note">
           Search an issue and attach the thread, or create a new issue. Return attaches. Command-Return creates.

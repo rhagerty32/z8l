@@ -24870,6 +24870,53 @@ mark.attach-find-hit.is-current {
   color: var(--text);
 }
 
+.linear-success.is-created {
+  min-height: 0;
+  padding: 8px 0 2px;
+  gap: 8px;
+}
+
+.linear-success-id {
+  color: inherit;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+a.linear-success-id:hover {
+  text-decoration: underline;
+}
+
+.linear-team-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--type-kicker);
+  font-weight: 520;
+  color: var(--text-3);
+}
+
+.linear-team-switch .linear-spinner {
+  width: 12px;
+  height: 12px;
+  border-width: 1.5px;
+}
+
+.linear-team-pick {
+  margin-right: auto;
+}
+
+.linear-team-select {
+  width: auto;
+  max-width: 180px;
+  padding: 5px 8px;
+  font-size: var(--type-kicker);
+}
+
+.linear-team-select.is-loading,
+.linear-settings-team.is-loading {
+  opacity: 0.55;
+}
+
 .linear-check {
   width: 52px;
   height: 52px;

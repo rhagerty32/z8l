@@ -225,6 +225,7 @@ contextBridge.exposeInMainWorld("z8l", {
   linearBrowse: (query) => ipcRenderer.invoke("z8l:linear-browse", query),
   linearAttach: (input) => ipcRenderer.invoke("z8l:linear-attach", input),
   linearCreate: (input) => ipcRenderer.invoke("z8l:linear-create", input),
+  linearUpdateTeam: (input) => ipcRenderer.invoke("z8l:linear-update-team", input),
   linearOpenDraft: (input) => ipcRenderer.invoke("z8l:linear-open-draft", input),
   ticktickStatus: () => ipcRenderer.invoke("z8l:ticktick-status"),
   ticktickSetToken: (token) => ipcRenderer.invoke("z8l:ticktick-set-token", token),

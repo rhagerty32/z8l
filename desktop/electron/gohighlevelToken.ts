@@ -1,0 +1,38 @@
+import { gohighlevelTokenPath } from "./paths.js";
+import { secretFile } from "./secretFile.js";
+
+export type GoHighLevelCredentials = {
+  token: string;
+  locationId: string;
+};
+
+const file = secretFile(gohighlevelTokenPath);
+
+export const gohighlevelTokenStore = {
+  configured(): boolean {
+    const creds = this.load();
+    return Boolean(creds?.token && creds?.locationId);
+  },
+
+  load(): GoHighLevelCredentials | null {
+    const raw = file.load();
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as Partial<GoHighLevelCredentials>;
+      if (typeof parsed.token === "string" && typeof parsed.locationId === "string") {
+        return { token: parsed.token, locationId: parsed.locationId };
+      }
+    } catch {
+      /* fall through */
+    }
+    return null;
+  },
+
+  save(creds: GoHighLevelCredentials): void {
+    file.save(JSON.stringify(creds));
+  },
+
+  clear(): void {
+    file.clear();
+  },
+};

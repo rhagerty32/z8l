@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { Check, ChevronLeft, CircleHelp, Copy } from "lucide-react";
+import gohighlevelIcon from "../assets/gohighlevel.svg";
 import grokBotIcon from "../assets/grokbot.png";
 import hubspotIcon from "../assets/hubspot.webp";
 import slackIcon from "../assets/slack.png";
@@ -39,12 +40,19 @@ import {
 import { refreshSlackStatus, useSlack } from "../slackStore";
 import { refreshLinearStatus, useLinear } from "../linearStore";
 import { refreshTickTickStatus, useTickTick } from "../ticktickStore";
+import {
+  disconnectGoHighLevel,
+  refreshGoHighLevelStatus,
+  saveGoHighLevelCredentials,
+  setGoHighLevelLogOnSend,
+  useGoHighLevel,
+} from "../gohighlevelStore";
 import { grokTestPreview, isUiPreviewEnv } from "../uiPreview";
 import { SlackCard } from "./SlackSend";
 import { LinearCard } from "./LinearSend";
 import { TickTickCard } from "./TickTickCard";
 
-type PluginPageId = "grok" | "muse" | "hubspot" | "slack" | "linear" | "ticktick";
+type PluginPageId = "grok" | "muse" | "hubspot" | "slack" | "linear" | "ticktick" | "gohighlevel";
 type PluginTone = "connected" | "partial" | "off";
 
 export function SettingsIntegrations() {
@@ -54,6 +62,7 @@ export function SettingsIntegrations() {
   const slack = useSlack();
   const linear = useLinear();
   const ticktick = useTickTick();
+  const gohighlevel = useGoHighLevel();
   const paneRef = useRef<HTMLDivElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const [page, setPage] = useState<PluginPageId | null>(null);
@@ -95,11 +104,15 @@ export function SettingsIntegrations() {
   const ticktickStatus: { tone: PluginTone; label: string } = ticktick.configured
     ? { tone: "connected", label: "On" }
     : { tone: "off", label: "Off" };
+  const gohighlevelStatus: { tone: PluginTone; label: string } = gohighlevel.configured
+    ? { tone: "connected", label: "On" }
+    : { tone: "off", label: "Off" };
 
   useEffect(() => {
     void refreshSlackStatus();
     void refreshLinearStatus();
     void refreshTickTickStatus();
+    void refreshGoHighLevelStatus();
     void desktopAPI()
       ?.hubspotStatus?.()
       .then((status) => setHubSpotApiConfigured(Boolean(status?.configured)))
@@ -179,7 +192,7 @@ export function SettingsIntegrations() {
           <header className="settings-header">
             <div>
               <h2>Plugins</h2>
-              <p>Grok Bot, Muse, HubSpot, Slack, Linear, and TickTick.</p>
+              <p>Grok Bot, Muse, HubSpot, Slack, Linear, TickTick, and GoHighLevel.</p>
             </div>
           </header>
           <div className="settings-body settings-integrations-body">
@@ -220,6 +233,12 @@ export function SettingsIntegrations() {
                 status={ticktickStatus}
                 onOpen={() => setPage("ticktick")}
               />
+              <PluginRow
+                icon={gohighlevelIcon}
+                name="GoHighLevel"
+                status={gohighlevelStatus}
+                onOpen={() => setPage("gohighlevel")}
+              />
             </div>
           </div>
         </>
@@ -234,6 +253,7 @@ export function SettingsIntegrations() {
           slackStatus={slackStatus}
           linearStatus={linearStatus}
           ticktickStatus={ticktickStatus}
+          gohighlevelStatus={gohighlevelStatus}
           grokEnabled={grokBot.enabled}
           museEnabled={muse.enabled}
           onToggleGrok={() => patchGrokBot({ enabled: !grokBot.enabled })}
@@ -255,6 +275,7 @@ export function SettingsIntegrations() {
           {page === "slack" ? <SlackCard /> : null}
           {page === "linear" ? <LinearCard /> : null}
           {page === "ticktick" ? <TickTickCard /> : null}
+          {page === "gohighlevel" ? <GoHighLevelCard /> : null}
         </PluginDetail>
       )}
     </div>
@@ -296,6 +317,7 @@ function PluginDetail({
   slackStatus,
   linearStatus,
   ticktickStatus,
+  gohighlevelStatus,
   grokEnabled,
   museEnabled,
   onToggleGrok,
@@ -311,6 +333,7 @@ function PluginDetail({
   slackStatus: { tone: PluginTone; label: string };
   linearStatus: { tone: PluginTone; label: string };
   ticktickStatus: { tone: PluginTone; label: string };
+  gohighlevelStatus: { tone: PluginTone; label: string };
   grokEnabled: boolean;
   museEnabled: boolean;
   onToggleGrok: () => void;
@@ -328,7 +351,9 @@ function PluginDetail({
             ? "Linear"
             : page === "ticktick"
               ? "TickTick"
-              : "Slack";
+              : page === "gohighlevel"
+                ? "GoHighLevel"
+                : "Slack";
   const note =
     page === "grok"
       ? grokStatus.tone === "connected"
@@ -346,7 +371,11 @@ function PluginDetail({
               ? ticktickStatus.tone === "connected"
                 ? "On. The TickTick icon is in the thread header."
                 : "Make a TickTick task from a thread. The steps below get the API token."
-              : "Send a thread into a channel or DM from the header.";
+              : page === "gohighlevel"
+                ? gohighlevelStatus.tone === "connected"
+                  ? "On. The GoHighLevel icon is in the thread header."
+                  : "Match thread participants to GoHighLevel contacts, then log notes, tag, task, or enroll them in a workflow."
+                : "Send a thread into a channel or DM from the header.";
   const status =
     page === "grok"
       ? grokStatus
@@ -358,7 +387,9 @@ function PluginDetail({
             ? linearStatus
             : page === "ticktick"
               ? ticktickStatus
-              : slackStatus;
+              : page === "gohighlevel"
+                ? gohighlevelStatus
+                : slackStatus;
   return (
     <>
       <header className="settings-header">
@@ -988,6 +1019,213 @@ function HubSpotCard({
           </button>
         </form>
         {tokenError ? <p className="settings-error">{tokenError}</p> : null}
+    </div>
+  );
+}
+
+function GoHighLevelCard() {
+  const gohighlevel = useGoHighLevel();
+  const [token, setToken] = useState("");
+  const [locationId, setLocationId] = useState(gohighlevel.locationId);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    void refreshGoHighLevelStatus();
+  }, []);
+
+  useEffect(() => {
+    if (gohighlevel.locationId && !locationId) setLocationId(gohighlevel.locationId);
+    // Seed the field once status loads; don't fight typing after that.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gohighlevel.locationId]);
+
+  const connect = async () => {
+    setBusy(true);
+    setError(null);
+    setSaved(false);
+    try {
+      await saveGoHighLevelCredentials(token, locationId);
+      setToken("");
+      setSaved(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not connect GoHighLevel.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const disconnect = async () => {
+    setBusy(true);
+    setError(null);
+    setSaved(false);
+    try {
+      await disconnectGoHighLevel();
+      setToken("");
+      setLocationId("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not disconnect GoHighLevel.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="grok-setup">
+      <ol className="grok-steps">
+        <li className="grok-step">
+          <span className="grok-step-num" aria-hidden>
+            1
+          </span>
+          <div className="grok-step-body">
+            <strong>Switch into your sub-account</strong>
+            <p>
+              In GoHighLevel, open the sub-account (location) whose contacts you want in z8l. The token must be
+              created inside that sub-account — an agency-level token won’t work for contacts.
+            </p>
+          </div>
+        </li>
+        <li className="grok-step">
+          <span className="grok-step-num" aria-hidden>
+            2
+          </span>
+          <div className="grok-step-body">
+            <strong>Create a Private Integration Token</strong>
+            <p>
+              Go to <strong>Settings → Private Integrations → Create New Integration</strong>. Name it “z8l” and
+              select these scopes: <code>contacts.readonly</code>, <code>contacts.write</code>, and{" "}
+              <code>workflows.readonly</code>. Copy the token when it’s shown — GoHighLevel only displays it once.
+              You can edit scopes later without regenerating the token, and rotating it about every 90 days is
+              recommended.
+            </p>
+          </div>
+        </li>
+        <li className="grok-step">
+          <span className="grok-step-num" aria-hidden>
+            3
+          </span>
+          <div className="grok-step-body">
+            <strong>Find your Location ID</strong>
+            <p>
+              Still in the sub-account, open <strong>Settings → Business Profile</strong> — the Location ID is the
+              first field under General Information. (It’s also the value after <code>/location/</code> in the
+              browser URL.)
+            </p>
+          </div>
+        </li>
+        <li className="grok-step">
+          <span className="grok-step-num" aria-hidden>
+            4
+          </span>
+          <div className="grok-step-body">
+            <strong>Paste both below and connect</strong>
+            <p>
+              The token is stored encrypted on this Mac, like the other plugin tokens. z8l verifies it against
+              GoHighLevel before saving.
+            </p>
+          </div>
+        </li>
+      </ol>
+
+      <div className="settings-field plugin-fields">
+        <div className="settings-field-label">
+          <strong>
+            Private Integration Token
+            <FieldHelp text="Created inside the sub-account under Settings → Private Integrations, with contacts.readonly, contacts.write, and workflows.readonly scopes." />
+          </strong>
+        </div>
+        <div className="settings-field-row" data-plugin-field="gohighlevel-token">
+          <input
+            className="settings-text-input"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            value={token}
+            aria-label="Private Integration Token"
+            placeholder={gohighlevel.configured ? "Token saved — paste to replace" : "pit-…"}
+            aria-invalid={Boolean(error)}
+            onChange={(event) => {
+              setToken(event.target.value);
+              setError(null);
+              setSaved(false);
+            }}
+          />
+        </div>
+        <div className="settings-field-label settings-field-label-sub">
+          <strong>
+            Location ID
+            <FieldHelp text="Settings → Business Profile in the sub-account, first field under General Information." />
+          </strong>
+        </div>
+        <form
+          className="settings-field-row"
+          data-plugin-field="gohighlevel-location"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void connect();
+          }}
+        >
+          <input
+            className="settings-text-input"
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            value={locationId}
+            aria-label="Location ID"
+            placeholder="e.g. ve9EPM428h8vShlRW1KT"
+            aria-invalid={Boolean(error)}
+            onChange={(event) => {
+              setLocationId(event.target.value);
+              setError(null);
+              setSaved(false);
+            }}
+          />
+          <button
+            className={token.trim() && locationId.trim() ? "primary-chip" : "settings-save"}
+            type="submit"
+            disabled={busy || !token.trim() || !locationId.trim()}
+          >
+            {busy ? "Connecting…" : gohighlevel.configured ? "Reconnect" : "Connect"}
+          </button>
+          {gohighlevel.configured ? (
+            <button className="settings-save" type="button" disabled={busy} onClick={() => void disconnect()}>
+              Disconnect
+            </button>
+          ) : null}
+          {saved ? <span className="settings-save-note">Connected</span> : null}
+        </form>
+        {error ? <p className="settings-error">{error}</p> : null}
+
+        <div className="settings-field-label settings-field-label-sub">
+          <strong>
+            Log sent mail
+            <FieldHelp text="When on, the composer shows a GoHighLevel toggle. Sent mail is added as a note on each recipient who matches a GoHighLevel contact. Unmatched recipients are skipped — no contact is created." />
+          </strong>
+        </div>
+        <label className="ticktick-include">
+          <input
+            type="checkbox"
+            checked={gohighlevel.logOnSend}
+            onChange={(event) => setGoHighLevelLogOnSend(event.target.checked)}
+          />
+          <span>Show the “Log to GoHighLevel” toggle in the composer</span>
+        </label>
+      </div>
+
+      <p className="plugin-note">
+        <strong>Plans:</strong> HighLevel currently lists Private Integration Tokens and its standard API endpoints
+        as available on the Starter, Unlimited, and Founder plans, so no plan upgrade should be required to use this
+        plugin’s contact, note, tag, task, and workflow-enrollment features. Access still depends on creating the
+        token inside the correct sub-account with the scopes above, and on your user having Private Integrations
+        permission, which your agency admin may restrict (this applies on white-label sub-accounts too). HighLevel
+        controls plan and endpoint availability and can change it at any time, so if token creation or a feature is
+        blocked in your account, check with your agency admin or HighLevel support before upgrading your plan.
+      </p>
+      <p className="plugin-note is-plain">
+        One token connects one sub-account. Notes are used for logging instead of the conversations inbox, so
+        logging an email never triggers your customer-facing workflow automations.
+      </p>
     </div>
   );
 }

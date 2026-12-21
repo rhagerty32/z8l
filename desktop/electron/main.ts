@@ -69,6 +69,23 @@ import {
   verifyHubSpotToken,
   type HubSpotLogPayload,
 } from "./hubspotApi.js";
+import {
+  addGoHighLevelNote,
+  addGoHighLevelTags,
+  createGoHighLevelTask,
+  disconnectGoHighLevel,
+  enrollGoHighLevelWorkflow,
+  gohighlevelStatus,
+  listGoHighLevelWorkflows,
+  logGoHighLevelEmail,
+  lookupGoHighLevelContacts,
+  searchGoHighLevelContacts,
+  upsertGoHighLevelContact,
+  verifyAndSaveGoHighLevel,
+  type GoHighLevelLogPayload,
+  type GoHighLevelTaskInput,
+  type GoHighLevelUpsertInput,
+} from "./gohighlevelApi.js";
 import { hubspotTokenStore } from "./hubspotToken.js";
 import { loadPluginSecrets, migratePluginSecrets, savePluginSecret } from "./pluginSecrets.js";
 import {
@@ -853,6 +870,28 @@ function registerIpc() {
     suggestHubSpot(Array.isArray(emails) ? emails.map(String) : []),
   );
   ipcMain.handle("z8l:hubspot-log-email", (_event, payload: HubSpotLogPayload) => logHubSpotEmail(payload));
+  ipcMain.handle("z8l:gohighlevel-status", () => gohighlevelStatus());
+  ipcMain.handle("z8l:gohighlevel-set-credentials", (_event, token: string, locationId: string) =>
+    verifyAndSaveGoHighLevel(String(token ?? ""), String(locationId ?? "")),
+  );
+  ipcMain.handle("z8l:gohighlevel-disconnect", () => disconnectGoHighLevel());
+  ipcMain.handle("z8l:gohighlevel-search", (_event, query: string) => searchGoHighLevelContacts(String(query ?? "")));
+  ipcMain.handle("z8l:gohighlevel-lookup", (_event, emails: string[]) =>
+    lookupGoHighLevelContacts(Array.isArray(emails) ? emails.map(String) : []),
+  );
+  ipcMain.handle("z8l:gohighlevel-upsert", (_event, input: GoHighLevelUpsertInput) => upsertGoHighLevelContact(input));
+  ipcMain.handle("z8l:gohighlevel-note", (_event, contactId: string, body: string) =>
+    addGoHighLevelNote(String(contactId ?? ""), String(body ?? "")),
+  );
+  ipcMain.handle("z8l:gohighlevel-tags", (_event, contactId: string, tags: string[]) =>
+    addGoHighLevelTags(String(contactId ?? ""), Array.isArray(tags) ? tags.map(String) : []),
+  );
+  ipcMain.handle("z8l:gohighlevel-task", (_event, input: GoHighLevelTaskInput) => createGoHighLevelTask(input));
+  ipcMain.handle("z8l:gohighlevel-workflows", () => listGoHighLevelWorkflows());
+  ipcMain.handle("z8l:gohighlevel-enroll", (_event, contactId: string, workflowId: string) =>
+    enrollGoHighLevelWorkflow(String(contactId ?? ""), String(workflowId ?? "")),
+  );
+  ipcMain.handle("z8l:gohighlevel-log-email", (_event, payload: GoHighLevelLogPayload) => logGoHighLevelEmail(payload));
   ipcMain.handle("z8l:slack-status", () => slackStatus(slackOAuthConfigured()));
   ipcMain.handle("z8l:slack-connect", async () => {
     await signInWithSlack();

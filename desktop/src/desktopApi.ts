@@ -450,6 +450,34 @@ export type HubSpotLogPayload = {
   associations: { kind: HubSpotKind; id: string }[];
 };
 
+export type GoHighLevelContact = {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  companyName: string;
+  tags: string[];
+  assignedTo: string;
+};
+
+export type GoHighLevelWorkflow = {
+  id: string;
+  name: string;
+  status: string;
+};
+
+export type GoHighLevelUpsertInput = {
+  email: string;
+  firstName?: string;
+  lastName?: string;
+  name?: string;
+  phone?: string;
+  companyName?: string;
+  tags?: string[];
+};
+
+export type GoHighLevelStatus = { configured: boolean; locationId: string };
+
 export type SlackConversation = {
   id: string;
   kind: "channel" | "dm" | "group";
@@ -761,6 +789,18 @@ export type DesktopAPI = {
   hubspotSearch?: (query: string) => Promise<HubSpotRecord[]>;
   hubspotSuggest?: (emails: string[]) => Promise<HubSpotRecord[]>;
   hubspotLogEmail?: (payload: HubSpotLogPayload) => Promise<void>;
+  gohighlevelStatus?: () => Promise<GoHighLevelStatus>;
+  gohighlevelSetCredentials?: (token: string, locationId: string) => Promise<GoHighLevelStatus>;
+  gohighlevelDisconnect?: () => Promise<GoHighLevelStatus>;
+  gohighlevelSearch?: (query: string) => Promise<GoHighLevelContact[]>;
+  gohighlevelLookup?: (emails: string[]) => Promise<GoHighLevelContact[]>;
+  gohighlevelUpsert?: (input: GoHighLevelUpsertInput) => Promise<GoHighLevelContact>;
+  gohighlevelNote?: (contactId: string, body: string) => Promise<void>;
+  gohighlevelTags?: (contactId: string, tags: string[]) => Promise<string[]>;
+  gohighlevelTask?: (input: { contactId: string; title: string; body?: string; dueDate?: string }) => Promise<{ id: string; title: string }>;
+  gohighlevelWorkflows?: () => Promise<GoHighLevelWorkflow[]>;
+  gohighlevelEnroll?: (contactId: string, workflowId: string) => Promise<void>;
+  gohighlevelLogEmail?: (payload: { subject: string; text: string; to: string[] }) => Promise<number>;
   slackStatus?: () => Promise<SlackStatus>;
   slackConnect?: () => Promise<SlackStatus>;
   slackDisconnect?: () => Promise<SlackStatus>;

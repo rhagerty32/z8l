@@ -60,6 +60,10 @@ export function ticktickTokenPath(): string {
   return path.join(userDataDir(), "ticktick-token.bin");
 }
 
+export function gohighlevelTokenPath(): string {
+  return path.join(userDataDir(), "gohighlevel-token.bin");
+}
+
 export function grokKeyPath(): string {
   return path.join(userDataDir(), "grok-key.bin");
 }

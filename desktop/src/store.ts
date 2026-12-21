@@ -108,6 +108,7 @@ import { cutAtQuote } from "./signatureQuote";
 import { applyingProfile, parseProfile } from "./personProfile";
 import { signForSend } from "./signatureStore";
 import { hubspotSendBcc } from "./hubspotStore";
+import { getGoHighLevel } from "./gohighlevelStore";
 import { partitionRecipientLanes, visibleHubSpotLogRecipients } from "./sendRecipients";
 import { takeHubSpotAssociations, setHubSpotAssociations } from "./hubspotAssociations";
 import { noteComposerSendFailure } from "./composerNotice";
@@ -4220,6 +4221,7 @@ export function actions() {
         forgetGmailDraftLink(conversationID);
         resumeGmailDraft(conversationID);
         logHubSpotSend(hubSpot);
+        logGoHighLevelSend(hubSpot);
       };
       const onFail = () => {
         resumeGmailDraft(conversationID);
@@ -4567,6 +4569,7 @@ export function actions() {
           persistConversationLabels(id, []);
         }
         logHubSpotSend(hubSpot);
+        logGoHighLevelSend(hubSpot);
       };
       const onFail = () => {
         finishComposeSend(parkedComposeKey, false);
@@ -6763,6 +6766,16 @@ function logHubSpotSend(args: {
     })
     .catch((error: unknown) => {
       console.warn("[z8l] HubSpot log failed", error);
+    });
+}
+
+function logGoHighLevelSend(args: { subject: string; html: string; to: string[] }) {
+  const gohighlevel = getGoHighLevel();
+  if (!gohighlevel.configured || !gohighlevel.logOnSend || !args.to.length) return;
+  void desktopAPI()
+    ?.gohighlevelLogEmail?.({ subject: args.subject, text: editorPlainText(args.html), to: args.to })
+    .catch((error: unknown) => {
+      console.warn("[z8l] GoHighLevel log failed", error);
     });
 }
 

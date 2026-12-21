@@ -27,6 +27,25 @@ const PENDING_BATCH = 40;
 const CATCH_UP_PAGES = 4;
 const CATCH_UP_PAGE = 50;
 
+/**
+ * Thread ids on one Inbox/Sent catch-up page that we still need to fetch.
+ * Known archived (or otherwise not-inbox) threads Gmail lists in Inbox are
+ * included so a reply during a history gap can land back in the mailbox.
+ */
+export function catchUpRefreshIDs(
+  pageIds: readonly string[],
+  knownThreadIDs: ReadonlySet<string>,
+  seen: ReadonlySet<string>,
+  list: "inbox" | "sent",
+  staleInboxThreadIDs?: ReadonlySet<string>,
+): string[] {
+  return pageIds.filter((id) => {
+    if (seen.has(id)) return false;
+    if (!knownThreadIDs.has(id)) return true;
+    return list === "inbox" && Boolean(staleInboxThreadIDs?.has(id));
+  });
+}
+
 export class GmailSyncError extends Error {
   /** Thread ids from a history batch that was too large to fetch inline. The caller keeps them. */
   constructor(
@@ -360,7 +379,8 @@ export const GmailSync = {
   },
 
   /**
-   * Newest Inbox and Sent threads that this mailbox does not have yet.
+   * Newest Inbox and Sent threads that this mailbox does not have yet, plus known
+   * threads Gmail has put back in Inbox (archived locally, then a reply arrived).
    * Stops at the first page that is already stored, so a history gap cannot skip new mail.
    * `restart` walks from the newest page. Otherwise it continues from `cursors`.
    */
@@ -372,6 +392,11 @@ export const GmailSync = {
     restart: boolean,
     /** Threads stored before this gap. A page made only of these means the gap is closed. */
     overlap?: ReadonlySet<string>,
+    /**
+     * Known Gmail thread ids this mailbox currently has outside Inbox (archive, sent, …).
+     * If Gmail's Inbox list still contains one, re-fetch it so a reply can re-inbox it.
+     */
+    staleInboxThreadIDs?: ReadonlySet<string>,
   ): Promise<{ mail: SyncedMail; catchUpTokens?: { inbox?: string; sent?: string } }> {
     const client = new GmailAPIClient(accessToken, { priority: Priority.background });
     const fresh: string[] = [];
@@ -409,7 +434,7 @@ export const GmailSync = {
           unfinished = token;
           continue;
         }
-        const unknown = result.ids.filter((id) => !knownThreadIDs.has(id) && !seen.has(id));
+        const unknown = catchUpRefreshIDs(result.ids, knownThreadIDs, seen, list.key, staleInboxThreadIDs);
         for (const id of unknown) {
           seen.add(id);
           fresh.push(id);
@@ -493,7 +518,12 @@ export const GmailSync = {
     };
   },
 
-  async peekNewThreads(email: string, accessToken: string, knownThreadIDs: Set<string>): Promise<SyncedMail> {
+  async peekNewThreads(
+    email: string,
+    accessToken: string,
+    knownThreadIDs: Set<string>,
+    staleInboxThreadIDs?: ReadonlySet<string>,
+  ): Promise<SyncedMail> {
     const client = new GmailAPIClient(accessToken);
     const orderedIDs: string[] = [];
     const seen = new Set<string>();
@@ -504,10 +534,15 @@ export const GmailSync = {
         orderedIDs.push(id);
       }
     };
-    take(await client.threadPage({ labelIds: ["INBOX"], maxResults: 20 }));
+    const inboxPage = await client.threadPage({ labelIds: ["INBOX"], maxResults: 20 });
+    take(inboxPage);
     take(await client.messageThreadPage({ query: "in:sent", maxResults: 20 }));
     take(await client.threadPage({ labelIds: ["DRAFT"], maxResults: this.draftsLimit }));
-    const fresh = orderedIDs.filter((id) => !knownThreadIDs.has(id));
+    const inboxListed = new Set(inboxPage.ids);
+    const fresh = orderedIDs.filter((id) => {
+      if (!knownThreadIDs.has(id)) return true;
+      return Boolean(staleInboxThreadIDs?.has(id)) && inboxListed.has(id);
+    });
     if (fresh.length === 0) {
       return { conversations: [], messages: {}, people: [] };
     }

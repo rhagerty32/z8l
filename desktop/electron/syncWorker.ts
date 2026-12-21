@@ -13,6 +13,7 @@ import {
   GmailAPIError,
   isGmailQuotaError,
   isGmailQuotaWaitMessage,
+  MAX_BATCH_MODIFY_IDS,
 } from "./gmailApi.js";
 import { keepHydratedRead, keepLocalMailbox } from "./keepHydratedRead.js";
 import { applyPersistFork, applyPersistUnfork, type PersistForkPayload, type PersistUnforkPayload } from "./forks.js";
@@ -102,7 +103,7 @@ import { WriteEchoes } from "./historyEchoes.js";
 import { LabelBatcher, type BatchEntry } from "./labelBatcher.js";
 import { buildFilterRule, describeFilter, isBlockFilter, type FilterDraft } from "./filterRules.js";
 import { attachmentOverLimit, attachmentTooLargeMessage, MAX_ATTACHMENT_BYTES } from "./attachmentLimit.js";
-import { LabelOutbox, OutboxRunner, intentLabels, type ArchiveIntent, type IntentKind } from "./labelOutbox.js";
+import { LabelOutbox, OutboxRunner, intentLabels, knownFromMessages, type ArchiveIntent, type IntentKind } from "./labelOutbox.js";
 import { fileOutboxStorage } from "./labelOutboxStore.js";
 import { SendOutbox, fileSendOutboxStorage } from "./sendOutbox.js";
 import { unsubscribeMessage, type UnsubscribePayload } from "./unsubscribeRuntime.js";
@@ -2245,9 +2246,7 @@ class SyncWorker {
         kind,
         account: this.cache.account?.email ?? tokenStore.load()?.email ?? "",
         prev,
-        knownMessageIDs: this.messagesOf(conversationID)
-          .map((m) => m.gmailMessageID)
-          .filter((id): id is string => Boolean(id)),
+        ...knownFromMessages(this.messagesOf(conversationID), conversation.lastMessageAt),
       });
     }
     this.cache = patchConversation(
@@ -2270,6 +2269,8 @@ class SyncWorker {
 
   private async sendIntent(intent: ArchiveIntent, forceRefresh: boolean): Promise<void> {
     if (!tokenStore.load()) throw new Error("Not signed in to Gmail.");
+    const live = this.outbox.get(intent.threadID, intent.kind);
+    if (!live || live.seq !== intent.seq) return;
     const { add, remove } = intentLabels(intent);
     try {
       const token = await validAccessToken(forceRefresh);
@@ -2290,8 +2291,15 @@ class SyncWorker {
         return;
       }
       this.echoes.note([intent.threadID], add, remove);
-      // Thread level on purpose: it covers a message that arrived after the cache was read, which a
-      // batchModify of cached message ids would leave in the inbox.
+      // Archive only the messages we knew about. A reply that arrived after the user
+      // pressed E must keep INBOX so Gmail (and this mailbox) put the thread back.
+      if (intent.kind === "archive" && intent.knownMessageIDs.length > 0) {
+        const ids = intent.knownMessageIDs;
+        for (let index = 0; index < ids.length; index += MAX_BATCH_MODIFY_IDS) {
+          await client.batchModifyMessages(ids.slice(index, index + MAX_BATCH_MODIFY_IDS), add, remove);
+        }
+        return;
+      }
       await client.modifyThread(intent.threadID, add, remove);
     } catch (error) {
       console.log(`[z8l] ${intent.kind} failed (will retry if it can):`, messageOf(error));
@@ -3324,6 +3332,24 @@ class SyncWorker {
     return new Set(this.cache.conversations.map((c) => c.gmailThreadID).filter((id): id is string => Boolean(id)));
   }
 
+  /**
+   * Known threads this mailbox currently keeps out of Inbox. Gmail listing one of
+   * these in Inbox means a reply (or unarchive) landed and we have to re-fetch.
+   */
+  private staleInboxThreadIDs(): Set<string> {
+    return new Set(
+      this.cache.conversations
+        .filter(
+          (conversation) =>
+            conversation.gmailThreadID &&
+            conversation.mailbox !== "inbox" &&
+            conversation.mailbox !== "trash" &&
+            conversation.mailbox !== "spam",
+        )
+        .map((conversation) => conversation.gmailThreadID as string),
+    );
+  }
+
   /** Keep thread ids that history named and this poll could not fetch. */
   private rememberPending(threadIDs: readonly string[]): void {
     const next = [...new Set([...(this.cache.pendingThreadIDs ?? []), ...threadIDs].filter((id) => id.length > 0))];
@@ -3440,7 +3466,15 @@ class SyncWorker {
   private async runCatchUp(email: string, token: string, restart: boolean, overlap?: ReadonlySet<string>): Promise<void> {
     const known = this.knownThreadIDs();
     if (restart && known.size === 0) return;
-    const result = await GmailSync.catchUpNew(email, token, known, this.cache.catchUpTokens, restart, overlap);
+    const result = await GmailSync.catchUpNew(
+      email,
+      token,
+      known,
+      this.cache.catchUpTokens,
+      restart,
+      overlap,
+      this.staleInboxThreadIDs(),
+    );
     if (result.mail.failedThreadIDs?.length) this.rememberPending(result.mail.failedThreadIDs);
     if (result.mail.conversations.length > 0) {
       this.ingest({ ...result.mail, replaceMessages: true });
@@ -3509,7 +3543,7 @@ class SyncWorker {
     const known = new Set(
       this.cache.conversations.map((c) => c.gmailThreadID).filter((id): id is string => Boolean(id)),
     );
-    const mail = await GmailSync.peekNewThreads(email, token, known);
+    const mail = await GmailSync.peekNewThreads(email, token, known, this.staleInboxThreadIDs());
     if (mail.conversations.length === 0) return;
     this.ingest({ ...mail, replaceMessages: true });
     this.admit(mail.conversations);
@@ -3547,9 +3581,7 @@ class SyncWorker {
         starred: conversation.starred ?? false,
         ...prevOverride,
       },
-      knownMessageIDs: this.messagesOf(conversationID)
-        .map((m) => m.gmailMessageID)
-        .filter((id): id is string => Boolean(id)),
+      ...knownFromMessages(this.messagesOf(conversationID), conversation.lastMessageAt),
     });
     if (claim) {
       // Claim it so the runner does not also send while the batcher owns the write.

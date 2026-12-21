@@ -589,6 +589,10 @@ test("syncWorker routes archive through the outbox and guards every cache write"
   assert.doesNotMatch(source, /this\.modify\("archive"/);
   assert.doesNotMatch(source, /this\.modify\("unarchive"/);
   assert.match(source, /\.modifyThread\(intent\.threadID, add, remove\)/);
+  assert.match(source, /intent\.kind === "archive" && intent\.knownMessageIDs\.length > 0/);
+  assert.match(source, /batchModifyMessages/);
+  assert.match(source, /staleInboxThreadIDs\(\)/);
+  assert.match(source, /knownFromMessages/);
 });
 
 test("trash/spam/read/labels/star intents reconcile over stale reads and coexist per thread", () => {
@@ -624,4 +628,137 @@ test("new intent kinds survive a storage round-trip; junk kinds are dropped", ()
   const reloaded = new LabelOutbox(storage, clock);
   assert.equal(reloaded.size, 2);
   assert.equal(reloaded.get("t3", "labels")?.add?.[0], "Label_2");
+});
+
+// ---------------------------------------------------------------------------------------------
+// Re-inbox: a reply on an archived thread must survive spill and pending writes.
+
+async function confirmedArchive(extra: Partial<EnqueueInput> = {}) {
+  const r = rig();
+  r.gmail.addThread("t1", { m1a: ["INBOX"] });
+  r.outbox.enqueue(input(1, "archive", extra));
+  await r.runner.tick();
+  return r;
+}
+
+test("a new inbound reply on a confirmed archive stays in Inbox after spill and later cache writes", async () => {
+  const r = await confirmedArchive({
+    knownInboundCount: 1,
+    knownLatestInboundID: "m1a",
+    knownMessageCount: 1,
+    knownLastMessageAt: "2026-12-07T10:00:00.000Z",
+  });
+  const replied = conversation(1, {
+    mailbox: "inbox",
+    latestInboundMessageID: "m-new",
+    inboundCount: 2,
+    messageCount: 2,
+    lastMessageAt: "2026-12-07T11:00:00.000Z",
+  });
+  let cache = cacheOf([replied], { c1: [message(1, "m1a"), message(1, "m-new")] });
+  cache = r.outbox.reconcile(cache);
+  assert.equal(cache.conversations[0]!.mailbox, "inbox");
+  assert.equal(r.outbox.size, 0, "the archive intent is released on first sight of the reply");
+
+  // spillColdMessages drops bodies; a later setter (pendingThreadIDs, persist) must not re-archive.
+  cache = { ...cache, messages: {} };
+  cache = r.outbox.reconcile(cache);
+  assert.equal(cache.conversations[0]!.mailbox, "inbox");
+  cache = r.outbox.reconcile({ ...cache, historyID: "after-spill" });
+  assert.equal(cache.conversations[0]!.mailbox, "inbox");
+  assert.equal(r.outbox.size, 0);
+});
+
+test("a spilled archived thread re-inboxes from conversation inbound metadata alone", async () => {
+  const r = await confirmedArchive({
+    knownInboundCount: 1,
+    knownLatestInboundID: "m1a",
+    knownMessageCount: 1,
+  });
+  // History/catch-up updated the row, but the bodies are already in SQLite.
+  const spilled = cacheOf([
+    conversation(1, {
+      mailbox: "inbox",
+      latestInboundMessageID: "m-new",
+      inboundCount: 2,
+      messageCount: 2,
+      lastMessageAt: "2026-12-07T11:00:00.000Z",
+    }),
+  ]);
+  const first = r.outbox.reconcile(spilled);
+  assert.equal(first.conversations[0]!.mailbox, "inbox");
+  assert.equal(r.outbox.size, 0, "released even though cache.messages has no bodies");
+  const later = r.outbox.reconcile({ ...first, historyID: "2", pendingThreadIDs: ["other"] });
+  assert.equal(later.conversations[0]!.mailbox, "inbox");
+  assert.equal(r.outbox.size, 0);
+});
+
+test("a stale Inbox read of a spilled archive without a new inbound stays archived", async () => {
+  const r = await confirmedArchive({ knownInboundCount: 1, knownLatestInboundID: "m1a" });
+  const stale = cacheOf([
+    conversation(1, { mailbox: "inbox", latestInboundMessageID: "m1a", inboundCount: 1, messageCount: 1 }),
+  ]);
+  assert.equal(r.outbox.reconcile(stale).conversations[0]!.mailbox, "archive");
+  assert.equal(r.outbox.size, 1, "the guard stays until TTL or a real reply");
+});
+
+test("my own reply after archive does not re-inbox a spilled thread", async () => {
+  const r = await confirmedArchive({ knownInboundCount: 1, knownLatestInboundID: "m1a", knownMessageCount: 1 });
+  const ownReply = cacheOf(
+    [
+      conversation(1, {
+        mailbox: "inbox",
+        latestInboundMessageID: "m1a",
+        inboundCount: 1,
+        messageCount: 2,
+        lastFrom: ACCOUNT,
+        lastMessageAt: "2026-12-07T11:00:00.000Z",
+      }),
+    ],
+    { c1: [message(1, "m1a"), message(1, "m-self", { fromSelf: true })] },
+  );
+  assert.equal(r.outbox.reconcile(ownReply).conversations[0]!.mailbox, "archive");
+  assert.equal(r.outbox.size, 1);
+});
+
+test("a second inbound reply after the first still keeps the thread in Inbox", async () => {
+  const r = await confirmedArchive({ knownInboundCount: 1, knownLatestInboundID: "m1a" });
+  const first = r.outbox.reconcile(
+    cacheOf([conversation(1, { latestInboundMessageID: "m-new", inboundCount: 2, messageCount: 2 })]),
+  );
+  assert.equal(first.conversations[0]!.mailbox, "inbox");
+  assert.equal(r.outbox.size, 0);
+  const second = r.outbox.reconcile(
+    cacheOf([conversation(1, { latestInboundMessageID: "m-newer", inboundCount: 3, messageCount: 3 })]),
+  );
+  assert.equal(second.conversations[0]!.mailbox, "inbox");
+});
+
+test("a new inbound reply while archive is still pending cancels the write", async () => {
+  const r = rig();
+  r.gmail.addThread("t1", { m1a: ["INBOX"], "m-new": ["INBOX", "UNREAD"] });
+  r.outbox.enqueue(input(1));
+  assert.equal(r.outbox.due().length, 1);
+  const withReply = cacheOf([conversation(1, { latestInboundMessageID: "m-new", inboundCount: 2 })], {
+    c1: [message(1, "m1a"), message(1, "m-new")],
+  });
+  const out = r.outbox.reconcile(withReply);
+  assert.equal(out.conversations[0]!.mailbox, "inbox");
+  assert.equal(r.outbox.size, 0);
+  assert.equal(r.outbox.due().length, 0);
+  await r.runner.tick();
+  assert.equal(r.sends.length, 0, "the pending archive must not go out and strip INBOX from the reply");
+  assert.equal(r.gmail.mailbox("t1"), "inbox");
+});
+
+test("an in-flight pending archive that sees a new reply is dropped and not confirmed", async () => {
+  const r = rig();
+  r.gmail.addThread("t1", { m1a: ["INBOX"] });
+  const intent = r.outbox.enqueue(input(1));
+  r.outbox.begin(intent);
+  const withReply = cacheOf([conversation(1)], { c1: [message(1, "m1a"), message(1, "m-new")] });
+  assert.equal(r.outbox.reconcile(withReply).conversations[0]!.mailbox, "inbox");
+  assert.equal(r.outbox.size, 0);
+  r.outbox.succeeded("t1", intent.seq);
+  assert.equal(r.outbox.size, 0, "a late success for the cancelled seq cannot resurrect the guard");
 });

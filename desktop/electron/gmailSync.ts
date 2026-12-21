@@ -11,7 +11,7 @@ import {
   stableUuid,
   type MappedMail,
 } from "./gmailMap.js";
-import type { SyncedDelta, SyncedMail } from "./types.js";
+import type { Conversation, SyncedDelta, SyncedMail } from "./types.js";
 
 const MAX_FETCH_INLINE_BYTES = 2_000_000;
 /**
@@ -32,6 +32,16 @@ const CATCH_UP_PAGE = 50;
  * Known archived (or otherwise not-inbox) threads Gmail lists in Inbox are
  * included so a reply during a history gap can land back in the mailbox.
  */
+/**
+ * Known threads Gmail can list in Inbox even though this mailbox currently keeps them
+ * elsewhere (archive, sent, trash, drafts). Spam is left out: a spam hit in Inbox is not a restore.
+ */
+export function isStaleInboxThread(
+  conversation: Pick<Conversation, "gmailThreadID" | "mailbox">,
+): boolean {
+  return Boolean(conversation.gmailThreadID) && conversation.mailbox !== "inbox" && conversation.mailbox !== "spam";
+}
+
 export function catchUpRefreshIDs(
   pageIds: readonly string[],
   knownThreadIDs: ReadonlySet<string>,

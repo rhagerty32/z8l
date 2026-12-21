@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { keepHydratedRead, keepLocalMailbox } from "./keepHydratedRead.js";
+import { keepHydratedRead, keepLocalMailbox, shouldKeepLocalMailbox } from "./keepHydratedRead.js";
 import type { Conversation, Message } from "./types.js";
 
 test("a thread fetch does not bring back a thread that was already marked read", () => {
@@ -19,4 +19,14 @@ test("a thread fetch does not put an archived thread back in the inbox", () => {
   const kept = keepLocalMailbox({ conversations: [conversation] }, "c1", "archive", null);
   assert.equal(kept.conversations[0]?.mailbox, "archive");
   assert.equal(kept.conversations[0]?.inboxTab, null);
+});
+
+test("keepLocalMailbox does not pin a restored Inbox thread back to Trash", () => {
+  assert.equal(shouldKeepLocalMailbox("archive", "inbox"), true);
+  assert.equal(shouldKeepLocalMailbox("spam", "inbox"), true);
+  assert.equal(shouldKeepLocalMailbox("inbox", "inbox"), false);
+  assert.equal(shouldKeepLocalMailbox("trash", "inbox"), false);
+  assert.equal(shouldKeepLocalMailbox("trash", "trash"), false);
+  const conversation = { id: "c1", mailbox: "inbox", inboxTab: "primary" } as Conversation;
+  assert.equal(shouldKeepLocalMailbox("trash", conversation.mailbox), false);
 });

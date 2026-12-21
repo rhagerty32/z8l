@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { catchUpRefreshIDs, GmailSync } from "./gmailSync.js";
+import { catchUpRefreshIDs, GmailSync, isStaleInboxThread } from "./gmailSync.js";
 import { jsonResponse } from "./testSupport.js";
 
 function mockThread(id: string, labels: string[] = ["INBOX"]) {
@@ -25,6 +25,15 @@ function mockThread(id: string, labels: string[] = ["INBOX"]) {
     ],
   };
 }
+
+test("staleInboxThreadIDs include trash and archive, but not inbox or spam", () => {
+  assert.equal(isStaleInboxThread({ gmailThreadID: "t-arch", mailbox: "archive" }), true);
+  assert.equal(isStaleInboxThread({ gmailThreadID: "t-trash", mailbox: "trash" }), true);
+  assert.equal(isStaleInboxThread({ gmailThreadID: "t-sent", mailbox: "sent" }), true);
+  assert.equal(isStaleInboxThread({ gmailThreadID: "t-inbox", mailbox: "inbox" }), false);
+  assert.equal(isStaleInboxThread({ gmailThreadID: "t-spam", mailbox: "spam" }), false);
+  assert.equal(isStaleInboxThread({ mailbox: "trash" }), false);
+});
 
 test("catch-up refresh includes a known archived thread Gmail listed in Inbox", () => {
   const known = new Set(["t-inbox", "t-archived", "t-sent"]);
@@ -96,6 +105,70 @@ test("catchUpNew does not re-fetch a known Inbox thread, even when it sits next 
     const known = new Set(["t-known", "t-archived"]);
     await GmailSync.catchUpNew("me@example.com", "token", known, undefined, true, known, new Set(["t-archived"]));
     assert.deepEqual(fetched, ["t-archived"]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("catchUpNew re-fetches a known trashed thread Gmail listed in Inbox as mixed labels", async () => {
+  const original = globalThis.fetch;
+  const fetched: string[] = [];
+  globalThis.fetch = (async (input: URL | string) => {
+    const url = new URL(String(input));
+    const path = url.pathname.replace("/gmail/v1/users/me/", "");
+    if (path === "threads") {
+      const label = url.searchParams.get("labelIds") ?? "INBOX";
+      if (label === "INBOX") return jsonResponse({ threads: [{ id: "t-trashed" }] });
+      return jsonResponse({ threads: [] });
+    }
+    if (path === "messages") return jsonResponse({ messages: [] });
+    if (path.startsWith("threads/")) {
+      fetched.push(path.slice("threads/".length));
+      return jsonResponse({
+        id: "t-trashed",
+        messages: [
+          {
+            id: "m-old",
+            threadId: "t-trashed",
+            labelIds: ["TRASH"],
+            snippet: "old",
+            internalDate: "1700000000000",
+            payload: {
+              mimeType: "text/plain",
+              headers: [
+                { name: "From", value: "Sender <sender@example.com>" },
+                { name: "To", value: "me@example.com" },
+                { name: "Subject", value: "Thread t-trashed" },
+              ],
+            },
+          },
+          {
+            id: "m-new",
+            threadId: "t-trashed",
+            labelIds: ["INBOX", "UNREAD"],
+            snippet: "reply",
+            internalDate: "1700000001000",
+            payload: {
+              mimeType: "text/plain",
+              headers: [
+                { name: "From", value: "Sender <sender@example.com>" },
+                { name: "To", value: "me@example.com" },
+                { name: "Subject", value: "Re: Thread t-trashed" },
+              ],
+            },
+          },
+        ],
+      });
+    }
+    return jsonResponse({});
+  }) as typeof fetch;
+  try {
+    const known = new Set(["t-trashed"]);
+    const stale = new Set(["t-trashed"]);
+    const result = await GmailSync.catchUpNew("me@example.com", "token", known, undefined, true, known, stale);
+    assert.deepEqual(fetched, ["t-trashed"]);
+    assert.equal(result.mail.conversations[0]!.mailbox, "inbox");
+    assert.equal(result.mail.conversations[0]!.unread, true);
   } finally {
     globalThis.fetch = original;
   }

@@ -24,7 +24,8 @@ function likeEscape(value: string): string {
 }
 
 /**
- * Operator filters over `docs d` (plan §4.1). Trash and spam stay out unless asked for, like Gmail.
+ * Operator filters over `docs d` (plan §4.1). Spam stays out unless asked for (`in:spam` /
+ * `in:anywhere`). Trash is included in plain search and when `in:trash` / `in:anywhere`.
  * `selfEmails` resolves `from:me` / `to:me`.
  */
 export function filterSql(parsed: ParsedQuery, selfEmails: string[]): SqlPart {
@@ -65,13 +66,14 @@ export function filterSql(parsed: ParsedQuery, selfEmails: string[]): SqlPart {
   }
   if (f.unread === true) where.push("d.label_ids LIKE '% UNREAD %'");
   if (f.unread === false) where.push("d.label_ids NOT LIKE '% UNREAD %'");
-  if (f.mailbox.length) {
-    // "in:inbox" also finds sent mail in an inbox thread? No: Gmail's in: is per message.
-    where.push(`d.mailbox IN (${f.mailbox.map(() => "?").join(",")})`);
-    params.push(...f.mailbox);
+  if (!f.anywhere) {
+    if (f.mailbox.length) {
+      // "in:inbox" also finds sent mail in an inbox thread? No: Gmail's in: is per message.
+      where.push(`d.mailbox IN (${f.mailbox.map(() => "?").join(",")})`);
+      params.push(...f.mailbox);
+    }
+    if (!f.mailbox.includes("spam")) where.push("d.mailbox <> 'spam'");
   }
-  if (!f.mailbox.includes("trash")) where.push("d.mailbox <> 'trash'");
-  if (!f.mailbox.includes("spam")) where.push("d.mailbox <> 'spam'");
   for (const term of parsed.terms) {
     if (!term.identifier) continue;
     // FTS tokenizes SPOT-2592 as "spot 2592"; require the literal identifier too.

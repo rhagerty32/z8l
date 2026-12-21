@@ -27,6 +27,8 @@ export type QueryFilters = {
   fileTypes: string[];
   mailbox: MailboxName[];
   unread: boolean | null;
+  /** `in:anywhere`: every mailbox, including trash and spam. */
+  anywhere: boolean;
 };
 
 export type ParsedQuery = {
@@ -44,7 +46,7 @@ export type ParsedQuery = {
 };
 
 const IS_VALUES = ["unread", "read", "pinned"] as const;
-const IN_VALUES = ["inbox", "sent", "drafts", "archive", "spam", "trash", "snoozed"] as const;
+const IN_VALUES = ["inbox", "sent", "drafts", "archive", "spam", "trash", "snoozed", "anywhere"] as const;
 const FILE_TYPES = ["pdf", "image", "doc", "sheet"] as const;
 const TYPE_ALIASES: Record<string, (typeof FILE_TYPES)[number]> = {
   pdf: "pdf", pdfs: "pdf", image: "image", images: "image", img: "image", photo: "image", photos: "image",
@@ -108,7 +110,7 @@ function uniquePrefix<T extends string>(options: readonly T[], needle: string): 
 }
 
 function emptyFilters(): QueryFilters {
-  return { from: [], to: [], label: [], hasAttachment: false, fileTypes: [], mailbox: [], unread: null };
+  return { from: [], to: [], label: [], hasAttachment: false, fileTypes: [], mailbox: [], unread: null, anywhere: false };
 }
 
 export function parseQuery(query: string): ParsedQuery {
@@ -174,6 +176,7 @@ export function parseQuery(query: string): ParsedQuery {
     f.fileTypes.length === 0 &&
     f.mailbox.length === 0 &&
     f.unread === null &&
+    !f.anywhere &&
     !result.postFilters.pinned &&
     !result.postFilters.snoozed;
   return result;
@@ -232,6 +235,7 @@ function applyOperator(result: ParsedQuery, op: string, rawValue: string, prefix
     case "in": {
       const id = uniquePrefix(IN_VALUES, value);
       if (id === "snoozed") result.postFilters.snoozed = true;
+      else if (id === "anywhere") f.anywhere = true;
       else if (id) f.mailbox.push(id);
       else result.impossible = true;
       return;

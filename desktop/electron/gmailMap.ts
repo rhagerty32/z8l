@@ -61,6 +61,32 @@ export function mailboxFromLabels(labels: Set<string>): Mailbox | null {
   return "archive";
 }
 
+/**
+ * Thread mailbox from per-message labels. Gmail can add INBOX to a new reply while older
+ * messages stay TRASH; unioning every label would pin the whole thread to Trash. Derive the
+ * mailbox from non-trashed messages when any exist, and only call the thread Trash when every
+ * message is trashed.
+ */
+export function threadMailboxFromMessageLabels(
+  messageLabelIds: readonly (readonly string[] | undefined)[],
+): Mailbox | null {
+  const active = new Set<string>();
+  let hasActive = false;
+  for (const ids of messageLabelIds) {
+    const labels = new Set(ids ?? []);
+    // A new reply can carry INBOX while older messages stay TRASH. Count a message
+    // as live when it is not trashed, or when Gmail has put it back in Inbox.
+    if (labels.has("TRASH") && !labels.has("INBOX")) continue;
+    hasActive = true;
+    for (const label of labels) {
+      if (label === "TRASH") continue;
+      active.add(label);
+    }
+  }
+  if (!hasActive) return "trash";
+  return mailboxFromLabels(active);
+}
+
 export function inboxTabFromLatest(labels: Set<string>, mailbox: Mailbox): InboxTab | null {
   if (mailbox !== "inbox") return null;
   const next = new Set(labels);
@@ -906,10 +932,17 @@ function mapThread(
   }
 
   const last = mapped.at(-1);
-  const mailbox = mailboxFromLabels(allLabels);
+  const mailbox = threadMailboxFromMessageLabels(gmailMessages.map((message) => message.labelIds));
   if (!last || !mailbox) return null;
   // A reply draft is the newest message and only has the DRAFT label. The Inbox tab stays with the last real message.
-  const tabMessage = [...gmailMessages].reverse().find((message) => !(message.labelIds ?? []).includes("DRAFT")) ?? gmailMessages.at(-1);
+  // Skip trashed messages so a new Inbox reply, not an older trashed one, decides the tab.
+  const tabMessage =
+    [...gmailMessages].reverse().find((message) => {
+      const labels = message.labelIds ?? [];
+      return !labels.includes("DRAFT") && !labels.includes("TRASH");
+    }) ??
+    [...gmailMessages].reverse().find((message) => !(message.labelIds ?? []).includes("DRAFT")) ??
+    gmailMessages.at(-1);
   const latestLabels = new Set(tabMessage?.labelIds ?? []);
   unread = threadUnreadWithoutReactions(mapped, unread);
   const lastVisible = [...mapped].reverse().find((message) => !isHiddenReaction(message, mapped)) ?? last;

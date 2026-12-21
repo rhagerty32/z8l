@@ -35,7 +35,7 @@ test('"exact phrase" returns only threads with the words in order', async () => 
   const ix = makeIndex();
   ix.add(...corpus());
   const ids = await ix.threadIds('"revenue share" ');
-  assert.deepEqual(ids, ["t-rev"]);
+  assert.deepEqual(new Set(ids), new Set(["t-rev", "t-trash"]));
   assert.ok(!ids.includes("t-phrase"));
 });
 
@@ -71,13 +71,17 @@ test("operators filter: from, to, subject, label, has, type, filename, in, is, -
   assert.deepEqual(await ix.threadIds("is:banana"), []);
 });
 
-test("trash and spam are hidden unless in:trash / in:spam", async () => {
+test("plain search includes trash but not spam; in:anywhere includes both", async () => {
   const ix = makeIndex();
   ix.add(...corpus());
   const normal = await ix.threadIds("revenue ");
-  assert.ok(!normal.includes("t-trash") && !normal.includes("t-spam"));
+  assert.ok(normal.includes("t-trash"), "trashed mail is searchable without in:trash");
+  assert.ok(!normal.includes("t-spam"), "spam stays out of plain search");
+  assert.ok(normal.includes("t-rev"));
   assert.deepEqual(await ix.threadIds("in:trash revenue "), ["t-trash"]);
   assert.deepEqual(await ix.threadIds("in:spam revenue "), ["t-spam"]);
+  const anywhere = await ix.threadIds("in:anywhere revenue ");
+  assert.ok(anywhere.includes("t-trash") && anywhere.includes("t-spam") && anywhere.includes("t-rev"));
 });
 
 test("prefix while typing: revenu already finds revenue", async () => {
@@ -124,7 +128,7 @@ test("re-indexing the same thread (resume after a crash) never duplicates rows",
   assert.equal(Number(docs.n), corpus().length);
 });
 
-test("history: delete forever removes hits; trash hides; untrash restores; unknown messages refetch", async () => {
+test("history: delete forever removes hits; trash stays searchable; spam hides; untrash and unknown refetch", async () => {
   const ix = makeIndex();
   ix.add(...corpus());
   let outcome = applyHistory(ix.store, [{ messagesDeleted: [{ message: { id: "m-lunch", threadId: "t-lunch" } }] }], LABELS);
@@ -134,7 +138,7 @@ test("history: delete forever removes hits; trash hides; untrash restores; unkno
 
   applyHistory(ix.store, [{ labelsAdded: [{ message: { id: "m-plate", threadId: "t-plate" }, labelIds: ["TRASH"] }], labelsRemoved: [{ message: { id: "m-plate", threadId: "t-plate" }, labelIds: ["INBOX"] }] }], LABELS);
   ix.engine.touch();
-  assert.deepEqual(await ix.threadIds("plate "), []);
+  assert.deepEqual(await ix.threadIds("plate "), ["t-plate"]);
   assert.deepEqual(await ix.threadIds("in:trash plate "), ["t-plate"]);
   applyHistory(ix.store, [{ labelsRemoved: [{ message: { id: "m-plate", threadId: "t-plate" }, labelIds: ["TRASH"] }], labelsAdded: [{ message: { id: "m-plate", threadId: "t-plate" }, labelIds: ["INBOX"] }] }], LABELS);
   ix.engine.touch();

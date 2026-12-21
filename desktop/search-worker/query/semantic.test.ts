@@ -50,14 +50,18 @@ test("identifiers stay exact-only even with the model loaded", { skip }, async (
   assert.equal(out.final![0]!.matchedBy, "exact");
 });
 
-test("semantic hits respect operator filters and the trash scope", { skip }, async () => {
+test("semantic hits respect operator filters; spam is hidden, trash stays searchable", { skip }, async () => {
   const ix = await semanticIndex();
   const ids = (await ix.search("from:dean money split")).final!.map((h) => h.gmailThreadId);
   assert.deepEqual(ids, ["t-profit"]);
   ix.store.applyLabels("m-profit", ["TRASH"], ["INBOX"], new Map());
   ix.engine.touch();
-  const after = (await ix.search("profit split")).final!.map((h) => h.gmailThreadId);
-  assert.ok(!after.includes("t-profit"));
+  const trashed = (await ix.search("profit split")).final!.map((h) => h.gmailThreadId);
+  assert.ok(trashed.includes("t-profit"));
+  ix.store.applyLabels("m-profit", ["SPAM"], ["TRASH"], new Map());
+  ix.engine.touch();
+  const spam = (await ix.search("profit split")).final!.map((h) => h.gmailThreadId);
+  assert.ok(!spam.includes("t-profit"));
 });
 
 test("camera pricing finds the hardware quote by meaning", { skip }, async () => {

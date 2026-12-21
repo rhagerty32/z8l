@@ -15,7 +15,7 @@ import {
   isGmailQuotaWaitMessage,
   MAX_BATCH_MODIFY_IDS,
 } from "./gmailApi.js";
-import { keepHydratedRead, keepLocalMailbox } from "./keepHydratedRead.js";
+import { keepHydratedRead, keepLocalMailbox, shouldKeepLocalMailbox } from "./keepHydratedRead.js";
 import { applyPersistFork, applyPersistUnfork, type PersistForkPayload, type PersistUnforkPayload } from "./forks.js";
 import { labelsAfterUntrash } from "./labelsAfterUntrash.js";
 import { decodeBase64Url } from "./pkce.js";
@@ -39,7 +39,7 @@ import {
   uniquedEmails,
 } from "./gmailOutgoing.js";
 import { buildReactionRfc822 } from "./emailReaction.js";
-import { GmailPartialFetchError, GmailSync, GmailSyncError, listMailboxPage } from "./gmailSync.js";
+import { GmailPartialFetchError, GmailSync, GmailSyncError, isStaleInboxThread, listMailboxPage } from "./gmailSync.js";
 import { sentThreadOrder, threadsMissingSentMessages } from "./sentReconcile.js";
 import {
   autoReadChanges,
@@ -58,7 +58,9 @@ import {
   FILE_SEARCH_PAGE_SIZE,
   fileSearchRequest,
   gmailFileSearchText,
-  gmailSearchText,
+  gmailListWithTrash,
+  gmailQueryIncludesSpam,
+  gmailSearchRequest,
   admitToPrefixes,
   contiguousPrefix,
   extendPrefix,
@@ -1315,7 +1317,7 @@ class SyncWorker {
     const stillRead = current?.unread === false;
     let hydrated = stillRead ? keepHydratedRead(mail, conversationID) : mail;
     const incoming = hydrated.conversations.find((item) => item.id === conversationID);
-    if (current && incoming && current.mailbox !== incoming.mailbox) {
+    if (current && incoming && shouldKeepLocalMailbox(current.mailbox, incoming.mailbox)) {
       hydrated = keepLocalMailbox(hydrated, conversationID, current.mailbox, current.inboxTab);
     }
     this.ingest({ ...hydrated, replaceMessages: true }, "eager");
@@ -1661,13 +1663,14 @@ class SyncWorker {
       const token = await validAccessToken();
       if (this.searchGen.get(query.key) !== gen) return stale;
       const client = new GmailAPIClient(token, { priority: Priority.interactive });
-      const sent = gmailSearchText(query.query ?? "");
+      const scoped = gmailSearchRequest(query.query ?? "");
       const page = await client.messageThreadPage({
-        query: sent,
+        query: scoped.query,
         maxResults: query.pageSize,
         pageToken: before || undefined,
+        includeSpamTrash: scoped.includeSpamTrash,
       });
-      console.log(`[z8l] gmail search '${query.query}' as '${sent}' -> ${page.ids.length} threads`);
+      console.log(`[z8l] gmail search '${query.query}' as '${scoped.query}' -> ${page.ids.length} threads`);
       if (this.searchGen.get(query.key) !== gen) return stale;
       const known = new Set(
         this.cache.conversations.map((c) => c.gmailThreadID).filter((id): id is string => Boolean(id)),
@@ -1690,8 +1693,15 @@ class SyncWorker {
         this.cache = { ...this.cache, pageCursors: { ...this.cache.pageCursors, [query.key]: next } };
         this.persist();
       }
+      const allowSpam = gmailQueryIncludesSpam(query.query ?? "");
+      const listed = allowSpam
+        ? page.ids
+        : page.ids.filter((id) => {
+            const conversation = this.cache.conversations.find((item) => item.gmailThreadID === id);
+            return !conversation || conversation.mailbox !== "spam";
+          });
       return {
-        conversationIDs: page.ids.map((id) => stableUuid("thread", email, id)),
+        conversationIDs: listed.map((id) => stableUuid("thread", email, id)),
         exhausted: next === "",
         added,
       };
@@ -1836,7 +1846,12 @@ class SyncWorker {
       const token = await validAccessToken();
       if (gen !== this.fileSearchGen) return { added: 0, stale: true };
       const client = new GmailAPIClient(token, { priority: Priority.interactive });
-      const page = await client.messageThreadPage({ query: sent, maxResults: FILE_SEARCH_PAGE_SIZE });
+      const scoped = gmailListWithTrash(sent);
+      const page = await client.messageThreadPage({
+        query: scoped.query,
+        maxResults: FILE_SEARCH_PAGE_SIZE,
+        includeSpamTrash: scoped.includeSpamTrash,
+      });
       console.log(`[z8l] gmail file search '${parsed.query}' -> ${page.ids.length} threads`);
       if (gen !== this.fileSearchGen) return { added: 0, stale: true };
       const wanted = threadsNeedingFiles(this.cache, page.ids, this.fileDetailThreads);
@@ -3333,19 +3348,14 @@ class SyncWorker {
   }
 
   /**
-   * Known threads this mailbox currently keeps out of Inbox. Gmail listing one of
-   * these in Inbox means a reply (or unarchive) landed and we have to re-fetch.
+   * Known threads this mailbox currently keeps out of Inbox (archive, sent, trash, …).
+   * Gmail listing one of these in Inbox means a reply (or unarchive) landed and we have to re-fetch.
+   * Spam stays out: a spam thread listed in Inbox is not treated as a restore.
    */
   private staleInboxThreadIDs(): Set<string> {
     return new Set(
       this.cache.conversations
-        .filter(
-          (conversation) =>
-            conversation.gmailThreadID &&
-            conversation.mailbox !== "inbox" &&
-            conversation.mailbox !== "trash" &&
-            conversation.mailbox !== "spam",
-        )
+        .filter(isStaleInboxThread)
         .map((conversation) => conversation.gmailThreadID as string),
     );
   }

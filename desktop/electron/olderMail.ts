@@ -353,6 +353,30 @@ export function gmailSearchText(query: string): string {
     .replace(/\s+/g, " ");
 }
 
+const IN_SPAM_OR_ANYWHERE = /(^|\s)in:(spam|anywhere)(\s|$)/i;
+const EXCLUDE_SPAM = /(^|\s)-in:spam(\s|$)/i;
+
+/** True when the query already asks for Spam (`in:spam` / `in:anywhere`). */
+export function gmailQueryIncludesSpam(query: string): boolean {
+  return IN_SPAM_OR_ANYWHERE.test(query);
+}
+
+/**
+ * User search over Gmail: always include Trash (and Spam when asked). Plain searches
+ * append `-in:spam` so Spam stays out of default results. `query` is already rewritten
+ * (`gmailSearchText` / `gmailFileSearchText`).
+ */
+export function gmailListWithTrash(query: string): { query: string; includeSpamTrash: true } {
+  if (!query || gmailQueryIncludesSpam(query) || EXCLUDE_SPAM.test(query)) {
+    return { query, includeSpamTrash: true };
+  }
+  return { query: `${query} -in:spam`, includeSpamTrash: true };
+}
+
+export function gmailSearchRequest(query: string): { query: string; includeSpamTrash: true } {
+  return gmailListWithTrash(gmailSearchText(query));
+}
+
 /** One page of older mail for the Files section of the command bar. */
 export const FILE_SEARCH_PAGE_SIZE = 20;
 

@@ -12081,13 +12081,6 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   cursor: default;
 }
 
-.attach-tile-action.dl-morph .dl-morph-copy,
-.attach-tile-action.dl-morph .dl-morph-strut,
-.attach-tile-action.dl-morph .dl-morph-layer {
-  line-height: 16px;
-  overflow: visible;
-}
-
 .attach-tile-action.ghost-chip:hover,
 .attach-tile-action.ghost-chip:focus-visible {
   background: color-mix(in srgb, var(--text) 10%, var(--iz-chip-bg));
@@ -12110,10 +12103,6 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 
 .attach-tile-action.is-drive:active {
   background: #e7e5e0;
-}
-
-.attach-tile-action.dl-morph .dl-morph-icon {
-  display: none;
 }
 
 .attach-tile-action.is-drive {
@@ -22865,11 +22854,11 @@ mark.attach-find-hit.is-current {
   transition: background 240ms var(--ease-out), color 240ms var(--ease-out);
 }
 
-/* Downloaded: square Finder control, same 28px footprint as the Drive icon. */
-.ghost-chip.dl-morph.is-finder-btn,
-.attach-tile-action.ghost-chip.dl-morph.is-finder-btn,
-.file-preview-card .attach-preview-actions .ghost-chip.dl-morph.is-finder-btn,
-.attach-preview-actions .ghost-chip.dl-morph.is-finder-btn {
+/* Preview-card download: 28px square, same footprint as the Drive icon, every state. */
+.ghost-chip.dl-morph.is-icon-btn,
+.attach-tile-action.ghost-chip.dl-morph.is-icon-btn,
+.file-preview-card .attach-preview-actions .ghost-chip.dl-morph.is-icon-btn,
+.attach-preview-actions .ghost-chip.dl-morph.is-icon-btn {
   width: 28px;
   min-width: 28px;
   max-width: 28px;
@@ -23133,7 +23122,7 @@ mark.attach-find-hit.is-current {
   transform-origin: center;
 }
 
-.ghost-chip.dl-morph.is-finder-btn .dl-finder-badge {
+.ghost-chip.dl-morph.is-icon-btn .dl-finder-badge {
   box-shadow: 0 0 0 1.2px var(--dl-ok-chip);
 }
 
@@ -23154,6 +23143,16 @@ mark.attach-find-hit.is-current {
 .dl-morph[data-phase="check"] .dl-finder-badge,
 .dl-icon-stack[data-phase="check"] .dl-finder-badge {
   animation: dl-badge 380ms var(--ease-out) forwards;
+}
+
+.dl-morph.is-icon-btn .dl-icon-stack {
+  width: 16px;
+  height: 16px;
+}
+
+.dl-morph.is-icon-btn .dl-icon-stack > :first-child {
+  width: 16px;
+  height: 16px;
 }
 
 .dl-icon-stack {
@@ -23254,8 +23253,8 @@ mark.attach-find-hit.is-current {
 
 .attach-download-bar {
   position: absolute;
-  left: 10px;
-  right: 10px;
+  left: 5px;
+  right: 5px;
   bottom: 4px;
   height: 2px;
   border-radius: 999px;

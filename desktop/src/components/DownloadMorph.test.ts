@@ -51,10 +51,35 @@ function visibleText(html: string): string {
   return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 }
 
+test("idle download on a preview card is an icon button, not a Download pill", () => {
+  const html = button("idle");
+  assert.match(html, /is-icon-btn/);
+  assert.match(html, /aria-label="Download"/);
+  assert.match(html, /title="Download"/);
+  assert.match(html, /data-phase="idle"/);
+  assert.match(html, /lucide-download/);
+  assert.doesNotMatch(html, /is-finder-btn/);
+  assert.doesNotMatch(html, />Download</);
+  assert.equal(visibleText(html), "");
+});
+
+test("downloading keeps the 28px icon and shows a progressbar", () => {
+  const html = button("saving");
+  assert.match(html, /is-icon-btn/);
+  assert.match(html, /is-download-busy/);
+  assert.match(html, /aria-label="Downloading"/);
+  assert.match(html, /title="Downloading"/);
+  assert.match(html, /role="progressbar"/);
+  assert.match(html, /aria-busy="true"/);
+  assert.doesNotMatch(html, />Downloading</);
+  assert.equal(visibleText(html), "");
+});
+
 test("downloaded preview control is a compact Finder button with a check badge, not a Show in Finder pill", () => {
   const html = button("finder");
   assert.match(html, /aria-label="Show in Finder"/);
   assert.match(html, /title="Show in Finder"/);
+  assert.match(html, /is-icon-btn/);
   assert.match(html, /is-finder-btn/);
   assert.match(html, /class="dl-finder is-badged"/);
   assert.match(html, /class="dl-finder-badge"/);
@@ -65,22 +90,20 @@ test("downloaded preview control is a compact Finder button with a check badge, 
 
 test("the check phase is already the compact Finder control", () => {
   const html = button("check");
+  assert.match(html, /is-icon-btn/);
   assert.match(html, /is-finder-btn/);
   assert.match(html, /aria-label="Show in Finder"/);
   assert.match(html, /class="dl-finder-badge"/);
   assert.doesNotMatch(html, />Show in Finder</);
 });
 
-test("idle and failed download controls stay labeled chips", () => {
-  const idle = button("idle");
-  assert.match(idle, />Download</);
-  assert.doesNotMatch(idle, /is-finder-btn/);
-  assert.doesNotMatch(idle, /dl-finder-badge/);
-  assert.match(idle, /aria-label="Download"/);
-
-  const failed = button("failed");
-  assert.match(failed, />Couldn’t download</);
-  assert.doesNotMatch(failed, /is-finder-btn/);
+test("a failed download stays icon-only with the failure label", () => {
+  const html = button("failed");
+  assert.match(html, /is-icon-btn/);
+  assert.match(html, /aria-label="Couldn’t download"/);
+  assert.match(html, /title="Couldn’t download"/);
+  assert.doesNotMatch(html, />Couldn’t download</);
+  assert.doesNotMatch(html, /is-finder-btn/);
 });
 
 test("a missing-file title still wins over Show in Finder", () => {
@@ -104,5 +127,5 @@ test("icon morph and menus keep Show in Finder as the accessible name; menus kee
 
   const menu = renderToStaticMarkup(createElement(morph.DownloadMenuLabel, { phase: "finder" }));
   assert.match(menu, />Show in Finder</);
-  assert.doesNotMatch(menu, /is-finder-btn/);
+  assert.doesNotMatch(menu, /is-icon-btn/);
 });

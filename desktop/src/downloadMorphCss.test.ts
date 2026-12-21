@@ -17,8 +17,8 @@ function bodiesFor(selector: string): string {
   return out.join(";");
 }
 
-test("the downloaded Finder control is a 28px square that cannot grow past the Drive icon", () => {
-  const body = bodiesFor(".ghost-chip.dl-morph.is-finder-btn");
+test("every preview-card download state is a 28px square matching the Drive icon", () => {
+  const body = bodiesFor(".ghost-chip.dl-morph.is-icon-btn");
   assert.match(body, /width:\s*28px/);
   assert.match(body, /min-width:\s*28px/);
   assert.match(body, /max-width:\s*28px/);
@@ -30,16 +30,23 @@ test("the downloaded Finder control is a 28px square that cannot grow past the D
   assert.match(bodiesFor(".attach-tile-action.is-drive"), /height:\s*28px/);
 });
 
-test("tile and preview-card Finder buttons share the 28px square rule", () => {
+test("tile and preview-card download buttons share the 28px square rule", () => {
   for (const selector of [
-    ".attach-tile-action.ghost-chip.dl-morph.is-finder-btn",
-    ".file-preview-card .attach-preview-actions .ghost-chip.dl-morph.is-finder-btn",
-    ".attach-preview-actions .ghost-chip.dl-morph.is-finder-btn",
+    ".attach-tile-action.ghost-chip.dl-morph.is-icon-btn",
+    ".file-preview-card .attach-preview-actions .ghost-chip.dl-morph.is-icon-btn",
+    ".attach-preview-actions .ghost-chip.dl-morph.is-icon-btn",
   ]) {
     const body = bodiesFor(selector);
     assert.match(body, /width:\s*28px/, selector);
     assert.match(body, /overflow:\s*hidden/, selector);
   }
+});
+
+test("the in-button download progress bar stays inside the 28px square", () => {
+  const bar = bodiesFor(".attach-download-bar");
+  assert.match(bar, /left:\s*5px/);
+  assert.match(bar, /right:\s*5px/);
+  assert.match(bar, /position:\s*absolute/);
 });
 
 test("the Finder check badge sits in the corner and uses the download-ok colors", () => {

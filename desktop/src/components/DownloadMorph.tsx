@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Download } from "lucide-react";
 import { revealDownloadedFile } from "../downloadSave";
 
@@ -116,13 +116,6 @@ function MorphLayers({ phase, idle, badge = true }: { phase: DownloadPhase; idle
   );
 }
 
-function copyMeasure(phase: DownloadPhase): "idle" | "saving" | "finder" | "failed" {
-  if (phase === "finder") return "finder";
-  if (phase === "failed") return "failed";
-  if (phase === "saving") return "saving";
-  return "idle";
-}
-
 function phaseLabel(phase: DownloadPhase): string {
   if (phase === "finder" || phase === "check") return FINDER;
   if (phase === "failed") return "Couldn’t download";
@@ -134,7 +127,7 @@ function compactReveal(phase: DownloadPhase): boolean {
   return phase === "finder" || phase === "check";
 }
 
-/** A download control. The box matches the current label and grows when the label gets longer. */
+/** Compact 28px download control for attachment preview cards and tiles. */
 export function DownloadMorphButton({
   className,
   phase,
@@ -158,35 +151,15 @@ export function DownloadMorphButton({
 }) {
   const reveal = compactReveal(phase);
   const label = phaseLabel(phase);
-  const measure = copyMeasure(phase);
-  const copyRef = useRef<HTMLSpanElement>(null);
-  const [copyWidth, setCopyWidth] = useState<number | null>(null);
-  useLayoutEffect(() => {
-    if (reveal) return;
-    const root = copyRef.current;
-    if (!root) return;
-    const read = () => {
-      const node = root.querySelector(`[data-measure="${measure}"]`);
-      if (!(node instanceof HTMLElement)) return;
-      const next = Math.ceil(node.getBoundingClientRect().width);
-      setCopyWidth((prev) => (prev === next ? prev : next));
-    };
-    read();
-    const node = root.querySelector(`[data-measure="${measure}"]`);
-    if (!(node instanceof HTMLElement) || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(read);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [measure, reveal]);
   return (
     <button
       type="button"
-      className={["dl-morph", "ghost-chip", reveal ? "is-finder-btn" : "", selected ? "is-selected" : "", phase === "saving" ? "is-download-busy" : "", className ?? ""].filter(Boolean).join(" ")}
+      className={["dl-morph", "ghost-chip", "is-icon-btn", reveal ? "is-finder-btn" : "", selected ? "is-selected" : "", phase === "saving" ? "is-download-busy" : "", className ?? ""].filter(Boolean).join(" ")}
       data-attach-item=""
       data-attach-key="download"
       data-phase={phase}
       aria-label={label}
-      title={title ?? (reveal ? FINDER : undefined)}
+      title={title ?? label}
       disabled={disabled}
       aria-busy={phase === "saving" || phase === "check" || undefined}
       onClick={onClick}
@@ -194,32 +167,15 @@ export function DownloadMorphButton({
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
     >
-      {reveal ? (
-        <FinderMark badge />
-      ) : (
-        <>
-          <span className="dl-morph-icon" aria-hidden>
-            <Download size={14} strokeWidth={1.75} />
-          </span>
-          <span className="dl-morph-copy" ref={copyRef} style={copyWidth != null ? { width: copyWidth } : undefined}>
-            <span className="dl-morph-measures" aria-hidden>
-              <span data-measure="idle">Download</span>
-              <span data-measure="saving">Downloading</span>
-              <span data-measure="finder">{FINDER}</span>
-              <span data-measure="failed">Couldn’t download</span>
-            </span>
-            <span className="dl-morph-strut" aria-hidden>
-              Download
-            </span>
-            <MorphLayers phase={phase} idle="Download" />
-          </span>
-          {phase === "saving" ? (
-            <span className="attach-download-bar" role="progressbar" aria-label="Downloading">
-              <span />
-            </span>
-          ) : null}
-        </>
-      )}
+      <span className="dl-icon-stack" data-phase={phase}>
+        <Download size={16} strokeWidth={1.75} />
+        <FinderMark size={16} badge />
+      </span>
+      {phase === "saving" ? (
+        <span className="attach-download-bar" role="progressbar" aria-label="Downloading">
+          <span />
+        </span>
+      ) : null}
     </button>
   );
 }

@@ -12049,6 +12049,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   top: 8px;
   right: 8px;
   display: flex;
+  flex-wrap: nowrap;
   gap: 6px;
   opacity: 0;
   pointer-events: none;
@@ -12080,13 +12081,6 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   cursor: default;
 }
 
-.attach-tile-action.dl-morph .dl-morph-copy,
-.attach-tile-action.dl-morph .dl-morph-strut,
-.attach-tile-action.dl-morph .dl-morph-layer {
-  line-height: 16px;
-  overflow: visible;
-}
-
 .attach-tile-action.ghost-chip:hover,
 .attach-tile-action.ghost-chip:focus-visible {
   background: color-mix(in srgb, var(--text) 10%, var(--iz-chip-bg));
@@ -12109,10 +12103,6 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 
 .attach-tile-action.is-drive:active {
   background: #e7e5e0;
-}
-
-.attach-tile-action.dl-morph .dl-morph-icon {
-  display: none;
 }
 
 .attach-tile-action.is-drive {
@@ -22907,6 +22897,30 @@ mark.attach-find-hit.is-current {
   --dl-ok-hover: color-mix(in srgb, #8dbe9f 34%, transparent);
 }
 
+/* Finder face: cream + blue, readable on both chip washes. */
+:root {
+  --finder-face: #d5dbe4;
+  --finder-face-right: #6aadeb;
+  --finder-eye: #2c333a;
+  --finder-eye-right: #f7fbff;
+  --finder-smile: #2c333a;
+  --finder-split: rgb(0 0 0 / 0.16);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --finder-face: #eef1f5;
+    --finder-face-right: #4b9be8;
+    --finder-split: rgb(31 33 36 / 0.12);
+  }
+}
+
+:root[data-theme="light"] {
+  --finder-face: #eef1f5;
+  --finder-face-right: #4b9be8;
+  --finder-split: rgb(31 33 36 / 0.12);
+}
+
 /* Download confirmation stays inside the button. Width follows the visible label. */
 .dl-morph {
   display: inline-flex;
@@ -22914,6 +22928,24 @@ mark.attach-find-hit.is-current {
   gap: 6px;
   position: relative;
   transition: background 240ms var(--ease-out), color 240ms var(--ease-out);
+}
+
+/* Preview-card download: 28px square, same footprint as the Drive icon, every state. */
+.ghost-chip.dl-morph.is-icon-btn,
+.attach-tile-action.ghost-chip.dl-morph.is-icon-btn,
+.file-preview-card .attach-preview-actions .ghost-chip.dl-morph.is-icon-btn,
+.attach-preview-actions .ghost-chip.dl-morph.is-icon-btn {
+  width: 28px;
+  min-width: 28px;
+  max-width: 28px;
+  height: 28px;
+  padding: 0;
+  gap: 0;
+  flex: none;
+  justify-content: center;
+  align-items: center;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 .dl-morph-icon {
@@ -23096,10 +23128,119 @@ mark.attach-find-hit.is-current {
   to { stroke-dashoffset: 0; }
 }
 
+.dl-finder {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  overflow: visible;
+}
+
+.dl-finder.is-badged {
+  width: 18px;
+  height: 18px;
+}
+
+.dl-finder-svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  overflow: visible;
+}
+
+.dl-finder.is-badged .dl-finder-svg {
+  width: 15px;
+  height: 15px;
+}
+
+.dl-finder-left {
+  fill: var(--finder-face);
+}
+
+.dl-finder-right {
+  fill: var(--finder-face-right);
+}
+
+.dl-finder-split {
+  fill: none;
+  stroke: var(--finder-split);
+  stroke-width: 0.7;
+}
+
+.dl-finder-eye-left {
+  fill: var(--finder-eye);
+}
+
+.dl-finder-eye-right {
+  fill: var(--finder-eye-right);
+}
+
+.dl-finder-smile {
+  fill: none;
+  stroke: var(--finder-smile);
+  stroke-width: 1.55;
+  stroke-linecap: round;
+}
+
+.dl-finder-badge {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  display: grid;
+  place-items: center;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--dl-ok);
+  box-shadow: 0 0 0 1.2px var(--iz-chip-bg);
+  transform-origin: center;
+}
+
+.ghost-chip.dl-morph.is-icon-btn .dl-finder-badge {
+  box-shadow: 0 0 0 1.2px var(--dl-ok-chip);
+}
+
+.dl-finder-badge svg {
+  display: block;
+  width: 7px;
+  height: 7px;
+}
+
+.dl-finder-badge path {
+  fill: none;
+  stroke: var(--dl-ok-ink);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dl-morph[data-phase="check"] .dl-finder-badge,
+.dl-icon-stack[data-phase="check"] .dl-finder-badge {
+  animation: dl-badge 380ms var(--ease-out) forwards;
+}
+
+.dl-morph.is-icon-btn .dl-icon-stack {
+  width: 16px;
+  height: 16px;
+}
+
+.dl-morph.is-icon-btn .dl-icon-stack > :first-child {
+  width: 16px;
+  height: 16px;
+}
+
 .dl-icon-stack {
   width: 14px;
   height: 14px;
   display: grid;
+  place-items: center;
+}
+
+.dl-icon-stack:has(.dl-finder.is-badged) {
+  width: 16px;
+  height: 16px;
 }
 
 .dl-icon-stack > * {
@@ -23110,11 +23251,16 @@ mark.attach-find-hit.is-current {
   transition: opacity 160ms var(--ease-out);
 }
 
+.dl-icon-stack > .dl-finder {
+  width: 16px;
+  height: 16px;
+}
+
 .dl-icon-stack[data-phase="idle"] > :first-child,
 .dl-icon-stack[data-phase="saving"] > :first-child,
 .dl-icon-stack[data-phase="failed"] > :first-child,
-.dl-icon-stack[data-phase="check"] > .dl-check-svg,
-.dl-icon-stack[data-phase="finder"] > :last-child {
+.dl-icon-stack[data-phase="check"] > .dl-finder,
+.dl-icon-stack[data-phase="finder"] > .dl-finder {
   opacity: 1;
 }
 
@@ -23136,7 +23282,9 @@ mark.attach-find-hit.is-current {
   opacity: 1;
 }
 
-.menu-icon .dl-check-svg {
+.menu-icon .dl-check-svg,
+.menu-icon .dl-finder,
+.menu-icon .dl-finder-svg {
   width: 16px;
   height: 16px;
 }
@@ -23170,7 +23318,9 @@ mark.attach-find-hit.is-current {
   }
 
   .dl-check-svg .ring,
-  .dl-check-svg .tick {
+  .dl-check-svg .tick,
+  .dl-morph[data-phase="check"] .dl-finder-badge,
+  .dl-icon-stack[data-phase="check"] .dl-finder-badge {
     animation: none;
     transform: none;
     stroke-dashoffset: 0;
@@ -23179,8 +23329,8 @@ mark.attach-find-hit.is-current {
 
 .attach-download-bar {
   position: absolute;
-  left: 10px;
-  right: 10px;
+  left: 5px;
+  right: 5px;
   bottom: 4px;
   height: 2px;
   border-radius: 999px;

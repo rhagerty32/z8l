@@ -2,7 +2,8 @@ import type { Clock } from "./gmailQuota.js";
 import type { Conversation, InboxTab, Mailbox, MailCache } from "./types.js";
 
 /**
- * Archive and Unarchive as a durable intent, not a fire-and-forget call.
+ * Label writes (archive, trash, spam, read/unread, user labels, star) as
+ * durable intents, not fire-and-forget calls.
  *
  * The old path showed the change locally and handed it to a 40 ms batching window. Anything that went
  * wrong after that (a 401, a dropped connection, quitting, a sync that read the thread a moment before
@@ -15,7 +16,54 @@ import type { Conversation, InboxTab, Mailbox, MailCache } from "./types.js";
  * or has just landed.
  */
 
-export type IntentKind = "archive" | "unarchive";
+export type IntentKind =
+  | "archive"
+  | "unarchive"
+  | "trash"
+  | "untrash"
+  | "spam"
+  | "unspam"
+  | "read"
+  | "unread"
+  | "labels"
+  | "star"
+  | "unstar";
+
+export const INTENT_KINDS: readonly IntentKind[] = [
+  "archive", "unarchive", "trash", "untrash", "spam", "unspam",
+  "read", "unread", "labels", "star", "unstar",
+];
+
+/**
+ * Intents that fight over the same state replace each other; independent
+ * ones (mark read + archive) coexist for one thread.
+ */
+export function intentGroup(kind: IntentKind): string {
+  if (kind === "read" || kind === "unread") return "read";
+  if (kind === "labels") return "labels";
+  if (kind === "star" || kind === "unstar") return "star";
+  return "mailbox";
+}
+
+export function intentKey(threadID: string, kind: IntentKind): string {
+  return `${threadID}\0${intentGroup(kind)}`;
+}
+
+/** Gmail label delta for an intent (trash/untrash use their own endpoints). */
+export function intentLabels(intent: Pick<ArchiveIntent, "kind" | "add" | "remove">): { add: string[]; remove: string[] } {
+  switch (intent.kind) {
+    case "archive": return { add: [], remove: ["INBOX"] };
+    case "unarchive": return { add: ["INBOX"], remove: [] };
+    case "spam": return { add: ["SPAM"], remove: ["INBOX"] };
+    case "unspam": return { add: ["INBOX"], remove: ["SPAM"] };
+    case "read": return { add: [], remove: ["UNREAD"] };
+    case "unread": return { add: ["UNREAD"], remove: [] };
+    case "star": return { add: ["STARRED"], remove: [] };
+    case "unstar": return { add: [], remove: ["STARRED"] };
+    case "labels": return { add: intent.add ?? [], remove: intent.remove ?? [] };
+    default: return { add: [], remove: [] };
+  }
+}
 
 export type ArchiveIntent = {
   threadID: string;
@@ -33,8 +81,17 @@ export type ArchiveIntent = {
   nextAttemptAt: number;
   /** Set once Gmail accepted the write. The intent then only guards against stale reads. */
   confirmedAt?: number;
+  /** User-label delta for kind "labels". */
+  add?: string[];
+  remove?: string[];
   /** Where the thread was before the change, for rolling back if Gmail refuses for good. */
-  prev: { mailbox: Mailbox; inboxTab: InboxTab | null };
+  prev: {
+    mailbox: Mailbox;
+    inboxTab: InboxTab | null;
+    unread?: boolean;
+    userLabelIDs?: string[];
+    starred?: boolean;
+  };
   /** Gmail message ids we knew about. A new inbound message past these ends the override. */
   knownMessageIDs: string[];
 };
@@ -110,7 +167,9 @@ export type EnqueueInput = {
   conversationID: string;
   kind: IntentKind;
   account: string;
-  prev: { mailbox: Mailbox; inboxTab: InboxTab | null };
+  add?: string[];
+  remove?: string[];
+  prev: ArchiveIntent["prev"];
   knownMessageIDs: string[];
 };
 
@@ -124,8 +183,8 @@ export class LabelOutbox {
     private readonly clock: Clock,
   ) {
     for (const intent of storage.load()) {
-      if (!intent || typeof intent.threadID !== "string" || (intent.kind !== "archive" && intent.kind !== "unarchive")) continue;
-      this.intents.set(intent.threadID, { ...intent, nextAttemptAt: 0 });
+      if (!intent || typeof intent.threadID !== "string" || !INTENT_KINDS.includes(intent.kind)) continue;
+      this.intents.set(intentKey(intent.threadID, intent.kind), { ...intent, nextAttemptAt: 0 });
       this.seq = Math.max(this.seq, intent.seq ?? 0);
     }
   }
@@ -134,8 +193,17 @@ export class LabelOutbox {
     return this.intents.size;
   }
 
-  get(threadID: string): ArchiveIntent | undefined {
-    return this.intents.get(threadID);
+  get(threadID: string, kind?: IntentKind): ArchiveIntent | undefined {
+    if (kind) return this.intents.get(intentKey(threadID, kind));
+    return this.all().find((i) => i.threadID === threadID);
+  }
+
+  private bySeq(threadID: string, seq: number): ArchiveIntent | undefined {
+    return this.all().find((i) => i.threadID === threadID && i.seq === seq);
+  }
+
+  private keyOf(intent: ArchiveIntent): string {
+    return intentKey(intent.threadID, intent.kind);
   }
 
   all(): ArchiveIntent[] {
@@ -147,12 +215,20 @@ export class LabelOutbox {
    * is dropped, and its `prev` is kept so a final failure rolls back to where the thread really was.
    */
   enqueue(input: EnqueueInput): ArchiveIntent {
-    const existing = this.intents.get(input.threadID);
-    const unsent = existing && !existing.confirmedAt && !this.inflight.has(input.threadID);
+    const key = intentKey(input.threadID, input.kind);
+    const existing = this.intents.get(key);
+    const unsent = existing && !existing.confirmedAt && !this.inflight.has(key);
     const now = this.clock.now();
     const intent: ArchiveIntent = {
       ...input,
-      prev: unsent ? existing.prev : input.prev,
+      // Archive<->unarchive keeps the original prev for rollback; trash/untrash
+      // prev carries the restore target, so a kind change must take the new one.
+      prev:
+        unsent && existing.kind !== input.kind && (input.kind === "untrash" || input.kind === "trash")
+          ? input.prev
+          : unsent
+            ? existing.prev
+            : input.prev,
       knownMessageIDs: unsent ? existing.knownMessageIDs : input.knownMessageIDs,
       seq: ++this.seq,
       createdAt: now,
@@ -160,13 +236,20 @@ export class LabelOutbox {
       hardFailures: 0,
       nextAttemptAt: now,
     };
-    this.intents.set(input.threadID, intent);
+    this.intents.set(key, intent);
     this.save();
     return intent;
   }
 
-  cancel(threadID: string): void {
-    if (this.intents.delete(threadID)) this.save();
+  cancel(threadID: string, kind?: IntentKind): void {
+    let changed = false;
+    for (const [key, intent] of this.intents) {
+      if (intent.threadID !== threadID) continue;
+      if (kind && intentGroup(intent.kind) !== intentGroup(kind)) continue;
+      this.intents.delete(key);
+      changed = true;
+    }
+    if (changed) this.save();
   }
 
   clear(): void {
@@ -179,7 +262,7 @@ export class LabelOutbox {
   due(limit = Infinity): ArchiveIntent[] {
     const now = this.clock.now();
     return this.all()
-      .filter((i) => !i.confirmedAt && !this.inflight.has(i.threadID) && i.nextAttemptAt <= now)
+      .filter((i) => !i.confirmedAt && !this.inflight.has(this.keyOf(i)) && i.nextAttemptAt <= now)
       .sort((a, b) => a.createdAt - b.createdAt)
       .slice(0, limit);
   }
@@ -188,7 +271,7 @@ export class LabelOutbox {
   nextWakeAt(): number | null {
     let next: number | null = null;
     for (const i of this.intents.values()) {
-      if (this.inflight.has(i.threadID)) continue;
+      if (this.inflight.has(this.keyOf(i))) continue;
       const at = i.confirmedAt ? i.confirmedAt + CONFIRMED_TTL_MS : i.nextAttemptAt;
       if (next === null || at < next) next = at;
     }
@@ -196,33 +279,38 @@ export class LabelOutbox {
   }
 
   begin(intent: ArchiveIntent): void {
-    this.inflight.add(intent.threadID);
+    this.inflight.add(this.keyOf(intent));
+  }
+
+  /** Release a claim taken by begin() without settling (batcher owns the write). */
+  release(intent: ArchiveIntent): void {
+    this.inflight.delete(this.keyOf(intent));
   }
 
   /** Gmail accepted the write. Ignored if the thread has a newer intent. */
   succeeded(threadID: string, seq: number): void {
-    this.inflight.delete(threadID);
-    const current = this.intents.get(threadID);
-    if (!current || current.seq !== seq) return;
+    const current = this.bySeq(threadID, seq);
+    this.inflight.delete(intentKey(threadID, current?.kind ?? "archive"));
+    if (!current) return;
     current.confirmedAt = this.clock.now();
     this.save();
   }
 
   /** The thread is gone from Gmail. Nothing to write and nothing to guard. */
   dropped(threadID: string, seq: number): void {
-    this.inflight.delete(threadID);
-    const current = this.intents.get(threadID);
-    if (current && current.seq === seq) {
-      this.intents.delete(threadID);
+    const current = this.bySeq(threadID, seq);
+    this.inflight.delete(intentKey(threadID, current?.kind ?? "archive"));
+    if (current) {
+      this.intents.delete(this.keyOf(current));
       this.save();
     }
   }
 
   /** A retryable failure. Returns "give-up" when the intent has run out of attempts. */
   failed(threadID: string, seq: number, kind: "offline" | "transient" | "auth", retryAfterMs?: number): "retry" | "give-up" | "stale" {
-    this.inflight.delete(threadID);
-    const current = this.intents.get(threadID);
-    if (!current || current.seq !== seq) return "stale";
+    const current = this.bySeq(threadID, seq);
+    this.inflight.delete(intentKey(threadID, current?.kind ?? "archive"));
+    if (!current) return "stale";
     const now = this.clock.now();
     current.attempts += 1;
     if (kind === "transient" || (kind === "auth" && current.attempts > 1)) current.hardFailures += 1;
@@ -277,23 +365,30 @@ export class LabelOutbox {
    */
   reconcile(cache: MailCache): MailCache {
     if (this.intents.size === 0) return cache;
-    const byThread = new Map<string, ArchiveIntent>();
+    const byThread = new Map<string, ArchiveIntent[]>();
     for (const intent of this.intents.values()) {
-      if (!cache.account || intent.account === cache.account.email) byThread.set(intent.threadID, intent);
+      if (!cache.account || intent.account === cache.account.email) {
+        const list = byThread.get(intent.threadID) ?? [];
+        list.push(intent);
+        byThread.set(intent.threadID, list);
+      }
     }
     if (byThread.size === 0) return cache;
     let changed = false;
     let released = false;
     const conversations = cache.conversations.map((conversation) => {
       const threadID = conversation.gmailThreadID;
-      const intent = threadID ? byThread.get(threadID) : undefined;
-      if (!intent || !threadID) return conversation;
-      if (intent.confirmedAt && hasNewInboundMessage(cache, conversation, intent)) {
-        this.intents.delete(threadID);
-        released = true;
-        return conversation;
+      const intents = threadID ? byThread.get(threadID) : undefined;
+      if (!intents || !threadID) return conversation;
+      let next = conversation;
+      for (const intent of intents) {
+        if (intent.confirmedAt && hasNewInboundMessage(cache, next, intent)) {
+          this.intents.delete(this.keyOf(intent));
+          released = true;
+          continue;
+        }
+        next = overrideConversation(next, intent);
       }
-      const next = overrideConversation(conversation, intent);
       if (next !== conversation) changed = true;
       return next;
     });
@@ -307,13 +402,43 @@ export class LabelOutbox {
 }
 
 function overrideConversation(conversation: Conversation, intent: ArchiveIntent): Conversation {
-  if (intent.kind === "archive") {
-    // "sent" is how a thread with no Inbox label reads when it has a sent message; it is still not archived.
-    if (conversation.mailbox !== "inbox" && conversation.mailbox !== "sent") return conversation;
-    return { ...conversation, mailbox: "archive", inboxTab: null };
+  switch (intent.kind) {
+    case "archive":
+      // "sent" is how a thread with no Inbox label reads when it has a sent message; it is still not archived.
+      if (conversation.mailbox !== "inbox" && conversation.mailbox !== "sent") return conversation;
+      return { ...conversation, mailbox: "archive", inboxTab: null };
+    case "unarchive":
+      if (conversation.mailbox !== "archive") return conversation;
+      return { ...conversation, mailbox: "inbox", inboxTab: conversation.inboxTab ?? intent.prev.inboxTab ?? "primary" };
+    case "trash":
+      return conversation.mailbox === "trash" ? conversation : { ...conversation, mailbox: "trash", inboxTab: null };
+    case "untrash":
+      if (conversation.mailbox !== "trash") return conversation;
+      return { ...conversation, mailbox: intent.prev.mailbox, inboxTab: intent.prev.inboxTab };
+    case "spam":
+      return conversation.mailbox === "spam" ? conversation : { ...conversation, mailbox: "spam", inboxTab: null };
+    case "unspam":
+      if (conversation.mailbox !== "spam") return conversation;
+      return { ...conversation, mailbox: "inbox", inboxTab: conversation.inboxTab ?? intent.prev.inboxTab ?? "primary" };
+    case "read":
+      return conversation.unread ? { ...conversation, unread: false } : conversation;
+    case "unread":
+      return conversation.unread ? conversation : { ...conversation, unread: true };
+    case "star":
+      return conversation.starred ? conversation : { ...conversation, starred: true };
+    case "unstar":
+      return conversation.starred ? { ...conversation, starred: false } : conversation;
+    case "labels": {
+      const current = conversation.userLabelIDs ?? [];
+      const next = [
+        ...current.filter((id) => !(intent.remove ?? []).includes(id)),
+        ...(intent.add ?? []).filter((id) => !current.includes(id)),
+      ];
+      return next.length === current.length && next.every((id, i) => id === current[i])
+        ? conversation
+        : { ...conversation, userLabelIDs: next };
+    }
   }
-  if (conversation.mailbox !== "archive") return conversation;
-  return { ...conversation, mailbox: "inbox", inboxTab: conversation.inboxTab ?? intent.prev.inboxTab ?? "primary" };
 }
 
 function hasNewInboundMessage(cache: MailCache, conversation: Conversation, intent: ArchiveIntent): boolean {
@@ -392,7 +517,7 @@ export class OutboxRunner {
         return;
       }
       if (failure.kind === "permanent") {
-        const current = this.outbox.get(intent.threadID);
+        const current = this.outbox.get(intent.threadID, intent.kind);
         this.outbox.dropped(intent.threadID, intent.seq);
         if (current && current.seq === intent.seq) this.deps.onGaveUp(intent, failure.message);
         return;

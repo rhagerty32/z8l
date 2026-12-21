@@ -217,6 +217,8 @@ export type Conversation = {
   pinnedAt: string | null;
   gmailThreadID?: string;
   userLabelIDs?: string[];
+  /** Gmail STARRED on any message in the thread. */
+  starred?: boolean;
   forkParentID?: string;
   forkMessageIDs?: string[];
   /** This thread lives inside another thread. It stays off the mailbox list. */
@@ -309,6 +311,8 @@ export type SyncedMail = {
   pageCursors?: Record<string, string>;
   /** First page of each mailbox list from a full sync, in Gmail's order. */
   listPrefixes?: Record<string, string[]>;
+  /** Threads Gmail would not return this pass. Parked and retried, never silently dropped. */
+  failedThreadIDs?: string[];
 };
 
 export type SyncedDelta = {
@@ -402,7 +406,10 @@ export type WriteFailureOp =
   | "markRead"
   | "markUnread"
   | "setSpam"
-  | "unspam";
+  | "unspam"
+  | "labels"
+  | "star"
+  | "unstar";
 
 /** A Gmail write that failed after the optimistic change was already shown. */
 export type WriteFailure = {
@@ -438,6 +445,8 @@ export type SendMailPayload = {
   inReplyTo?: string;
   references?: string;
   attachments: SendMailAttachment[];
+  /** Send-as alias to send from. Must be one of the account's verified aliases. */
+  fromEmail?: string;
   /** Unsent Gmail draft for this composer. Deleted after the message sends. */
   gmailDraftId?: string;
 };
@@ -455,6 +464,7 @@ export type GmailDraftSave = {
   inReplyTo?: string;
   references?: string;
   attachments: SendMailAttachment[];
+  fromEmail?: string;
 };
 
 export type SendReactionPayload = {
@@ -497,6 +507,8 @@ export type FetchAttachmentResult = {
   mimeType: string;
   /** SHA-256 of the decoded bytes. Present once a download has been hashed. */
   sha256?: string;
+  /** User-facing failure (e.g. over the size limit); dataURL is empty. */
+  error?: string;
 };
 
 export type ScheduleMailPayload = SendMailPayload & {

@@ -1,4 +1,5 @@
 import http from "node:http";
+import { timedFetch } from "./fetchTimeout.js";
 import { shell } from "electron";
 import { linearConfig, relayConfig } from "./config.js";
 import { validAccessToken } from "./oauth.js";
@@ -68,7 +69,7 @@ async function exchangeViaSupabase(code: string): Promise<LinearSession> {
   const relay = relayConfig.get();
   if (!relay) throw new LinearAuthError("This build has no Supabase URL, so Linear cannot connect.");
   const googleToken = await validAccessToken();
-  const response = await fetch(`${relay.functionsUrl}/linear-oauth`, {
+  const response = await timedFetch(`${relay.functionsUrl}/linear-oauth`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${googleToken}`,
@@ -174,7 +175,7 @@ async function exchangeCode(args: {
     code: args.code,
     redirect_uri: LINEAR_REDIRECT_URI,
   });
-  const response = await fetch("https://api.linear.app/oauth/token", {
+  const response = await timedFetch("https://api.linear.app/oauth/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
@@ -194,7 +195,7 @@ async function exchangeCode(args: {
 }
 
 async function viewerProfile(token: string): Promise<{ id: string; name: string; organization: string }> {
-  const response = await fetch("https://api.linear.app/graphql", {
+  const response = await timedFetch("https://api.linear.app/graphql", {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ query: "query { viewer { id name organization { name } } }" }),

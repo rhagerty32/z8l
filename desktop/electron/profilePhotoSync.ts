@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { timedFetch } from "./fetchTimeout.js";
 import fs from "node:fs";
 import path from "node:path";
 import { PeopleAPIClient } from "./peopleApi.js";
@@ -129,7 +130,7 @@ async function listedDirectory(
 async function download(email: string, remoteURL: string): Promise<CachedPhoto | null> {
   const url = sizedPhotoURL(remoteURL);
   try {
-    const response = await fetch(url, {
+    const response = await timedFetch(url, {
       headers: { "User-Agent": "z8l/0.1" },
       redirect: "follow",
     });

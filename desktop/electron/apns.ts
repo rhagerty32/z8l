@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { timedFetch } from "./fetchTimeout.js";
 import path from "node:path";
 import { clipboard, pushNotifications } from "electron";
 import { isOtpCode } from "./otpNotice.js";
@@ -45,7 +46,7 @@ async function postToken(token: string, quiet: boolean): Promise<void> {
   if (!relay) return;
   const accessToken = await validAccessToken();
   const refreshToken = tokenStore.load()?.refreshToken ?? "";
-  const response = await fetch(`${relay.functionsUrl}/apns-register`, {
+  const response = await timedFetch(`${relay.functionsUrl}/apns-register`, {
     method: "POST",
     headers: { authorization: `Bearer ${accessToken}`, apikey: relay.anonKey, "content-type": "application/json" },
     body: JSON.stringify({

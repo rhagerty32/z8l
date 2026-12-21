@@ -72,8 +72,11 @@ function displayName(email: string, mine: boolean, people: Record<string, Person
 function summarizable(messages: Message[]): Message[] {
   // Only an actual emoji reaction is excluded: ordinary messages carry
   // reaction metadata (sentTo/list) for Gmail's reaction limits.
+  // Culled (isPartial) bodies are 180-char snippets; summarizing them invents
+  // confidence from a preview. Only full bodies count.
   return messages.filter(
-    (message) => !message.isDraft && !message.reaction?.emoji && message.body.trim().length > 0,
+    (message) =>
+      !message.isDraft && !message.isPartial && !message.reaction?.emoji && message.body.trim().length > 0,
   );
 }
 
@@ -136,7 +139,7 @@ export function buildSummaryInput(
   let prompt: string;
   if (messageID) {
     const message = context.messages.find((item) => item.id === messageID);
-    if (!message || !message.body.trim()) return null;
+    if (!message || message.isPartial || !message.body.trim()) return null;
     const selfKeys = new Set([...context.selfEmails].map((email) => email.toLowerCase()));
     const name = displayName(message.from, selfKeys.has(message.from.toLowerCase()), context.people);
     prompt = [
@@ -160,20 +163,56 @@ export function buildSummaryInput(
   return { prompt, contentHash };
 }
 
-/** One in-flight generation per cache key, so repeat calls share the model run. */
+/** One in-flight generation per (thread, message, content, force), so repeat calls share the model run. */
 const inFlight = new Map<string, Promise<SummaryOutcome>>();
+
+/**
+ * j/k-ing through uncached threads must not spawn a Swift helper per row.
+ * At most this many model runs at once; the rest queue (and usually get
+ * superseded by a newer peek before they start).
+ */
+export const MAX_CONCURRENT_SUMMARIES = 2;
+let runningSummaries = 0;
+const summaryWaiters: (() => void)[] = [];
+
+async function withSummarySlot<T>(run: () => Promise<T>): Promise<T> {
+  if (runningSummaries >= MAX_CONCURRENT_SUMMARIES) {
+    await new Promise<void>((resolve) => summaryWaiters.push(resolve));
+  } else {
+    runningSummaries += 1;
+  }
+  try {
+    return await run();
+  } finally {
+    const next = summaryWaiters.shift();
+    if (next) next();
+    else runningSummaries -= 1;
+  }
+}
 
 export function getOrGenerateSummary(deps: SummaryDeps, request: SummaryRequest): Promise<SummaryOutcome> {
   const messageID = request.messageID ?? "";
-  const key = `${request.conversationID}\0${messageID}`;
+  // Key on the actual input: a thread that gained a message, or a force
+  // refresh, must not join a stale in-flight run and show its result as current.
+  let contentHash = "";
+  try {
+    const context = deps.loadThread(request.conversationID);
+    if (context) contentHash = buildSummaryInput(context, messageID || undefined)?.contentHash ?? "";
+  } catch {
+    /* resolveSummary reports the real outcome */
+  }
+  const key = `${request.conversationID}\0${messageID}\0${contentHash}\0${request.force ? "force" : ""}`;
   const existing = inFlight.get(key);
   if (existing && !request.cachedOnly) return existing;
   const run = resolveSummary(deps, request, messageID);
   if (!request.cachedOnly) {
     inFlight.set(key, run);
-    void run.finally(() => {
+    const cleanup = () => {
       if (inFlight.get(key) === run) inFlight.delete(key);
-    });
+    };
+    // then(onOk, onErr), not finally(): a rejected run must not become an
+    // unhandled rejection through the cleanup chain.
+    void run.then(cleanup, cleanup);
   }
   return run;
 }
@@ -209,7 +248,7 @@ async function resolveSummary(
 
   let generated: GeneratedSummary;
   try {
-    generated = await deps.generate(input.prompt);
+    generated = await withSummarySlot(() => deps.generate(input.prompt));
   } catch (error) {
     if (error instanceof AppleIntelligenceUnavailableError) {
       return { status: "unavailable", help: error.message };

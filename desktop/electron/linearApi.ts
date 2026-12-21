@@ -1,4 +1,5 @@
 import { linearNewIssueUrl } from "./linearDraft.js";
+import { timedFetch } from "./fetchTimeout.js";
 import { linearOAuthConfigured } from "./linearOAuth.js";
 import { linearTokenStore } from "./linearToken.js";
 
@@ -63,7 +64,7 @@ type Graphql = { data?: Record<string, unknown>; errors?: Array<{ message?: stri
 async function graphql<T>(query: string, variables?: Record<string, unknown>): Promise<T> {
   const token = linearTokenStore.load()?.accessToken;
   if (!token) throw new LinearError("Connect Linear in Settings → Plugins.");
-  const response = await fetch("https://api.linear.app/graphql", {
+  const response = await timedFetch("https://api.linear.app/graphql", {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ query, variables }),
@@ -216,7 +217,7 @@ async function uploadMarkdown(file: LinearFile): Promise<string> {
   }
   if (!headers.has("Content-Type")) headers.set("Content-Type", "text/markdown");
   headers.set("Content-Length", String(bytes.length));
-  const put = await fetch(upload.uploadUrl, { method: "PUT", headers, body: bytes });
+  const put = await timedFetch(upload.uploadUrl, { method: "PUT", headers, body: bytes });
   if (!put.ok) throw new LinearError("Linear did not store the file.");
   return upload.assetUrl;
 }

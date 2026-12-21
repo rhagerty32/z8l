@@ -42,6 +42,7 @@ export class GmailPartialFetchError extends Error {
   constructor(
     readonly failure: unknown,
     readonly threads: GmailThread[],
+    readonly failedThreadIDs: string[] = [],
   ) {
     super(failure instanceof Error ? failure.message : String(failure));
     this.name = "GmailPartialFetchError";
@@ -73,6 +74,10 @@ function threadsOf(error: unknown): GmailThread[] {
   return error instanceof GmailPartialFetchError ? error.threads : [];
 }
 
+function failedOf(error: unknown): string[] {
+  return error instanceof GmailPartialFetchError ? error.failedThreadIDs : [];
+}
+
 export const GmailSync = {
   inboxLimit: 50,
   sentLimit: 25,
@@ -95,11 +100,14 @@ export const GmailSync = {
     }
     const client = new GmailAPIClient(accessToken, { priority });
     let threads: GmailThread[];
+    let failedThreadIDs: string[] = [];
     try {
       threads = await fetchThreads(client, threadIDs, detail);
     } catch (error) {
       threads = threadsOf(error);
+      failedThreadIDs = failedOf(error);
       if (threads.length === 0) throw failureOf(error);
+      console.log(`[z8l] hydrate: ${failedThreadIDs.length} thread(s) failed, keeping the rest`);
     }
     const mapped = mapThreads(threads, email, detail !== "full");
     if (detail === "full" && !options.skipInlineImages) {
@@ -118,6 +126,7 @@ export const GmailSync = {
       conversations: mapped.conversations,
       messages: mapped.messages,
       people: mapped.people,
+      ...(failedThreadIDs.length > 0 ? { failedThreadIDs } : {}),
     };
   },
 
@@ -138,6 +147,7 @@ export const GmailSync = {
     const spamPageTask = client.threadPage({ labelIds: ["SPAM"], maxResults: this.spamLimit });
 
     const orderedIDs: string[] = [];
+    const failedThreadIDs: string[] = [];
     const seen = new Set<string>();
     const pageCursors: Record<string, string> = {};
     const listPrefixes: Record<string, string[]> = {};
@@ -166,15 +176,10 @@ export const GmailSync = {
         });
       } catch (error) {
         inboxThreads = threadsOf(error);
-        if (onInbox && inboxThreads.length > 0) {
-          const mapped = mapThreads(inboxThreads, email, true);
-          await onInbox({
-            conversations: mapped.conversations,
-            messages: mapped.messages,
-            people: mapped.people,
-          });
-        }
-        throw failureOf(error);
+        failedThreadIDs.push(...failedOf(error));
+        if (inboxThreads.length === 0) throw failureOf(error);
+        // One poison thread must not block the whole sync: park it, keep going.
+        console.log(`[z8l] sync: parking ${failedOf(error).length} unreadable inbox thread(s)`);
       }
       if (onInbox) {
         const mapped = mapThreads(inboxThreads, email, true);
@@ -204,15 +209,9 @@ export const GmailSync = {
         });
       } catch (error) {
         restThreads = threadsOf(error);
-        if (onInbox && (inboxThreads.length > 0 || restThreads.length > 0)) {
-          const mapped = mapThreads([...inboxThreads, ...restThreads], email, true);
-          await onInbox({
-            conversations: mapped.conversations,
-            messages: mapped.messages,
-            people: mapped.people,
-          });
-        }
-        throw failureOf(error);
+        failedThreadIDs.push(...failedOf(error));
+        if (inboxThreads.length === 0 && restThreads.length === 0) throw failureOf(error);
+        console.log(`[z8l] sync: parking ${failedOf(error).length} unreadable thread(s)`);
       }
     }
 
@@ -226,6 +225,7 @@ export const GmailSync = {
       historyID: profile.historyId,
       pageCursors,
       listPrefixes,
+      ...(failedThreadIDs.length > 0 ? { failedThreadIDs: [...new Set(failedThreadIDs)] } : {}),
     };
   },
 
@@ -316,14 +316,24 @@ export const GmailSync = {
 
     const found: GmailThread[] = [];
     const missing: string[] = [];
+    const failed: string[] = [];
     await mapPool(fetchIDs, 4, async (id) => {
-      const thread = await client.threadIfExists(id, "metadata");
-      if (thread) found.push(thread);
-      else missing.push(id);
+      try {
+        const thread = await client.threadIfExists(id, "metadata");
+        if (thread) found.push(thread);
+        else missing.push(id);
+      } catch (error) {
+        // Auth failure invalidates the whole poll; anything else is one
+        // poison thread. Park it for the next poll and land the rest, so a
+        // single unreadable thread cannot freeze incremental sync forever.
+        if (error instanceof GmailAPIError && error.isUnauthorized) throw error;
+        console.log(`[z8l] sync: parking unreadable thread ${id}:`, error instanceof Error ? error.message : error);
+        failed.push(id);
+      }
     });
 
     const known = options.knownThreadIDs ?? new Set<string>();
-    const pending = new Set(deferred);
+    const pending = new Set([...deferred, ...failed]);
     const removedIDs: string[] = [];
     for (const id of missing) {
       const action = missingThreadAction(fate.get(id), known.has(id));
@@ -460,7 +470,12 @@ export const GmailSync = {
       if (threads.length === 0) throw failureOf(error);
       const mapped = mapThreads(threads, email, true);
       return {
-        mail: { conversations: mapped.conversations, messages: mapped.messages, people: mapped.people },
+        mail: {
+          conversations: mapped.conversations,
+          messages: mapped.messages,
+          people: mapped.people,
+          ...(failedOf(error).length > 0 ? { failedThreadIDs: failedOf(error) } : {}),
+        },
         ids: page.ids,
         exhausted: false,
       };
@@ -619,16 +634,23 @@ async function fetchThreads(
 ): Promise<GmailThread[]> {
   const parallelism = detail === "metadata" ? 6 : 3;
   const threads: GmailThread[] = [];
-  try {
-    await mapPool(ids, Math.min(parallelism, ids.length), async (id) => {
+  const failures: { id: string; error: unknown }[] = [];
+  await mapPool(ids, Math.min(parallelism, ids.length), async (id) => {
+    try {
       const thread = await client.thread(id, detail);
       threads.push(thread);
       each?.(thread);
       if (progress) await progress(threads.length);
-    });
-  } catch (error) {
-    if (threads.length > 0) throw new GmailPartialFetchError(error, threads);
-    throw error;
+    } catch (error) {
+      // Keep fetching the rest: one poison thread should not cost the batch.
+      failures.push({ id, error });
+    }
+  });
+  if (failures.length > 0) {
+    if (threads.length > 0) {
+      throw new GmailPartialFetchError(failures[0]!.error, threads, failures.map((f) => f.id));
+    }
+    throw failures[0]!.error;
   }
   return threads;
 }

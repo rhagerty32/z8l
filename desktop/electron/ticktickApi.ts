@@ -1,3 +1,4 @@
+import { timedFetch } from "./fetchTimeout.js";
 const BASE = "https://api.ticktick.com/open/v1";
 const TIMEOUT_MS = 20_000;
 
@@ -135,7 +136,7 @@ export async function ticktickStatus(): Promise<TickTickStatus> {
   return { configured: Boolean(await loadToken()) };
 }
 
-export async function setTickTickToken(token: string, fetchImpl: FetchLike = fetch): Promise<TickTickStatus> {
+export async function setTickTickToken(token: string, fetchImpl: FetchLike = timedFetch as FetchLike): Promise<TickTickStatus> {
   const trimmed = token.trim();
   const { ticktickTokenStore } = await import("./ticktickToken.js");
   if (!trimmed) {
@@ -153,7 +154,7 @@ export async function clearTickTickToken(): Promise<TickTickStatus> {
   return { configured: false };
 }
 
-export async function listTickTickProjects(fetchImpl: FetchLike = fetch, token?: string): Promise<TickTickProject[]> {
+export async function listTickTickProjects(fetchImpl: FetchLike = timedFetch as FetchLike, token?: string): Promise<TickTickProject[]> {
   const bearer = token ?? (await loadToken());
   if (!bearer) throw new TickTickError("Paste a TickTick token in Settings → Plugins.");
   const response = await ticktickFetch("/project", { method: "GET" }, fetchImpl, bearer);
@@ -161,7 +162,7 @@ export async function listTickTickProjects(fetchImpl: FetchLike = fetch, token?:
   return asProjects(payload);
 }
 
-export async function listTickTickTags(fetchImpl: FetchLike = fetch, token?: string): Promise<TickTickTag[]> {
+export async function listTickTickTags(fetchImpl: FetchLike = timedFetch as FetchLike, token?: string): Promise<TickTickTag[]> {
   const bearer = token ?? (await loadToken());
   if (!bearer) throw new TickTickError("Paste a TickTick token in Settings → Plugins.");
   const response = await ticktickFetch("/tag", { method: "GET" }, fetchImpl, bearer);
@@ -171,7 +172,7 @@ export async function listTickTickTags(fetchImpl: FetchLike = fetch, token?: str
 
 export async function createTickTickTask(
   input: TickTickCreateInput,
-  fetchImpl: FetchLike = fetch,
+  fetchImpl: FetchLike = timedFetch as FetchLike,
   token?: string,
 ): Promise<TickTickCreateResult> {
   const title = input.title.trim();

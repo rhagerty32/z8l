@@ -2,7 +2,7 @@ import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo
 import { useCacheUncached, useLocalSearch } from "../localSearch/useLocalSearch.ts";
 import { toLocalMail, type LocalMail } from "../localSearch/toPaletteMail.ts";
 import { createPortal } from "react-dom";
-import { AppWindow, Bell, BellOff, Baseline, Bold, Check, Clock, Copy, FileCode, Forward, Italic, Keyboard, Link2, MailMinus, Moon, Monitor, Paperclip, Pencil, Quote, Redo2, RefreshCw, Reply, ReplyAll, Settings, Sparkles, Sun, Trash2, Type, Underline, Undo2, Users } from "lucide-react";
+import { AppWindow, Bell, BellOff, Baseline, Bold, Check, Clock, Copy, FileCode, Forward, Italic, Keyboard, Link2, MailMinus, Moon, Monitor, Paperclip, Pencil, Quote, Redo2, RefreshCw, Reply, ReplyAll, Settings, Sparkles, Star, Ban, Printer, FileDown, Sun, Trash2, Type, Underline, Undo2, Users } from "lucide-react";
 import { AppleIntelligenceIcon } from "./AppleIntelligenceIcon";
 import { appleIntelligenceFeatureEnabled } from "../appleIntelligencePrefs";
 import { attachmentPreviewSrc, filesInMessages, uniqueFilesNow } from "./AttachmentViews";
@@ -77,6 +77,7 @@ import {
   type MailSuggestion,
 } from "../mailSearch";
 import { recentSearchPreview } from "../uiPreview";
+import { listSavedSearches, saveSearch } from "../savedSearches";
 import { getLibrary, setLibrary } from "../signatureStore";
 import { assignmentFor, setAssignment, type SigAssignment } from "../signatureLibrary";
 import { getTheme, setTheme, type Theme } from "../theme";
@@ -161,6 +162,8 @@ type PaletteMail = {
 type PaletteRecentSearch = {
   id: string;
   query: string;
+  /** Saved-search name; absent for plain recents. */
+  label?: string;
 };
 
 type PaletteRow =
@@ -1058,7 +1061,7 @@ function rowCopy(row: PaletteRow): { title: string; subtitle: string; indexes: n
   if (row.kind === "file") return { title: row.item.file.filename, subtitle: "", indexes: row.item.indexes };
   if (row.kind === "moreFiles") return { title: `Show ${row.item.count} more files`, subtitle: "", indexes: [] };
   if (row.kind === "suggestion") return { title: row.item.title, subtitle: row.item.subtitle, indexes: [] };
-  if (row.kind === "recentSearch") return { title: row.item.query, subtitle: "Recent search", indexes: [] };
+  if (row.kind === "recentSearch") return { title: row.item.label ?? row.item.query, subtitle: row.item.label ? `Saved search · ${row.item.query}` : "Recent search", indexes: [] };
   return { title: row.item.title, subtitle: row.item.subtitle, indexes: row.titleIndexes };
 }
 
@@ -1534,6 +1537,55 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
       group: "context",
       run: () => alignMute(currentActionIds(id), id),
     },
+    {
+      id: "star-thread",
+      title: selected.starred ? "Unstar" : "Star",
+      subtitle: "Syncs to Gmail's starred label",
+      icon: <Star size={14} strokeWidth={1.75} />,
+      home: true,
+      group: "context",
+      run: () => actions().toggleStar(id),
+    },
+    {
+      id: "block-sender",
+      title: "Block sender",
+      subtitle: "Delete future mail from this sender (Gmail filter)",
+      icon: <Ban size={14} strokeWidth={1.75} />,
+      group: "context",
+      run: () => void actions().blockSender(id),
+    },
+    {
+      id: "print-thread",
+      title: "Print thread",
+      subtitle: "Print this conversation",
+      icon: <Printer size={14} strokeWidth={1.75} />,
+      group: "context",
+      run: () => void actions().exportThread(id, "print"),
+    },
+    {
+      id: "export-eml",
+      title: "Export as .eml",
+      subtitle: "Save this thread as an email file",
+      icon: <FileDown size={14} strokeWidth={1.75} />,
+      group: "context",
+      run: () => void actions().exportThread(id, "eml"),
+    },
+    {
+      id: "export-pdf",
+      title: "Export as PDF",
+      subtitle: "Save this thread as a PDF",
+      icon: <FileDown size={14} strokeWidth={1.75} />,
+      group: "context",
+      run: () => void actions().exportThread(id, "pdf"),
+    },
+    {
+      id: "remind-if-no-reply",
+      title: "Remind if no reply in 3 days",
+      subtitle: "Resurface this thread if nobody answers",
+      icon: <Clock size={14} strokeWidth={1.75} />,
+      group: "context",
+      run: () => actions().remindIfNoReply(id, 3),
+    },
     ...(unsub
       ? [
           {
@@ -1952,7 +2004,21 @@ function buildRows(
     if (fileQuery.fileOnly) return [...suggestions, ...fileRows];
     // A file-name hit outranks thread matches, so Files lead; otherwise they follow Mail.
     const filesLead = fileHits[0]?.byName === true;
-    return filesLead ? [...suggestions, ...fileRows, ...rows] : [...suggestions, ...rows, ...fileRows];
+    const saveRow: PaletteRow = {
+      kind: "command",
+      item: {
+        id: "save-search",
+        title: "Save this search",
+        subtitle: query,
+        icon: <Star size={14} strokeWidth={1.75} />,
+        group: "context",
+        run: () => saveSearch(query, query),
+      },
+      titleIndexes: [],
+    };
+    return filesLead
+      ? [...suggestions, ...fileRows, ...rows, saveRow]
+      : [...suggestions, ...rows, ...fileRows, saveRow];
   }
 
   const byId = new Map(matched.map((entry) => [entry.item.id, entry]));
@@ -1966,12 +2032,20 @@ function buildRows(
   }
   const seen = new Set<string>();
   const recentSearches: PaletteRow[] = [];
+  for (const saved of listSavedSearches()) {
+    if (seen.has(saved.query)) continue;
+    seen.add(saved.query);
+    recentSearches.push({
+      kind: "recentSearch",
+      item: { id: saved.id, query: saved.query, label: saved.name },
+    });
+  }
   for (const text of [...recentSearchPreview(), ...readRecentSearches()]) {
     const trimmed = text.trim();
     if (!trimmed || seen.has(trimmed)) continue;
     seen.add(trimmed);
     recentSearches.push({ kind: "recentSearch", item: { id: encodeURIComponent(trimmed), query: trimmed } });
-    if (recentSearches.length >= MAIL_SEARCH_RECENT_LIMIT) break;
+    if (recentSearches.length >= MAIL_SEARCH_RECENT_LIMIT + listSavedSearches().length) break;
   }
   // Recent commands lead the home list, so they are not repeated further down it.
   const rest = rows.filter((row) => !(row.kind === "command" && recentShown.has(row.item.id)));

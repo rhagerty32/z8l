@@ -1,4 +1,5 @@
 import { GmailAPIError } from "./gmailApi.js";
+import { timedFetch } from "./fetchTimeout.js";
 
 const UA = "z8l/0.1";
 
@@ -191,7 +192,7 @@ export class PeopleAPIClient {
     }
     let attempt = 0;
     while (true) {
-      const response = await fetch(parsed, {
+      const response = await timedFetch(parsed, {
         headers: {
           Authorization: `Bearer ${this.accessToken}`,
           "User-Agent": UA,

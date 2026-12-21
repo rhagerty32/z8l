@@ -21,6 +21,7 @@ import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState } from "./EmptyState";
 import { SettingsBackfill } from "./SettingsBackfill";
 import { DownloadFolderSetting, LocalSearchSetting } from "./SettingsGeneral";
+import { SettingsMailbox } from "./SettingsMailbox";
 
 type AccountAction = "connect" | "cancel" | "disconnect" | "resync";
 
@@ -321,6 +322,7 @@ export function SettingsAccounts({ state }: { state: AppState }) {
             ) : null}
         </section>
         {google && !preview ? <SettingsBackfill state={state} /> : null}
+        {google && !preview ? <SettingsMailbox state={state} /> : null}
         <LocalSearchSetting />
         <DownloadFolderSetting />
         <UpdatesSection />

@@ -1,4 +1,5 @@
 import http from "node:http";
+import { timedFetch } from "./fetchTimeout.js";
 import { shell } from "electron";
 import { relayConfig, slackConfig } from "./config.js";
 import { validAccessToken } from "./oauth.js";
@@ -78,7 +79,7 @@ async function exchangeViaSupabase(code: string): Promise<SlackSession> {
   const relay = relayConfig.get();
   if (!relay) throw new SlackAuthError("This build has no Supabase URL, so Slack cannot connect.");
   const googleToken = await validAccessToken();
-  const response = await fetch(`${relay.functionsUrl}/slack-oauth`, {
+  const response = await timedFetch(`${relay.functionsUrl}/slack-oauth`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${googleToken}`,
@@ -193,7 +194,7 @@ async function exchangeCode(args: {
     code: args.code,
     redirect_uri: SLACK_REDIRECT_URI,
   });
-  const response = await fetch("https://slack.com/api/oauth.v2.access", {
+  const response = await timedFetch("https://slack.com/api/oauth.v2.access", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
@@ -220,7 +221,7 @@ async function exchangeCode(args: {
 }
 
 async function authTest(token: string): Promise<{ user: string; team: string }> {
-  const response = await fetch("https://slack.com/api/auth.test", {
+  const response = await timedFetch("https://slack.com/api/auth.test", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,

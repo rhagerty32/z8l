@@ -236,3 +236,38 @@ test("a UUID query exact-matches conversation and message ids, case-insensitivel
   );
   assert.deepEqual(uuidSearchConversationIDs([thread], { [thread.id]: msgs }, "offsite"), []);
 });
+
+test("negated operators and text actually exclude", () => {
+  assert.deepEqual(tokenizeMailQuery("-from:maya"), [
+    { kind: "op", op: "from", value: "maya", negated: true },
+  ]);
+  assert.ok(mailMatches(conversation, messages, scope, "-from:someoneelse"));
+  assert.equal(mailMatches(conversation, messages, scope, "-from:maya"), null);
+  assert.equal(mailMatches(conversation, messages, scope, "offsite -lodge"), null);
+  assert.ok(mailMatches(conversation, messages, scope, "offsite -zebra"));
+});
+
+test("before/after/older_than/newer_than compare the thread date", () => {
+  assert.ok(mailMatches(conversation, messages, scope, "before:2026/10/21"));
+  assert.equal(mailMatches(conversation, messages, scope, "before:2026/10/20"), null);
+  assert.ok(mailMatches(conversation, messages, scope, "after:2026-10-20"));
+  assert.equal(mailMatches(conversation, messages, scope, "after:2026/10/21"), null);
+  assert.ok(mailMatches(conversation, messages, scope, "older_than:1d"));
+  assert.equal(mailMatches(conversation, messages, scope, "newer_than:1d"), null);
+});
+
+test("cc/bcc, size, and is:starred", () => {
+  const ccMessages: Message[] = [
+    { ...messages[0]!, ccEmails: ["ops@northline.co"], bccEmails: ["audit@northline.co"] },
+  ];
+  assert.ok(mailMatches(conversation, ccMessages, scope, "cc:ops"));
+  assert.ok(mailMatches(conversation, ccMessages, scope, "bcc:audit"));
+  assert.equal(mailMatches(conversation, ccMessages, scope, "cc:maya"), null);
+  const big: Message[] = [
+    { ...messages[0]!, attachments: [{ id: "f", filename: "big.zip", byteCount: 12_000_000, kind: "file" }] },
+  ];
+  assert.ok(mailMatches(conversation, big, scope, "larger:10M"));
+  assert.equal(mailMatches(conversation, big, scope, "smaller:10M"), null);
+  assert.ok(mailMatches({ ...conversation, starred: true }, messages, scope, "is:starred"));
+  assert.equal(mailMatches(conversation, messages, scope, "is:starred"), null);
+});

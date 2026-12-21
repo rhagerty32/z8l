@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { timedFetch } from "./fetchTimeout.js";
 import { GmailAPIClient, GmailAPIError } from "./gmailApi.js";
 import { type PushLike, type WatchState } from "./gmailPush.js";
 import { Priority, realClock } from "./gmailQuota.js";
@@ -55,7 +56,7 @@ export function createGmailPush(onNotify: (historyId: string) => void, onCatchUp
   return new RelayPush({
     config,
     accessToken: (force) => validAccessToken(force),
-    fetch: (url, init) => fetch(url, init),
+    fetch: (url, init) => timedFetch(url, init),
     createSocket: (url) => new WS(url),
     watch: async (topic) => {
       try {

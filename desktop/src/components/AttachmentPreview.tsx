@@ -451,6 +451,7 @@ export function AttachmentPreview({
   onCloseRef.current = onClose;
   const [loadedSrc, setLoadedSrc] = useState<string | null>(src);
   const [status, setStatus] = useState<"ready" | "loading" | "error">(src ? "ready" : "loading");
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const previewSrc = loadedSrc ?? src;
   const pdf = Boolean(previewSrc) && isPdfAttachment(attachment, previewSrc);
@@ -1045,6 +1046,7 @@ export function AttachmentPreview({
         setStatus("ready");
         return;
       }
+      setLoadError(result?.error ?? null);
       setStatus("error");
     });
     return () => {
@@ -1211,8 +1213,10 @@ export function AttachmentPreview({
   const missingLabel =
     status === "loading"
       ? "Loading from Gmail…"
-      : isGmailRemoteAttachment(attachment)
-        ? "Couldn’t load from Gmail"
+      : loadError
+        ? loadError
+        : isGmailRemoteAttachment(attachment)
+          ? "Couldn’t load from Gmail"
         : "Not available locally";
   const missingTone =
     status === "loading"

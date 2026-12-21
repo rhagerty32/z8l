@@ -1,3 +1,4 @@
+import { timedFetch } from "./fetchTimeout.js";
 export const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 /** List folders and save a new file into one the user already has. Gmail sign-in does not ask for this. */
 export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
@@ -17,7 +18,7 @@ export type DriveFetch = (url: string, init?: { method?: string; headers?: Recor
 type DriveClient = { token: string; fetch?: DriveFetch };
 
 function clientFetch(client: DriveClient): DriveFetch {
-  return client.fetch ?? ((url, init) => fetch(url, init));
+  return client.fetch ?? ((url, init) => timedFetch(url, init));
 }
 
 async function putDriveBody(

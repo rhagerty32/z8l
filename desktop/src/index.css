@@ -23113,6 +23113,15 @@ mark.attach-find-hit.is-current {
   cursor: not-allowed;
 }
 
+.view-crash {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+  color: var(--text);
+  font-size: var(--type-title);
+}
+
 .crash-screen {
   flex: 1;
   min-height: 0;
@@ -33089,4 +33098,25 @@ a.contact-page-link:hover {
   margin-top: 6px;
   color: var(--text-3);
   font-size: var(--type-kicker);
+}
+
+.sidebar-send-queue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: var(--type-caption, 12px);
+  color: var(--text-muted, inherit);
+}
+
+.composer-from-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--type-caption, 12px);
+}
+
+.composer-from-picker select {
+  max-width: 240px;
 }

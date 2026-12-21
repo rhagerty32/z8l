@@ -24,6 +24,7 @@ import { ComposerColorMenus } from "./ComposerColorMenus";
 import { ComposerLinkMenu } from "./ComposerLinkMenu";
 import { ContextMenu, MenuItem } from "./ContextMenu";
 import { ReplyModeMenu } from "./ReplyModeMenu";
+import { FromPicker } from "./FromPicker";
 import { applyComposerLink, selectionLinkDraft } from "../composerLink";
 import { driveFileIdFromUrl, driveReaders } from "../driveDrop";
 import { givenNameFrom } from "../person";
@@ -2009,6 +2010,7 @@ export function Composer({
             />
             {onReplyModeChange || dock === "reply" ? (
               <div className="composer-address-actions">
+                <FromPicker />
                 {onReplyModeChange ? (
                   <ReplyModeMenu value={replyMode ?? "replyAll"} onChange={onReplyModeChange} onForward={onForward} />
                 ) : null}

@@ -1,7 +1,7 @@
 import { Priority, type PriorityValue } from "./gmailQuota.js";
 import { type OlderQuery } from "./olderMail.js";
 import { decodeBase64Url } from "./pkce.js";
-import { classifyHistoryThreads, missingThreadAction, type WriteEchoes } from "./historyEchoes.js";
+import { classifyHistoryThreads, countReceivedMessages, missingThreadAction, type WriteEchoes } from "./historyEchoes.js";
 import { withheldThreadIDs } from "./sentReconcile.js";
 import { GmailAPIClient, GmailAPIError, GmailHistoryTooLargeError, type GmailHistoryRecord, type GmailThread, type GmailThreadDetail } from "./gmailApi.js";
 import {
@@ -264,6 +264,7 @@ export const GmailSync = {
       };
     };
     let records: GmailHistoryRecord[] = [];
+    let receivedCount = 0;
     let historyID = startHistoryId;
     let fate = new Map<string, "land" | "gone" | "touch">();
     if (!options.pendingOnly) {
@@ -292,6 +293,7 @@ export const GmailSync = {
           classified.map((row) => row.id),
         );
       }
+      receivedCount = countReceivedMessages(records);
       fate = new Map(classified.map((row) => [row.id, row.fate]));
       for (const row of classified) {
         if (row.fate === "land" && row.requireMessageIDs.length > 0) required.set(row.id, row.requireMessageIDs);
@@ -310,6 +312,7 @@ export const GmailSync = {
         people: [],
         removedConversationIDs: [],
         historyID,
+        receivedCount,
         ...pendingState(deferred),
       };
     }
@@ -350,6 +353,7 @@ export const GmailSync = {
       people: mapped.people,
       removedConversationIDs: [...new Set(removedIDs)],
       historyID,
+      receivedCount,
       ...pendingState(pending),
       ...(held.length > 0 ? { withheldThreadIDs: held } : {}),
     };

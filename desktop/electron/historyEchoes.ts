@@ -150,3 +150,27 @@ export function missingThreadAction(fate: ThreadFate | undefined, known: boolean
   if (fate === "touch") return "skip";
   return "retry";
 }
+
+/**
+ * Genuinely new incoming messages in a history batch, for opt-in usage
+ * statistics. Only `messagesAdded` counts — label changes, parked-thread
+ * retries and full/backfill syncs never reach here, so initial sync cannot
+ * inflate the number. Own sends/drafts and spam/trash arrivals are excluded.
+ */
+export function countReceivedMessages(records: GmailHistoryRecord[]): number {
+  const seen = new Set<string>();
+  let count = 0;
+  for (const record of records) {
+    for (const item of record.messagesAdded ?? []) {
+      const id = item.message?.id;
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const labels = item.message?.labelIds ?? [];
+      if (labels.includes("SENT") || labels.includes("DRAFT") || labels.includes("SPAM") || labels.includes("TRASH")) {
+        continue;
+      }
+      count += 1;
+    }
+  }
+  return count;
+}

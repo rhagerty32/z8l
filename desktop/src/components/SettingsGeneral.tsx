@@ -362,6 +362,32 @@ export function SettingsGeneral({ state }: { state: AppState }) {
           }
         />
 
+        <SettingsGroupHead title="Privacy" />
+
+        <GeneralSection
+          kicker="Crash reports"
+          note="Off unless you turn it on. When on, z8l sends a report after a crash: app version, macOS version, the error and stack trace, the last ~50 log lines, and a random anonymous install ID. Email content, addresses, and subjects are scrubbed out before anything is sent. Reports are stored in Supabase and deleted after 90 days. Turning this off deletes queued reports."
+          extra={
+            <PrefSwitch
+              label="Send crash reports"
+              on={prefs.crashReportsEnabled}
+              onChange={(on) => patchAppPrefs({ crashReportsEnabled: on })}
+            />
+          }
+        />
+
+        <GeneralSection
+          kicker="Usage statistics"
+          note="Off unless you turn it on. When on, z8l sends daily totals only: launches, time in app, emails sent and received, error counts, and per-plugin use counts, tied to the same anonymous install ID. No email addresses, subjects, content, thread IDs, recipients, or search queries — and nothing is counted while this is off. Stored in Supabase and deleted after 90 days. Turning this off deletes un-uploaded counts."
+          extra={
+            <PrefSwitch
+              label="Share usage statistics"
+              on={prefs.usageStatsEnabled}
+              onChange={(on) => patchAppPrefs({ usageStatsEnabled: on })}
+            />
+          }
+        />
+
         <SettingsGroupHead title="Mailboxes" />
 
         <GeneralSection

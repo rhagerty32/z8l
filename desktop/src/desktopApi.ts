@@ -901,6 +901,16 @@ export type DesktopAPI = {
   }>;
   /** `focused` means a z8l window is frontmost. `remote` means Apple push will banner on its own. */
   notificationPolicy?: () => Promise<{ focused: boolean; remote: boolean }>;
+  /** Opt-in telemetry toggles (Settings › General). Main owns queue/counters. */
+  setCrashReportsEnabled?: (on: boolean) => Promise<void> | void;
+  setUsageStatsEnabled?: (on: boolean) => Promise<void> | void;
+  /** Renderer error-boundary report. Main scrubs and queues it if opted in. */
+  reportRendererError?: (payload: {
+    name: string;
+    message: string;
+    stack: string | null;
+    source: string | null;
+  }) => void;
   setMailWatchPrefs?: (payload: {
     enabled: boolean;
     mutedSenders: string[];

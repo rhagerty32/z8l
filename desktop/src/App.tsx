@@ -63,6 +63,8 @@ import { ActionToasts, focusLatestActionToast } from "./components/ActionToasts"
 import { DriveFolderHost } from "./components/DriveFolderModal";
 import { PluginModalsHost } from "./components/PluginModals";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { TelemetryConsentModal } from "./components/TelemetryConsentModal";
+import { shouldShowTelemetryConsent } from "./telemetryConsent";
 import { closeRenameDialog, getRenameDialog } from "./renameDialog";
 import { ThreadActionPicker } from "./components/ThreadActionPicker";
 import { ConversationList } from "./components/ConversationList";
@@ -1216,6 +1218,13 @@ export function App() {
         </SidebarProvider>
       </div>
       {state.settingsOpen ? <ErrorBoundary label="Settings"><SettingsModal /></ErrorBoundary> : null}
+      {!state.settingsOpen &&
+      shouldShowTelemetryConsent({
+        signedIn: Boolean(state.account) && !state.uiPreview,
+        consentVersion: prefs.telemetryConsentVersion,
+      }) ? (
+        <TelemetryConsentModal />
+      ) : null}
       <SharedModalGate />
       {paletteOpen ? (
         <CommandPalette

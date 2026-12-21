@@ -330,6 +330,8 @@ export type SyncedDelta = {
   pendingRequired?: Record<string, string[]>;
   /** Parked because the fetch was missing a message, not because the thread 404ed. */
   withheldThreadIDs?: string[];
+  /** New incoming messages in this history batch (usage statistics; 0 for parked retries). */
+  receivedCount?: number;
 };
 
 export type SyncProgress = {

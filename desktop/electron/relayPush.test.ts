@@ -133,6 +133,7 @@ test("config: only a plain https Supabase origin plus an anon key turns the rela
   assert.deepEqual(parseRelayConfig("https://abc.supabase.co/", " key "), {
     functionsUrl: "https://abc.supabase.co/functions/v1",
     realtimeUrl: "wss://abc.supabase.co/realtime/v1/websocket",
+    restUrl: "https://abc.supabase.co/rest/v1",
     anonKey: "key",
   });
   assert.equal(parseRelayConfig("http://abc.supabase.co", "k"), null);

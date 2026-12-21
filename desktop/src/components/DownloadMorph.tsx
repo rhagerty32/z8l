@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Download, Folder } from "lucide-react";
+import { Download } from "lucide-react";
 import { revealDownloadedFile } from "../downloadSave";
 
 export type DownloadPhase = "idle" | "saving" | "check" | "finder" | "failed";
@@ -71,6 +71,36 @@ function CheckMark() {
   );
 }
 
+/** Compact macOS Finder face. Optional corner badge marks a finished download. */
+export function FinderMark({
+  size = 16,
+  badge = false,
+}: {
+  size?: number;
+  badge?: boolean;
+}) {
+  return (
+    <span className={badge ? "dl-finder is-badged" : "dl-finder"} aria-hidden>
+      <svg className="dl-finder-svg" width={size} height={size} viewBox="0 0 24 24">
+        <rect className="dl-finder-left" x="2" y="2" width="20" height="20" rx="5.2" />
+        <path className="dl-finder-right" d="M12 2h5.8A5.2 5.2 0 0 1 23 7.2v9.6A5.2 5.2 0 0 1 17.8 22H12z" />
+        <path className="dl-finder-split" d="M12 2.2v19.6" />
+        <circle className="dl-finder-eye-left" cx="8.15" cy="9.35" r="1.55" />
+        <circle className="dl-finder-eye-right" cx="15.85" cy="9.35" r="1.55" />
+        <path className="dl-finder-smile" d="M7.15 13.55c1.45 2.55 3.25 3.85 4.85 3.85s3.4-1.3 4.85-3.85" />
+      </svg>
+      {badge ? (
+        <span className="dl-finder-badge">
+          <svg viewBox="0 0 10 10">
+            <circle cx="5" cy="5" r="5" />
+            <path d="M2.7 5.15 4.25 6.65 7.35 3.4" />
+          </svg>
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 function MorphLayers({ phase, idle, badge = true }: { phase: DownloadPhase; idle: string; badge?: boolean }) {
   return (
     <span className="dl-morph-stack" data-phase={phase}>
@@ -91,6 +121,17 @@ function copyMeasure(phase: DownloadPhase): "idle" | "saving" | "finder" | "fail
   if (phase === "failed") return "failed";
   if (phase === "saving") return "saving";
   return "idle";
+}
+
+function phaseLabel(phase: DownloadPhase): string {
+  if (phase === "finder" || phase === "check") return FINDER;
+  if (phase === "failed") return "Couldn’t download";
+  if (phase === "saving") return "Downloading";
+  return "Download";
+}
+
+function compactReveal(phase: DownloadPhase): boolean {
+  return phase === "finder" || phase === "check";
 }
 
 /** A download control. The box matches the current label and grows when the label gets longer. */
@@ -115,11 +156,13 @@ export function DownloadMorphButton({
   selected?: boolean;
   title?: string;
 }) {
-  const label = phase === "finder" ? FINDER : phase === "failed" ? "Couldn’t download" : phase === "saving" ? "Downloading" : "Download";
+  const reveal = compactReveal(phase);
+  const label = phaseLabel(phase);
   const measure = copyMeasure(phase);
   const copyRef = useRef<HTMLSpanElement>(null);
   const [copyWidth, setCopyWidth] = useState<number | null>(null);
   useLayoutEffect(() => {
+    if (reveal) return;
     const root = copyRef.current;
     if (!root) return;
     const read = () => {
@@ -134,16 +177,16 @@ export function DownloadMorphButton({
     const observer = new ResizeObserver(read);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [measure]);
+  }, [measure, reveal]);
   return (
     <button
       type="button"
-      className={["dl-morph", "ghost-chip", selected ? "is-selected" : "", phase === "saving" ? "is-download-busy" : "", className ?? ""].filter(Boolean).join(" ")}
+      className={["dl-morph", "ghost-chip", reveal ? "is-finder-btn" : "", selected ? "is-selected" : "", phase === "saving" ? "is-download-busy" : "", className ?? ""].filter(Boolean).join(" ")}
       data-attach-item=""
       data-attach-key="download"
       data-phase={phase}
       aria-label={label}
-      title={title}
+      title={title ?? (reveal ? FINDER : undefined)}
       disabled={disabled}
       aria-busy={phase === "saving" || phase === "check" || undefined}
       onClick={onClick}
@@ -151,32 +194,32 @@ export function DownloadMorphButton({
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
     >
-      <span className="dl-morph-icon" aria-hidden>
-        {phase === "finder" ? (
-          <Folder size={14} strokeWidth={1.75} />
-        ) : phase === "check" ? (
-          <CheckMark />
-        ) : (
-          <Download size={14} strokeWidth={1.75} />
-        )}
-      </span>
-      <span className="dl-morph-copy" ref={copyRef} style={copyWidth != null ? { width: copyWidth } : undefined}>
-        <span className="dl-morph-measures" aria-hidden>
-          <span data-measure="idle">Download</span>
-          <span data-measure="saving">Downloading</span>
-          <span data-measure="finder">{FINDER}</span>
-          <span data-measure="failed">Couldn’t download</span>
-        </span>
-        <span className="dl-morph-strut" aria-hidden>
-          Download
-        </span>
-        <MorphLayers phase={phase} idle="Download" />
-      </span>
-      {phase === "saving" ? (
-        <span className="attach-download-bar" role="progressbar" aria-label="Downloading">
-          <span />
-        </span>
-      ) : null}
+      {reveal ? (
+        <FinderMark badge />
+      ) : (
+        <>
+          <span className="dl-morph-icon" aria-hidden>
+            <Download size={14} strokeWidth={1.75} />
+          </span>
+          <span className="dl-morph-copy" ref={copyRef} style={copyWidth != null ? { width: copyWidth } : undefined}>
+            <span className="dl-morph-measures" aria-hidden>
+              <span data-measure="idle">Download</span>
+              <span data-measure="saving">Downloading</span>
+              <span data-measure="finder">{FINDER}</span>
+              <span data-measure="failed">Couldn’t download</span>
+            </span>
+            <span className="dl-morph-strut" aria-hidden>
+              Download
+            </span>
+            <MorphLayers phase={phase} idle="Download" />
+          </span>
+          {phase === "saving" ? (
+            <span className="attach-download-bar" role="progressbar" aria-label="Downloading">
+              <span />
+            </span>
+          ) : null}
+        </>
+      )}
     </button>
   );
 }
@@ -193,22 +236,22 @@ export function DownloadIconMorph({
   label: string;
   onClick: () => void;
 }) {
-  const title = phase === "finder" ? FINDER : phase === "failed" ? "Couldn’t download" : phase === "saving" ? "Downloading" : "Download";
+  const title = phaseLabel(phase);
+  const reveal = compactReveal(phase);
   return (
     <button
       type="button"
       className={className}
       data-hidden-item=""
       data-phase={phase}
-      aria-label={phase === "finder" ? `${FINDER}: ${label}` : `${title} ${label}`}
+      aria-label={reveal ? `${FINDER}: ${label}` : `${title} ${label}`}
       title={title}
       aria-busy={phase === "saving" || phase === "check" || undefined}
       onClick={onClick}
     >
       <span className="dl-icon-stack" data-phase={phase}>
         <Download size={14} strokeWidth={1.75} />
-        <CheckMark />
-        <Folder size={14} strokeWidth={1.75} />
+        <FinderMark size={14} badge />
       </span>
     </button>
   );
@@ -216,8 +259,7 @@ export function DownloadIconMorph({
 
 export function downloadMenuIcon(phase: DownloadPhase): ReactNode {
   if (phase === "check") return <CheckMark />;
-  if (phase === "finder") return <Folder size={14} strokeWidth={1.75} />;
-  if (phase === "failed") return <Download size={14} strokeWidth={1.75} />;
+  if (phase === "finder") return <FinderMark size={14} />;
   return <Download size={14} strokeWidth={1.75} />;
 }
 

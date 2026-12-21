@@ -25,8 +25,15 @@ export function keepHydratedRead<T extends { conversations: Conversation[]; mess
 
 /**
  * A thread fetch started before archive, trash, or spam can still carry Inbox.
- * Keep the mailbox the user already moved it to.
+ * Keep the mailbox the user already moved it to — except when Gmail has restored a
+ * trashed thread to Inbox (a new reply). That must not be pinned back to Trash.
  */
+export function shouldKeepLocalMailbox(local: Mailbox, incoming: Mailbox): boolean {
+  if (local === incoming) return false;
+  if (local === "trash" && incoming === "inbox") return false;
+  return true;
+}
+
 export function keepLocalMailbox<T extends { conversations: Conversation[] }>(
   mail: T,
   conversationID: string,

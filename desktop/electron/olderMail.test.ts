@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { admitToPrefixes, contiguousPrefix, extendPrefix, fileSearchRequest, firstListQuery, forwardFill, gmailFileSearchText, gmailSearchText, listFillProgress, listUntilNew, olderPrefetchRoom, olderQuery, readyPrefixLength, searchCursorKey, searchQuery, FIRST_LIST_ROWS, OLDER_PREFETCH_THREADS, type ThreadIdPage } from "./olderMail.js";
+import { admitToPrefixes, contiguousPrefix, extendPrefix, fileSearchRequest, firstListQuery, forwardFill, gmailFileSearchText, gmailListWithTrash, gmailQueryIncludesSpam, gmailSearchRequest, gmailSearchText, listFillProgress, listUntilNew, olderPrefetchRoom, olderQuery, readyPrefixLength, searchCursorKey, searchQuery, FIRST_LIST_ROWS, OLDER_PREFETCH_THREADS, type ThreadIdPage } from "./olderMail.js";
 
 function pages(list: ThreadIdPage[]) {
   const seen: (string | undefined)[] = [];
@@ -234,6 +234,20 @@ test("z8l's type: operator is sent to Gmail as the files it stands for", () => {
   // Only a whole operator is rewritten.
   assert.equal(gmailSearchText("subtype:pdf"), "subtype:pdf");
   assert.equal(gmailSearchText("filename:lease from:maya"), "filename:lease from:maya");
+});
+
+test("plain Gmail search includes trash and excludes spam; in:anywhere keeps spam", () => {
+  assert.deepEqual(gmailSearchRequest("invoice"), { query: "invoice -in:spam", includeSpamTrash: true });
+  assert.deepEqual(gmailSearchRequest("in:trash invoice"), { query: "in:trash invoice -in:spam", includeSpamTrash: true });
+  assert.deepEqual(gmailSearchRequest("in:spam win"), { query: "in:spam win", includeSpamTrash: true });
+  assert.deepEqual(gmailSearchRequest("in:anywhere fees"), { query: "in:anywhere fees", includeSpamTrash: true });
+  assert.deepEqual(gmailListWithTrash("has:attachment lease.pdf"), {
+    query: "has:attachment lease.pdf -in:spam",
+    includeSpamTrash: true,
+  });
+  assert.equal(gmailQueryIncludesSpam("invoice"), false);
+  assert.equal(gmailQueryIncludesSpam("in:spam"), true);
+  assert.equal(gmailQueryIncludesSpam("in:anywhere"), true);
 });
 
 test("a file search asks Gmail for mail with files on it", () => {

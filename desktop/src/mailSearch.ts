@@ -57,7 +57,7 @@ const OPERATOR_HINT: Record<MailOperator, string> = {
 };
 
 const IS_VALUES = ["unread", "read", "pinned", "starred"] as const;
-const IN_VALUES = ["inbox", "sent", "drafts", "archive", "spam", "trash", "snoozed"] as const;
+const IN_VALUES = ["inbox", "sent", "drafts", "archive", "spam", "trash", "snoozed", "anywhere"] as const;
 
 export function readRecentSearches(): string[] {
   if (typeof localStorage === "undefined") return [];
@@ -164,7 +164,16 @@ export function mailOperatorSuggestions(
     return enumSuggestions(
       op,
       value,
-      IN_VALUES.map((id) => ({ id, title: id, subtitle: id === "snoozed" ? "Snoozed threads" : id[0].toUpperCase() + id.slice(1) })),
+      IN_VALUES.map((id) => ({
+        id,
+        title: id,
+        subtitle:
+          id === "snoozed"
+            ? "Snoozed threads"
+            : id === "anywhere"
+              ? "All mailboxes, including Trash and Spam"
+              : id[0].toUpperCase() + id.slice(1),
+      })),
     );
   }
   return [];
@@ -510,6 +519,7 @@ function inMatch(conversation: Conversation, snoozed: boolean, needle: string): 
   const id = uniquePrefix(IN_VALUES, needle);
   if (!id) return false;
   if (id === "snoozed") return snoozed;
+  if (id === "anywhere") return true;
   return conversation.mailbox === id;
 }
 

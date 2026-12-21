@@ -66,6 +66,18 @@ test("semantic runs only for real free text", () => {
   assert.equal(parseQuery("SPOT-2592").semantic, false);
 });
 
+test("in:anywhere is a valid mailbox scope, not impossible", () => {
+  const anywhere = parseQuery("in:anywhere revenue ");
+  assert.equal(anywhere.impossible, false);
+  assert.equal(anywhere.filters.anywhere, true);
+  assert.deepEqual(anywhere.filters.mailbox, []);
+  assert.equal(anywhere.empty, false);
+  const trash = parseQuery("in:trash revenue ");
+  assert.deepEqual(trash.filters.mailbox, ["trash"]);
+  assert.equal(trash.filters.anywhere, false);
+  assert.equal(parseQuery("in:nowhereland").impossible, true);
+});
+
 test("unknown operator values match nothing; a dangling operator is ignored when other words exist", () => {
   assert.equal(parseQuery("is:banana").impossible, true);
   const parsed = parseQuery("carly from:");

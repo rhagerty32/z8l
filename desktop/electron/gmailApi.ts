@@ -358,6 +358,7 @@ export class GmailAPIClient {
     labelIds?: string[];
     maxResults?: number;
     pageToken?: string;
+    includeSpamTrash?: boolean;
   }): Promise<GmailThreadPage> {
     const items = new URLSearchParams();
     items.set("maxResults", String(Math.min(100, Math.max(1, args.maxResults ?? 50))));
@@ -365,6 +366,7 @@ export class GmailAPIClient {
     if (query) items.set("q", query);
     for (const label of args.labelIds ?? []) items.append("labelIds", label);
     if (args.pageToken) items.set("pageToken", args.pageToken);
+    if (args.includeSpamTrash ?? queryNeedsSpamTrash(query)) items.set("includeSpamTrash", "true");
     items.set("fields", FIELDS.threadPage);
     const page = await this.get<{ threads?: { id: string }[]; nextPageToken?: string; resultSizeEstimate?: number }>(
       "users/me/threads",
@@ -387,12 +389,14 @@ export class GmailAPIClient {
     query?: string;
     maxResults?: number;
     pageToken?: string;
+    includeSpamTrash?: boolean;
   }): Promise<GmailThreadPage> {
     const items = new URLSearchParams();
     items.set("maxResults", String(Math.min(100, Math.max(1, args.maxResults ?? 30))));
     const query = args.query?.trim();
     if (query) items.set("q", query);
     if (args.pageToken) items.set("pageToken", args.pageToken);
+    if (args.includeSpamTrash ?? queryNeedsSpamTrash(query)) items.set("includeSpamTrash", "true");
     items.set("fields", "messages(id,threadId),nextPageToken");
     const page = await this.get<{ messages?: { id: string; threadId?: string }[]; nextPageToken?: string }>(
       "users/me/messages",
@@ -1112,6 +1116,12 @@ function ambiguousHint(spec: RequestSpec): string {
 
 function fields(value: string): URLSearchParams {
   return new URLSearchParams({ fields: value });
+}
+
+/** Trash, Spam, and `in:anywhere` lists are omitted unless this flag is set. */
+export function queryNeedsSpamTrash(query: string | undefined): boolean {
+  if (!query) return false;
+  return /(^|\s)in:(trash|spam|anywhere)(\s|$)/i.test(query);
 }
 
 function nonNegativeInt(value: unknown): number {

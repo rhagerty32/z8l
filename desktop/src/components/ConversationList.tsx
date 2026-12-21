@@ -887,6 +887,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     onMenu,
     minute,
     terms: searchTerms,
+    searching: Boolean(searchQuery),
   };
   const renamingId = rename?.surface === "list" ? rename.id : null;
 
@@ -1260,6 +1261,7 @@ type RowProps = {
   /** Changes once a minute so relative times ("2m", "Yesterday") refresh on rows that are otherwise memoized. */
   minute: number;
   terms: readonly string[];
+  searching?: boolean;
   onMenu: (id: string, x: number, y: number, returnTo: HTMLElement) => void;
 };
 
@@ -1400,6 +1402,7 @@ const ConversationRow = memo(function ConversationRow({
   actionsOpen,
   renaming,
   terms,
+  searching,
   onMenu: openMenu,
 }: RowProps & { messages: Message[]; top: number }) {
   const drag = useSplitDrag();
@@ -1444,6 +1447,26 @@ const ConversationRow = memo(function ConversationRow({
   const todoOn = conversationHasTodo(conversation, todoLabelId);
   const { todoLingerId } = useAppPick(["todoLingerId"]);
   const todoLinger = todoLingerId === conversation.id;
+  const trashChip =
+    searching && conversation.mailbox === "trash" ? (
+      <span className="conv-mailbox-chip" title="In Trash">
+        <Icon name="trash" size={10} />
+        Trash
+      </span>
+    ) : null;
+  const otherLabels = todoLinger ? (
+    <span className="conv-todo-chip is-replied" title="Replied and removed from To do">
+      <Icon name="todoCheck" size={10} />
+      Replied · removed
+    </span>
+  ) : todoOn ? (
+    <span className="conv-todo-chip" title="To do">
+      <Icon name="todoList" size={10} />
+      To do
+    </span>
+  ) : rowLabels.length > 0 ? (
+    <ListLabelChips labels={rowLabels} />
+  ) : null;
   const geo = threadRowGeometry(tl, wide);
   const geometry = { avatar: ([20, 22, 28] as const)[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1] };
   const fromEmail = (last?.from || conversation.lastFrom || "").trim();
@@ -1604,18 +1627,11 @@ const ConversationRow = memo(function ConversationRow({
         attachCount={attachCount}
         messageCount={messageCount}
         labels={
-          todoLinger ? (
-            <span className="conv-todo-chip is-replied" title="Replied and removed from To do">
-              <Icon name="todoCheck" size={10} />
-              Replied · removed
-            </span>
-          ) : todoOn ? (
-            <span className="conv-todo-chip" title="To do">
-              <Icon name="todoList" size={10} />
-              To do
-            </span>
-          ) : rowLabels.length > 0 ? (
-            <ListLabelChips labels={rowLabels} />
+          trashChip || otherLabels ? (
+            <>
+              {trashChip}
+              {otherLabels}
+            </>
           ) : undefined
         }
         avatar={face ? <Avatar person={face} size={geometry.avatar} /> : null}

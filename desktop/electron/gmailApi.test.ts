@@ -7,6 +7,7 @@ import {
   gmailRetryBackoffMs,
   isGmailQuotaStatus,
   isGmailQuotaWaitMessage,
+  queryNeedsSpamTrash,
   shouldRetryGmailRequest,
 } from "./gmailApi.js";
 
@@ -294,4 +295,33 @@ test("mark-read filters list, create, and delete on settings/filters", async () 
   });
   assert.equal(seen[2]!.method, "DELETE");
   assert.equal(seen[2]!.url.pathname, "/gmail/v1/users/me/settings/filters/f%201");
+});
+
+test("queryNeedsSpamTrash is true for in:trash, in:spam, and in:anywhere", () => {
+  assert.equal(queryNeedsSpamTrash("in:trash hello"), true);
+  assert.equal(queryNeedsSpamTrash("in:spam"), true);
+  assert.equal(queryNeedsSpamTrash("newer_than:90d in:anywhere"), true);
+  assert.equal(queryNeedsSpamTrash("invoice"), false);
+  assert.equal(queryNeedsSpamTrash("in:inbox"), false);
+  assert.equal(queryNeedsSpamTrash(undefined), false);
+});
+
+test("messageThreadPage and threadPage send includeSpamTrash for trash/spam/anywhere and when asked", async () => {
+  const seen: URL[] = [];
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async (input) => {
+      seen.push(new URL(String(input)));
+      return new Response(JSON.stringify({ messages: [], threads: [] }), { status: 200 });
+    },
+  });
+  await client.messageThreadPage({ query: "invoice" });
+  assert.equal(seen[0]!.searchParams.get("includeSpamTrash"), null);
+  await client.messageThreadPage({ query: "invoice", includeSpamTrash: true });
+  assert.equal(seen[1]!.searchParams.get("includeSpamTrash"), "true");
+  await client.messageThreadPage({ query: "in:trash invoice" });
+  assert.equal(seen[2]!.searchParams.get("includeSpamTrash"), "true");
+  await client.threadPage({ query: "in:anywhere", maxResults: 10 });
+  assert.equal(seen[3]!.searchParams.get("includeSpamTrash"), "true");
+  await client.threadPage({ labelIds: ["INBOX"], maxResults: 10 });
+  assert.equal(seen[4]!.searchParams.get("includeSpamTrash"), null);
 });

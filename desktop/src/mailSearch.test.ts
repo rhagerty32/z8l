@@ -105,6 +105,9 @@ test("operator suggestions are selectable completions", () => {
   assert.equal(has[0]?.insert, "has:attachment ");
   assert.equal(mailOperatorSuggestions("", { people: [maya], labels: ["Work"], self: null }).length, 0);
   assert.equal(mailOperatorSuggestions("ship", { people: [], labels: [], self: null }).length, 0);
+
+  const anywhere = mailOperatorSuggestions("in:any", { people: [], labels: [], self: null });
+  assert.equal(anywhere.some((item) => item.insert === "in:anywhere "), true);
 });
 
 test("mail queries honor operators and free text together", () => {
@@ -121,6 +124,13 @@ test("mail queries honor operators and free text together", () => {
   assert.equal(mailMatches(conversation, messages, scope, "is:read"), null);
   assert.ok(mailMatches(conversation, messages, scope, "in:inbox"));
   assert.equal(mailMatches(conversation, messages, scope, "in:spam"), null);
+  assert.ok(mailMatches(conversation, messages, scope, "in:anywhere"));
+  assert.ok(mailMatches({ ...conversation, mailbox: "trash" }, messages, scope, "offsite"));
+  assert.ok(mailMatches({ ...conversation, mailbox: "trash" }, messages, scope, "in:trash"));
+  assert.ok(mailMatches({ ...conversation, mailbox: "trash" }, messages, scope, "in:anywhere"));
+  assert.equal(mailMatches({ ...conversation, mailbox: "trash" }, messages, scope, "in:inbox"), null);
+  assert.ok(mailMatches({ ...conversation, mailbox: "spam" }, messages, scope, "in:anywhere"));
+  assert.equal(mailMatches({ ...conversation, mailbox: "spam" }, messages, scope, "in:trash"), null);
   assert.equal(mailMatches(conversation, messages, scope, "from:"), null);
   assert.ok(mailMatches(conversation, messages, scope, "offsite from:"));
   assert.equal(mailMatches(conversation, messages, scope, "zzzz-no-match"), null);

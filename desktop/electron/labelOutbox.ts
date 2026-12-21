@@ -393,11 +393,12 @@ export class LabelOutbox {
   /**
    * Put every live intent back over a cache that was just built from Gmail (or anything else), so a
    * read that started before the write cannot undo it.
-   *  - archive: a thread Gmail still shows in the inbox stays archived, unless a new inbound message has
-   *    arrived since (that one really does belong in the inbox). Pending and confirmed archives both
-   *    release in that case, so a later cache write after the thread spills cannot re-archive it.
+   *  - archive / trash: a thread Gmail still shows in the previous mailbox stays there, unless a new
+   *    inbound message has arrived since (that one really does belong in the inbox). Pending and
+   *    confirmed intents both release in that case, so a later cache write after the thread spills
+   *    cannot re-archive or re-trash it.
    *  - unarchive: a thread still shown as archived goes back to the inbox.
-   * Threads in Trash, Spam or Drafts are never touched. Returns the same object when nothing changes.
+   * Spam and Drafts are never overridden by an archive intent. Returns the same object when nothing changes.
    */
   reconcile(cache: MailCache): MailCache {
     if (this.intents.size === 0) return cache;
@@ -478,7 +479,7 @@ function overrideConversation(conversation: Conversation, intent: ArchiveIntent)
 }
 
 function hasNewInboundMessage(cache: MailCache, conversation: Conversation, intent: ArchiveIntent): boolean {
-  if (intent.kind !== "archive") return false;
+  if (intent.kind !== "archive" && intent.kind !== "trash") return false;
   const known = new Set(intent.knownMessageIDs);
   const live = cache.messages[conversation.id];
   if (live?.some((message) => isInboundMessage(message) && !known.has(message.gmailMessageID as string))) {

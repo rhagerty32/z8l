@@ -234,6 +234,46 @@ test("a new inbound message after a confirmed archive puts the thread back in th
   assert.equal(r.outbox.size, 0, "the guard is released");
 });
 
+test("a new inbound message after a confirmed trash puts the thread back in the inbox", async () => {
+  const r = rig();
+  r.gmail.addThread("t1", { m1: ["INBOX"] });
+  r.outbox.enqueue(input(1, "trash", { prev: { mailbox: "inbox", inboxTab: "primary" } }));
+  await r.runner.tick();
+  const withReply = cacheOf([conversation(1, { mailbox: "inbox" })], {
+    c1: [message(1, "m1a"), message(1, "m-new")],
+  });
+  assert.equal(r.outbox.reconcile(withReply).conversations[0]!.mailbox, "inbox");
+  assert.equal(r.outbox.size, 0, "the trash guard is released");
+});
+
+test("a spilled trash thread re-inboxes from conversation inbound metadata alone", async () => {
+  const r = rig();
+  r.gmail.addThread("t1", { m1: ["INBOX"] });
+  r.outbox.enqueue(
+    input(1, "trash", {
+      prev: { mailbox: "inbox", inboxTab: "primary" },
+      knownInboundCount: 1,
+      knownLatestInboundID: "m1a",
+    }),
+  );
+  await r.runner.tick();
+  const spilled = cacheOf([
+    conversation(1, { mailbox: "inbox", inboundCount: 2, latestInboundMessageID: "m-new" }),
+  ]);
+  assert.equal(r.outbox.reconcile(spilled).conversations[0]!.mailbox, "inbox");
+  assert.equal(r.outbox.size, 0);
+});
+
+test("a confirmed trash without a new inbound still overrides a stale Inbox read", async () => {
+  const r = rig();
+  r.gmail.addThread("t1", { m1: ["INBOX"] });
+  r.outbox.enqueue(input(1, "trash", { prev: { mailbox: "inbox", inboxTab: "primary" } }));
+  await r.runner.tick();
+  const stale = cacheOf([conversation(1)], { c1: [message(1, "m1a")] });
+  assert.equal(r.outbox.reconcile(stale).conversations[0]!.mailbox, "trash");
+  assert.equal(r.outbox.size, 1);
+});
+
 test("my own reply or a draft after an archive does not count as new mail", async () => {
   const r = rig();
   r.outbox.enqueue(input(1));
@@ -592,6 +632,11 @@ test("syncWorker routes archive through the outbox and guards every cache write"
   assert.match(source, /intent\.kind === "archive" && intent\.knownMessageIDs\.length > 0/);
   assert.match(source, /batchModifyMessages/);
   assert.match(source, /staleInboxThreadIDs\(\)/);
+  assert.match(source, /isStaleInboxThread/);
+  assert.match(source, /shouldKeepLocalMailbox/);
+  assert.match(source, /gmailSearchRequest/);
+  assert.match(source, /includeSpamTrash: scoped\.includeSpamTrash/);
+  assert.match(source, /gmailQueryIncludesSpam/);
   assert.match(source, /knownFromMessages/);
 });
 

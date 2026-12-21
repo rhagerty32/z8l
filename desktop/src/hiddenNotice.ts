@@ -11,7 +11,12 @@ const TAB_LABEL: Record<(typeof HIDDEN_NOTICE_TABS)[number], string> = {
   forums: "CATEGORY_FORUMS",
 };
 
-/** Gmail category labels for the hidden rows. Apple push and the quit watcher skip these. */
+type SidebarFoldPrefs = {
+  sidebarItems: Readonly<Record<string, boolean>>;
+  foldHiddenCategories: boolean;
+};
+
+/** Gmail category labels for hidden rows. Parked rows skip Apple push and the quit watcher. */
 export function hiddenCategoryLabelIds(tabs: readonly string[]): string[] {
   const ids: string[] = [];
   for (const tab of tabs) {
@@ -20,21 +25,64 @@ export function hiddenCategoryLabelIds(tabs: readonly string[]): string[] {
   return ids;
 }
 
-/** Sidebar category rows that are off. Their mail is not part of the visible unread count. */
+/** Sidebar category rows that are off. */
 export function hiddenCategoryTabs(items: Readonly<Record<string, boolean>>): InboxTab[] {
   return HIDDEN_NOTICE_TABS.filter((tab) => !sidebarItemOn(items, `view:${tab}`));
 }
 
-export function skipsHiddenCategory(
-  conversation: { mailbox: string; inboxTab?: string | null },
-  hiddenTabs: readonly string[],
-): boolean {
-  if (hiddenTabs.length === 0 || conversation.mailbox !== "inbox") return false;
-  return hiddenTabs.includes(conversation.inboxTab || "primary");
+/**
+ * Hidden category tabs whose unarchived inbox mail lands in Inbox.
+ * Empty unless Settings › Sidebar folding is on.
+ */
+export function foldedInboxTabs(prefs: SidebarFoldPrefs): InboxTab[] {
+  return prefs.foldHiddenCategories ? hiddenCategoryTabs(prefs.sidebarItems) : [];
 }
 
-/** Unread that can still show a banner. Hidden category rows are already out of the pulse. */
-export function noticeBadgeCount(accountUnread: number, hiddenRemoteUnread: number): number {
+/**
+ * Hidden category tabs parked outside Inbox, unread counts, and notifications.
+ * Empty when folding is on.
+ */
+export function parkedInboxTabs(prefs: SidebarFoldPrefs): InboxTab[] {
+  return prefs.foldHiddenCategories ? [] : hiddenCategoryTabs(prefs.sidebarItems);
+}
+
+/** Inbox shows Primary plus every category tab currently folded in. */
+export function inboxHoldsTab(tab: string | null | undefined, foldTabs: readonly string[]): boolean {
+  const id = tab || "primary";
+  return id === "primary" || foldTabs.includes(id);
+}
+
+export function inboxHoldsConversation(
+  conversation: { mailbox: string; inboxTab?: string | null },
+  foldTabs: readonly string[],
+): boolean {
+  return conversation.mailbox === "inbox" && inboxHoldsTab(conversation.inboxTab, foldTabs);
+}
+
+/**
+ * Gmail list behind Inbox. Folded categories are not on Primary's page, so Inbox
+ * pages the whole unarchived mailbox and keeps only the tabs it still holds.
+ */
+export function inboxPrefixKey(foldTabs: readonly string[]): "box:inbox" | "box:tab:primary" {
+  return foldTabs.length > 0 ? "box:inbox" : "box:tab:primary";
+}
+
+/** True when this Gmail prefix is the list Inbox is paging. Folded Sent uses the same keys. */
+export function isInboxPrefixKey(key: string | null): boolean {
+  return key === "box:inbox" || key === "box:tab:primary";
+}
+
+/** Parked hidden-category mail stays out of banners and the visible unread total. */
+export function skipsHiddenCategory(
+  conversation: { mailbox: string; inboxTab?: string | null },
+  parkedTabs: readonly string[],
+): boolean {
+  if (parkedTabs.length === 0 || conversation.mailbox !== "inbox") return false;
+  return parkedTabs.includes(conversation.inboxTab || "primary");
+}
+
+/** Unread that can still show a banner. Parked category unread is subtracted. */
+export function noticeBadgeCount(accountUnread: number, hiddenRemoteUnread = 0): number {
   const account = Number.isFinite(accountUnread) ? accountUnread : 0;
   const hidden = Number.isFinite(hiddenRemoteUnread) ? hiddenRemoteUnread : 0;
   return Math.max(0, account - Math.max(0, hidden));

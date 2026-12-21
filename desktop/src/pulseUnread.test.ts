@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { pulseStops, pulseUnreadCount } from "./pulseUnread.ts";
-import { remoteUnreadForNav, type LabelCounts } from "./sidebarCounts.ts";
+import { remoteInboxUnread, remoteUnreadForNav, type LabelCounts } from "./sidebarCounts.ts";
 
 test("the top total counts a thread in Inbox and To do once", () => {
   const total = pulseUnreadCount([
@@ -53,4 +53,10 @@ test("drafts add unread threads, not every draft", () => {
   assert.equal(remoteUnreadForNav(counts, { kind: "mailbox", mailbox: "drafts" }), 1);
   assert.equal(remoteUnreadForNav(counts, { kind: "tab", tab: "primary" }), 13);
   assert.equal(remoteUnreadForNav(counts, { kind: "snoozed" }), null);
+  const folded: LabelCounts = {
+    ...counts,
+    CATEGORY_UPDATES: { threadsUnread: 5, threadsTotal: 10 },
+  };
+  assert.equal(remoteInboxUnread(folded, []), 13);
+  assert.equal(remoteInboxUnread(folded, ["updates"]), 18);
 });

@@ -49,10 +49,18 @@ test("a banner matches the Gmail thread id when that is what Notification Center
   assert.deepEqual(staleDeliveredBannerIDs(conversations, ["gmail-1"]), ["gmail-1"]);
 });
 
-test("a hidden Updates thread drops its banner while it is still unread", () => {
+test("a hidden Updates thread drops its banner while folding is off", () => {
   const conversations = [unread("park", { inboxTab: "updates" }), unread("person", { inboxTab: "primary" })];
   assert.deepEqual([...keptBannerTokens(conversations, ["updates"])], ["person"]);
   assert.deepEqual(staleDeliveredBannerIDs(conversations, ["park", "person"], ["updates"]), ["park"]);
+});
+
+test("a hidden Updates thread keeps its banner when folding is on", () => {
+  const conversations = [unread("park", { inboxTab: "updates" }), unread("person", { inboxTab: "primary" })];
+  const keep = [...keptBannerTokens(conversations, [])];
+  assert.equal(keep.includes("park"), true);
+  assert.equal(keep.includes("person"), true);
+  assert.deepEqual(staleDeliveredBannerIDs(conversations, ["park", "person"], []), []);
 });
 
 test("an unread archive thread stays, because the dock badge still counts it", () => {

@@ -73,6 +73,12 @@ test("mailbox, tab, and label lists map to a cursor key", () => {
   });
   assert.equal(olderQuery({ kind: "z8l" })?.key, "box:inbox");
   assert.deepEqual(olderQuery({ kind: "tab", tab: "promotions" })?.labelIds, ["INBOX", "CATEGORY_PROMOTIONS"]);
+  assert.deepEqual(olderQuery({ kind: "tab", tab: "primary", foldTabs: ["updates", "INBOX"] }), {
+    key: "box:inbox",
+    labelIds: ["INBOX"],
+    pageSize: 50,
+  });
+  assert.deepEqual(olderQuery({ kind: "tab", tab: "primary" })?.labelIds, ["INBOX", "CATEGORY_PERSONAL"]);
   assert.equal(olderQuery({ kind: "label", id: "Label_42" })?.key, "label:Label_42");
   assert.equal(olderQuery({ kind: "mailbox", mailbox: "archive" })?.query, "-in:inbox -in:sent -in:draft -in:spam -in:trash");
   assert.deepEqual(olderQuery({ kind: "mailbox", mailbox: "sent" }), {

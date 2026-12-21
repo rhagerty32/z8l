@@ -2,14 +2,18 @@ import { CircleUser, Lock } from "lucide-react";
 import { patchAppPrefs, useAppPrefs } from "../appPrefs";
 import { defaultInboxNav, resolveNav } from "../inboxSort";
 import { Icon } from "../icons";
-import { SIDEBAR_PAGES, navAfterHiding, sidebarItemOn, sidebarItemPatch, type SidebarPage } from "../sidebarOrder";
+import { SIDEBAR_PAGES, navAfterHiding, sidebarItemOn, sidebarItemPatch, sidebarPageDetail, type SidebarPage } from "../sidebarOrder";
 import { actions, type AppState } from "../store";
 import { GeneralSection, PrefSwitch } from "./SettingsGeneral";
 
 /** Settings › Sidebar. One switch per page. Reuses the General list, row and switch. */
 export function SettingsSidebarPages({ state }: { state: AppState }) {
   const prefs = useAppPrefs();
-  const customized = Object.keys(prefs.sidebarItems).length > 0 || prefs.legacySentMailbox || prefs.sidebarMailboxOrder.length > 0;
+  const customized =
+    Object.keys(prefs.sidebarItems).length > 0 ||
+    prefs.legacySentMailbox ||
+    prefs.foldHiddenCategories ||
+    prefs.sidebarMailboxOrder.length > 0;
   const categories = SIDEBAR_PAGES.filter((page) => page.group === "tabs");
   const mailboxes = SIDEBAR_PAGES.filter((page) => page.group === "mailboxes");
   const other = SIDEBAR_PAGES.filter((page) => page.group === "other");
@@ -28,6 +32,7 @@ export function SettingsSidebarPages({ state }: { state: AppState }) {
   const row = (page: SidebarPage) => {
     const locked = Boolean(page.lock);
     const on = isOn(page);
+    const detail = sidebarPageDetail(page, prefs.foldHiddenCategories);
     return (
       <li
         key={page.id}
@@ -43,7 +48,7 @@ export function SettingsSidebarPages({ state }: { state: AppState }) {
         </span>
         <span className="general-list-title">
           {page.label}
-          {page.detail ? <span className="sidebar-page-detail">{page.detail}</span> : null}
+          {detail ? <span className="sidebar-page-detail">{detail}</span> : null}
         </span>
         {locked ? (
           <span className="sidebar-page-lock" title={page.lock} role="img" aria-label={page.lock}>
@@ -73,7 +78,14 @@ export function SettingsSidebarPages({ state }: { state: AppState }) {
             <button
               className="text-btn"
               type="button"
-              onClick={() => patchAppPrefs({ sidebarItems: {}, sidebarMailboxOrder: [], legacySentMailbox: false })}
+              onClick={() =>
+                patchAppPrefs({
+                  sidebarItems: {},
+                  sidebarMailboxOrder: [],
+                  legacySentMailbox: false,
+                  foldHiddenCategories: false,
+                })
+              }
             >
               Reset to default
             </button>
@@ -81,6 +93,17 @@ export function SettingsSidebarPages({ state }: { state: AppState }) {
         ) : null}
       </header>
       <div className="settings-body settings-general-body">
+        <GeneralSection
+          kicker="Fold hidden categories into Inbox"
+          note="Off by default. Hiding Promotions, Updates, Social, or Forums takes them out of the sidebar, Inbox, unread counts, and notifications. Turn this on to keep that unarchived mail in Inbox."
+          extra={
+            <PrefSwitch
+              label="Fold hidden categories into Inbox"
+              on={prefs.foldHiddenCategories}
+              onChange={(on) => patchAppPrefs({ foldHiddenCategories: on })}
+            />
+          }
+        />
         <GeneralSection kicker="Inbox">
           <ul className="general-list">{categories.map(row)}</ul>
         </GeneralSection>

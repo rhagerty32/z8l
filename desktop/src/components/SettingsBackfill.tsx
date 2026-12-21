@@ -9,6 +9,7 @@ import {
   type BackfillPref,
 } from "../backfillPlan";
 import { desktopAPI } from "../desktopApi";
+import { foldedInboxTabs } from "../hiddenNotice";
 import { listPrefixKey } from "../olderMail";
 import type { AppState } from "../store";
 
@@ -57,7 +58,8 @@ function compactSize(bytes: number): string {
 }
 
 export function SettingsBackfill({ state }: { state: AppState }) {
-  const saved = useAppPrefs().backfill;
+  const prefs = useAppPrefs();
+  const saved = prefs.backfill;
   const [pref, setPref] = useState(saved);
   const savedKey = saved.mode === "threads" ? `threads:${saved.threads}` : `days:${saved.days}`;
   useEffect(() => {
@@ -73,7 +75,7 @@ export function SettingsBackfill({ state }: { state: AppState }) {
   const storedThreads = usage?.threads ?? state.conversations.length;
   const storedMessages =
     usage?.messages ?? state.conversations.reduce((sum, conversation) => sum + (conversation.messageCount ?? 0), 0);
-  const key = listPrefixKey(state.nav);
+  const key = listPrefixKey(state.nav, foldedInboxTabs(prefs));
   const have = key ? (state.listPrefixes?.[key]?.length ?? 0) : 0;
   const times = state.conversations.map((conversation) => Date.parse(conversation.lastMessageAt));
   const now = Date.now();

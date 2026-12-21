@@ -14,6 +14,7 @@ import {
   sidebarItemPatch,
   sidebarRowShown,
   sidebarPage,
+  sidebarPageDetail,
   sidebarStopForNav,
   sidebarDropEdge,
   sidebarDropIndex,
@@ -98,6 +99,18 @@ test("Inbox can never be turned off", () => {
   assert.equal(sidebarItemOn({ "view:primary": false }, "view:primary"), true);
   assert.deepEqual(setSidebarItem({}, "view:primary", false), {});
   assert.deepEqual(sanitizeSidebarItems({ "view:primary": false }), {});
+});
+
+test("category row copy follows the fold-into-Inbox setting", () => {
+  assert.equal(sidebarPage("box:sent")?.detail, "Off keeps sent mail in your Inbox.");
+  assert.equal(sidebarPage("view:social")?.detail, "");
+  assert.equal(sidebarPage("view:primary")?.detail, "Always on. Gmail’s Primary category.");
+  const social = sidebarPage("view:social")!;
+  const inbox = sidebarPage("view:primary")!;
+  assert.equal(sidebarPageDetail(social, false), "");
+  assert.equal(sidebarPageDetail(social, true), "Off keeps this mail in your Inbox.");
+  assert.equal(sidebarPageDetail(inbox, false), "Always on. Gmail’s Primary category.");
+  assert.match(sidebarPageDetail(inbox, true), /category tabs you hide/);
 });
 
 test("a hidden row stays hidden while it has a count", () => {

@@ -259,6 +259,7 @@ const COMMAND_ALIASES: Record<string, string[]> = {
   "toggle-dock-badge": ["dock", "badge"],
   "toggle-waiting-list": ["waiting list"],
   "toggle-sent-mailbox": ["sent mailbox", "legacy sent"],
+  "toggle-fold-hidden-categories": ["unified inbox", "fold categories", "hidden categories"],
   "theme-light": ["light mode", "appearance"],
   "theme-dark": ["dark mode", "appearance"],
   "theme-system": ["system appearance", "auto theme"],
@@ -2363,6 +2364,16 @@ function settingsPaletteCommands(state: AppState): PaletteCommand[] {
       icon: <Icon name="sent" size={14} />,
       group: "settings",
       run: () => togglePref("legacySentMailbox", !getAppPrefs().legacySentMailbox),
+    },
+    {
+      id: "toggle-fold-hidden-categories",
+      title: prefs.foldHiddenCategories
+        ? "Stop folding hidden categories into Inbox"
+        : "Fold hidden categories into Inbox",
+      subtitle: "Promotions, Updates, Social, and Forums",
+      icon: <Icon name="primary" size={14} />,
+      group: "settings",
+      run: () => togglePref("foldHiddenCategories", !getAppPrefs().foldHiddenCategories),
     },
     {
       id: "inbox-sort-z8l",

@@ -87,7 +87,7 @@ import { toggleVerticalFromShortcut, useLayoutMode, useVerticalLayout } from "./
 import { VERTICAL_LAYOUT } from "./verticalLayout";
 import { VerticalSplit } from "./components/VerticalSplit";
 import { desktopAPI } from "./desktopApi";
-import { hiddenCategoryTabs, noticeBadgeCount } from "./hiddenNotice";
+import { noticeBadgeCount, parkedInboxTabs } from "./hiddenNotice";
 import { syncMailBanners } from "./mailNotificationCenter";
 import { markReadSweep } from "./markReadQuery";
 import { remoteNavCount } from "./sidebarCounts";
@@ -367,17 +367,17 @@ export function App() {
   const hiddenSweepKey = useRef(new Map<string, string>());
   useEffect(() => {
     const current = getState();
-    const hidden = hiddenCategoryTabs(prefs.sidebarItems);
+    const parked = parkedInboxTabs(prefs);
     const count = unreadCount(current, { kind: "unread" });
     let hiddenRemote = 0;
-    for (const tab of hidden) {
+    for (const tab of parked) {
       hiddenRemote += remoteNavCount(current.labelCounts, { kind: "tab", tab }) ?? 0;
     }
     applyDockBadge(count);
     syncMailBanners({
       badgeCount: noticeBadgeCount(count, hiddenRemote),
       accountEmail: current.account?.email ?? null,
-      hiddenTabs: hidden,
+      hiddenTabs: parked,
       conversations: current.conversations.map((conversation) => ({
         id: conversation.id,
         gmailThreadID: conversation.gmailThreadID,
@@ -388,7 +388,7 @@ export function App() {
     });
     const email = current.account?.email ?? "";
     const still = new Set<string>();
-    for (const tab of hidden) {
+    for (const tab of parked) {
       const remote = remoteNavCount(current.labelCounts, { kind: "tab", tab }) ?? 0;
       const local = unreadConversationIds({ kind: "tab", tab }, current).length;
       const key = `${email}:${tab}`;
@@ -403,7 +403,7 @@ export function App() {
     for (const key of hiddenSweepKey.current.keys()) {
       if (!still.has(key)) hiddenSweepKey.current.delete(key);
     }
-  }, [state.conversations, state.accountUnread, state.labelCounts, state.account, prefs.dockUnreadBadge, prefs.sidebarItems]);
+  }, [state.conversations, state.accountUnread, state.labelCounts, state.account, prefs.dockUnreadBadge, prefs.sidebarItems, prefs.foldHiddenCategories]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

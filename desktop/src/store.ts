@@ -137,10 +137,11 @@ import {
   type WaitingStatus,
 } from "./waiting";
 import { defaultInboxNav, resolveNav, z8lBucketFor } from "./inboxSort";
+import { foldedInboxTabs, inboxHoldsConversation, inboxHoldsTab, inboxPrefixKey, isInboxPrefixKey } from "./hiddenNotice.ts";
 import { listPrefixKey } from "./olderMail";
 import { readClearOnSelect, readClearsOnNav } from "./unreadAdvance";
 import { followSyncFocus, selectedIdAfterSync } from "./syncSelection";
-import { remoteNavCount, type LabelCounts } from "./sidebarCounts";
+import { remoteInboxUnread, remoteNavCount, type LabelCounts } from "./sidebarCounts";
 import {
   findTodoLabel,
   inTodoList,
@@ -1685,7 +1686,7 @@ function onPrefixList(c: Conversation, prefix: Set<string> | null, key: string |
   if (!c.gmailThreadID) return true;
   if (prefix.has(c.gmailThreadID)) return true;
   // Sent is folded into Inbox. Those threads are not pages of Gmail's inbox list.
-  if (key === "box:inbox" && c.mailbox === "sent") return true;
+  if (isInboxPrefixKey(key) && c.mailbox === "sent") return true;
   // A send stores the thread before the Sent page names it. A reply still in the inbox belongs here too.
   if (key === "box:sent" && belongsInSentBox(c, messagesForList(c, s.messages[c.id]), selfEmailSet(s.account, s.google?.email))) return true;
   // A draft this mailbox already has stays on the Drafts list when this page of Gmail does not name it.
@@ -1788,6 +1789,7 @@ function placeConversation(cache: ListCache, conversation: Conversation, s: List
   }
   const prefs = getAppPrefs();
   const foldSent = !prefs.legacySentMailbox;
+  const foldTabs = foldedInboxTabs(prefs);
   const waitingOn = prefs.waitingEnabled;
   const keys: string[] = [];
   const add = (key: string) => {
@@ -1827,12 +1829,20 @@ function placeConversation(cache: ListCache, conversation: Conversation, s: List
     add("mailbox:sent");
   }
   if (listedInDrafts(conversation, s, prefixSetOf(cache, "box:drafts"))) add("mailbox:drafts");
-  if (mailbox === "inbox" && conversation.inboxTab) {
-    const key = `box:tab:${conversation.inboxTab}`;
-    if (onPrefixList(conversation, prefixSetOf(cache, key), key, s)) add(`tab:${conversation.inboxTab}`);
+  if (mailbox === "inbox") {
+    const tab = conversation.inboxTab || "primary";
+    const tabKey = `box:tab:${tab}`;
+    const onTab = onPrefixList(conversation, prefixSetOf(cache, tabKey), tabKey, s);
+    if (tab !== "primary" && onTab) add(`tab:${tab}`);
+    if (inboxHoldsTab(tab, foldTabs)) {
+      const inboxKey = inboxPrefixKey(foldTabs);
+      const onInbox = onPrefixList(conversation, prefixSetOf(cache, inboxKey), inboxKey, s);
+      if (onInbox || onTab) add("tab:primary");
+    }
   }
-  if (foldSent && mailbox === "sent" && onPrefixList(conversation, prefixSetOf(cache, "box:tab:primary"), "box:tab:primary", s)) {
-    add("tab:primary");
+  if (foldSent && mailbox === "sent") {
+    const inboxKey = inboxPrefixKey(foldTabs);
+    if (onPrefixList(conversation, prefixSetOf(cache, inboxKey), inboxKey, s)) add("tab:primary");
   }
   const seenLabels = new Set<string>();
   for (const label of conversation.userLabelIDs ?? []) {
@@ -2095,7 +2105,7 @@ function computeListedConversations(s: ListState): Conversation[] {
       )
       .map((entry) => entry.conversation);
   }
-  const prefixKey = listPrefixKey(s.nav);
+  const prefixKey = listPrefixKey(s.nav, foldedInboxTabs(getAppPrefs()));
   const prefix = prefixKey ? s.listPrefixes?.[prefixKey] : undefined;
   const onPrefix = prefix ? new Set(prefix) : null;
   const matches = s.conversations.filter((c) => {
@@ -2128,7 +2138,13 @@ export function navForConversation(c: Conversation): Nav {
   if (isSnoozed(c.id)) return { kind: "snoozed" };
   const prefs = getAppPrefs();
   const foldSent = !prefs.legacySentMailbox;
-  if (c.mailbox === "inbox") return { kind: "tab", tab: c.inboxTab ?? "primary" };
+  if (c.mailbox === "inbox") {
+    const tab = c.inboxTab ?? "primary";
+    if (tab !== "primary" && inboxHoldsTab(tab, foldedInboxTabs(prefs))) {
+      return { kind: "tab", tab: "primary" };
+    }
+    return { kind: "tab", tab };
+  }
   if (c.mailbox === "sent" && foldSent) return defaultInboxNav(prefs.inboxSortMode);
   return { kind: "mailbox", mailbox: c.mailbox };
 }
@@ -2168,6 +2184,7 @@ function inNav(c: Conversation, nav: Nav, s: CountState): boolean {
   }
   if (resolved.kind === "tab") {
     if (foldSent && resolved.tab === "primary" && c.mailbox === "sent") return true;
+    if (resolved.tab === "primary") return inboxHoldsConversation(c, foldedInboxTabs(prefs));
     return c.mailbox === "inbox" && c.inboxTab === resolved.tab;
   }
   if (resolved.kind === "label") return (c.userLabelIDs ?? []).includes(resolved.id);
@@ -2187,7 +2204,10 @@ function inNav(c: Conversation, nav: Nav, s: CountState): boolean {
 export function unreadCount(s: CountState & { accountUnread?: number | null; labelCounts?: LabelCounts | null }, nav: Nav): number {
   const resolved = resolveNav(nav, getAppPrefs().inboxSortMode);
   // Gmail's total, including threads this window has not downloaded yet.
-  const remote = remoteNavCount(s.labelCounts, resolved);
+  const remote =
+    resolved.kind === "tab" && resolved.tab === "primary"
+      ? remoteInboxUnread(s.labelCounts, foldedInboxTabs(getAppPrefs()))
+      : remoteNavCount(s.labelCounts, resolved);
   if (remote !== null) return remote;
   if (resolved.kind === "unread" && typeof s.accountUnread === "number") return s.accountUnread;
   return memoCount(s, `unread|${JSON.stringify(nav)}`, () => s.conversations.filter((c) => c.unread && inNav(c, nav, s)).length);

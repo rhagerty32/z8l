@@ -176,6 +176,21 @@ export const SIDEBAR_PAGES: SidebarPage[] = [
 
 const PAGE_BY_ID = new Map(SIDEBAR_PAGES.map((page) => [page.id, page]));
 
+const FOLD_CATEGORY_IDS = new Set(["view:social", "view:promotions", "view:updates", "view:forums"]);
+
+/** Category-row copy follows the unified-inbox switch in Settings › Sidebar. */
+export function sidebarPageDetail(page: SidebarPage, foldHiddenCategories: boolean): string {
+  if (page.id === "view:primary") {
+    return foldHiddenCategories
+      ? "Always on. Primary, plus mail from category tabs you hide."
+      : "Always on. Gmail’s Primary category.";
+  }
+  if (FOLD_CATEGORY_IDS.has(page.id)) {
+    return foldHiddenCategories ? "Off keeps this mail in your Inbox." : "";
+  }
+  return page.detail;
+}
+
 export function sidebarPage(id: string): SidebarPage | undefined {
   return PAGE_BY_ID.get(id);
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { remoteNavCount, type LabelCounts } from "./sidebarCounts.ts";
+import { remoteInboxUnread, remoteNavCount, type LabelCounts } from "./sidebarCounts.ts";
 
 const counts: LabelCounts = {
   UNREAD: { threadsUnread: 12, threadsTotal: 12 },
@@ -20,6 +20,20 @@ test("sidebar rows use Gmail's thread counts", () => {
   assert.equal(remoteNavCount(counts, { kind: "mailbox", mailbox: "sent" }), 1);
   assert.equal(remoteNavCount(counts, { kind: "mailbox", mailbox: "spam" }), 2);
   assert.equal(remoteNavCount(counts, { kind: "label", id: "Label_9" }), 3);
+});
+
+test("Inbox unread stays Primary unless hidden category tabs are folded in", () => {
+  const withCategories: LabelCounts = {
+    ...counts,
+    CATEGORY_PERSONAL: { threadsUnread: 4, threadsTotal: 9 },
+    CATEGORY_UPDATES: { threadsUnread: 5, threadsTotal: 12 },
+    CATEGORY_PROMOTIONS: { threadsUnread: 2, threadsTotal: 8 },
+    CATEGORY_FORUMS: { threadsUnread: 1, threadsTotal: 3 },
+  };
+  assert.equal(remoteInboxUnread(withCategories, []), 4);
+  assert.equal(remoteInboxUnread(withCategories, ["updates"]), 9);
+  assert.equal(remoteInboxUnread(withCategories, ["social", "promotions", "updates", "forums"]), 8);
+  assert.equal(remoteInboxUnread(null, ["updates"]), null);
 });
 
 test("rows Gmail cannot count stay local", () => {

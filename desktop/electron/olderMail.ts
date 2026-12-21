@@ -101,6 +101,15 @@ const TAB_LABEL: Record<InboxTab, string> = {
   forums: "CATEGORY_FORUMS",
 };
 
+const FOLD_TABS: readonly InboxTab[] = ["social", "promotions", "updates", "forums"];
+
+function foldTabsOf(request: unknown): InboxTab[] {
+  if (!request || typeof request !== "object") return [];
+  const raw = (request as { foldTabs?: unknown }).foldTabs;
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  return FOLD_TABS.filter((tab) => raw.includes(tab));
+}
+
 const MAILBOX_LABEL: Record<Exclude<Mailbox, "archive">, string> = {
   inbox: "INBOX",
   sent: "SENT",
@@ -261,6 +270,8 @@ function olderQueryFor(request: unknown): OlderQuery | null {
   if (kind === "tab") {
     const tab = (request as { tab?: unknown }).tab;
     if (typeof tab !== "string" || !(tab in TAB_LABEL)) return null;
+    const foldTabs = foldTabsOf(request);
+    if (tab === "primary" && foldTabs.length > 0) return box("box:inbox", ["INBOX"]);
     return box(`box:tab:${tab}`, ["INBOX", TAB_LABEL[tab as InboxTab]]);
   }
   if (kind === "label") {

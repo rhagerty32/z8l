@@ -11,7 +11,7 @@ export type BannerConversation = {
 
 const MAIL_PREFIX = "z8l.mail.";
 
-/** Tokens for threads that still count toward a mail banner. Hidden category rows do not. */
+/** Tokens for threads that still count toward a mail banner. Parked category rows do not. */
 export function keptBannerTokens(
   conversations: readonly BannerConversation[],
   hiddenTabs: readonly string[] = [],

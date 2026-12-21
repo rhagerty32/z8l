@@ -594,6 +594,10 @@ export function Thread({
     prefs.appleIntelligence,
     "draftedReplies",
   );
+  const replySuggestionsEnabled = appleIntelligenceFeatureEnabled(
+    prefs.appleIntelligence,
+    "replySuggestions",
+  );
   useShortcutBindings();
   const splitDrag = useSplitDrag();
   const [attachLanded, setAttachLanded] = useState(false);
@@ -1892,7 +1896,11 @@ export function Thread({
   }, [messages, state.people, state.account]);
 
   useEffect(() => {
-    if (!active || !draftedRepliesEnabled || !state.draftReplyAvailable || dismissed) return;
+    if (!active || !replySuggestionsEnabled || !state.draftReplyAvailable || dismissed) {
+      setSuggestedHTML(null);
+      setSuggesting(false);
+      return;
+    }
     if (draftHasText) return;
     const last = messages.at(-1);
     if (!last || isOwnMessage(last, selfEmails)) {
@@ -1923,14 +1931,14 @@ export function Thread({
     messages.length,
     messages.at(-1)?.id,
     state.draftReplyAvailable,
-    draftedRepliesEnabled,
+    replySuggestionsEnabled,
     dismissed,
     active,
   ]);
 
   const showsSuggestion =
     active &&
-    draftedRepliesEnabled &&
+    replySuggestionsEnabled &&
     state.draftReplyAvailable &&
     !dismissed &&
     !draftHasText &&

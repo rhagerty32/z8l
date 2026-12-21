@@ -68,7 +68,8 @@ import {
   focusComposerOrigin,
   type ComposerCommand,
 } from "../composerCommands";
-import { getAppPrefs } from "../appPrefs";
+import { getAppPrefs, useAppPrefs } from "../appPrefs";
+import { appleIntelligenceFeatureEnabled } from "../appleIntelligencePrefs";
 import type { ModifiedSendFollowUp } from "../modifiedSend";
 import {
   COMPOSER_TOOLBAR_TAB,
@@ -129,7 +130,6 @@ import {
   matchesAnyShortcut,
   type ShortcutId,
 } from "../shortcuts";
-import { useAppPrefs } from "../appPrefs";
 import {
   addressBookWithMention,
   ccAfterMentionEdit,
@@ -576,7 +576,12 @@ export function Composer({
   /** Color and highlight stay on new characters until Default, a none swatch, or ⌘\. */
   const paintLocked = useRef(false);
   const editorSettings = useEditorSettings();
-  const mentionDropCc = useAppPrefs().mentionDropCc;
+  const prefs = useAppPrefs();
+  const mentionDropCc = prefs.mentionDropCc;
+  const replySuggestionsEnabled = appleIntelligenceFeatureEnabled(
+    prefs.appleIntelligence,
+    "replySuggestions",
+  );
   const snippets = useSlashSnippets();
   const hubspot = useHubSpot();
   const gohighlevel = useGoHighLevel();
@@ -1891,7 +1896,7 @@ export function Composer({
     return () => window.cancelAnimationFrame(frame);
   }, [discardOpen]);
 
-  const suggestionFits = replySuggestionFits(value);
+  const suggestionFits = replySuggestionsEnabled && replySuggestionFits(value);
   const suggestionReady = Boolean(suggestionHtml && suggestionFits);
   const suggestionPlaceholder =
     suggestionPending && suggestionFits && !suggestionHtml

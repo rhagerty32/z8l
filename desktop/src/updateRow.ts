@@ -1,6 +1,6 @@
 import type { AppUpdateStatus } from "./desktopApi";
 
-/** What Settings > Updates draws for one updater status. Pure, so the wording is tested without a window. */
+/** What Settings › General › Updates draws for one updater status. Pure, so the wording is tested without a window. */
 
 export type UpdateButtonAction = "check" | "install" | null;
 

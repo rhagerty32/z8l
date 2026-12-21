@@ -147,7 +147,7 @@ export type AppPrefs = {
   driveFolder: { id: string; name: string } | null;
   /** What ⇧⌘↵ does. ⌘↵ still sends on its own. */
   modifiedSend: ModifiedSendAction;
-  /** Apple Intelligence master + per-feature switches (drafted replies, summaries). */
+  /** Apple Intelligence master + per-feature switches (drafts, auto-fill, summaries). */
   appleIntelligence: AppleIntelligencePrefs;
   /** Keep the composer (and summary peek) visible while previewing an attachment. */
   composerDuringPreview: boolean;

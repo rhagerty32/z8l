@@ -16,7 +16,30 @@ export type MessageFace = {
   scheduledAt?: string;
   invite?: ConversationInvite;
   esign?: ConversationEsign;
+  latestInboundMessageID?: string;
+  inboundCount: number;
 };
+
+/** A real inbound reply, not our own send or a draft. */
+export function isInboundMessage(
+  message: Pick<Message, "gmailMessageID" | "fromSelf" | "isDraft">,
+): boolean {
+  return Boolean(message.gmailMessageID) && !message.fromSelf && !message.isDraft;
+}
+
+/** Durable inbound rollup for a thread whose messages may leave memory. */
+export function inboundMeta(
+  messages: readonly Pick<Message, "gmailMessageID" | "fromSelf" | "isDraft">[],
+): { inboundCount: number; latestInboundMessageID?: string } {
+  let inboundCount = 0;
+  let latestInboundMessageID: string | undefined;
+  for (const message of messages) {
+    if (!isInboundMessage(message)) continue;
+    inboundCount += 1;
+    latestInboundMessageID = message.gmailMessageID;
+  }
+  return { inboundCount, latestInboundMessageID };
+}
 
 function sameEsign(a: ConversationEsign | undefined, b: ConversationEsign | undefined): boolean {
   if (a === b) return true;
@@ -49,6 +72,7 @@ export function messageFace(messages: readonly Message[], subject = ""): Message
   }
   const text = listPreviewText(messages);
   const preview = text.length <= PREVIEW_CHARS ? text : `${text.slice(0, PREVIEW_CHARS - 1).trimEnd()}…`;
+  const inbound = inboundMeta(messages);
   return {
     preview,
     messageCount: messages.length,
@@ -59,6 +83,8 @@ export function messageFace(messages: readonly Message[], subject = ""): Message
     scheduledAt,
     invite: conversationInviteFace(messages),
     esign: conversationEsignFace(messages, subject),
+    latestInboundMessageID: inbound.latestInboundMessageID,
+    inboundCount: inbound.inboundCount,
   };
 }
 
@@ -89,6 +115,8 @@ export function withMessageFace<T extends Conversation>(conversation: T, message
     Boolean(conversation.hasDraft) === face.hasDraft &&
     Boolean(conversation.hasScheduled) === face.hasScheduled &&
     (conversation.scheduledAt ?? "") === (face.scheduledAt ?? "") &&
+    (conversation.latestInboundMessageID ?? "") === (face.latestInboundMessageID ?? "") &&
+    (conversation.inboundCount ?? 0) === face.inboundCount &&
     sameInviteFace(conversation.invite, invite) &&
     sameEsign(conversation.esign, esign)
   ) {
@@ -103,6 +131,8 @@ export function withMessageFace<T extends Conversation>(conversation: T, message
     hasDraft: face.hasDraft || undefined,
     hasScheduled: face.hasScheduled || undefined,
     scheduledAt: face.scheduledAt,
+    latestInboundMessageID: face.latestInboundMessageID,
+    inboundCount: face.inboundCount,
     invite,
     esign,
   };

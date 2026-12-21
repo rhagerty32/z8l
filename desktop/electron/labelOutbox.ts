@@ -1,5 +1,6 @@
+import { inboundMeta, isInboundMessage } from "./conversationFace.js";
 import type { Clock } from "./gmailQuota.js";
-import type { Conversation, InboxTab, Mailbox, MailCache } from "./types.js";
+import type { Conversation, InboxTab, Mailbox, MailCache, Message } from "./types.js";
 
 /**
  * Label writes (archive, trash, spam, read/unread, user labels, star) as
@@ -94,6 +95,14 @@ export type ArchiveIntent = {
   };
   /** Gmail message ids we knew about. A new inbound message past these ends the override. */
   knownMessageIDs: string[];
+  /** Inbound (non-self, non-draft) count at enqueue. Survives message spill. */
+  knownInboundCount?: number;
+  /** Newest inbound Gmail message id at enqueue. */
+  knownLatestInboundID?: string;
+  /** Thread message count at enqueue, including own sends and drafts. */
+  knownMessageCount?: number;
+  /** `conversation.lastMessageAt` at enqueue. */
+  knownLastMessageAt?: string;
 };
 
 export type OutboxStorage = {
@@ -171,7 +180,29 @@ export type EnqueueInput = {
   remove?: string[];
   prev: ArchiveIntent["prev"];
   knownMessageIDs: string[];
+  knownInboundCount?: number;
+  knownLatestInboundID?: string;
+  knownMessageCount?: number;
+  knownLastMessageAt?: string;
 };
+
+/** Snapshot of a thread at archive time, so reconcile can see a later reply after spill. */
+export function knownFromMessages(
+  messages: readonly Pick<Message, "gmailMessageID" | "fromSelf" | "isDraft">[],
+  lastMessageAt?: string,
+): Pick<
+  EnqueueInput,
+  "knownMessageIDs" | "knownInboundCount" | "knownLatestInboundID" | "knownMessageCount" | "knownLastMessageAt"
+> {
+  const inbound = inboundMeta(messages);
+  return {
+    knownMessageIDs: messages.map((message) => message.gmailMessageID).filter((id): id is string => Boolean(id)),
+    knownInboundCount: inbound.inboundCount,
+    knownLatestInboundID: inbound.latestInboundMessageID,
+    knownMessageCount: messages.length,
+    knownLastMessageAt: lastMessageAt,
+  };
+}
 
 export class LabelOutbox {
   private intents = new Map<string, ArchiveIntent>();
@@ -230,6 +261,10 @@ export class LabelOutbox {
             ? existing.prev
             : input.prev,
       knownMessageIDs: unsent ? existing.knownMessageIDs : input.knownMessageIDs,
+      knownInboundCount: unsent ? existing.knownInboundCount : input.knownInboundCount,
+      knownLatestInboundID: unsent ? existing.knownLatestInboundID : input.knownLatestInboundID,
+      knownMessageCount: unsent ? existing.knownMessageCount : input.knownMessageCount,
+      knownLastMessageAt: unsent ? existing.knownLastMessageAt : input.knownLastMessageAt,
       seq: ++this.seq,
       createdAt: now,
       attempts: 0,
@@ -359,7 +394,8 @@ export class LabelOutbox {
    * Put every live intent back over a cache that was just built from Gmail (or anything else), so a
    * read that started before the write cannot undo it.
    *  - archive: a thread Gmail still shows in the inbox stays archived, unless a new inbound message has
-   *    arrived since (that one really does belong in the inbox).
+   *    arrived since (that one really does belong in the inbox). Pending and confirmed archives both
+   *    release in that case, so a later cache write after the thread spills cannot re-archive it.
    *  - unarchive: a thread still shown as archived goes back to the inbox.
    * Threads in Trash, Spam or Drafts are never touched. Returns the same object when nothing changes.
    */
@@ -382,7 +418,7 @@ export class LabelOutbox {
       if (!intents || !threadID) return conversation;
       let next = conversation;
       for (const intent of intents) {
-        if (intent.confirmedAt && hasNewInboundMessage(cache, next, intent)) {
+        if (hasNewInboundMessage(cache, next, intent)) {
           this.intents.delete(this.keyOf(intent));
           released = true;
           continue;
@@ -444,9 +480,23 @@ function overrideConversation(conversation: Conversation, intent: ArchiveIntent)
 function hasNewInboundMessage(cache: MailCache, conversation: Conversation, intent: ArchiveIntent): boolean {
   if (intent.kind !== "archive") return false;
   const known = new Set(intent.knownMessageIDs);
-  return (cache.messages[conversation.id] ?? []).some(
-    (m) => Boolean(m.gmailMessageID) && !known.has(m.gmailMessageID as string) && !m.fromSelf && !m.isDraft,
-  );
+  const live = cache.messages[conversation.id];
+  if (live?.some((message) => isInboundMessage(message) && !known.has(message.gmailMessageID as string))) {
+    return true;
+  }
+  // Messages often leave memory (`spillColdMessages`). The conversation row still
+  // carries the inbound id/count stamped before the spill, and a Gmail upsert
+  // updates those fields even when this write did not include the bodies.
+  const latest = conversation.latestInboundMessageID;
+  if (known.size > 0 && latest && !known.has(latest)) return true;
+  if (
+    typeof conversation.inboundCount === "number" &&
+    typeof intent.knownInboundCount === "number" &&
+    conversation.inboundCount > intent.knownInboundCount
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export type OutboxRunnerDeps = {
@@ -502,6 +552,8 @@ export class OutboxRunner {
   }
 
   private async run(intent: ArchiveIntent): Promise<void> {
+    const live = this.outbox.get(intent.threadID, intent.kind);
+    if (!live || live.seq !== intent.seq) return;
     this.outbox.begin(intent);
     const forceRefresh = this.forceRefresh;
     this.forceRefresh = false;

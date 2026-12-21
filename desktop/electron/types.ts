@@ -230,6 +230,13 @@ export type Conversation = {
   messageCount?: number;
   attachmentCount?: number;
   lastFrom?: string;
+  /**
+   * Newest non-self, non-draft Gmail message id. Survives message spill so an
+   * archive intent can see a new inbound reply without the thread in memory.
+   */
+  latestInboundMessageID?: string;
+  /** Count of non-self, non-draft messages. Paired with `latestInboundMessageID`. */
+  inboundCount?: number;
   hasDraft?: boolean;
   hasScheduled?: boolean;
   /** Soonest queued send, when `hasScheduled`. */

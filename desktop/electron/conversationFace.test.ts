@@ -111,3 +111,20 @@ test("withMessageFace keeps the same object when nothing changed", () => {
   assert.equal(once.preview, "Hello");
   assert.equal(once.messageCount, 1);
 });
+
+test("message face stamps durable inbound id and count, ignoring own sends and drafts", () => {
+  const face = messageFace([
+    message({ id: "1", body: "hi", gmailMessageID: "m1" }),
+    message({ id: "2", body: "me", gmailMessageID: "m-self", fromSelf: true }),
+    message({ id: "3", body: "draft", gmailMessageID: "m-draft", isDraft: true }),
+    message({ id: "4", body: "reply", gmailMessageID: "m-new" }),
+  ]);
+  assert.equal(face.inboundCount, 2);
+  assert.equal(face.latestInboundMessageID, "m-new");
+  const stamped = withMessageFace(conversation, [
+    message({ id: "1", body: "hi", gmailMessageID: "m1" }),
+    message({ id: "4", body: "reply", gmailMessageID: "m-new" }),
+  ]);
+  assert.equal(stamped.inboundCount, 2);
+  assert.equal(stamped.latestInboundMessageID, "m-new");
+});

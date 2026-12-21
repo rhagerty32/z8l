@@ -15,6 +15,7 @@ import {
   type RecipientFocus,
 } from "../recipientGesture";
 import type { Person } from "../types";
+import { recipientSummaryTitle } from "../recipientSummary";
 import { isUiPreviewEnv, recipientPreview, type RecipientPreview } from "../uiPreview";
 import { Avatar } from "./Avatar";
 import { restoreContextMenuFocus } from "./ContextMenu";
@@ -335,13 +336,15 @@ export function RecipientHeader({
   const showCc = !demandExtraLanes || revealedLanes.cc || book.cc.length > 0 || Boolean(draggingEmail);
   const showBcc = !demandExtraLanes || revealedLanes.bcc || book.bcc.length > 0 || Boolean(draggingEmail);
 
+  const everyone = [...book.to, ...book.cc, ...book.bcc];
   const summaryLabel = (() => {
     const parts: string[] = [];
-    if (book.to.length) parts.push(`To ${displayNames(book.to, people, [...book.to, ...book.cc, ...book.bcc])}`);
-    if (book.cc.length) parts.push(`Cc ${displayNames(book.cc, people, [...book.to, ...book.cc, ...book.bcc])}`);
-    if (book.bcc.length) parts.push(`Bcc ${displayNames(book.bcc, people, [...book.to, ...book.cc, ...book.bcc])}`);
+    if (book.to.length) parts.push(`To ${displayNames(book.to, people, everyone)}`);
+    if (book.cc.length) parts.push(`Cc ${displayNames(book.cc, people, everyone)}`);
+    if (book.bcc.length) parts.push(`Bcc ${displayNames(book.bcc, people, everyone)}`);
     return parts.length ? parts.join(", ") : "Add recipients";
   })();
+  const summaryTitle = recipientSummaryTitle(book);
 
   if (!expanded) {
     return (
@@ -359,24 +362,24 @@ export function RecipientHeader({
         }}
         aria-expanded="false"
         aria-label={summaryLabel}
-        title="Edit recipients"
+        title={summaryTitle}
       >
         <span className="recipient-segment">
           <em>To</em>
           {book.to.length ? (
-            <span>{displayNames(book.to, people, [...book.to, ...book.cc, ...book.bcc])}</span>
+            <span title={book.to.join(", ")}>{displayNames(book.to, people, everyone)}</span>
           ) : null}
         </span>
         {book.cc.length ? (
           <span className="recipient-segment">
             <em>Cc</em>
-            <span>{displayNames(book.cc, people, [...book.to, ...book.cc, ...book.bcc])}</span>
+            <span title={book.cc.join(", ")}>{displayNames(book.cc, people, everyone)}</span>
           </span>
         ) : null}
         {book.bcc.length ? (
           <span className="recipient-segment">
             <em>Bcc</em>
-            <span>{displayNames(book.bcc, people, [...book.to, ...book.cc, ...book.bcc])}</span>
+            <span title={book.bcc.join(", ")}>{displayNames(book.bcc, people, everyone)}</span>
           </span>
         ) : null}
         <ChevronDown size={12} strokeWidth={2} className="recipient-summary-chevron" aria-hidden />

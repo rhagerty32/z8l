@@ -235,6 +235,6 @@ The app trusts the `sha512` in `latest-mac.yml`. Only this workflow can publish 
 
 ## License
 
-z8l is licensed under GPL-3.0. See [LICENSE](LICENSE).
+z8l is licensed under GPL-3.0. See [LICENSE](LICENSE). 
 
 **Trademark:** The z8l name and logo are not covered by the license; forks must use a different name and logo.

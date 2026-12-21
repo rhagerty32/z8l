@@ -58,6 +58,7 @@ import {
   toggleFocusedMessage,
 } from "./messageFocus";
 import { focusAdjacentSurface, focusMailSurface, focusReadingAfterThreadChange, focusSelectedListRow, rememberSurfaceFocus, surfaceOf } from "./surfaceFocus";
+import { acceptNavRepeat } from "./holdRepeat";
 import { ActionToasts, focusLatestActionToast } from "./components/ActionToasts";
 import { DriveFolderHost } from "./components/DriveFolderModal";
 import { PluginModalsHost } from "./components/PluginModals";
@@ -176,7 +177,7 @@ function readingPaneArrow(event: KeyboardEvent): boolean {
   return focusMessageByDelta(event.key === "ArrowDown" ? 1 : -1);
 }
 
-const APP_KEYS = ["account", "uiPreview", "settingsOpen", "spacesOpen", "conversations", "composing", "selectedID", "electron", "google", "accountUnread", "labelCounts"] as const;
+const APP_KEYS = ["account", "uiPreview", "settingsOpen", "spacesOpen", "contactPageEmail", "conversations", "composing", "selectedID", "electron", "google", "accountUnread", "labelCounts"] as const;
 
 export function App() {
   const state = useAppPick(APP_KEYS);
@@ -565,6 +566,12 @@ export function App() {
           target.blur();
           return;
         }
+        if (state.contactPageEmail) {
+          e.preventDefault();
+          if (typing && target?.closest(".contact-page")) target.blur();
+          else actions().closeContactPage();
+          return;
+        }
         if (returnReadingFocusToList(e)) return;
         if (eventMatchesShortcut(e, "clearRowSelection") && getThreadMultiSelect().ids.length > 0) {
           e.preventDefault();
@@ -855,14 +862,15 @@ export function App() {
         e.preventDefault();
         selectAllVisibleRows(state.selectedID);
       } else if (eventMatchesShortcut(e, "nextConversation")) {
-        if (e.repeat) return;
+        // Holding the key keeps moving, throttled so it does not outrun the list.
         e.preventDefault();
+        if (!acceptNavRepeat(1, e.repeat)) return;
         const reading = readingPaneOwnsKey(e.target);
         actions().selectRelative(1);
         if (reading) focusReadingAfterThreadChange();
       } else if (eventMatchesShortcut(e, "previousConversation")) {
-        if (e.repeat) return;
         e.preventDefault();
+        if (!acceptNavRepeat(-1, e.repeat)) return;
         const reading = readingPaneOwnsKey(e.target);
         actions().selectRelative(-1);
         if (reading) focusReadingAfterThreadChange();
@@ -1053,7 +1061,7 @@ export function App() {
 
   // Nothing to inspect while composing, or when no thread is selected. The reading pane owns that empty state.
   const threadOpen = state.conversations.some((item) => item.id === state.selectedID);
-  const inspectorOpen = prefs.inspectorOpen && !state.composing && threadOpen;
+  const inspectorOpen = prefs.inspectorOpen && !state.composing && !state.contactPageEmail && threadOpen;
   const listOpen = prefs.conversationListOpen;
   const layoutMode = useLayoutMode();
   const singlePane = layoutMode === "single" && !popped;

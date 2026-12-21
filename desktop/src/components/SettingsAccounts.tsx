@@ -20,6 +20,7 @@ import { Avatar } from "./Avatar";
 import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState } from "./EmptyState";
 import { SettingsBackfill } from "./SettingsBackfill";
+import { DownloadFolderSetting, LocalSearchSetting } from "./SettingsGeneral";
 
 type AccountAction = "connect" | "cancel" | "disconnect" | "resync";
 
@@ -256,7 +257,7 @@ export function SettingsAccounts({ state }: { state: AppState }) {
       <header className="settings-header">
         <div>
           <h2>Account</h2>
-          <p>The Google account z8l is signed in with.</p>
+          <p>Your Google account, local mail data, and updates.</p>
         </div>
       </header>
       <div className="settings-body settings-accounts-body">
@@ -320,6 +321,8 @@ export function SettingsAccounts({ state }: { state: AppState }) {
             ) : null}
         </section>
         {google && !preview ? <SettingsBackfill state={state} /> : null}
+        <LocalSearchSetting />
+        <DownloadFolderSetting />
         <UpdatesSection />
       </div>
     </div>

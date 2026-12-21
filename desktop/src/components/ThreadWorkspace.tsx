@@ -8,6 +8,7 @@ import { applyLayoutVars, isMultiLayout, zoneKey, type ThreadLayout } from "../t
 import { setSplitDropTarget, useSplitDrag } from "../threadSplitDrag";
 import { useWorkspaceFind } from "../workspaceFind";
 import { ComposeNew } from "./ComposeNew";
+import { ContactPage } from "./ContactPage";
 import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { Thread } from "./Thread";
 import { ThreadSplitHandle } from "./ThreadSplitHandle";
@@ -16,6 +17,7 @@ import { threadPaneMode, threadTextReady } from "../threadWarm";
 import type { Conversation } from "../types";
 
 const WORKSPACE_KEYS = [
+  "contactPageEmail",
   "threadLayout",
   "selectedID",
   "conversations",
@@ -117,6 +119,8 @@ export const ThreadWorkspace = memo(function ThreadWorkspace() {
     >
       {state.composing ? (
         <ComposeNew />
+      ) : state.contactPageEmail ? (
+        <ContactPage email={state.contactPageEmail} />
       ) : multi ? (
         <LayoutPanes
           selectedID={state.selectedID}

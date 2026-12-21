@@ -44,6 +44,11 @@ import {
   type LayoutTrigger,
 } from "./verticalLayout";
 import { MODIFIED_SEND_ACTIONS, sanitizeModifiedSend, type ModifiedSendAction } from "./modifiedSend";
+import {
+  DEFAULT_APPLE_INTELLIGENCE_PREFS,
+  sanitizeAppleIntelligencePrefs,
+  type AppleIntelligencePrefs,
+} from "./appleIntelligencePrefs";
 
 export type { ThreadDensity, ThreadQuoteStyle, ThreadRunStyle, ThreadWidth };
 export type { LayoutMode, LayoutTrigger };
@@ -98,6 +103,8 @@ export type AppPrefs = {
   threadAutoDigest: boolean;
   inboxSortMode: InboxSortMode;
   waitingEnabled: boolean;
+  /** Sign-in code threads archive themselves about 30 seconds after they land. */
+  otpAutoArchive: boolean;
   waitingDismissControl: WaitingDismissControl;
   threadSplitRatio: number;
   threadSplitCol1: number;
@@ -138,10 +145,15 @@ export type AppPrefs = {
   driveFolder: { id: string; name: string } | null;
   /** What ⇧⌘↵ does. ⌘↵ still sends on its own. */
   modifiedSend: ModifiedSendAction;
+  /** Apple Intelligence master + per-feature switches (drafted replies, summaries). */
+  appleIntelligence: AppleIntelligencePrefs;
+  /** Keep the composer (and summary peek) visible while previewing an attachment. */
+  composerDuringPreview: boolean;
 };
 
 export { MODIFIED_SEND_ACTIONS };
 export type { ModifiedSendAction };
+export type { AppleIntelligencePrefs };
 
 /** Appearance › Thread list switches before Settings › Thread list. Read once to migrate, never written. */
 export const LEGACY_UNREAD_KEYS = {
@@ -175,6 +187,7 @@ export const PREF_KEYS = {
   threadAutoDigest: "z8l.threadAutoDigest",
   inboxSortMode: "z8l.inboxSortMode",
   waitingEnabled: "z8l.waitingEnabled",
+  otpAutoArchive: "z8l.otpAutoArchive",
   waitingDismissControl: "z8l.waitingDismissControl",
   threadSplitRatio: "z8l.threadSplitRatio",
   threadSplitCol1: "z8l.threadSplitCol1",
@@ -198,6 +211,8 @@ export const PREF_KEYS = {
   driveFolderMode: "z8l.driveFolderMode",
   driveFolder: "z8l.driveFolder",
   modifiedSend: "z8l.modifiedSend",
+  appleIntelligence: "z8l.appleIntelligence",
+  composerDuringPreview: "z8l.composerDuringPreview",
 } as const;
 
 export const UNREAD_ACCENTS: { id: UnreadAccent; title: string; hex: string }[] = [
@@ -284,6 +299,7 @@ const DEFAULTS: AppPrefs = {
   threadAutoDigest: true,
   inboxSortMode: "z8l",
   waitingEnabled: true,
+  otpAutoArchive: true,
   waitingDismissControl: "done",
   threadSplitRatio: 0.5,
   threadSplitCol1: 1 / 3,
@@ -307,6 +323,8 @@ const DEFAULTS: AppPrefs = {
   driveFolderMode: "always",
   driveFolder: null,
   modifiedSend: "review",
+  appleIntelligence: DEFAULT_APPLE_INTELLIGENCE_PREFS,
+  composerDuringPreview: true,
 };
 
 const listeners = new Set<() => void>();
@@ -422,6 +440,7 @@ function loadPrefs(): AppPrefs {
     threadAutoDigest: readBool(PREF_KEYS.threadAutoDigest, DEFAULTS.threadAutoDigest),
     inboxSortMode: readString(PREF_KEYS.inboxSortMode, ["z8l", "gmail"] as const, DEFAULTS.inboxSortMode),
     waitingEnabled: readBool(PREF_KEYS.waitingEnabled, DEFAULTS.waitingEnabled),
+    otpAutoArchive: readBool(PREF_KEYS.otpAutoArchive, DEFAULTS.otpAutoArchive),
     waitingDismissControl: readString(
       PREF_KEYS.waitingDismissControl,
       WAITING_DISMISS_CONTROLS.map((item) => item.id),
@@ -461,6 +480,8 @@ function loadPrefs(): AppPrefs {
     driveFolderMode: readString(PREF_KEYS.driveFolderMode, ["always", "ask"] as const, DEFAULTS.driveFolderMode),
     driveFolder: sanitizeDriveFolder(readJSON(PREF_KEYS.driveFolder, null)),
     modifiedSend: sanitizeModifiedSend(readStoredString(PREF_KEYS.modifiedSend)),
+    appleIntelligence: sanitizeAppleIntelligencePrefs(readJSON(PREF_KEYS.appleIntelligence, null)),
+    composerDuringPreview: readBool(PREF_KEYS.composerDuringPreview, DEFAULTS.composerDuringPreview),
   };
 }
 
@@ -651,6 +672,7 @@ function commit(next: AppPrefs) {
     glassOpacity: clampGlassOpacity(next.glassOpacity),
     verticalSplitRatio: sanitizeVerticalRatio(next.verticalSplitRatio),
     backfill: sanitizeBackfill(next.backfill),
+    appleIntelligence: sanitizeAppleIntelligencePrefs(next.appleIntelligence),
     threadList: sanitizeThreadList(next.threadList),
   };
   prefs = next;
@@ -677,6 +699,7 @@ function commit(next: AppPrefs) {
   persistBool(PREF_KEYS.threadAutoDigest, next.threadAutoDigest);
   persistString(PREF_KEYS.inboxSortMode, next.inboxSortMode);
   persistBool(PREF_KEYS.waitingEnabled, next.waitingEnabled);
+  persistBool(PREF_KEYS.otpAutoArchive, next.otpAutoArchive);
   persistString(PREF_KEYS.waitingDismissControl, next.waitingDismissControl);
   persistFloat(PREF_KEYS.threadSplitRatio, next.threadSplitRatio);
   persistFloat(PREF_KEYS.threadSplitCol1, next.threadSplitCol1);
@@ -700,6 +723,8 @@ function commit(next: AppPrefs) {
   persistString(PREF_KEYS.driveFolderMode, next.driveFolderMode);
   persistJSON(PREF_KEYS.driveFolder, next.driveFolder);
   persistString(PREF_KEYS.modifiedSend, next.modifiedSend);
+  persistJSON(PREF_KEYS.appleIntelligence, next.appleIntelligence);
+  persistBool(PREF_KEYS.composerDuringPreview, next.composerDuringPreview);
   applyListChrome(next);
   publishMailWatchPrefs(next);
   emit();

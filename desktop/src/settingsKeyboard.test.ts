@@ -28,5 +28,12 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsFindId(middleClick[0]?.label ?? ""), "middle-click-a-thread");
   assert.equal(settingsFindsMatching("forums")[0]?.label, "Inbox sort");
   assert.equal(settingsFindsMatching("quiet")[0]?.label, "Quiet hours");
-  assert.equal(settingsFindsMatching("teammates")[0]?.section, "team");
+  assert.equal(settingsFindsMatching("teammates")[0]?.section, "reading");
+  assert.equal(settingsFindsMatching("apple intelligence")[0]?.section, "compose");
+  assert.equal(settingsFindsMatching("otp")[0]?.label, "Sign-in codes");
+  assert.equal(settingsFindsMatching("attachment preview")[0]?.label, "Composer during preview");
+  assert.equal(settingsFindsMatching("downloads")[0]?.section, "accounts");
+  assert.equal(settingsFindsMatching("dark mode")[0]?.label, "Color mode");
+  assert.equal(settingsFindsMatching("signature")[0]?.section, "compose");
+  assert.equal(settingsFindsMatching("integrations").length > 0, true);
 });

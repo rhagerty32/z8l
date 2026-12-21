@@ -3,6 +3,8 @@ import { useCacheUncached, useLocalSearch } from "../localSearch/useLocalSearch.
 import { toLocalMail, type LocalMail } from "../localSearch/toPaletteMail.ts";
 import { createPortal } from "react-dom";
 import { AppWindow, Bell, BellOff, Baseline, Bold, Check, Clock, Copy, FileCode, Forward, Italic, Keyboard, Link2, MailMinus, Moon, Monitor, Paperclip, Pencil, Quote, Redo2, RefreshCw, Reply, ReplyAll, Settings, Sparkles, Sun, Trash2, Type, Underline, Undo2, Users } from "lucide-react";
+import { AppleIntelligenceIcon } from "./AppleIntelligenceIcon";
+import { appleIntelligenceFeatureEnabled } from "../appleIntelligencePrefs";
 import { attachmentPreviewSrc, filesInMessages, uniqueFilesNow } from "./AttachmentViews";
 import { FILE_TYPES, FILE_TYPE_LABEL, FILE_TYPE_NOUN, fileSearchErrorText, parseFileQuery, searchFiles, withType, withoutTypeToken, type FileHit } from "../fileSearch.ts";
 import { useRemoteFiles } from "../fileSearchRemote.ts";
@@ -1386,6 +1388,24 @@ function threadPaletteCommands(state: AppState, multiIds: string[]): PaletteComm
         window.setTimeout(() => forwardFocusedMessage(), 0);
       },
     },
+    ...(single
+      ? [
+          {
+            id: "open-contact-page",
+            title: "Open contact page",
+            subtitle: "History, files, links, and private notes for this thread's contact",
+            icon: <Users size={14} strokeWidth={1.75} />,
+            group: "context",
+            run: () => {
+              const self = selfEmailSet(state.account, state.google?.email);
+              const other = selected.participantEmails.find(
+                (email) => !self.has(email.trim().toLowerCase()),
+              );
+              if (other) actions().openContactPage(other);
+            },
+          } satisfies PaletteCommand,
+        ]
+      : []),
     {
       id: "next-conversation",
       title: "Next conversation",
@@ -2140,15 +2160,19 @@ function composerPaletteCommands(state: AppState): PaletteCommand[] {
       group: "compose",
       run: later("send-reviewed"),
     },
-    {
-      id: "draft-reply",
-      title: "Draft a reply",
-      subtitle: "Ask for a reply draft in the open composer",
-      icon: <Sparkles size={14} strokeWidth={1.75} />,
-      keepFocus: true,
-      group: "compose",
-      run: later("draft-reply"),
-    },
+    ...(appleIntelligenceFeatureEnabled(getAppPrefs().appleIntelligence, "draftedReplies")
+      ? [
+          {
+            id: "draft-reply",
+            title: "Draft a reply",
+            subtitle: "Ask for a reply draft in the open composer",
+            icon: <AppleIntelligenceIcon size={14} />,
+            keepFocus: true,
+            group: "compose" as const,
+            run: later("draft-reply"),
+          },
+        ]
+      : []),
   ];
 }
 
@@ -2227,7 +2251,7 @@ function settingsPaletteCommands(state: AppState): PaletteCommand[] {
     })),
     ...WAITING_DISMISS_CONTROLS.map((option) => ({
       id: `waiting-done-${option.id}`,
-      title: `Done control · ${option.title}`,
+      title: `Mark done with · ${option.title}`,
       subtitle: option.detail,
       icon: <Icon name="noReply" size={14} />,
       group: "settings" as const,
@@ -2243,8 +2267,8 @@ function settingsPaletteCommands(state: AppState): PaletteCommand[] {
     })),
     {
       id: "toggle-sent-mailbox",
-      title: prefs.legacySentMailbox ? "Hide Sent mailbox" : "Show Sent mailbox",
-      subtitle: "Legacy Sent list in the sidebar",
+      title: prefs.legacySentMailbox ? "Hide separate Sent folder" : "Show separate Sent folder",
+      subtitle: "Separate Sent list in the sidebar",
       icon: <Icon name="sent" size={14} />,
       group: "settings",
       run: () => togglePref("legacySentMailbox", !getAppPrefs().legacySentMailbox),
@@ -2387,19 +2411,18 @@ function paletteCommands(
   const selectedWaiting = selected ? conversationWaitingStatus(selected, state) : null;
 
   const settingsSections: { id: SettingsSection; title: string }[] = [
-    { id: "accounts", title: "Accounts" },
-    { id: "stats", title: "Stats for nerds" },
     { id: "general", title: "General" },
-    { id: "team", title: "Team members" },
+    { id: "compose", title: "Compose" },
     { id: "theme", title: "Appearance" },
     { id: "threadlist", title: "Thread list" },
-    { id: "threads", title: "Threads" },
+    { id: "reading", title: "Reading" },
+    { id: "sidebar", title: "Sidebar" },
     { id: "shortcuts", title: "Keyboard shortcuts" },
     { id: "labels", title: "Labels" },
-    { id: "slash", title: "Slash commands" },
-    { id: "signature", title: "Signature" },
-    { id: "integrations", title: "Plugins" },
     { id: "review", title: "Review Window" },
+    { id: "integrations", title: "Plugins" },
+    { id: "stats", title: "Stats for nerds" },
+    { id: "accounts", title: "Account" },
   ];
 
   return [

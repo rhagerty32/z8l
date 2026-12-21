@@ -39,6 +39,21 @@ function messageText(message: Message): string {
   return decodeHtmlEntities(raw.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
 }
 
+export function ticktickTaskContent({
+  subject,
+  link,
+  notes,
+  thread,
+}: {
+  subject: string;
+  link: string | null;
+  notes?: string;
+  thread?: string;
+}): string {
+  const parts = [notes?.trim() ?? "", subject, link ?? "", thread?.trim() ?? ""];
+  return parts.filter(Boolean).join("\n\n");
+}
+
 export function ticktickThreadContents(messages: readonly Message[], people: Record<string, Person>): string {
   const blocks: string[] = [];
   for (const message of messages) {

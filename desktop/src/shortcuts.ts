@@ -456,14 +456,14 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     id: "nextConversation",
     section: "navigation",
     label: "Next conversation",
-    description: "Open the next thread. From the reading pane, focus stays on its newest message. ↓ does the same in the list.",
+    description: "Open the next thread. Hold to keep moving. From the reading pane, focus stays on its newest message. ↓ does the same in the list.",
     default: { key: "j" },
   },
   {
     id: "previousConversation",
     section: "navigation",
     label: "Previous conversation",
-    description: "Open the previous thread. From the reading pane, focus stays on its newest message. ↑ does the same in the list.",
+    description: "Open the previous thread. Hold to keep moving. From the reading pane, focus stays on its newest message. ↑ does the same in the list.",
     default: { key: "k" },
   },
   {

@@ -26,6 +26,7 @@ import {
 import { actions } from "../store";
 import { currentVerticalOn } from "../verticalSession";
 import { settingsFindId } from "../settingsKeyboard";
+import { SettingsGroupHead } from "./SettingsGeneral";
 import {
   COLOR_PRESETS,
   COLOR_TOKENS,
@@ -151,7 +152,7 @@ export function SettingsTheme() {
       <header className="settings-header">
         <div>
           <h2>Appearance</h2>
-          <p>Color mode, layout, and window chrome on this device. An open thread lives in Threads. Inbox rows live in Thread list.</p>
+          <p>Color mode, layout, and window chrome on this device. An open thread lives in Reading. Inbox rows live in Thread list.</p>
         </div>
       </header>
       <div className="settings-body settings-theme-body">
@@ -185,14 +186,24 @@ export function SettingsTheme() {
           </div>
         </AppearanceWell>
 
-        <LayoutWell />
-
         <AppearanceWell
           kicker="Color theme"
           note="Presets or your own tokens. Colors follow the mode above."
         >
           <ColorThemeStudio onImportingChange={setImporting} onTokenEditing={onTokenEditing} />
         </AppearanceWell>
+
+        <LayoutWell />
+
+        <AppearanceWell
+          kicker="Window traffic lights"
+          note="Show close, minimize, and zoom in the sidebar. Off hides all window buttons."
+          extra={<PrefSwitch label="Window traffic lights" on={trafficLights} onChange={setShowTrafficLights} />}
+        />
+
+        <AppIconPicker />
+
+        <SettingsGroupHead title="Composer" />
 
         <AppearanceWell
           kicker="Composer glass"
@@ -201,12 +212,16 @@ export function SettingsTheme() {
           <GlassOpacitySlider value={prefs.glassOpacity} />
         </AppearanceWell>
 
-        <AppIconPicker />
-
         <AppearanceWell
-          kicker="Window traffic lights"
-          note="Show close, minimize, and zoom in the sidebar. Off hides all window buttons."
-          extra={<PrefSwitch label="Window traffic lights" on={trafficLights} onChange={setShowTrafficLights} />}
+          kicker="Composer during preview"
+          note="Keep the composer and summary visible while previewing an attachment, so you can draft without closing it. Off dims it under the preview and centers the preview in the full window."
+          extra={
+            <PrefSwitch
+              label="Composer during preview"
+              on={prefs.composerDuringPreview}
+              onChange={(on) => patchAppPrefs({ composerDuringPreview: on })}
+            />
+          }
         />
 
       </div>

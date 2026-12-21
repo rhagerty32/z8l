@@ -86,19 +86,17 @@ export function settingsQueryMatches(query: string, label: string, keywords = ""
 
 export type SettingsFindSection =
   | "general"
-  | "team"
+  | "compose"
   | "accounts"
   | "stats"
   | "theme"
   | "shortcuts"
   | "labels"
-  | "signature"
-  | "slash"
   | "integrations"
   | "review"
   | "sidebar"
   | "threadlist"
-  | "threads";
+  | "reading";
 
 export type SettingsFind = {
   section: SettingsFindSection;
@@ -108,50 +106,57 @@ export type SettingsFind = {
 
 /** Settings blocks the filter can scroll to. `id` matches `data-settings-find` on the block. */
 export const SETTINGS_FINDS: SettingsFind[] = [
-  { section: "general", label: "Search", keywords: "local hybrid semantic gmail index" },
-  { section: "general", label: "Notifications", keywords: "desktop dock banner unread count" },
-  { section: "general", label: "Modified send", keywords: "shift enter send archive unread todo mute pin done next review" },
-  { section: "general", label: "Mutes", keywords: "muted threads senders mute banner domain" },
+  { section: "general", label: "Notifications", keywords: "desktop dock banner unread count login item background quit" },
+  { section: "general", label: "Mutes", keywords: "muted threads senders mute banner domain automation" },
   { section: "general", label: "Muted threads", keywords: "mute banner" },
-  { section: "general", label: "Waiting", keywords: "reply sent last done" },
-  { section: "general", label: "Done control", keywords: "waiting dismiss icon" },
   { section: "general", label: "Muted senders", keywords: "mute domain" },
-  { section: "threadlist", label: "Inbox sort", keywords: "z8l gmail tabs primary social promotions updates forums" },
-  { section: "threadlist", label: "Double-click a thread", keywords: "rename archive unread pop out double click" },
-  { section: "threadlist", label: "Middle-click a thread", keywords: "middle click wheel aux read unread archive trash delete todo to do remind pin mute spam pop rename" },
-  { section: "threadlist", label: "Hover actions", keywords: "gutter buttons archive read top bottom point hover" },
-  { section: "general", label: "Sent mailbox", keywords: "legacy sent folder" },
-  { section: "team", label: "Team members", keywords: "teammates domain work email" },
-  { section: "accounts", label: "Google", keywords: "sign in sign out mailbox sync" },
-  { section: "accounts", label: "Updates", keywords: "version build check github release" },
-  { section: "stats", label: "Stats for nerds", keywords: "heatmap recipients hours volume emails per day activity" },
-  { section: "theme", label: "Color mode", keywords: "light dark system appearance" },
+  { section: "general", label: "Waiting", keywords: "reply sent last done control mark done dismiss automation" },
+  { section: "general", label: "Sign-in codes", keywords: "otp verification code 2fa two factor auto-archive archive automation" },
+  { section: "general", label: "Separate Sent folder", keywords: "legacy sent mailbox folder mailboxes" },
+  { section: "compose", label: "Send shortcut", keywords: "modified send shift enter send archive unread todo mute pin done next review" },
+  { section: "compose", label: "@ mentions", keywords: "mention cc remove deleted name" },
+  { section: "compose", label: "Apple Intelligence", keywords: "ai summaries drafted replies draft on-device" },
+  { section: "compose", label: "Signature", keywords: "sign-off signoff template html" },
+  { section: "compose", label: "Slash commands", keywords: "slash snippets built-in commands quote" },
+  { section: "compose", label: "Built-in commands", keywords: "slash quote" },
+  { section: "compose", label: "Snippets", keywords: "slash custom html" },
+  { section: "theme", label: "Color mode", keywords: "light dark mode system appearance" },
   { section: "theme", label: "Color theme", keywords: "preset custom tokens gradient hue" },
+  { section: "theme", label: "Layout", keywords: "horizontal vertical single pane breakpoint" },
   { section: "theme", label: "Composer glass", keywords: "opacity blur transparent sheet" },
+  { section: "theme", label: "Composer during preview", keywords: "attachment preview modal composer visible draft" },
   { section: "theme", label: "App icon", keywords: "dock light dark clear" },
   { section: "theme", label: "Window traffic lights", keywords: "close minimize zoom" },
-  { section: "threads", label: "Profile pictures", keywords: "avatar photo pfp site icon face circle" },
-  { section: "threads", label: "Long runs", keywords: "collapse same sender digest auto" },
-  { section: "threads", label: "Width", keywords: "comfortable wide full column composer max width" },
-  { section: "threads", label: "Quotes", keywords: "quoted reply chips peek" },
-  { section: "threads", label: "Message length", keywords: "preview collapse long message" },
-  { section: "threadlist", label: "Layout", keywords: "thread list preset classic subject first compact conversation custom rows" },
-  { section: "threadlist", label: "Row", keywords: "top line sender subject preview time right edge after sender" },
-  { section: "threadlist", label: "Details", keywords: "density unread dot bold background avatars initials attachment reply count read" },
-  { section: "labels", label: "Your labels", keywords: "tags color hotkey" },
-  { section: "slash", label: "Built-in commands", keywords: "slash quote" },
-  { section: "slash", label: "Snippets", keywords: "slash custom html" },
-  { section: "signature", label: "Signature", keywords: "sign-off template" },
+  { section: "threadlist", label: "Inbox sort", keywords: "z8l gmail tabs primary social promotions updates forums behavior" },
+  { section: "threadlist", label: "Double-click a thread", keywords: "rename archive unread pop out double click behavior" },
+  { section: "threadlist", label: "Middle-click a thread", keywords: "middle click wheel aux read unread archive trash delete todo to do remind pin mute spam pop rename behavior" },
+  { section: "threadlist", label: "Hover actions", keywords: "gutter buttons archive read top bottom point hover behavior" },
+  { section: "threadlist", label: "Layout", keywords: "thread list preset classic subject first compact conversation custom rows appearance" },
+  { section: "threadlist", label: "Row", keywords: "top line sender subject preview time right edge after sender appearance" },
+  { section: "threadlist", label: "Details", keywords: "density unread dot bold background avatars initials attachment reply count read appearance" },
+  { section: "reading", label: "Sender icons", keywords: "avatar photo pfp site icon face circle fill profile pictures" },
+  { section: "reading", label: "Collapse repeated messages", keywords: "long runs collapse same sender digest auto" },
+  { section: "reading", label: "Width", keywords: "comfortable wide full column composer max width" },
+  { section: "reading", label: "Quotes", keywords: "quoted reply chips peek" },
+  { section: "reading", label: "Collapse long messages after", keywords: "message preview length collapse long message" },
+  { section: "reading", label: "Your team", keywords: "team members teammates domain work email alignment right side" },
+  { section: "shortcuts", label: "What Copy writes", keywords: "copy thread link clipboard target" },
+  { section: "labels", label: "Your labels", keywords: "tags color hotkey sidebar show hide" },
   { section: "review", label: "Reviewer groups", keywords: "members reviewers" },
   { section: "review", label: "Default delay", keywords: "15 min 1 hr 3 hr until approved" },
   { section: "review", label: "Notify me on Send early votes", keywords: "vote notification" },
   { section: "review", label: "Quiet hours", keywords: "window weekdays timezone send" },
-  { section: "integrations", label: "Grok Bot", keywords: "grok summarize" },
-  { section: "integrations", label: "Muse", keywords: "muse summarize cmd shift m" },
-  { section: "integrations", label: "HubSpot", keywords: "crm" },
-  { section: "integrations", label: "Slack", keywords: "slack channel" },
-  { section: "integrations", label: "Linear", keywords: "linear issue attach create" },
-  { section: "integrations", label: "TickTick", keywords: "ticktick todo task token" },
+  { section: "integrations", label: "Grok Bot", keywords: "integrations grok summarize" },
+  { section: "integrations", label: "Muse", keywords: "integrations muse summarize cmd shift m" },
+  { section: "integrations", label: "HubSpot", keywords: "integrations crm" },
+  { section: "integrations", label: "Slack", keywords: "integrations slack channel" },
+  { section: "integrations", label: "Linear", keywords: "integrations linear issue attach create" },
+  { section: "integrations", label: "TickTick", keywords: "integrations ticktick todo task token" },
+  { section: "stats", label: "Stats for nerds", keywords: "heatmap recipients hours volume emails per day activity" },
+  { section: "accounts", label: "Google", keywords: "sign in sign out mailbox sync" },
+  { section: "accounts", label: "Local search", keywords: "search local hybrid semantic gmail index" },
+  { section: "accounts", label: "Downloads", keywords: "download folder attachments save" },
+  { section: "accounts", label: "Updates", keywords: "version build check github release" },
 ];
 
 export function settingsFindId(label: string): string {

@@ -13,11 +13,11 @@ import {
   Plus,
   Quote,
   Send,
-  Sparkles,
   Tag,
   User,
   Users,
 } from "lucide-react";
+import { AppleIntelligenceIcon } from "./AppleIntelligenceIcon";
 import { Avatar } from "./Avatar";
 import { ComposerAttachmentChip } from "./AttachmentViews";
 import { ComposerColorMenus } from "./ComposerColorMenus";
@@ -289,7 +289,7 @@ function slashIcon(icon: SlashMenuItem["icon"]) {
     case "label":
       return <Tag {...props} />;
     case "draft":
-      return <Sparkles {...props} />;
+      return <AppleIntelligenceIcon size={props.size} />;
     case "plus":
       return <Plus {...props} />;
     default:
@@ -2935,7 +2935,7 @@ export function Composer({
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={onDraftReply}
                     >
-                      <Sparkles size={15} strokeWidth={1.75} aria-hidden />
+                      <AppleIntelligenceIcon size={15} />
                     </button>
                   ) : null}
                   {showHubSpot ? (

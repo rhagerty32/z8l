@@ -5287,6 +5287,58 @@ button.theme-color-swatch:focus-visible {
   display: none;
 }
 
+/* Inline link from one settings tab to a related one (Labels ↔ Sidebar). */
+.settings-cross-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--accent, var(--text));
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.settings-cross-link:hover,
+.settings-cross-link:focus-visible {
+  color: var(--text);
+}
+
+/* "Your team" section nested in the Reading scroll body: size to content. */
+.settings-body > .settings-team-section {
+  flex: none;
+  overflow: visible;
+}
+
+/* Back row above a Compose sub-page editor (Signature / Slash commands). */
+.settings-compose-back-row {
+  padding: 14px 22px 0;
+}
+
+.settings-compose-back-row .settings-page-back {
+  margin-bottom: 0;
+}
+
+/* Divider label grouping related sections inside a settings tab. */
+.settings-group-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 26px 0 2px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.settings-group-head::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
 .settings-general-body {
   flex: 1 1 0;
   min-height: 0;
@@ -7434,6 +7486,27 @@ button.theme-color-swatch:focus-visible {
   height: var(--conv-row-height);
   box-sizing: border-box;
   overflow: hidden;
+}
+
+/* Settings › Appearance › Composer during preview off: dock (composer +
+   peek) stays visible in place but UNDER the preview scrim (z-index 38)
+   and modal — dimmed like the rest of the app, not gone, not interactive.
+   The .is-preview-open rule raises the dock to 39; this more specific
+   rule keeps it at its resting 5. DOM stays mounted so draft and focus
+   survive; the modal reserves no bottom space and centers full-window. */
+.thread-pane.is-preview-open > .composer-dock.is-preview-composer-under {
+  z-index: 5;
+  pointer-events: none;
+}
+
+.composer-dock.is-preview-composer-under > * {
+  pointer-events: none !important;
+}
+
+.list-rows > .conv-row.is-list-ghost {
+  pointer-events: none;
+  z-index: 1;
+  background: var(--bg-list);
 }
 
 .conv-row.is-forward-sub .tl-line.is-top > .tl-sender:first-child {
@@ -10936,6 +11009,269 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   color: var(--text-3);
 }
 
+/*
+ * Summary peek: glassy strip peeking above the composer, same material
+ * as the composer card (shared declarations above). Absolute overlay
+ * anchored to the dock's top edge — zero layout shift; bottom 24px is
+ * tucked behind the composer card (wrap paints above it). Animates only
+ * itself (transform/opacity on the strip), never the dock ancestor, so
+ * backdrop sampling stays intact.
+ */
+.summary-peek {
+  position: absolute;
+  left: 28px;
+  right: 28px;
+  bottom: calc(100% - 24px);
+  z-index: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 14px 32px;
+  box-sizing: border-box;
+  pointer-events: auto;
+  cursor: pointer;
+  outline: none;
+  animation: summary-peek-in 300ms cubic-bezier(0.2, 0, 0, 1);
+  transition:
+    transform 200ms cubic-bezier(0.2, 0, 0, 1),
+    left 200ms cubic-bezier(0.2, 0, 0, 1),
+    right 200ms cubic-bezier(0.2, 0, 0, 1),
+    padding-bottom 200ms cubic-bezier(0.2, 0, 0, 1),
+    box-shadow 200ms ease;
+}
+
+@keyframes summary-peek-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/*
+ * Hover bridge: the lift moves the strip's box (top +10px, bottom +32px,
+ * sides out 8px), so the raw box is a moving hover target — a cursor near
+ * an edge falls off mid-lift, the strip drops back under it, and hover
+ * oscillates (worst on the refresh button, where the click also swaps in
+ * the spinner). This invisible extension makes the hover area the union
+ * of resting and lifted geometry plus the gap down to the composer, so
+ * the pointer can never be ejected by the strip's own motion. It paints
+ * nothing and sits behind the strip; the composer wrap (z-index 1) still
+ * wins hit-testing over the part tucked behind it.
+ */
+.summary-peek::before {
+  content: "";
+  position: absolute;
+  inset: -14px -10px -36px;
+  z-index: -1;
+  pointer-events: auto;
+}
+
+/*
+ * Hover / pinned / refreshing: lifts fully out, 8px gap above the
+ * composer. Refreshing latches the lifted state for the whole
+ * regeneration, so hover geometry cannot change under the cursor that
+ * just clicked refresh.
+ */
+.summary-peek:hover,
+.summary-peek.is-pinned,
+.summary-peek.is-refreshing,
+.summary-peek:focus-visible {
+  transform: translateY(-32px);
+  left: 20px;
+  right: 20px;
+  padding-bottom: 10px;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 3%),
+    0 14px 36px rgb(0 0 0 / 0.22);
+}
+
+.summary-peek-mark {
+  flex: none;
+  margin-top: 2px;
+  color: var(--action, var(--text-2));
+}
+
+.summary-peek-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  /* Height fits the summary: one line is a compact strip, two lines a
+     taller one. Line-count changes animate in the component (WAAPI on
+     the strip); scroll clearance follows data-lines in Thread. */
+  margin: 0;
+  font-size: var(--type-body);
+  line-height: 1.4;
+  color: var(--text);
+  display: -webkit-box;
+  /* Safety only: the prompt caps summaries at ~25 words so this clamp
+     should never actually truncate at typical pane widths. */
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-wrap: balance;
+}
+
+/* Refreshing: previous summary stays readable, just quieter. */
+.summary-peek-text.is-refreshing {
+  opacity: 0.55;
+  transition: opacity 200ms ease;
+}
+
+/* First load: one soft skeleton line where the summary will land. The
+   prompt targets a single sentence, so one line is the expected height;
+   a two-line summary grows the strip smoothly when it lands. */
+.summary-peek-skeleton {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: calc(var(--type-body) * 1.4);
+  box-sizing: border-box;
+}
+
+.summary-peek-skeleton-line {
+  display: block;
+  width: 72%;
+  height: 9px;
+  border-radius: 5px;
+  background: linear-gradient(
+    100deg,
+    color-mix(in srgb, var(--text) 10%, transparent) 40%,
+    color-mix(in srgb, var(--text) 20%, transparent) 50%,
+    color-mix(in srgb, var(--text) 10%, transparent) 60%
+  );
+  background-size: 220% 100%;
+  animation: summary-peek-skeleton-sweep 1.4s ease-in-out infinite;
+}
+
+@keyframes summary-peek-skeleton-sweep {
+  from {
+    background-position: 130% 0;
+  }
+  to {
+    background-position: -90% 0;
+  }
+}
+
+.summary-peek-mark.is-loading {
+  animation: summary-peek-mark-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes summary-peek-mark-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.summary-peek-tag {
+  flex: none;
+  margin-top: 3px;
+  font-size: var(--type-caption);
+  color: var(--text-3);
+  transition: opacity var(--motion-fast) ease;
+}
+
+.summary-peek:hover .summary-peek-tag,
+.summary-peek.is-pinned .summary-peek-tag,
+.summary-peek.is-refreshing .summary-peek-tag,
+.summary-peek:focus-within .summary-peek-tag {
+  opacity: 0;
+}
+
+.summary-peek-actions {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  /* Invisible buttons must not be hover/click targets at rest: hovering
+     one would lift the strip and move the button under the cursor. */
+  pointer-events: none;
+  transition: opacity var(--motion-fast) ease;
+}
+
+.summary-peek:hover .summary-peek-actions,
+.summary-peek.is-pinned .summary-peek-actions,
+.summary-peek.is-refreshing .summary-peek-actions,
+.summary-peek:focus-within .summary-peek-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.summary-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  transition: background var(--motion-fast) ease, color var(--motion-fast) ease;
+  -webkit-app-region: no-drag;
+}
+
+.summary-icon-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.summary-icon-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Refresh in flight: the icon itself spins so the click visibly landed. */
+.summary-icon-btn.is-spinning svg {
+  animation: summary-refresh-spin 0.9s linear infinite;
+}
+
+@keyframes summary-refresh-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .summary-icon-btn.is-spinning svg {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .summary-peek {
+    animation: summary-peek-fade 120ms linear;
+    transition: none;
+  }
+  .summary-peek-skeleton-line,
+  .summary-peek-mark.is-loading {
+    animation: none;
+  }
+}
+
+@keyframes summary-peek-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Composer card paints over the strip's tucked bottom edge. */
+.thread-pane > .composer-dock > .composer-wrap {
+  position: relative;
+  z-index: 1;
+}
+
 .thread-heading {
   min-width: 0;
   flex: 1;
@@ -11711,9 +12047,238 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   inset: 0;
 }
 
+/* Audio tiles have live controls (play, waveform scrub) under that overlay;
+   without this the overlay eats their clicks and the tile just opens. */
+.attach-tile-preview.is-audio::after {
+  content: none;
+}
+
+/* Audio tile: a reserved top strip holds the time (left) and the Download/Drive
+   hover actions (right), so the actions never cover the player below — play
+   button on the left, waveform across the tile. */
+.attach-tile-preview.is-audio {
+  aspect-ratio: auto;
+  padding: 10px 12px;
+  box-sizing: border-box;
+}
+
+.attach-tile.is-compact .attach-tile-preview.is-audio {
+  aspect-ratio: auto;
+  padding: 8px 10px;
+}
+
+.attach-audio-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  /* Strip for time + hover actions (actions sit at top:8px, height:28px on the
+     tile; the player row starts below them). */
+  padding-top: 32px;
+}
+
+.attach-audio-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--iz-chip-border);
+  border-radius: 999px;
+  background: var(--iz-chip-bg);
+  color: var(--text);
+  box-shadow: 0 2px 8px color-mix(in srgb, #000 30%, transparent);
+  cursor: default;
+  transition: opacity 120ms ease, transform 120ms ease, background 120ms ease;
+}
+
+.attach-audio-play.is-tile {
+  position: static;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  opacity: 1;
+  transform: none;
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: none;
+}
+
+.attach-tile.is-compact .attach-audio-play.is-tile {
+  width: 34px;
+  height: 34px;
+}
+
+.attach-audio-play:hover {
+  background: var(--iz-chip-hover);
+}
+
+.attach-audio-play.is-tile:hover {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.attach-audio-play:active {
+  background: var(--iz-chip-press);
+}
+
+.attach-audio-play svg {
+  margin-left: 1px;
+}
+
+.attach-audio-spin {
+  animation: attach-audio-spin 900ms linear infinite;
+}
+
+@keyframes attach-audio-spin {
+  to { transform: rotate(360deg); }
+}
+
+.attach-audio-wave.is-tile {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  cursor: pointer;
+}
+
+.attach-audio-tile-time {
+  position: absolute;
+  top: 4px;
+  left: 2px;
+  color: var(--text-3);
+  font-size: var(--type-kicker, 12px);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+}
+
+/* Audio preview: waveform player in the viewer card. */
+.attach-preview-card.has-audio {
+  width: min(680px, calc(100vw - 40px));
+}
+
+.attach-audio-player {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 18px 14px 10px;
+  box-sizing: border-box;
+}
+
+.attach-audio-play.is-large {
+  position: static;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  opacity: 1;
+  transform: none;
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--text);
+}
+
+.attach-audio-play.is-large:hover {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.attach-audio-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.attach-audio-wave {
+  position: relative;
+  height: 56px;
+  touch-action: none;
+}
+
+.attach-audio-wave.is-seekable {
+  cursor: pointer;
+}
+
+/* Two identical bar layers: muted unplayed underneath, saturated accent played
+   on top clipped to the progress fraction. The clip edge glides linearly
+   between timeupdate ticks (~4/sec) instead of recoloring bar by bar. */
+.attach-audio-wave-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.attach-audio-wave-layer > span {
+  flex: 1;
+  min-width: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 15%, transparent);
+}
+
+.attach-audio-wave-layer.is-played > span {
+  background: color-mix(in srgb, var(--accent) 88%, var(--text));
+}
+
+.attach-audio-wave-played {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transition: clip-path 300ms linear;
+}
+
+.attach-audio-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 88%, var(--text));
+  opacity: 0.55;
+  pointer-events: none;
+  transition: left 300ms linear;
+}
+
+/* While scrubbing, the edge tracks the pointer exactly — no glide lag. */
+.attach-audio-wave.is-scrubbing .attach-audio-wave-played,
+.attach-audio-wave.is-scrubbing .attach-audio-playhead {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .attach-audio-wave-played,
+  .attach-audio-playhead {
+    transition: none;
+  }
+}
+
+.attach-audio-times {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  color: var(--text-3);
+  font-size: var(--type-kicker, 12px);
+  font-variant-numeric: tabular-nums;
+}
+
 .attach-tile.is-compact {
   width: 148px;
   flex: none;
+}
+
+/* Audio tiles run wider than standard tiles so the waveform gets its own
+   space — duration and hover actions live in the strip above it, never on
+   top of the bars. */
+.attach-tile.is-compact.is-audio {
+  width: min(320px, 100%);
+}
+
+.thread-file-rail .attach-tile.is-audio {
+  grid-column: 1 / -1;
+  width: min(420px, 100%);
+  justify-self: start;
 }
 
 .attach-tile.is-compact .attach-tile-preview {
@@ -12045,8 +12610,18 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 }
 
 .thread-scroll-end {
-  height: var(--composer-cover, 200px);
+  /* Composer cover + summary peek cover (0 when summaries are off or
+     dismissed; set in Thread.tsx) so the last message scrolls fully
+     clear of the peek strip above the composer. */
+  height: calc(var(--composer-cover, 200px) + var(--summary-peek-cover, 0px));
   pointer-events: none;
+  transition: height 240ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thread-scroll-end {
+    transition: none;
+  }
 }
 
 /* Short threads sit on the composer. A long thread still scrolls, with the latest message at the bottom.
@@ -12061,7 +12636,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   width: min(var(--thread-read), 100%);
   max-width: 100%;
   min-width: 0;
-  min-height: calc(100% - var(--composer-cover, 180px));
+  min-height: calc(100% - var(--composer-cover, 180px) - var(--summary-peek-cover, 0px));
   margin-inline: auto;
   container-type: inline-size;
   container-name: thread;
@@ -13837,6 +14412,16 @@ a.person-popover-row:hover span {
   pointer-events: none;
 }
 
+/* Docked attachment preview open: the composer sits above the full-window
+   scrim (z-index 38) so drafting continues undimmed. Deliberately no
+   transform/opacity animation on the dock: a transformed ancestor becomes
+   the backdrop root for the composer card's backdrop-filter, so the glass
+   stops sampling the thread behind it and flashes clear while it moves.
+   The composer stays perfectly still; only the scrim fades under it. */
+.thread-pane.is-preview-open > .composer-dock {
+  z-index: 39;
+}
+
 .composer-card {
   border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
   border-radius: 10px;
@@ -13846,7 +14431,8 @@ a.person-popover-row:hover span {
 }
 
 /* T3 composer shell: one glass sheet. Opacity is --glass-opacity (default 80%). */
-.thread-pane .composer-card {
+.thread-pane .composer-card,
+.thread-pane .summary-peek {
   border: 1px solid color-mix(in srgb, #fff 5%, transparent);
   border-radius: 16px;
   background: color-mix(in srgb, var(--bg-elev) var(--glass-opacity, 80%), transparent);
@@ -13855,7 +14441,8 @@ a.person-popover-row:hover span {
   backdrop-filter: blur(16px) saturate(1.08);
 }
 
-:root[data-theme="light"] .thread-pane .composer-card {
+:root[data-theme="light"] .thread-pane .composer-card,
+:root[data-theme="light"] .thread-pane .summary-peek {
   border-color: rgb(0 0 0 / 8%);
   box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
   -webkit-backdrop-filter: blur(12px) saturate(1.14);
@@ -13863,7 +14450,8 @@ a.person-popover-row:hover span {
 }
 
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme]) .thread-pane .composer-card {
+  :root:not([data-theme]) .thread-pane .composer-card,
+  :root:not([data-theme]) .thread-pane .summary-peek {
     border-color: rgb(0 0 0 / 8%);
     box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
     -webkit-backdrop-filter: blur(12px) saturate(1.14);
@@ -13872,7 +14460,8 @@ a.person-popover-row:hover span {
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .thread-pane .composer-card {
+  .thread-pane .composer-card,
+  .thread-pane .summary-peek {
     background: var(--bg-elev);
   }
 }
@@ -21330,10 +21919,152 @@ a.person-popover-row:hover span {
   inset: 0;
   z-index: 110;
   display: grid;
+  /* Explicit minmax(0, 1fr) tracks: an implicit auto track sizes to the
+     card's max-content, and text/docx/sheet content has an enormous
+     max-content (unwrapped lines), so place-items centered the card
+     inside an oversized track that overflowed right and under the
+     composer. The track must be the overlay's content box. */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   place-items: center;
+  box-sizing: border-box;
   padding: 28px 20px;
-  background: color-mix(in srgb, var(--bg) 28%, rgb(0 0 0 / 0.58));
+  /* Same scrim as the plugin modals (.slack-send-backdrop). */
+  background: rgba(0, 0, 0, 0.2);
+  animation: plugin-backdrop-in 0.16s var(--ease-out);
   -webkit-app-region: no-drag;
+}
+
+/*
+ * Docked preview: a modal over the entire app, exactly like the plugin
+ * modals — full-window scrim, centered card — except the composer dock is
+ * raised above the scrim (z-index 39 while .is-preview-open) so drafting
+ * stays visible and usable. With Settings › Appearance › Composer during
+ * preview off, the dock instead stays under the scrim (dimmed, inert) and
+ * the reserve below drops to the plain window margin. Scrim z-index 38
+ * dims the shell chrome but
+ * stays under composer popovers (slash menu 40, menus 50), toasts,
+ * settings, and plugin modals (80). Bottom padding reserves the summary
+ * peek + composer height measured against the window
+ * (--preview-reserve-bottom, set in Thread.tsx from the dock/peek rects,
+ * lifted peek included, + 16px gap) so the card never slides under the
+ * draft or the strip. It transitions when the composer grows/shrinks
+ * while a preview is open, so the card resizes smoothly instead of
+ * jumping; the dock itself never transforms, keeping its glass sampling.
+ */
+.attach-preview-overlay.is-docked {
+  position: fixed;
+  inset: 0;
+  z-index: 38;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  padding: 28px 20px var(--preview-reserve-bottom, calc(var(--composer-cover, 140px) + 24px));
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.2);
+  animation: plugin-backdrop-in 0.16s var(--ease-out);
+  transition: padding-bottom 240ms cubic-bezier(0.2, 0, 0, 1);
+  container-type: size;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .attach-preview-overlay,
+  .attach-preview-overlay.is-docked {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* Every docked card is capped by the reserved overlay box, not the
+   viewport, so no attachment type can extend under the composer. */
+.attach-preview-overlay.is-docked > .attach-preview-card {
+  max-height: 100%;
+  min-height: 0;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.attach-preview-overlay.is-docked .inline-zoom-scrim {
+  display: none;
+}
+
+.attach-preview-overlay.is-docked > .attach-preview-card.file-preview-card {
+  max-width: min(880px, 100%);
+  max-height: 100%;
+  min-width: 0;
+}
+
+.attach-preview-overlay.is-docked > .attach-preview-card.has-audio {
+  width: min(680px, 100%);
+}
+
+.attach-preview-card.has-audio > .attach-preview-body {
+  width: 100%;
+  align-self: stretch;
+}
+
+.attach-preview-overlay.is-docked > .attach-preview-card.file-preview-card.has-sheet {
+  min-width: min(560px, 100%);
+  max-width: min(1120px, 100%);
+  max-height: 100%;
+}
+
+.attach-preview-overlay.is-docked > .file-preview-card > .attach-preview-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-width: 100%;
+  max-height: none;
+}
+
+.attach-preview-overlay.is-docked > .file-preview-card > .attach-preview-body.has-sheet {
+  max-height: none;
+}
+
+.attach-preview-overlay.is-docked .attach-preview-pages {
+  width: max-content;
+  max-width: 100%;
+  margin-inline: auto;
+  align-items: center;
+}
+
+.attach-preview-overlay.is-docked .attach-pdf-page {
+  max-width: 100%;
+  margin-inline: auto;
+}
+
+.attach-preview-overlay.is-docked .attach-preview-zoom > .attach-preview-img,
+.attach-preview-overlay.is-docked.is-inline-zoom .attach-preview-zoom > .attach-preview-img {
+  width: auto;
+  max-width: 100%;
+  /* Card chrome (header + footer + padding) comes out of the overlay height. */
+  max-height: calc(100cqh - 150px);
+  margin-inline: auto;
+}
+
+.attach-preview-overlay.is-docked > .file-preview-card > .attach-preview-body.has-text {
+  width: min(760px, 100%);
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.attach-preview-overlay.is-docked .attach-preview-text-wrap {
+  width: 100%;
+}
+
+.attach-preview-overlay.is-docked > .file-preview-card > .attach-preview-body.has-docx {
+  width: min(760px, 100%);
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.attach-preview-overlay.is-docked .docx-preview {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.attach-preview-overlay.is-docked > .file-preview-card > .attach-preview-body:has(.empty-state) {
+  justify-content: center;
 }
 
 .attach-preview-card {
@@ -21924,6 +22655,11 @@ mark.attach-find-hit.is-current {
   --dl-ok-ink: #ffffff;
   --dl-ok-wash: color-mix(in srgb, #1f7a4d 14%, transparent);
   --dl-ok-hover: color-mix(in srgb, #1f7a4d 24%, transparent);
+  /* Opaque glass for download success/finder states, which can sit over
+     attachment imagery (tile actions, inline preview actions): the
+     transparent wash read as clear text there. */
+  --dl-ok-chip: color-mix(in srgb, var(--dl-ok) 18%, var(--iz-chip-bg));
+  --dl-ok-chip-hover: color-mix(in srgb, var(--dl-ok) 28%, var(--iz-chip-bg));
 }
 
 :root[data-theme="dark"] {
@@ -22038,16 +22774,31 @@ mark.attach-find-hit.is-current {
 .ghost-chip.dl-morph:is([data-phase="check"], [data-phase="finder"]):is(:disabled, :focus-visible, .is-selected),
 .file-preview-card .attach-preview-actions .ghost-chip.dl-morph:is([data-phase="check"], [data-phase="finder"]),
 .file-preview-card .attach-preview-actions .ghost-chip.dl-morph:is([data-phase="check"], [data-phase="finder"]):is(:disabled, :focus-visible, .is-selected) {
-  background: var(--dl-ok-wash);
+  background: var(--dl-ok-chip);
+  border-color: color-mix(in srgb, var(--dl-ok) 45%, var(--iz-chip-border));
   color: var(--dl-ok);
   opacity: 1;
-  box-shadow: none;
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 22%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 .ghost-chip.dl-morph:is([data-phase="check"], [data-phase="finder"]):hover:not(:disabled),
 .file-preview-card .attach-preview-actions .ghost-chip.dl-morph:is([data-phase="check"], [data-phase="finder"]):hover:not(:disabled) {
-  background: var(--dl-ok-hover);
+  background: var(--dl-ok-chip-hover);
   color: var(--dl-ok);
+}
+
+/* On an attachment tile the success chip sits over the image itself: the
+   transparent wash read as clear text. Keep it an opaque glass chip. */
+.attach-tile-action.ghost-chip.dl-morph:is([data-phase="check"], [data-phase="finder"]),
+.attach-tile-action.ghost-chip.dl-morph:is([data-phase="check"], [data-phase="finder"]):is(:hover, :disabled, :focus-visible, .is-selected) {
+  background: var(--dl-ok-chip);
+  border-color: color-mix(in srgb, var(--dl-ok) 45%, var(--iz-chip-border));
+  color: var(--dl-ok);
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 22%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 .ghost-chip.dl-morph[data-phase="failed"],
@@ -22131,13 +22882,13 @@ mark.attach-find-hit.is-current {
 
 .hidden-popover-act:is([data-phase="check"], [data-phase="finder"]),
 .hidden-popover-act:is([data-phase="check"], [data-phase="finder"]):is(:disabled, :focus-visible) {
-  background: var(--dl-ok-wash);
+  background: var(--dl-ok-chip);
   color: var(--dl-ok);
   opacity: 1;
 }
 
 .hidden-popover-act:is([data-phase="check"], [data-phase="finder"]):hover:not(:disabled) {
-  background: var(--dl-ok-hover);
+  background: var(--dl-ok-chip-hover);
   color: var(--dl-ok);
 }
 
@@ -22160,7 +22911,7 @@ mark.attach-find-hit.is-current {
 .menu button.dl-menu-item.is-dl-ok:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add):not(.react-slot):hover,
 .menu button.dl-menu-item.is-dl-ok:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add):not(.react-slot):focus-visible,
 .menu button.dl-menu-item.is-dl-ok:not(.ghost-chip):not(.primary-chip):not(.send-later-wake):not(.send-later-preset):not(.send-later-preset-remove):not(.send-later-add):not(.react-slot).is-active {
-  background: var(--dl-ok-wash);
+  background: var(--dl-ok-chip);
   color: var(--dl-ok);
 }
 
@@ -23417,6 +24168,56 @@ mark.attach-find-hit.is-current {
   height: 18px;
   display: block;
   border-radius: 0;
+}
+
+.ticktick-notes {
+  resize: vertical;
+  min-height: 64px;
+  line-height: 1.45;
+}
+
+/* Height is pinned to the measured stage (see TickTickSend) so sections that
+   load in after open — tags, error, done — grow the modal smoothly on the
+   same 0.32s ease as the Linear popover instead of snapping. */
+.ticktick-popover.is-resizing {
+  transition: none;
+}
+
+.ticktick-field-in {
+  animation: ticktick-field-in 0.28s var(--ease-out) both;
+}
+
+@keyframes ticktick-field-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.ticktick-list-select {
+  transition: opacity var(--motion-med) var(--ease-out);
+}
+
+.ticktick-list-select.is-loading {
+  opacity: 0.55;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ticktick-popover.is-placed {
+    transition: none;
+  }
+
+  .ticktick-field-in {
+    animation: none;
+  }
+
+  .ticktick-list-select {
+    transition: none;
+  }
 }
 
 .ticktick-tags {
@@ -31861,4 +32662,431 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 
 .tl-pane .tl-option .pref-switch {
   flex: none;
+}
+
+/* Contact page: full profile in place of the thread pane. Primary action
+   tokens, not --accent: the color theme stores the selection gray in
+   --accent, which made this read as disabled. */
+.person-popover-profile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 32px;
+  margin-top: 2px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--action);
+  color: var(--action-ink);
+  font-size: var(--type-caption);
+  font-weight: 620;
+  cursor: pointer;
+}
+
+.person-popover-profile:hover,
+.person-popover-profile.is-selected {
+  background: var(--action-hover);
+}
+
+.person-popover-profile:active {
+  background: var(--action-press);
+}
+
+.person-popover-profile:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.person-popover-profile span {
+  opacity: 0.65;
+  font-weight: 560;
+}
+
+.contact-page {
+  outline: none;
+}
+
+.contact-page-scroll {
+  overflow-y: auto;
+  min-height: 0;
+  padding: 18px 28px 40px;
+}
+
+.contact-page-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px 4px 5px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--type-caption);
+  font-weight: 560;
+  cursor: pointer;
+}
+
+.contact-page-back:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+
+.contact-page-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 14px;
+}
+
+.contact-page-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.contact-page-meta h1 {
+  margin: 0;
+  font-size: var(--type-h1);
+  font-weight: 680;
+  letter-spacing: -0.03em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contact-page-role {
+  margin: 2px 0 0;
+  color: var(--text-2);
+  font-size: var(--type-body);
+}
+
+.contact-page-line {
+  margin: 2px 0 0;
+  color: var(--text-3);
+  font-size: var(--type-caption);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contact-page-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.contact-page-new {
+  min-height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #10140f;
+  font-size: var(--type-caption);
+  font-weight: 620;
+  cursor: pointer;
+}
+
+.contact-page-new:hover {
+  background: color-mix(in srgb, var(--accent) 88%, #fff);
+}
+
+.contact-page-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--type-caption);
+  font-weight: 560;
+  cursor: pointer;
+}
+
+.contact-page-action:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.contact-page-action.is-on {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elev));
+  color: color-mix(in srgb, var(--accent) 72%, var(--text));
+}
+
+.contact-page-action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.contact-page-action.is-icon {
+  padding: 0 7px;
+}
+
+.contact-page-edit {
+  max-width: 420px;
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-elev);
+}
+
+.contact-page-stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 22px;
+}
+
+.contact-page-stat {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-elev);
+}
+
+.contact-page-stat strong {
+  display: block;
+  font-size: var(--type-h2);
+  font-weight: 680;
+  letter-spacing: -0.03em;
+}
+
+.contact-page-stat span {
+  color: var(--text-3);
+  font-size: var(--type-caption);
+}
+
+.contact-page-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 28px;
+  margin-top: 26px;
+  align-items: start;
+}
+
+@media (max-width: 980px) {
+  .contact-page-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .contact-page-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.contact-page-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.contact-page-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-3);
+}
+
+.contact-page-search input {
+  width: 150px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-caption);
+  outline: none;
+}
+
+.contact-page-empty {
+  color: var(--text-3);
+  font-size: var(--type-caption);
+}
+
+.contact-page-threads {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.contact-page-thread {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 11px 14px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--bg-elev);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.contact-page-thread:hover {
+  background: color-mix(in srgb, var(--bg-elev) 82%, var(--hover));
+}
+
+.contact-page-thread-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.contact-page-thread-subject {
+  display: block;
+  font-size: var(--type-body);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contact-page-thread-preview {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-3);
+  font-size: var(--type-caption);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contact-page-thread-meta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-3);
+  font-size: var(--type-caption);
+  white-space: nowrap;
+}
+
+.contact-page-unread {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.contact-page-more {
+  margin-top: 10px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--type-caption);
+  font-weight: 580;
+  cursor: pointer;
+}
+
+.contact-page-more:hover {
+  text-decoration: underline;
+}
+
+.contact-page-side {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+.contact-page-side .person-popover-kicker {
+  margin-bottom: 10px;
+}
+
+.contact-page-files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.contact-page-links {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.contact-page-link {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  color: var(--text-2);
+  font-size: var(--type-caption);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+a.contact-page-link:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.contact-page-link-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.contact-page-link-badge.is-hubspot {
+  color: #ff7a59;
+}
+
+.contact-page-notes-scope {
+  color: var(--text-3);
+  font-size: var(--type-kicker);
+}
+
+.contact-page-notes textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--bg-elev);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-body);
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+
+.contact-page-notes textarea:focus {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.contact-page-notes-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  color: var(--text-3);
+  font-size: var(--type-kicker);
 }

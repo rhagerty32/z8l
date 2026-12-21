@@ -12,6 +12,7 @@ import { profileEnabled, profileGmailSwitch, profileNote } from "./profile";
 import { beginSearchResultsLayout, endSearchResultsLayout, getAppPrefs, isThreadMuted, setThreadMuted, subscribeAppPrefs } from "./appPrefs";
 import { readLayoutMode } from "./verticalLayout";
 import { noteThreadOpened } from "./replyFocus";
+import { OtpAutoArchiveScheduler } from "./otpAutoArchive.ts";
 import { noteOpenedThread } from "./viewHistory";
 import { messagesForList } from "./conversationFace";
 import { conversationTitle, snippet } from "./format";
@@ -53,7 +54,7 @@ import { createReviewActions } from "./reviewActions";
 import { missingGoogleClientMessage } from "./oauthSetupCopy";
 import { popThreadQuery } from "./popThread";
 import { NotificationOpenQueue } from "./notificationOpen";
-import { mailMatches } from "./mailSearch";
+import { mailMatches, uuidSearchConversationIDs, uuidSearchQuery } from "./mailSearch";
 import { filesPreview, invitesPreview, isUiPreviewEnv, mailSearchPreview, smartCardsPreview, spacesPreview } from "./uiPreview";
 import type {
   Account,
@@ -102,6 +103,7 @@ import { bindingsEqual, type ShortcutBinding } from "./shortcuts";
 import { initialsFrom, selfEmailSet } from "./person";
 import { belongsInSentBox } from "./sentList.ts";
 import { applyContactOverrides, subscribeContactOverrides, syncContactOverridesWithDisk } from "./contactOverrides";
+import { syncContactNotesWithDisk } from "./contactNotes";
 import { cutAtQuote } from "./signatureQuote";
 import { applyingProfile, parseProfile } from "./personProfile";
 import { signForSend } from "./signatureStore";
@@ -201,19 +203,45 @@ import { localFirstIds, mergeAfter } from "./localSearch/remoteMerge.ts";
 
 export type SettingsSection =
   | "general"
-  | "team"
+  | "compose"
   | "accounts"
   | "stats"
   | "theme"
   | "shortcuts"
   | "labels"
-  | "signature"
-  | "slash"
   | "integrations"
   | "review"
   | "sidebar"
   | "threadlist"
-  | "threads";
+  | "reading";
+
+/** Pre-reorganization section ids (deep links, view history) land on their new home. */
+const LEGACY_SETTINGS_SECTIONS: Record<string, SettingsSection> = {
+  team: "reading",
+  threads: "reading",
+  signature: "compose",
+  slash: "compose",
+};
+
+const SETTINGS_SECTIONS = new Set<string>([
+  "general",
+  "compose",
+  "accounts",
+  "stats",
+  "theme",
+  "shortcuts",
+  "labels",
+  "integrations",
+  "review",
+  "sidebar",
+  "threadlist",
+  "reading",
+]);
+
+export function resolveSettingsSection(section: string): SettingsSection {
+  if (SETTINGS_SECTIONS.has(section)) return section as SettingsSection;
+  return LEGACY_SETTINGS_SECTIONS[section] ?? "general";
+}
 
 export type AppState = {
   account: Account | null;
@@ -239,6 +267,8 @@ export type AppState = {
   settingsSection: SettingsSection;
   /** A Space is open: it replaces the thread list and reader. The spaces themselves are a sidebar folder. */
   spacesOpen: boolean;
+  /** Contact page open for this address: it replaces the thread pane, list stays. Null when closed. */
+  contactPageEmail: string | null;
   uiPreview: boolean;
   oauthConfigured: boolean;
   scheduleConfigured: boolean;
@@ -303,6 +333,7 @@ type VolatileKey =
   | "listFill"
   | "settingsSection"
   | "spacesOpen"
+  | "contactPageEmail"
   | "threadLayout";
 
 export type StableState = Omit<AppState, VolatileKey>;
@@ -321,6 +352,7 @@ const VOLATILE_KEYS: ReadonlySet<string> = new Set<VolatileKey>([
   "listFill",
   "settingsSection",
   "spacesOpen",
+  "contactPageEmail",
   "threadLayout",
 ]);
 
@@ -369,6 +401,7 @@ let state: AppState = {
   settingsOpen: false,
   settingsSection: "general",
   spacesOpen: false,
+  contactPageEmail: null,
   uiPreview: false,
   oauthConfigured: false,
   scheduleConfigured: false,
@@ -619,6 +652,61 @@ function applyUnarchiveMove(id: string) {
   const conversation = state.conversations.find((c) => c.id === id);
   if (!conversation || conversation.mailbox !== "archive") return;
   moveMailbox(id, "inbox");
+}
+
+const OTP_AUTO_ARCHIVE_HANDLED_KEY = "z8l.otpAutoArchiveHandled";
+let otpAutoArchive: OtpAutoArchiveScheduler | null = null;
+
+/**
+ * Sign-in code threads archive themselves about 30 seconds after they land
+ * (Settings › General). Silent undo: ⌘Z still brings one back, but there is
+ * no toast for mail the reader never asked to see. See otpAutoArchive.ts.
+ */
+function observeOtpAutoArchive() {
+  if (!showsMail(state)) return;
+  otpAutoArchive ??= new OtpAutoArchiveScheduler({
+    isEnabled: () => getAppPrefs().otpAutoArchive,
+    // moveMailbox closes the composer, so composing anywhere defers the archive.
+    isInteracting: (id) =>
+      state.composing ||
+      state.selectedID === id ||
+      layoutHasID(state.threadLayout, id) ||
+      getThreadMultiSelect().ids.includes(id),
+    current: (id) => {
+      const conversation = state.conversations.find((item) => item.id === id);
+      return conversation ? { conversation, messages: state.messages[id] } : undefined;
+    },
+    archive: (id) => {
+      const conversation = state.conversations.find((item) => item.id === id);
+      if (!conversation || conversation.mailbox !== "inbox") return;
+      applyArchiveMove(id);
+      recordMailboxUndo(
+        {
+          label: "Archived",
+          silent: true,
+          undo: () => applyUnarchiveMove(id),
+          redo: () => applyArchiveMove(id),
+        },
+        null,
+      );
+    },
+    loadHandled: () => {
+      try {
+        const parsed: unknown = JSON.parse(localStorage.getItem(OTP_AUTO_ARCHIVE_HANDLED_KEY) ?? "[]");
+        return Array.isArray(parsed) ? parsed.filter((key): key is string => typeof key === "string") : [];
+      } catch {
+        return [];
+      }
+    },
+    saveHandled: (keys) => {
+      try {
+        localStorage.setItem(OTP_AUTO_ARCHIVE_HANDLED_KEY, JSON.stringify(keys));
+      } catch {
+        // Storage full or unavailable: worst case a restored code thread re-archives.
+      }
+    },
+  });
+  otpAutoArchive.observe(state.conversations, state.messages);
 }
 
 function applySetSpamMove(id: string, spam: boolean) {
@@ -1060,6 +1148,9 @@ function set(patch: Partial<AppState> | ((prev: AppState) => AppState)) {
     writeOpenThread(state.account.email, readingClosed ? null : state.selectedID);
   }
   emit();
+  if (state.conversations !== prev.conversations || state.messages !== prev.messages) {
+    observeOtpAutoArchive();
+  }
   if (
     labelSyncReady &&
     (state.gmailLabels !== prev.gmailLabels || Boolean(state.google) !== Boolean(prev.google))
@@ -3199,6 +3290,7 @@ function startSnoozeClock() {
 
 export async function boot() {
   await syncContactOverridesWithDisk();
+  void syncContactNotesWithDisk();
   const api = desktopAPI();
   if (!api || typeof api.bootstrap !== "function") {
     const previewSearch = mailSearchPreview();
@@ -3501,6 +3593,7 @@ export function actions() {
         nav,
         composing: false,
         spacesOpen: false,
+        contactPageEmail: null,
         todoLingerId: nav.kind === "todo" ? state.todoLingerId : null,
       });
       if (profileNav) {
@@ -3559,6 +3652,7 @@ export function actions() {
           ...prev,
           selectedID: id,
           composing: false,
+          contactPageEmail: null,
           todoLingerId:
             prev.todoLingerId && prev.todoLingerId === prev.selectedID && id !== prev.selectedID ? null : prev.todoLingerId,
           conversations: conversationsMarkingRead(prev.conversations, clearID ? [clearID] : []),
@@ -3687,17 +3781,29 @@ export function actions() {
         composing: false,
         settingsOpen: false,
         spacesOpen: false,
+        contactPageEmail: null,
       });
       actions().selectConversation(id);
     },
 
     /** Show Spaces in place of the thread list and reader. The mail view comes back on the next nav. */
     openSpaces() {
-      set({ spacesOpen: true, composing: false, settingsOpen: false });
+      set({ spacesOpen: true, composing: false, settingsOpen: false, contactPageEmail: null });
     },
 
     closeSpaces() {
       if (state.spacesOpen) set({ spacesOpen: false });
+    },
+
+    /** Contact page in place of the thread pane. The selected thread stays selected underneath. */
+    openContactPage(email: string) {
+      const key = email.trim().toLowerCase();
+      if (!key) return;
+      set({ contactPageEmail: key, composing: false, settingsOpen: false, spacesOpen: false });
+    },
+
+    closeContactPage() {
+      if (state.contactPageEmail) set({ contactPageEmail: null });
     },
 
     setSearch(search: string) {
@@ -3717,6 +3823,22 @@ export function actions() {
     searchGmail(query: string) {
       const trimmed = query.trim();
       if (!trimmed) return;
+      // A pasted local DB UUID resolves against the local store only;
+      // Gmail and the text index have nothing to add and would empty the list.
+      if (uuidSearchQuery(trimmed)) {
+        cancelRemoteSearch();
+        set({
+          search: trimmed,
+          remoteSearch: {
+            query: trimmed,
+            ids: uuidSearchConversationIDs(state.conversations, state.messages, trimmed),
+            loading: false,
+            exhausted: true,
+            error: null,
+          },
+        });
+        return;
+      }
       const gen = beginRemoteSearch();
       set({
         search: trimmed,
@@ -4048,6 +4170,7 @@ export function actions() {
       if (composeHasContent(state.compose) || openComposeDraftId) parkOpenCompose();
       set({
         composing: true,
+        contactPageEmail: null,
         selectedID: null,
         threadLayout: null,
         composeReturnId: state.selectedID ?? state.composeReturnId,
@@ -5266,12 +5389,12 @@ export function actions() {
       );
     },
 
-    openSettings(section: SettingsSection = "general") {
-      set({ settingsOpen: true, composing: false, settingsSection: section });
+    openSettings(section: SettingsSection | string = "general") {
+      set({ settingsOpen: true, composing: false, settingsSection: resolveSettingsSection(section) });
     },
 
-    selectSettingsSection(section: SettingsSection) {
-      set({ settingsSection: section });
+    selectSettingsSection(section: SettingsSection | string) {
+      set({ settingsSection: resolveSettingsSection(section) });
     },
 
     closeSettings() {
@@ -6826,6 +6949,7 @@ subscribeWaitingDismiss(() => {
 });
 subscribeAppPrefs(() => {
   externalListVersion += 1;
+  observeOtpAutoArchive();
   if (getAppPrefs().waitingEnabled || state.nav.kind !== "waiting") return;
   actions().selectNav(defaultInboxNav(getAppPrefs().inboxSortMode));
 });

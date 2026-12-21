@@ -37,7 +37,7 @@ import { placeAnchoredPopover, restoreContextMenuFocus } from "./ContextMenu";
 
 type ListField = "phones" | "websites" | "addresses";
 
-function ContactEditForm({
+export function ContactEditForm({
   draft,
   onChange,
   onSave,
@@ -640,6 +640,25 @@ export function PersonProfilePopover({
             })}
           </div>
         </section>
+      ) : null}
+      {!isSelf && !editing && !viewingSignature ? (
+        <button
+          type="button"
+          className={["person-popover-profile", selectedKey === "profile" ? "is-selected" : ""].filter(Boolean).join(" ")}
+          data-person-item=""
+          data-person-key="profile"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            close(false);
+            actions().openContactPage(person.email);
+          }}
+          onFocus={() => setSelectedKey("profile")}
+          onPointerEnter={() => setSelectedKey("profile")}
+        >
+          View full profile
+          <span aria-hidden="true">↵</span>
+        </button>
       ) : null}
       {edited && !editing ? (
         <button

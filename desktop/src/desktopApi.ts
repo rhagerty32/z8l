@@ -1,4 +1,7 @@
+import type { ContactHistory } from "../electron/contactHistory.ts";
 import type { StatsFacts } from "../electron/statsFacts.ts";
+
+export type { ContactFileRow, ContactHistory, ContactStats, ContactThreadRow } from "../electron/contactHistory.ts";
 import type { AttachmentFileStage } from "./attachmentFileDrag.ts";
 import type { AttachmentDrag } from "./attachmentDrag.ts";
 import type { LoadOlderRequest, LoadOlderResult } from "./olderMail.ts";
@@ -353,6 +356,29 @@ export type DraftReplyResult = {
   signOff: string;
 };
 
+export type SummaryRequest = {
+  conversationID: string;
+  /** Summarize one long email instead of the whole thread. */
+  messageID?: string;
+  /** Cache lookup only, never generate. A miss or stale row returns status "miss". */
+  cachedOnly?: boolean;
+  /** Bypass a matching cache row and regenerate (the peek's refresh button). */
+  force?: boolean;
+};
+
+export type SummaryOutcome =
+  | {
+      status: "ok";
+      summary: string;
+      generatedAt: number;
+      /** True when served from the local cache without running the model. */
+      cached: boolean;
+    }
+  | { status: "miss" }
+  | { status: "empty" }
+  | { status: "unavailable"; help: string }
+  | { status: "error"; message: string };
+
 export type NotificationShowResult = {
   ok: boolean;
   reason?: "unsupported" | "invalid" | "denied" | "failed";
@@ -687,8 +713,14 @@ export type DesktopAPI = {
   }) => Promise<Bootstrap>;
   loadContactOverrides?: () => Promise<Record<string, unknown>>;
   saveContactOverrides?: (overrides: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  loadContactNotes?: () => Promise<Record<string, unknown>>;
+  saveContactNotes?: (notes: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  /** Contact page history/files/stats folded from the local mail cache. No Gmail traffic. */
+  contactHistory?: (email: string) => Promise<ContactHistory>;
   draftStatus?: () => Promise<DraftStatus>;
   draftReply?: (prompt: string) => Promise<DraftReplyResult>;
+  /** On-device Apple Intelligence summary, cached in SQLite until the thread changes. */
+  summary?: (request: SummaryRequest) => Promise<SummaryOutcome>;
   hubspotStatus?: () => Promise<{ configured: boolean }>;
   hubspotSetToken?: (token: string) => Promise<{ configured: boolean }>;
   hubspotSearch?: (query: string) => Promise<HubSpotRecord[]>;

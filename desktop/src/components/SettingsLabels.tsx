@@ -356,7 +356,10 @@ export function SettingsLabels({ state }: { state: AppState }) {
           <h2>Labels</h2>
           <p>
             Colors stay on this device. Click or ↵ a chip to bind a key that toggles the label on the open
-            thread.
+            thread.{" "}
+            <button type="button" className="settings-cross-link" onClick={() => actions().selectSettingsSection("sidebar")}>
+              Choose which labels show in Sidebar →
+            </button>
           </p>
         </div>
         <div className="settings-header-actions">

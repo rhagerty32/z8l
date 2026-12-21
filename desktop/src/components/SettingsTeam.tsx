@@ -23,7 +23,8 @@ function rowKey(id: string) {
   return `${LIST}:${id}`;
 }
 
-export function SettingsTeam({ state }: { state: AppState }) {
+/** "Your team" section inside Settings › Reading (was its own tab). */
+export function SettingsTeamSection({ state }: { state: AppState }) {
   const prefs = useAppPrefs();
   const paneRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -118,7 +119,7 @@ export function SettingsTeam({ state }: { state: AppState }) {
   return (
     <div
       ref={paneRef}
-      className={drafting ? "settings-general is-editing" : "settings-general"}
+      className={drafting ? "settings-general settings-team-section is-editing" : "settings-general settings-team-section"}
       onKeyDown={onPaneKeyDown}
       onBlur={(event) => {
         const next = event.relatedTarget;
@@ -126,15 +127,8 @@ export function SettingsTeam({ state }: { state: AppState }) {
         setFocusedId(null);
       }}
     >
-      <header className="settings-header">
-        <div>
-          <h2>Team members</h2>
-          <p>Who sits on your side of a thread.</p>
-        </div>
-      </header>
-      <div className="settings-body settings-general-body">
         <GeneralSection
-          kicker="Team members"
+          kicker="Your team"
           note="In a thread with people outside the team, teammates sit on the right with you. If the thread is only your team, only you stay on the right."
         >
           {people.length === 0 ? (
@@ -216,7 +210,6 @@ export function SettingsTeam({ state }: { state: AppState }) {
           )}
           {status ? <p className="general-settings-status">{status}</p> : null}
         </GeneralSection>
-      </div>
     </div>
   );
 }

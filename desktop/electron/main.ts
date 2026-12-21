@@ -59,7 +59,8 @@ import {
   scheduleSnoozeNotification,
   type SnoozeNotificationPayload,
 } from "./scheduledNotifications.js";
-import { draftStatus, generateDraftReply } from "./appleIntelligence.js";
+import { draftStatus, generateDraftReply, generateSummary } from "./appleIntelligence.js";
+import { getOrGenerateSummary, type SummaryRequest } from "./summaries.js";
 import {
   hubspotConfigured,
   logHubSpotEmail,
@@ -121,8 +122,9 @@ import {
   writeMailWatchPrefs,
 } from "./mailWatchMain.js";
 import { NotificationOpenRouter } from "./notificationOpenRouter.js";
+import { loadContactNotes, saveContactNotes, setContactNotesPath } from "./contactNotesStore.js";
 import { loadContactOverrides, saveContactOverrides, setContactOverridesPath } from "./contactOverridesStore.js";
-import { contactOverridesPath, prefsPath } from "./paths.js";
+import { contactNotesPath, contactOverridesPath, prefsPath } from "./paths.js";
 import {
   capturePlacement,
   launchFrame,
@@ -789,8 +791,46 @@ function registerIpc() {
   });
   ipcMain.handle("z8l:contact-overrides:load", () => loadContactOverrides());
   ipcMain.handle("z8l:contact-overrides:save", (_event, overrides: unknown) => saveContactOverrides(overrides));
+  ipcMain.handle("z8l:contact-notes:load", () => loadContactNotes());
+  ipcMain.handle("z8l:contact-notes:save", (_event, notes: unknown) => saveContactNotes(notes));
+  ipcMain.handle("z8l:contact-history", (_event, email: unknown) =>
+    mailStore.contactHistory(typeof email === "string" ? email : ""),
+  );
   ipcMain.handle("z8l:draft-status", () => draftStatus());
   ipcMain.handle("z8l:draft-reply", (_event, prompt: string) => generateDraftReply(prompt));
+  ipcMain.handle("z8l:summary", (_event, payload: unknown) => {
+    const body = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+    const request: SummaryRequest = {
+      conversationID: typeof body.conversationID === "string" ? body.conversationID : "",
+      messageID: typeof body.messageID === "string" && body.messageID ? body.messageID : undefined,
+      cachedOnly: body.cachedOnly === true,
+      force: body.force === true,
+    };
+    if (!request.conversationID) return { status: "empty" as const };
+    return getOrGenerateSummary(
+      {
+        store: mailStore.summaries(),
+        loadThread: (conversationID) => {
+          const conversation = mailStore.readConversation(conversationID);
+          if (!conversation) return null;
+          const messages = mailStore.readThread(conversationID);
+          const emails = [
+            ...conversation.participantEmails,
+            ...messages.map((message) => message.from),
+          ];
+          const self = syncWorker.signedInAccount();
+          return {
+            subject: conversation.subject,
+            messages,
+            people: mailStore.readPeople(emails),
+            selfEmails: new Set(self ? [self] : []),
+          };
+        },
+        generate: generateSummary,
+      },
+      request,
+    );
+  });
   ipcMain.handle("z8l:hubspot-status", () => ({ configured: hubspotConfigured() }));
   ipcMain.handle("z8l:hubspot-set-token", async (_event, token: string) => {
     const trimmed = String(token ?? "").trim();
@@ -1181,6 +1221,7 @@ app.whenReady().then(() => {
   installAppMenu();
   bindAppUpdater();
   setContactOverridesPath(contactOverridesPath);
+  setContactNotesPath(contactNotesPath);
   migratePluginSecrets();
   registerIpc();
   primeNotificationCenter();

@@ -16,7 +16,6 @@ import {
   removeMutedSender,
   requestDesktopNotifications,
   setThreadMuted,
-  MODIFIED_SEND_ACTIONS,
   useAppPrefs,
   WAITING_DISMISS_CONTROLS,
 } from "../appPrefs";
@@ -224,13 +223,13 @@ export function SettingsGeneral({ state }: { state: AppState }) {
       <header className="settings-header">
         <div>
           <h2>General</h2>
-          <p>Notifications, mutes, and mailboxes.</p>
+          <p>Notifications, waiting, mutes, and automation.</p>
         </div>
       </header>
       <div ref={generalBodyRef} className="settings-body settings-general-body">
         <GeneralSection
           kicker="Notifications"
-          note="Your own sends are skipped. With this on, a background watcher still banners after you quit, including ⌘Q, about once a minute. macOS may ask you to allow the login item. Send a test banner here. The first run should prompt for permission in System Settings."
+          note="Your own sends are skipped. Banners keep arriving after you quit, about once a minute; macOS may ask you to allow the login item."
           extra={
             prefs.desktopNotificationsEnabled ? (
               <button
@@ -274,42 +273,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
           ) : null}
         </GeneralSection>
 
-        <GeneralSection
-          kicker="Modified send"
-          note="⇧⌘↵ sends, then runs this action. ⌘↵ still sends the draft. The default is Send with review."
-          extra={
-            <ReviewFieldMenu
-              className="is-settings"
-              label="Modified send"
-              showLabel={false}
-              value={prefs.modifiedSend}
-              options={MODIFIED_SEND_ACTIONS.map((option) => ({
-                id: option.id,
-                label: option.title,
-                detail: option.detail,
-              }))}
-              onChange={(id) => {
-                const choice = MODIFIED_SEND_ACTIONS.find((option) => option.id === id);
-                if (choice) patchAppPrefs({ modifiedSend: choice.id });
-              }}
-            />
-          }
-        />
-
-        <GeneralSection
-          kicker="Compose"
-          note="An @ name adds that person to Cc. With this on, deleting that name removes them from Cc. A person who was already on Cc stays."
-        >
-          <ToggleRow
-            label="Remove from Cc when the @ name is deleted"
-            on={prefs.mentionDropCc}
-            onChange={(on) => patchAppPrefs({ mentionDropCc: on })}
-          />
-        </GeneralSection>
-
-        <DownloadFolderSetting />
-
-        <LocalSearchSetting />
+<SettingsGroupHead title="Automation" />
 
         <GeneralSection kicker="Mutes" note="Muted threads and muted senders never banner.">
           <div className="general-mute-links">
@@ -363,16 +327,13 @@ export function SettingsGeneral({ state }: { state: AppState }) {
               }}
             />
           }
-        />
-
-        {prefs.waitingEnabled ? (
-          <GeneralSection
-            kicker="Done control"
-            note="How you mark a waiting thread as not needing a reply."
-            extra={
+        >
+          {prefs.waitingEnabled ? (
+            <div className="pref-toggle-row">
+              <span>Mark done with</span>
               <ReviewFieldMenu
                 className="is-settings"
-                label="Done control"
+                label="Mark done with"
                 showLabel={false}
                 value={prefs.waitingDismissControl}
                 options={WAITING_DISMISS_CONTROLS.map((option) => ({
@@ -385,16 +346,30 @@ export function SettingsGeneral({ state }: { state: AppState }) {
                   if (choice) patchAppPrefs({ waitingDismissControl: choice.id });
                 }}
               />
-            }
-          />
-        ) : null}
+            </div>
+          ) : null}
+        </GeneralSection>
 
         <GeneralSection
-          kicker="Sent mailbox"
+          kicker="Sign-in codes"
+          note="Threads carrying a sign-in code archive themselves about 30 seconds after they land, once you have had a chance to copy the code. A thread you have open waits until you move on. Undo with ⌘Z."
+          extra={
+            <PrefSwitch
+              label="Auto-archive sign-in codes"
+              on={prefs.otpAutoArchive}
+              onChange={(on) => patchAppPrefs({ otpAutoArchive: on })}
+            />
+          }
+        />
+
+        <SettingsGroupHead title="Mailboxes" />
+
+        <GeneralSection
+          kicker="Separate Sent folder"
           note="Sent mail stays in the inbox by default, like a chat. Turn this on for a separate Sent folder."
           extra={
             <PrefSwitch
-              label="Sent mailbox (legacy)"
+              label="Separate Sent folder"
               on={prefs.legacySentMailbox}
               onChange={(on) => {
                 patchAppPrefs({ legacySentMailbox: on });
@@ -553,7 +528,59 @@ function MuteSettingsPage({
   );
 }
 
-function LocalSearchSetting() {
+export function AppleIntelligenceSetting() {
+  const prefs = useAppPrefs();
+  const ai = prefs.appleIntelligence;
+  const [status, setStatus] = useState<{ available: boolean; help: string } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void desktopAPI()
+      ?.draftStatus?.()
+      .then((next) => {
+        if (!cancelled) setStatus(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const patch = (next: Partial<typeof ai>) =>
+    patchAppPrefs({ appleIntelligence: { ...ai, ...next } });
+  return (
+    <GeneralSection
+      kicker="Apple Intelligence"
+      note={
+        status && !status.available
+          ? status.help
+          : "On-device drafting and summaries. Turn this off to stop all Apple Intelligence features in z8l."
+      }
+      extra={
+        <PrefSwitch
+          label="Apple Intelligence"
+          on={ai.enabled}
+          onChange={(on) => patch({ enabled: on })}
+        />
+      }
+    >
+      {ai.enabled ? (
+        <div className="pref-control-stack">
+          <ToggleRow
+            label="Drafted replies"
+            on={ai.draftedReplies}
+            onChange={(on) => patch({ draftedReplies: on })}
+          />
+          <ToggleRow
+            label="Summaries"
+            on={ai.summaries}
+            onChange={(on) => patch({ summaries: on })}
+          />
+        </div>
+      ) : null}
+    </GeneralSection>
+  );
+}
+
+export function LocalSearchSetting() {
   const api = desktopAPI();
   const [pref, setPref] = useState<{ enabled: boolean; locked: boolean } | null>(null);
   useEffect(() => {
@@ -564,7 +591,7 @@ function LocalSearchSetting() {
   const enabled = pref?.enabled ?? true;
   return (
     <GeneralSection
-      kicker="Search"
+      kicker="Local search"
       note={
         pref?.locked
           ? "Z8L_LOCAL_SEARCH is set, so this switch cannot change it."
@@ -575,7 +602,7 @@ function LocalSearchSetting() {
   );
 }
 
-function DownloadFolderSetting() {
+export function DownloadFolderSetting() {
   const api = desktopAPI();
   const [folder, setFolder] = useState<{ path: string; custom: boolean } | null>(null);
   useEffect(() => {
@@ -604,6 +631,15 @@ function DownloadFolderSetting() {
         {folder?.path ?? "Downloads"}
       </p>
     </GeneralSection>
+  );
+}
+
+/** Divider label grouping related sections inside a settings tab. */
+export function SettingsGroupHead({ title }: { title: string }) {
+  return (
+    <div className="settings-group-head" aria-hidden="true">
+      <span>{title}</span>
+    </div>
   );
 }
 
@@ -703,7 +739,7 @@ export function PrefSwitch({
   );
 }
 
-function ToggleRow({
+export function ToggleRow({
   label,
   on,
   onChange,

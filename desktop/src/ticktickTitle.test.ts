@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ticktickRespondTitle, ticktickSenderName, ticktickThreadContents } from "./ticktickTitle.ts";
+import { ticktickRespondTitle, ticktickSenderName, ticktickTaskContent, ticktickThreadContents } from "./ticktickTitle.ts";
 import type { Conversation, Message } from "./types.ts";
 
 const conversation = {
@@ -44,6 +44,27 @@ test("the sender is the latest inbound message, not you", () => {
     { email: "ryan@example.com", displayName: "Ryan Hagerty", color: "green" },
   );
   assert.equal(name, "Sean Hagerty");
+});
+
+test("task content puts custom notes first, then subject, link, and thread", () => {
+  const content = ticktickTaskContent({
+    subject: "Quote request",
+    link: "https://mail.google.com/mail/u/0/#inbox/abc",
+    notes: "  Ask about the bulk discount.\nBring the pricing sheet.  ",
+    thread: "Sean Hagerty\nNeed the quote.",
+  });
+  assert.equal(
+    content,
+    "Ask about the bulk discount.\nBring the pricing sheet.\n\nQuote request\n\nhttps://mail.google.com/mail/u/0/#inbox/abc\n\nSean Hagerty\nNeed the quote.",
+  );
+});
+
+test("task content is unchanged when notes are empty", () => {
+  assert.equal(
+    ticktickTaskContent({ subject: "Quote request", link: "https://example.com/thread", notes: "   " }),
+    "Quote request\n\nhttps://example.com/thread",
+  );
+  assert.equal(ticktickTaskContent({ subject: "Quote request", link: "" }), "Quote request");
 });
 
 test("thread contents keep each message sender and text", () => {

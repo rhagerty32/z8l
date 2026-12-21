@@ -7,7 +7,7 @@ import { openPluginModal, pluginModalSnapshot, subscribePluginModal } from "../p
 import { getState } from "../store";
 import { refreshTickTickStatus, TICKTICK_PREVIEW_PROJECTS, TICKTICK_PREVIEW_TAGS, useTickTick } from "../ticktickStore";
 import { ticktickAllDayDueDate, ticktickLocalTimeZone } from "../ticktickDue";
-import { ticktickRespondTitle, ticktickSenderName, ticktickThreadContents } from "../ticktickTitle";
+import { ticktickRespondTitle, ticktickSenderName, ticktickTaskContent, ticktickThreadContents } from "../ticktickTitle";
 import { DayWhenField, type DayWhenFieldHandle } from "./ScheduleCalendar";
 import type { Conversation, Message } from "../types";
 import { isUiPreviewEnv } from "../uiPreview";
@@ -58,6 +58,7 @@ export function TickTickPopover({
   const state = getState();
   const defaultTitle = ticktickRespondTitle(ticktickSenderName(conversation, messages, state.people, state.account));
   const [title, setTitle] = useState(defaultTitle);
+  const [notes, setNotes] = useState("");
   const [projects, setProjects] = useState(preview ? TICKTICK_PREVIEW_PROJECTS : []);
   const [projectId, setProjectId] = useState(preview ? TICKTICK_PREVIEW_PROJECTS[0].id : "");
   const [tags, setTags] = useState<TickTickTag[]>(preview ? TICKTICK_PREVIEW_TAGS : []);
@@ -67,8 +68,13 @@ export function TickTickPopover({
   const [phase, setPhase] = useState<"loading" | "idle" | "saving" | "done">(preview ? "idle" : "loading");
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState("");
+  const [frameHeight, setFrameHeight] = useState<number | null>(null);
+  const [tagsArrived, setTagsArrived] = useState(false);
+  const [resizingNotes, setResizingNotes] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const dueRef = useRef<DayWhenFieldHandle>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const edited = useRef(false);
   const closeTimer = useRef<number | null>(null);
 
@@ -97,7 +103,10 @@ export function TickTickPopover({
         } else {
           setError(projectResult.reason instanceof Error ? projectResult.reason.message : "Could not load TickTick lists.");
         }
-        if (tagResult.status === "fulfilled") setTags(tagResult.value);
+        if (tagResult.status === "fulfilled") {
+          setTags(tagResult.value);
+          if (tagResult.value.length > 0) setTagsArrived(true);
+        }
         setPhase("idle");
       },
     );
@@ -105,6 +114,35 @@ export function TickTickPopover({
       cancelled = true;
     };
   }, [preview]);
+
+  // Same measured-height pattern as the Linear modal: pin the popover to the
+  // stage height so late-arriving sections (tags, error, done) transition the
+  // modal height instead of snapping it taller.
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    const popover = popoverRef.current;
+    if (!stage || !popover) return;
+    const measure = () => {
+      const style = getComputedStyle(popover);
+      const extra =
+        parseFloat(style.paddingTop) +
+        parseFloat(style.paddingBottom) +
+        parseFloat(style.borderTopWidth) +
+        parseFloat(style.borderBottomWidth);
+      setFrameHeight(Math.ceil(stage.offsetHeight + extra));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [phase, tags.length, projects.length, error, done]);
+
+  useEffect(() => {
+    if (!resizingNotes) return;
+    const stop = () => setResizingNotes(false);
+    window.addEventListener("pointerup", stop);
+    return () => window.removeEventListener("pointerup", stop);
+  }, [resizingNotes]);
 
   const finish = (nextTitle: string) => {
     setDone(nextTitle);
@@ -130,13 +168,12 @@ export function TickTickPopover({
     }
     setPhase("saving");
     setError(null);
-    const link = threadLink(conversation.gmailThreadID);
-    const parts = [subject, link];
-    if (includeThread) {
-      const thread = ticktickThreadContents(messages, state.people);
-      if (thread) parts.push(thread);
-    }
-    const content = parts.filter(Boolean).join("\n\n");
+    const content = ticktickTaskContent({
+      subject,
+      link: threadLink(conversation.gmailThreadID),
+      notes,
+      thread: includeThread ? ticktickThreadContents(messages, state.people) : "",
+    });
     const dueDate = dueDay ? ticktickAllDayDueDate(dueDay) : "";
     try {
       const result = await desktopAPI()?.ticktickCreate?.({
@@ -165,6 +202,7 @@ export function TickTickPopover({
     }
     if (event.key === "Enter" && event.target instanceof HTMLInputElement && event.target.type === "checkbox") return;
     if (event.key === "Enter" && event.target instanceof HTMLButtonElement) return;
+    if (event.key === "Enter" && event.target instanceof HTMLTextAreaElement && !event.metaKey && !event.ctrlKey) return;
     if (event.key === "Enter") {
       event.preventDefault();
       void create();
@@ -175,18 +213,20 @@ export function TickTickPopover({
     <div className="slack-send-root ticktick-root">
       <button className="slack-send-backdrop" type="button" tabIndex={-1} aria-label="Close" onClick={onClose} />
       <div
-        className="slack-send-popover linear-popover is-placed is-center"
+        ref={popoverRef}
+        className={`slack-send-popover linear-popover ticktick-popover is-placed is-center${resizingNotes ? " is-resizing" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-label="TickTick"
+        style={frameHeight ? { height: frameHeight } : undefined}
         onKeyDown={onKey}
       >
+        <div ref={stageRef} className="linear-stage">
         <header className="slack-send-head">
           <img src={ticktickIcon} alt="" width={22} height={22} />
           <div className="slack-send-head-copy">
             <span className="slack-send-kicker">Plugin</span>
             <h2>TickTick</h2>
-            <p>{subject}</p>
           </div>
         </header>
         {phase === "done" ? (
@@ -214,9 +254,23 @@ export function TickTickPopover({
               />
             </label>
             <label className="plugin-field">
+              <span>Notes</span>
+              <textarea
+                className="settings-text-input ticktick-notes"
+                value={notes}
+                rows={3}
+                placeholder="Add details to the task…"
+                aria-label="TickTick task notes"
+                aria-keyshortcuts="Meta+Enter"
+                disabled={phase === "saving"}
+                onChange={(event) => setNotes(event.target.value)}
+                onPointerDown={() => setResizingNotes(true)}
+              />
+            </label>
+            <label className="plugin-field">
               <span>List</span>
               <select
-                className="settings-text-input"
+                className={`settings-text-input ticktick-list-select${phase === "loading" ? " is-loading" : ""}`}
                 value={projectId}
                 aria-label="TickTick list"
                 disabled={phase === "loading" || phase === "saving"}
@@ -235,7 +289,7 @@ export function TickTickPopover({
               <DayWhenField ref={dueRef} value={dueDay} disabled={phase === "saving"} label="TickTick due date" onChange={setDueDay} />
             </div>
             {tags.length > 0 ? (
-              <div className="plugin-field">
+              <div className={`plugin-field${tagsArrived ? " ticktick-field-in" : ""}`}>
                 <span>Tags</span>
                 <div className="ticktick-tags" role="group" aria-label="TickTick tags">
                   {tags.map((tag) => {
@@ -266,7 +320,7 @@ export function TickTickPopover({
               />
               <span>Add the thread contents to the task</span>
             </label>
-            {error ? <p className="linear-send-error">{error}</p> : null}
+            {error ? <p className="linear-send-error ticktick-field-in">{error}</p> : null}
             <footer className="linear-send-foot slack-send-actions">
               <button className="ghost-chip" type="button" onClick={onClose}>
                 Cancel
@@ -277,6 +331,7 @@ export function TickTickPopover({
             </footer>
           </>
         )}
+        </div>
       </div>
     </div>,
     document.body,

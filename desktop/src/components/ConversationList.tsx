@@ -22,10 +22,12 @@ import { initialsFrom, selfEmailSet } from "../person";
 import { visibleThreadMessages } from "../reactionRules";
 import { Icon, SplitSlotIcon } from "../icons";
 import { eventMatchesShortcut, getBinding, useShortcutBindings } from "../shortcuts";
+import { acceptNavRepeat } from "../holdRepeat";
 import { defaultInboxNav, mailboxListTitle, resolveNav } from "../inboxSort";
 import { desktopAPI } from "../desktopApi";
 import { backfillWire } from "../backfillPlan";
 import { backTopWanted } from "../listBackTop";
+import { LIST_MOTION_TIMING, planListMotion, shouldAnimateListMotion } from "../listMotion";
 import { listPrefixKey, loadOlderRequest, OLDER_MISS_CAP, OLDER_NEAR_PX, olderFollowUp } from "../olderMail";
 import { remoteNavCount } from "../sidebarCounts";
 import { showsMail } from "../signedOut";
@@ -193,7 +195,9 @@ function handleRowChromeKeys(
     !event.ctrlKey
   ) {
     event.preventDefault();
-    actions().selectRelative(event.key === "ArrowDown" ? 1 : -1);
+    // Holding ↑/↓ keeps moving at the same throttled rate as holding J/K.
+    const direction = event.key === "ArrowDown" ? 1 : -1;
+    if (acceptNavRepeat(direction, event.repeat)) actions().selectRelative(direction);
   }
 }
 
@@ -801,6 +805,78 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     remoteHere !== null &&
     remoteHere > 0 &&
     Boolean(olderRequest);
+
+  // t3code-style list motion: archive/new-mail rows fade+travel while
+  // siblings FLIP-slide (150ms ease-out, WAAPI). Only rendered (virtual
+  // window) rows animate; nav/search changes and bulk updates snap.
+  const listMotionPrev = useRef<{ key: string; ids: string[]; rendered: Set<string>; els: Map<string, HTMLElement> } | null>(null);
+  const listMotionKey = `${JSON.stringify(state.nav)}|${searchQuery}|${rowHeight}`;
+  useLayoutEffect(() => {
+    const container = rowsRef.current;
+    const ids = rest.map((c) => c.id);
+    const renderedEls = new Map<string, HTMLElement>();
+    container?.querySelectorAll<HTMLElement>(".conv-row[data-conversation-id]:not(.is-list-ghost)").forEach((el) => {
+      renderedEls.set(el.dataset.conversationId!, el);
+    });
+    const prev = listMotionPrev.current;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (prev && prev.key === listMotionKey && container) {
+      const plan = planListMotion({
+        prevIds: prev.ids,
+        nextIds: ids,
+        rendered: new Set(renderedEls.keys()),
+        prevRendered: prev.rendered,
+        rowHeight,
+      });
+      if (shouldAnimateListMotion(plan, reduced)) {
+        // Pin every animation to the current timeline tick so motion starts
+        // in the same frame as the data change, not on the next frame's
+        // animation update (the perceived slight delay).
+        const startTime = document.timeline.currentTime;
+        const startNow = (animation: Animation | undefined) => {
+          if (animation && typeof startTime === "number") animation.startTime = startTime;
+        };
+        for (const move of plan.moves) {
+          startNow(renderedEls.get(move.id)?.animate(
+            [{ transform: `translateY(${move.offset}px)` }, { transform: "translateY(0px)" }],
+            LIST_MOTION_TIMING,
+          ));
+        }
+        for (const enter of plan.enters) {
+          startNow(renderedEls.get(enter.id)?.animate(
+            [
+              { opacity: 0, transform: `translateY(${enter.travel}px)` },
+              { opacity: 1, transform: "translateY(0px)" },
+            ],
+            LIST_MOTION_TIMING,
+          ));
+        }
+        for (const exit of plan.exits) {
+          const source = prev.els.get(exit.id);
+          if (!source) continue;
+          const clone = source.cloneNode(true) as HTMLElement;
+          clone.removeAttribute("data-conversation-id");
+          clone.removeAttribute("id");
+          clone.setAttribute("aria-hidden", "true");
+          clone.inert = true;
+          clone.classList.add("is-list-ghost");
+          clone.style.top = `${exit.top}px`;
+          container.append(clone);
+          const animation = clone.animate(
+            [
+              { opacity: 1, transform: "translateY(0px)" },
+              { opacity: 0, transform: `translateY(${exit.travel}px)` },
+            ],
+            LIST_MOTION_TIMING,
+          );
+          startNow(animation);
+          animation.addEventListener("finish", () => clone.remove(), { once: true });
+          animation.addEventListener("cancel", () => clone.remove(), { once: true });
+        }
+      }
+    }
+    listMotionPrev.current = { key: listMotionKey, ids, rendered: new Set(renderedEls.keys()), els: renderedEls };
+  }, [rest, shown, listMotionKey, rowHeight]);
 
   const rowCommon = {
     tl,

@@ -5,26 +5,29 @@ import {
   type MessagePreviewLength,
 } from "../appPrefs";
 import { THREAD_QUOTE_STYLES, THREAD_WIDTHS } from "../threadDisplay";
+import type { AppState } from "../store";
 import { GeneralSection, PrefSwitch } from "./SettingsGeneral";
+import { SettingsTeamSection } from "./SettingsTeam";
 
-export function SettingsThreads() {
+/** Settings › Reading: how an open thread looks, plus who sits on your side. */
+export function SettingsReading({ state }: { state: AppState }) {
   const prefs = useAppPrefs();
 
   return (
-    <div className="settings-general settings-threads">
+    <div className="settings-general settings-reading">
       <header className="settings-header">
         <div>
-          <h2>Threads</h2>
-          <p>How an open thread looks.</p>
+          <h2>Reading</h2>
+          <p>How an open thread looks, and who sits on your side of it.</p>
         </div>
       </header>
       <div className="settings-body settings-general-body">
         <GeneralSection
-          kicker="Profile pictures"
+          kicker="Sender icons"
           note="When someone has no photo, their site icon is the picture. On, that icon fills the circle. Off, it sits in the middle."
           extra={
             <PrefSwitch
-              label="Site icon fills the circle"
+              label="Sender icons: fill circle"
               on={prefs.avatarMarkFill}
               onChange={(on) => patchAppPrefs({ avatarMarkFill: on })}
             />
@@ -32,11 +35,11 @@ export function SettingsThreads() {
         />
 
         <GeneralSection
-          kicker="Long runs"
-          note="Collapse a long run from the same sender."
+          kicker="Collapse repeated messages"
+          note="Collapse a long run of messages from the same sender."
           extra={
             <PrefSwitch
-              label="Auto-collapse long same-sender runs"
+              label="Collapse repeated messages from one sender"
               on={prefs.threadAutoDigest}
               onChange={(on) => patchAppPrefs({ threadAutoDigest: on })}
             />
@@ -70,17 +73,19 @@ export function SettingsThreads() {
         />
 
         <GeneralSection
-          kicker="Message length"
+          kicker="Collapse long messages after"
           note="Long messages collapse. Click a collapsed message to open the full thing."
           extra={
             <ChoiceSegment
-              label="Message preview length"
+              label="Collapse long messages after"
               value={prefs.messagePreviewLength}
               options={PREVIEW_LENGTHS}
               onChange={(id) => patchAppPrefs({ messagePreviewLength: id as MessagePreviewLength })}
             />
           }
         />
+
+        <SettingsTeamSection state={state} />
       </div>
     </div>
   );

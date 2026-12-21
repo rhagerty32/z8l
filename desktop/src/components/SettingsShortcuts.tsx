@@ -33,6 +33,7 @@ import { stepPersonItem } from "../personPopoverNav";
 import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState, SurfaceHint } from "./EmptyState";
 import { Keycaps, ShortcutKeys } from "./ShortcutHint";
+import { GeneralSection } from "./SettingsGeneral";
 
 export function SettingsShortcuts() {
   useShortcutBindings();
@@ -322,6 +323,30 @@ export function SettingsShortcuts() {
       </header>
 
       <div className="settings-body settings-shortcuts-body">
+        {!query.trim() || /copy|clipboard|link/.test(query.trim().toLowerCase()) ? (
+          <GeneralSection
+            kicker="What Copy writes"
+            note="What the Copy shortcut puts on the clipboard for the open thread."
+            extra={
+              <label className="shortcut-copy-target">
+                Copies
+                <select
+                  aria-label="What Copy writes"
+                  value={prefs.copyShortcutTarget}
+                  onChange={(event) =>
+                    patchAppPrefs({ copyShortcutTarget: event.target.value as CopyShortcutTarget })
+                  }
+                >
+                  {COPY_SHORTCUT_TARGETS.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            }
+          />
+        ) : null}
         {sections.length === 0 ? (
           <EmptyState
             title="No shortcuts match"
@@ -406,24 +431,6 @@ export function SettingsShortcuts() {
                             )}
                           </div>
                         </button>
-                        {shortcut.id === "copyThreadLink" ? (
-                          <label className="shortcut-copy-target">
-                            Copies
-                            <select
-                              aria-label="What Copy writes"
-                              value={prefs.copyShortcutTarget}
-                              onChange={(event) =>
-                                patchAppPrefs({ copyShortcutTarget: event.target.value as CopyShortcutTarget })
-                              }
-                            >
-                              {COPY_SHORTCUT_TARGETS.map((item) => (
-                                <option key={item.id} value={item.id}>
-                                  {item.label}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        ) : null}
                         {!isListening && (!isDefault || binding.key) ? (
                           <div className="shortcut-row-tools">
                             {binding.key ? (

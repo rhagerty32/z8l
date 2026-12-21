@@ -209,3 +209,34 @@ test("stats facts keep the local hour, and leave other mailboxes out", { skip: s
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("contact history finds threads by participant, sender, and recipient", { skip: sqliteOk ? false : "node:sqlite is not in this Node" }, async () => {
+  const { MailDatabase } = await import("./mailDb.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "z8l-mail-contact-"));
+  const db = MailDatabase.open(path.join(dir, "mail.sqlite"));
+  try {
+    const stored = cache();
+    stored.conversations = [
+      { ...conversation("by-participant"), participantEmails: ["me@x.com", "a@x.com"] },
+      { ...conversation("by-recipient"), participantEmails: ["me@x.com"] },
+      { ...conversation("unrelated"), participantEmails: ["me@x.com", "z@x.com"] },
+    ];
+    stored.messages = {
+      "by-participant": [{ ...message("m1", "by-participant"), from: "a@x.com", recipientEmails: ["me@x.com"] }],
+      "by-recipient": [
+        { ...message("m2", "by-recipient"), from: "me@x.com", recipientEmails: ["a@x.com"], ccEmails: ["c@x.com"] },
+      ],
+      unrelated: [{ ...message("m3", "unrelated"), from: "z@x.com", recipientEmails: ["me@x.com"] }],
+    };
+    db.apply(stored);
+    const history = db.contactHistory("A@x.com");
+    assert.deepEqual(
+      history.threads.map((thread) => thread.conversationID).sort(),
+      ["by-participant", "by-recipient"],
+    );
+    assert.equal(history.stats.threadCount, 2);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

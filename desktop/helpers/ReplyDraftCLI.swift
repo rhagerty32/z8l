@@ -21,6 +21,12 @@ struct SuggestedEmailReply {
     var signOff: String
 }
 
+@Generable(description: "A summary of an email thread or one long email")
+struct EmailSummary {
+    @Guide(description: "One short sentence for the reader, 25 words maximum. Latest thread state wins; never present someone else's task as the reader's. Lead with the reader's next step, or who they are waiting on, or the key outcome, with concrete numbers/names/dates. No category labels, no topic lists, no greeting, no bullets. No names, years, or places that are not in the email.")
+    var summary: String
+}
+
 @main
 struct ReplyDraftCLI {
     static func main() async {
@@ -29,7 +35,17 @@ struct ReplyDraftCLI {
             return
         }
         do {
-            try await generate()
+            if CommandLine.arguments.contains("--summarize") {
+                try await summarize()
+            } else {
+                try await generate()
+            }
+        } catch let error as CLIError {
+            FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+            // Exit 2 means the on-device model is unavailable, so the app can
+            // show a typed unavailable state instead of a generic failure.
+            if case .unavailable = error { exit(2) }
+            exit(1)
         } catch {
             FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
             exit(1)
@@ -96,6 +112,37 @@ struct ReplyDraftCLI {
             "kind": kind,
             "body": response.content.body,
             "signOff": response.content.signOff,
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        FileHandle.standardOutput.write(data)
+        FileHandle.standardOutput.write(Data("\n".utf8))
+    }
+
+    static func summarize() async throws {
+        guard SystemLanguageModel.default.isAvailable else {
+            throw CLIError.unavailable
+        }
+        let raw = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let prompt = extractPrompt(raw)
+        guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw CLIError.emptyPrompt
+        }
+        let instructions = """
+        You summarize email for the reader (labeled Me in threads). Output only the summary.
+        One short sentence, 25 words maximum, ideally fewer. Read the whole thread; the latest state wins. Do not echo the last message, and never present someone else's task as the reader's.
+        Lead with the reader's next step if they have one. If they are blocked on someone else, say who and what they are waiting on. If it is done, give the key outcome. Include concrete specifics (numbers, names, dates); no generic filler.
+        Style examples only, do not copy their facts: "Add install costs to the 17+4 camera quote; Michael is confirming garage lane counts." "Waiting on Dana's signed MSA before you can send the invoice." "Venue booked for June 12; nothing needed from you."
+        No category labels, no lists of topics, no bullets, no greeting. Cut every word that does not help the reader act.
+        Never invent facts, names, dates, or amounts that are not in the email.
+        """
+        let session = LanguageModelSession(instructions: instructions)
+        let response = try await session.respond(
+            to: prompt,
+            generating: EmailSummary.self,
+            options: GenerationOptions(temperature: 0.2, maximumResponseTokens: 80)
+        )
+        let payload: [String: Any] = [
+            "summary": response.content.summary,
         ]
         let data = try JSONSerialization.data(withJSONObject: payload)
         FileHandle.standardOutput.write(data)

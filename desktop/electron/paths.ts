@@ -20,6 +20,10 @@ export function contactOverridesPath(): string {
   return path.join(userDataDir(), "contact-overrides.json");
 }
 
+export function contactNotesPath(): string {
+  return path.join(userDataDir(), "contact-notes.json");
+}
+
 export function quotaBackoffPath(): string {
   return path.join(userDataDir(), "quota-backoff.json");
 }

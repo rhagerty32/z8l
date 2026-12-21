@@ -4332,6 +4332,22 @@ function sniffAttachmentMime(bytes: Buffer, filename: string): string {
   if (bytes.length >= 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) {
     return "application/pdf";
   }
+  // Audio: an octet-stream data URL won't play in a media element, so name the codec.
+  if (bytes.length >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return "audio/mpeg"; // ID3
+  if (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return "audio/mpeg"; // MP3 frame sync
+  if (bytes.length >= 4 && bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53) {
+    return "audio/ogg"; // OggS
+  }
+  if (bytes.length >= 4 && bytes[0] === 0x66 && bytes[1] === 0x4c && bytes[2] === 0x61 && bytes[3] === 0x43) {
+    return "audio/flac"; // fLaC
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x41 && bytes[10] === 0x56 && bytes[11] === 0x45
+  ) {
+    return "audio/wav"; // RIFF/WAVE
+  }
   // .xlsx and .docx are zip files. The name has to win, or a spreadsheet is fetched as application/zip
   // and the preview treats it as a generic archive.
   const ext = filename.split(".").pop()?.toLowerCase() ?? "";
@@ -4353,6 +4369,16 @@ function sniffAttachmentMime(bytes: Buffer, filename: string): string {
     pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     zip: "application/zip",
     gz: "application/gzip",
+    mp3: "audio/mpeg",
+    wav: "audio/wav",
+    wave: "audio/wav",
+    m4a: "audio/mp4",
+    aac: "audio/aac",
+    ogg: "audio/ogg",
+    oga: "audio/ogg",
+    opus: "audio/opus",
+    flac: "audio/flac",
+    weba: "audio/webm",
   };
   if (byExt[ext]) return byExt[ext];
   if (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b) return "application/zip";

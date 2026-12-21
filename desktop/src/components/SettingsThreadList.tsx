@@ -419,6 +419,7 @@ export function SettingsThreadList({ state }: { state: AppState }) {
       </header>
       <div className="settings-body tl-scroll">
         <div className="tl-column">
+          <SectionHead title="Behavior" aside="Grouping and clicks" />
           <GeneralSection
             kicker="Inbox sort"
             note="How the inbox is grouped."
@@ -486,7 +487,7 @@ export function SettingsThreadList({ state }: { state: AppState }) {
 
           <SettingsRowQuick />
 
-          <SectionHead title="Preview" aside="Your three newest threads" />
+          <SectionHead title="Appearance" aside="Your three newest threads, live" />
           <div className="tl-preview-card">
             <div className="tl-preview-list tl-static-rows">
               {threads.map((thread, index) => (

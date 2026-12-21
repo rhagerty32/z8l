@@ -31,6 +31,8 @@ const {
   rememberRecentSearch,
   replaceActiveToken,
   tokenizeMailQuery,
+  uuidSearchConversationIDs,
+  uuidSearchQuery,
 } = await import("./mailSearch.ts");
 
 const maya = {
@@ -205,4 +207,32 @@ test("⌘↵ filters the thread list by the files a thread holds", () => {
   assert.ok(mailMatches(conversation, messages, scope, "filename:lodge"));
   assert.ok(mailMatches(conversation, messages, scope, "filename:LODGE.jpg"));
   assert.equal(mailMatches(conversation, messages, scope, "filename:lease"), null);
+});
+
+test("a UUID query exact-matches conversation and message ids, case-insensitively", () => {
+  const thread = { ...conversation, id: "497bc39c-789e-5068-8a0c-a71bfb94eff7" };
+  const msgs = messages.map((message, index) =>
+    index === 0 ? { ...message, id: "11111111-2222-4333-8444-555555555555" } : message,
+  );
+  assert.equal(uuidSearchQuery(" 497BC39C-789E-5068-8A0C-A71BFB94EFF7 "), "497bc39c-789e-5068-8a0c-a71bfb94eff7");
+  assert.equal(uuidSearchQuery("497bc39c"), null);
+  assert.equal(uuidSearchQuery("offsite 497bc39c-789e-5068-8a0c-a71bfb94eff7"), null);
+  assert.equal(uuidSearchQuery("from:maya"), null);
+
+  assert.ok(mailMatches(thread, msgs, scope, "497bc39c-789e-5068-8a0c-a71bfb94eff7"));
+  assert.ok(mailMatches(thread, msgs, scope, "497BC39C-789E-5068-8A0C-A71BFB94EFF7"));
+  assert.ok(mailMatches(thread, msgs, scope, "11111111-2222-4333-8444-555555555555"));
+  assert.equal(mailMatches(thread, msgs, scope, "99999999-8888-4777-8666-555555555555"), null);
+  // Normal text search is untouched by the UUID path.
+  assert.ok(mailMatches(thread, msgs, scope, "offsite"));
+
+  assert.deepEqual(
+    uuidSearchConversationIDs([thread], { [thread.id]: msgs }, "497bc39c-789e-5068-8a0c-a71bfb94eff7"),
+    [thread.id],
+  );
+  assert.deepEqual(
+    uuidSearchConversationIDs([thread], { [thread.id]: msgs }, "11111111-2222-4333-8444-555555555555"),
+    [thread.id],
+  );
+  assert.deepEqual(uuidSearchConversationIDs([thread], { [thread.id]: msgs }, "offsite"), []);
 });

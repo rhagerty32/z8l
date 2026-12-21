@@ -2,7 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { INVITE_SCHEMA, InviteStore } from "./inviteStore.js";
+import { SUMMARY_SCHEMA, SummaryStore } from "./summaryStore.js";
 import { normalizeLabelCounts } from "./labelCounts.js";
+import { buildContactHistory, type ContactHistory } from "./contactHistory.js";
 import { addCountedMessage, createStatsFacts, type StatsFacts } from "./statsFacts.js";
 import { normalizeAccountUnread } from "./unreadAccount.js";
 import type { SentStamp } from "./recentRecipients.js";
@@ -261,6 +263,8 @@ export class MailDatabase {
   private readonly deleteMessagesFor;
   /** Calendar invite tables (calendar_invites, invite_scan, invite_rsvp). */
   readonly invites: InviteStore;
+  /** Apple Intelligence summary cache (ai_summaries). */
+  readonly summaries: SummaryStore;
 
   private constructor(
     private readonly filePath: string,
@@ -286,6 +290,7 @@ export class MailDatabase {
     this.deleteMessage = db.prepare(`DELETE FROM messages WHERE conversation_id = ? AND id = ?`);
     this.deleteMessagesFor = db.prepare(`DELETE FROM messages WHERE conversation_id = ?`);
     this.invites = new InviteStore(db);
+    this.summaries = new SummaryStore(db);
     this.snap = indexCache(this.readCache(false));
   }
 
@@ -295,6 +300,7 @@ export class MailDatabase {
     db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
     db.exec(SCHEMA);
     db.exec(INVITE_SCHEMA);
+    db.exec(SUMMARY_SCHEMA);
     restrict(filePath);
     return new MailDatabase(filePath, db);
   }
@@ -514,6 +520,66 @@ export class MailDatabase {
       );
     }
     return facts;
+  }
+
+  readConversation(conversationID: string): Conversation | null {
+    const row = this.db
+      .prepare(`SELECT json FROM conversations WHERE id = ?`)
+      .get(conversationID) as { json: string } | undefined;
+    if (!row) return null;
+    return parseJson<Conversation | null>(row.json, null);
+  }
+
+  readPeople(emails: string[]): Record<string, Person> {
+    const people: Record<string, Person> = {};
+    const ids = [...new Set(emails.map((email) => email.toLowerCase()))];
+    for (let i = 0; i < ids.length; i += 200) {
+      const chunk = ids.slice(i, i + 200);
+      const rows = this.db
+        .prepare(`SELECT email, json FROM people WHERE lower(email) IN (${chunk.map(() => "?").join(",")})`)
+        .all(...chunk) as { email: string; json: string }[];
+      for (const row of rows) {
+        const person = parseJson<Person | null>(row.json, null);
+        if (person) people[row.email.toLowerCase()] = person;
+      }
+    }
+    return people;
+  }
+
+  /** Contact page data for one address, folded from the cached threads that involve them. */
+  contactHistory(email: string): ContactHistory {
+    const target = email.trim().toLowerCase();
+    const account = parseJson<Account | null>(this.meta("account") ?? "null", null);
+    const selfEmails = [account?.email ?? "", ...(account?.selfEmails ?? [])];
+    // Recipient lists are JSON arrays inside the message blob; match the quoted
+    // address so a substring of a longer address never counts.
+    const like = `%"${target.replace(/[\\%_]/g, (ch) => `\\${ch}`)}"%`;
+    const idRows = this.db
+      .prepare(
+        `SELECT c.id AS id FROM conversations c
+         WHERE EXISTS (
+           SELECT 1 FROM json_each(json_extract(c.json, '$.participantEmails')) p
+           WHERE lower(p.value) = ?
+         )
+         UNION
+         SELECT m.conversation_id AS id FROM messages m
+         WHERE lower(json_extract(m.json, '$.from')) = ?
+            OR lower(json_extract(m.json, '$.recipientEmails')) LIKE ? ESCAPE '\\'
+            OR lower(json_extract(m.json, '$.toEmails')) LIKE ? ESCAPE '\\'
+            OR lower(json_extract(m.json, '$.ccEmails')) LIKE ? ESCAPE '\\'`,
+      )
+      .all(target, target, like, like, like) as { id: string }[];
+    const conversations: Conversation[] = [];
+    const messagesByConversation: Record<string, Message[]> = {};
+    const conversationRow = this.db.prepare(`SELECT json FROM conversations WHERE id = ?`);
+    for (const { id } of idRows) {
+      const row = conversationRow.get(id) as { json: string } | undefined;
+      const conversation = row ? parseJson<Conversation | null>(row.json, null) : null;
+      if (!conversation) continue;
+      conversations.push(conversation);
+      messagesByConversation[id] = this.readThread(id);
+    }
+    return buildContactHistory({ email: target, selfEmails, conversations, messagesByConversation });
   }
 
   readThread(conversationID: string): Message[] {
@@ -782,6 +848,7 @@ export class MailDatabase {
       this.deleteMessagesFor.run(id);
       this.deleteConversation.run(id);
       this.invites.dropConversation(id);
+      this.summaries.dropConversation(id);
       stats.deleted += 1 + (messages?.size ?? 0);
     }
     const orderKey = cache.conversations.map((conversation) => conversation.id).join("\0");

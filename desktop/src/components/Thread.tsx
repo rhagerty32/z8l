@@ -11,6 +11,10 @@ import { createPortal, flushSync } from "react-dom";
 import { desktopAPI } from "../desktopApi";
 import { useLinear } from "../linearStore";
 import { UnsubscribeBar } from "./UnsubscribeBar";
+import { SummaryPeek, useThreadSummary } from "./ThreadSummary";
+import { summaryPeekCover } from "../threadSummary";
+import { PreviewDockContext, type PreviewDock } from "../previewDock";
+import { appleIntelligenceFeatureEnabled } from "../appleIntelligencePrefs";
 import { CopyLinkItems } from "./CopyLinkItems";
 import { findForwardChild, forwardDraftID, forwardThreadIDs, listForwardThreads } from "./ForwardPanel";
 import { playForwardChromeMorph, shotForwardChrome } from "../forwardChromeMorph";
@@ -586,6 +590,10 @@ export function Thread({
   const navState = useAppPick(["nav", "gmailLabels", "search"]);
   const searchQuery = navState.search;
   const prefs = useAppPrefs();
+  const draftedRepliesEnabled = appleIntelligenceFeatureEnabled(
+    prefs.appleIntelligence,
+    "draftedReplies",
+  );
   useShortcutBindings();
   const splitDrag = useSplitDrag();
   const [attachLanded, setAttachLanded] = useState(false);
@@ -610,6 +618,10 @@ export function Thread({
     () => shownThreadMessages(allMessages),
     [allMessages],
   );
+  const threadSummary = useThreadSummary(
+    conversation.id,
+    `${messages.length}:${messages[messages.length - 1]?.id ?? ""}`,
+  );
   const draftHasText = useReplyDraftHasText(conversation.id);
   const typers = useThreadTypers(conversation, messages);
   const typingKeys = useMemo(
@@ -619,25 +631,125 @@ export function Thread({
   const scroller = useRef<HTMLDivElement>(null);
   const forwardScroller = useRef<HTMLDivElement>(null);
   const composerDock = useRef<HTMLDivElement>(null);
+  // Docked attachment preview: the stage is the layer the preview portals into,
+  // under the composer dock, so drafting continues while it is open.
+  const [previewStage, setPreviewStage] = useState<HTMLElement | null>(null);
+  const [previewCount, setPreviewCount] = useState(0);
+  const setPreviewOpen = useCallback((open: boolean) => {
+    setPreviewCount((count) => Math.max(0, count + (open ? 1 : -1)));
+  }, []);
+  const previewDock = useMemo<PreviewDock>(
+    () => ({ container: previewStage, setOpen: setPreviewOpen }),
+    [previewStage, setPreviewOpen],
+  );
   useLayoutEffect(() => {
     const dock = composerDock.current;
     const pane = dock?.closest<HTMLElement>(".thread-pane");
     if (!dock || !pane) return;
+    let lastCover: number | null = null;
     const apply = () => {
       const paneBox = pane.getBoundingClientRect();
       const dockBox = dock.getBoundingClientRect();
       const cover = Math.max(0, Math.ceil(paneBox.bottom - dockBox.top));
       // 0 leaves the last line under the sheet. 64 leaves a large hole. 32 clears the line.
       pane.style.setProperty("--composer-cover", `${cover + 32}px`);
+      // Docked preview reserve: the modal card must end above the summary
+      // peek + composer, measured against the WINDOW (the overlay is
+      // fixed inset-0; the pane is inset from the window, so pane-relative
+      // cover alone let the card slide under the dock).
+      //
+      // Peek geometry is never measured from the strip's rect: hover/pin
+      // lifts it (translateY -32px) while its padding-bottom shrinks
+      // 32px → 10px, so the strip's top only nets ~10px up and its box
+      // resizes through the 200ms transition. Measuring the rect (even
+      // with a lift correction) made the scroll clearance and the
+      // preview reserve change mid-hover — the spacer shrank, the
+      // bottom re-pin fired, and the thread scrolled under the cursor.
+      // Instead clearance follows the strip's rendered line count
+      // (data-lines, 48px one line / 66px two): it changes only when a
+      // summary loads or rewraps, never on hover/pin. Before the strip
+      // mounts the one-line value is reserved (skeleton is one line);
+      // off/dismissed returns to normal.
+      const peek = dock.querySelector<HTMLElement>(".summary-peek");
+      const peekCover = summaryPeekCover(
+        threadSummary.enabled,
+        threadSummary.state.dismissed,
+        Number(peek?.dataset.lines ?? 1),
+      );
+      // Reserve for the LIFTED strip top (cover + 1px above the dock)
+      // whenever the strip is present, so hovering never resizes the
+      // card either.
+      const top = peek ? dockBox.top - (peekCover + 1) : dockBox.top;
+      const reserve =
+        previewCount > 0 && !prefs.composerDuringPreview
+          ? 20
+          : Math.max(0, Math.ceil(window.innerHeight - top)) + 16;
+      pane.style.setProperty("--preview-reserve-bottom", `${reserve}px`);
+      // Both scrollers share the dock: the subthread (forwardScroller) sits
+      // under the same composer + peek, so its last message needs the same
+      // clearance and the same re-pin when that clearance changes.
+      const coverTotal = cover + 32 + peekCover;
+      const parked = [scroller.current, forwardScroller.current].filter(
+        (el): el is HTMLDivElement =>
+          el != null && el.scrollHeight - el.scrollTop - el.clientHeight < 4,
+      );
+      pane.style.setProperty("--summary-peek-cover", `${peekCover}px`);
+      if (coverTotal !== lastCover) {
+        // Clearance changed under a reader parked at the bottom: keep the
+        // last message pinned above the strip instead of sliding under it.
+        for (const el of parked) {
+          requestAnimationFrame(() => {
+            el.scrollTop = el.scrollHeight;
+          });
+        }
+      }
+      lastCover = coverTotal;
     };
     apply();
     const observer = new ResizeObserver(apply);
     observer.observe(dock);
+    // The peek mounts/unmounts inside the dock without resizing it.
+    let peekObserved: HTMLElement | null = null;
+    const watchPeek = () => {
+      const peek = dock.querySelector<HTMLElement>(".summary-peek");
+      if (peek === peekObserved) return;
+      if (peekObserved) observer.unobserve(peekObserved);
+      peekObserved = peek;
+      if (peek) observer.observe(peek);
+      apply();
+    };
+    watchPeek();
+    const mutations = new MutationObserver((records) => {
+      // Strip mount/unmount is a direct childList change on the dock;
+      // line-count changes arrive as data-lines attributes. Ignore the
+      // composer's own subtree churn (typing) entirely.
+      const relevant = records.some(
+        (record) =>
+          record.type === "attributes" ||
+          (record.type === "childList" && record.target === dock),
+      );
+      if (!relevant) return;
+      watchPeek();
+      apply();
+    });
+    mutations.observe(dock, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-lines"],
+    });
+    window.addEventListener("resize", apply);
     return () => {
       observer.disconnect();
+      mutations.disconnect();
+      window.removeEventListener("resize", apply);
       pane.style.removeProperty("--composer-cover");
+      pane.style.removeProperty("--preview-reserve-bottom");
+      pane.style.removeProperty("--summary-peek-cover");
     };
-  }, [conversation.id]);
+    // threadSummary.enabled/dismissed drive the peek scroll clearance.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversation.id, threadSummary.enabled, threadSummary.state.dismissed, previewCount, prefs.composerDuringPreview]);
   const [suggestedHTML, setSuggestedHTML] = useState<string | null>(null);
   const [suggesting, setSuggesting] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -1780,7 +1892,7 @@ export function Thread({
   }, [messages, state.people, state.account]);
 
   useEffect(() => {
-    if (!active || !state.draftReplyAvailable || dismissed) return;
+    if (!active || !draftedRepliesEnabled || !state.draftReplyAvailable || dismissed) return;
     if (draftHasText) return;
     const last = messages.at(-1);
     if (!last || isOwnMessage(last, selfEmails)) {
@@ -1811,12 +1923,14 @@ export function Thread({
     messages.length,
     messages.at(-1)?.id,
     state.draftReplyAvailable,
+    draftedRepliesEnabled,
     dismissed,
     active,
   ]);
 
   const showsSuggestion =
     active &&
+    draftedRepliesEnabled &&
     state.draftReplyAvailable &&
     !dismissed &&
     !draftHasText &&
@@ -1824,7 +1938,7 @@ export function Thread({
     (suggesting || Boolean(suggestedHTML));
 
   const runDraft = async () => {
-    if (drafting) return;
+    if (drafting || !draftedRepliesEnabled) return;
     setDrafting(true);
     setDraftError(null);
     try {
@@ -2015,6 +2129,7 @@ export function Thread({
     <DedupeContext.Provider value={dedupeValue}>
     <SearchTermsProvider terms={searchTerms}>
     <ForwardNotesReady.Provider value={forwardNotesReadyFor === conversation.id}>
+    <PreviewDockContext.Provider value={previewDock}>
     <section
       className={[
         active ? "thread-pane" : "thread-pane is-inactive",
@@ -2023,6 +2138,7 @@ export function Thread({
         attachDrop.over ? "is-attach-drop" : "",
         attachDrop.file && !attachDrop.invalid ? "is-os-file-drag" : "",
         attachLanded ? "is-attach-landed" : "",
+        previewCount > 0 ? "is-preview-open" : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -2145,6 +2261,7 @@ export function Thread({
       </header>
       <UnsubscribeBar conversation={conversation} messages={messages} state={shownState} />
       <div
+        ref={setPreviewStage}
         className={[
           "thread-stage",
           forwardPanel ? "has-sub" : "",
@@ -2253,10 +2370,23 @@ export function Thread({
               }
             />
           </div>
+          {/* Same composer + peek clearance spacer as the main scroller:
+              without it the subthread's last message cannot scroll clear
+              of the dock. */}
+          <div className="thread-scroll-end" aria-hidden="true" />
         </div>
       ) : null}
       </div>
-      <div className="composer-dock" ref={composerDock}>
+      <div
+        className={
+          previewCount > 0 && !prefs.composerDuringPreview
+            ? "composer-dock is-preview-composer-under"
+            : "composer-dock"
+        }
+        ref={composerDock}
+        aria-hidden={previewCount > 0 && !prefs.composerDuringPreview || undefined}
+      >
+      <SummaryPeek summary={threadSummary} />
       {draftError ? <div className="draft-reply-error">{draftError}</div> : null}
       {!forwardPanel && replyTargetsAreNoReply(addressing) ? (
         <div className="composer-card composer-noreply" role="status">
@@ -2285,9 +2415,15 @@ export function Thread({
           forwardPanel && !forwardChild ? undefined : (sendAt) => actions().scheduleReply(composerID, sendAt)
         }
         hubspotDraftId={forwardChild?.id ?? conversation.id}
-        onDraftReply={forwardPanel && !forwardChild ? undefined : () => void runDraft()}
+        onDraftReply={
+          !draftedRepliesEnabled || (forwardPanel && !forwardChild)
+            ? undefined
+            : () => void runDraft()
+        }
         isDraftingReply={drafting}
-        draftReplyEnabled={forwardPanel && !forwardChild ? false : state.draftReplyAvailable}
+        draftReplyEnabled={
+          draftedRepliesEnabled && !(forwardPanel && !forwardChild) && state.draftReplyAvailable
+        }
         draftReplyHelp={state.draftReplyHelp}
         suggestionHtml={!forwardPanel && showsSuggestion ? suggestedHTML : null}
         suggestionPending={!forwardPanel && showsSuggestion && suggesting}
@@ -2424,6 +2560,7 @@ export function Thread({
         />
       ) : null}
     </section>
+    </PreviewDockContext.Provider>
     </ForwardNotesReady.Provider>
     </SearchTermsProvider>
     </DedupeContext.Provider>

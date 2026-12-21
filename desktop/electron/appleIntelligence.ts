@@ -13,6 +13,16 @@ export type DraftReplyResult = {
   signOff: string;
 };
 
+export type GeneratedSummary = {
+  summary: string;
+};
+
+/** The helper binary is missing, or this Mac cannot run Apple Intelligence. */
+export class AppleIntelligenceUnavailableError extends Error {}
+
+/** Exit code the Swift helper uses when the on-device model is unavailable. */
+const UNAVAILABLE_EXIT_CODE = 2;
+
 function helperPath(): string {
   return helperBinary("z8l-reply-draft");
 }
@@ -82,4 +92,35 @@ export async function generateDraftReply(prompt: string): Promise<DraftReplyResu
     body: parsed.body,
     signOff: parsed.signOff ?? "",
   };
+}
+
+/**
+ * Summarize a thread or one long email with the same helper binary, in its
+ * --summarize mode. Throws AppleIntelligenceUnavailableError when the helper
+ * is missing or the Mac cannot run Apple Intelligence, so callers can show a
+ * typed unavailable state instead of an error.
+ */
+export async function generateSummary(prompt: string): Promise<GeneratedSummary> {
+  let result: { stdout: string; stderr: string; code: number };
+  try {
+    result = await runHelper(["--summarize"], JSON.stringify({ prompt }), 60_000);
+  } catch (error) {
+    if (error instanceof Error && error.message === "missing") {
+      throw new AppleIntelligenceUnavailableError(missing.help);
+    }
+    throw error;
+  }
+  if (result.code === UNAVAILABLE_EXIT_CODE) {
+    throw new AppleIntelligenceUnavailableError(
+      result.stderr.trim() || "Apple Intelligence isn’t available on this Mac.",
+    );
+  }
+  if (result.code !== 0) {
+    throw new Error(result.stderr.trim() || result.stdout.trim() || "Apple Intelligence failed.");
+  }
+  const parsed = JSON.parse(result.stdout.trim()) as Partial<GeneratedSummary>;
+  if (!parsed.summary?.trim()) {
+    throw new Error("Apple Intelligence returned an empty summary.");
+  }
+  return { summary: parsed.summary.trim() };
 }

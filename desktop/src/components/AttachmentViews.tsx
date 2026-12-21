@@ -3,6 +3,8 @@ import { ChevronDown, Eye, Forward, ArrowUpToLine, Maximize2, X } from "lucide-r
 import { Icon } from "../icons";
 import { railMatches } from "../fileSearch.ts";
 import { thumbKind, wantsThumbDownload } from "../attachmentThumb";
+import { isAudioAttachment } from "../audioAttachment";
+import { AudioTilePlayer } from "./AudioAttachment";
 import { highlightName } from "./FileSearchViews";
 import { ThumbBody } from "./ThumbBody";
 import { useSeen } from "./useSeen";
@@ -440,7 +442,7 @@ function AttachmentTile({
       <div
         ref={openerRef}
         data-attach-id={file.id}
-        className={["attach-tile", compact ? "is-compact" : "", copies > 1 && !compact ? "has-sends" : "", sendsOpen ? "is-sends-open" : "", loading || drawing ? "is-loading" : ""].filter(Boolean).join(" ")}
+        className={["attach-tile", compact ? "is-compact" : "", isAudioAttachment(file) ? "is-audio" : "", copies > 1 && !compact ? "has-sends" : "", sendsOpen ? "is-sends-open" : "", loading || drawing ? "is-loading" : ""].filter(Boolean).join(" ")}
         role="button"
         tabIndex={0}
         data-ext={type.toLowerCase()}
@@ -453,18 +455,28 @@ function AttachmentTile({
         onDragStart={(event) => startAttachmentDrag(event, file, message, src)}
         onDragEnd={() => endAttachmentDrag()}
       >
-        <div className="attach-tile-preview">
-          <ThumbBody
-            file={file}
-            src={src}
-            pdfWidth={compact ? 296 : 360}
-            onPending={setDrawing}
-            fallback={
-              <div className="attach-tile-sheet" aria-hidden>
-                <span>{type}</span>
-              </div>
-            }
-          />
+        <div className={isAudioAttachment(file) ? "attach-tile-preview is-audio" : "attach-tile-preview"}>
+          {isAudioAttachment(file) ? (
+            <AudioTilePlayer
+              id={file.id}
+              filename={file.filename}
+              byteCount={file.byteCount}
+              seen={seen}
+              loadSrc={() => (src ? Promise.resolve(src) : loadAttachmentDataURL(file, message))}
+            />
+          ) : (
+            <ThumbBody
+              file={file}
+              src={src}
+              pdfWidth={compact ? 296 : 360}
+              onPending={setDrawing}
+              fallback={
+                <div className="attach-tile-sheet" aria-hidden>
+                  <span>{type}</span>
+                </div>
+              }
+            />
+          )}
         </div>
         <AttachmentTileActions file={file} message={message} />
         <div className="attach-tile-copy">

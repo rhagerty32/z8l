@@ -320,6 +320,38 @@ export function includeInSearch(
   return null;
 }
 
+const UUID_QUERY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * A pasted local DB id (conversations.id / messages.id in mail.sqlite) as a
+ * search query. Returns the normalized UUID, or null for normal text search.
+ */
+export function uuidSearchQuery(query: string): string | null {
+  const trimmed = query.trim();
+  return UUID_QUERY.test(trimmed) ? trimmed.toLowerCase() : null;
+}
+
+/** Conversation ids a UUID query resolves to locally: the thread itself, or a message's thread. */
+export function uuidSearchConversationIDs(
+  conversations: readonly Conversation[],
+  messages: Record<string, Message[]>,
+  query: string,
+): string[] {
+  const uuid = uuidSearchQuery(query);
+  if (!uuid) return [];
+  const ids: string[] = [];
+  for (const conversation of conversations) {
+    if (conversation.id.toLowerCase() === uuid) ids.push(conversation.id);
+  }
+  if (ids.length > 0) return ids;
+  for (const conversation of conversations) {
+    if ((messages[conversation.id] ?? []).some((message) => message.id.toLowerCase() === uuid)) {
+      ids.push(conversation.id);
+    }
+  }
+  return ids;
+}
+
 /** Operator-aware match. An empty trailing operator is ignored when other tokens remain. */
 export function mailMatches(
   conversation: Conversation,
@@ -327,6 +359,14 @@ export function mailMatches(
   scope: MailSearchScope,
   query: string,
 ): MailHit | null {
+  // A UUID query is an exact local-id lookup, not text search.
+  const uuid = uuidSearchQuery(query);
+  if (uuid) {
+    const hit =
+      conversation.id.toLowerCase() === uuid ||
+      messages.some((message) => message.id.toLowerCase() === uuid);
+    return hit ? { score: 10_000, titleIndexes: [] } : null;
+  }
   const tokens = tokensForMatch(query);
   if (tokens.length === 0) return null;
 

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, Copy, Forward } from "lucide-react";
 import {
@@ -60,6 +60,15 @@ import { isDocxAttachment } from "../docx/detect";
 import { clearFind, pageHits, paintFind, type PageHit } from "../attachmentFind";
 import { EmptyState, PreviewLoading } from "./EmptyState";
 import { AttachmentFindBar } from "./AttachmentFindBar";
+import {
+  PreviewDockContext,
+  previewMouseDownFocuses,
+  previewOwnsKey,
+  previewTrapsTab,
+  shouldRestorePreviewFocus,
+} from "../previewDock";
+import { isAudioAttachment, playableAudioSrc, toggleAudioPlayback } from "../audioAttachment";
+import { AudioPreviewPlayer } from "./AudioPreviewPlayer";
 
 /** Spreadsheet viewer (CSV/TSV/Excel). Its own chunk, loaded only when a spreadsheet opens. */
 const SheetPreview = lazyView(() => import("./SheetPreview"), "SheetPreview");
@@ -382,6 +391,40 @@ export function AttachmentPreview({
   const inlineRef = useRef(inline ?? null);
   inlineRef.current = inline ?? null;
   const motionRef = useRef<"opening" | "open" | "closing">(inline ? "opening" : "open");
+  // Docked in a thread pane: a full-window modal like the plugin modals,
+  // with the composer raised above the scrim so drafting continues while
+  // the attachment stays open. No provider, no dock.
+  const dock = useContext(PreviewDockContext);
+  const docked = Boolean(dock?.container);
+  const dockedRef = useRef(docked);
+  dockedRef.current = docked;
+  const dockSetOpen = dock?.setOpen;
+  useEffect(() => {
+    if (!docked || !dockSetOpen) return;
+    dockSetOpen(true);
+    return () => dockSetOpen(false);
+  }, [docked, dockSetOpen]);
+
+  // Docked open: the card morphs up like the old modal — scale and rise into
+  // place over the scrim. The composer above the scrim does not move
+  // (is-preview-open only raises its z-index; see index.css).
+  // Inline pictures keep their own morph.
+  useLayoutEffect(() => {
+    if (!docked || inline) return;
+    const card = dialogRef.current;
+    if (!card) return;
+    void animate(
+      card,
+      [
+        { opacity: 0, transform: "translateY(14px) scale(0.96)" },
+        { opacity: 1, transform: "none" },
+      ],
+      {
+        duration: prefersReducedMotion() ? MOTION.reducedOpenMs : MOTION.openMs,
+        easing: MOTION.ease,
+      },
+    );
+  }, [docked, inline]);
   const hiddenSourceRef = useRef<HTMLElement | null>(null);
   const pageFromRef = useRef<{ dir: number; ghost: HTMLImageElement | null; size: { width: number; height: number } | null } | null>(null);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
@@ -417,6 +460,7 @@ export function AttachmentPreview({
   const sheet = Boolean(previewSrc) && isSheetAttachment(attachment.filename, attachment.mimeType ?? mimeFromSrc(previewSrc));
   const docx = Boolean(previewSrc) && !pdf && !image && !sheet && isDocxAttachment(attachment.filename, attachment.mimeType ?? mimeFromSrc(previewSrc));
   const textFile = Boolean(previewSrc) && !pdf && !image && !sheet && !docx && isTextPreviewable(attachment.filename, mimeFromSrc(previewSrc));
+  const audio = Boolean(previewSrc) && !inline && isAudioAttachment(attachment);
   const canFind = !inline && (pdf || docx || textFile);
   const [textPreview, setTextPreview] = useState<TextPreview | null>(null);
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
@@ -687,7 +731,14 @@ export function AttachmentPreview({
   const finishClose = (restore: boolean) => {
     // Inline close animations are cancelled when they finish; keep the overlay hidden until React unmounts it.
     if (inlineRef.current && overlayRef.current) overlayRef.current.style.visibility = "hidden";
-    const target = restore ? (returnFocusRef.current ?? restoreRef.current) : null;
+    // Docked: if focus moved to the composer to draft, closing keeps it there.
+    const active = document.activeElement;
+    const restoreFocus = shouldRestorePreviewFocus(
+      dockedRef.current,
+      Boolean(active && dialogRef.current?.contains(active)),
+      !active || active === document.body,
+    );
+    const target = restore && restoreFocus ? (returnFocusRef.current ?? restoreRef.current) : null;
     hideSource(null);
     onCloseRef.current();
     if (target) restoreContextMenuFocus(target);
@@ -738,10 +789,39 @@ export function AttachmentPreview({
     return finishClose(restore);
   };
 
+  /** Docked close: the card shrinks/fades back out; the draft stays. */
+  const closeDocked = async (restore: boolean) => {
+    const overlay = overlayRef.current;
+    const card = dialogRef.current;
+    if (!overlay || !card) return finishClose(restore);
+    motionRef.current = "closing";
+    overlay.style.pointerEvents = "none";
+    const duration = prefersReducedMotion() ? MOTION.reducedCloseMs : MOTION.closeMs;
+    await Promise.all([
+      animate(
+        card,
+        [
+          { opacity: 1, transform: "none" },
+          { opacity: 0, transform: "translateY(10px) scale(0.97)" },
+        ],
+        { duration, easing: "ease-out" },
+      ),
+      // Fade the scrim out with the card instead of popping it off at
+      // unmount; the composer stays above it, unmoved, the whole time.
+      animate(overlay, [{ opacity: 1 }, { opacity: 0 }], { duration, easing: "ease-out" }),
+    ]);
+    return finishClose(restore);
+  };
+
   const close = (restore: boolean) => {
     if (inlineRef.current) {
       if (motionRef.current === "closing") return;
       void closeInline(restore);
+      return;
+    }
+    if (dockedRef.current) {
+      if (motionRef.current === "closing") return;
+      void closeDocked(restore);
       return;
     }
     finishClose(restore);
@@ -873,6 +953,11 @@ export function AttachmentPreview({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.key === "Process") return;
+      // Docked: keys aimed outside the preview (the composer above all) behave
+      // as if no preview were open. Focus switching is click-only.
+      const insidePreview =
+        event.target instanceof Node && Boolean(dialogRef.current?.contains(event.target));
+      if (!previewOwnsKey(dockedRef.current, insidePreview)) return;
       if (event.key === "Escape") {
         if (findOpenRef.current) {
           event.preventDefault();
@@ -926,6 +1011,8 @@ export function AttachmentPreview({
         return;
       }
       if (event.key !== "Tab") return;
+      // Docked: no trap. Tab keeps its natural order through pane and composer.
+      if (!previewTrapsTab(dockedRef.current)) return;
       event.preventDefault();
       event.stopPropagation();
       const focusables = attachFocusables(dialogRef.current);
@@ -1047,6 +1134,22 @@ export function AttachmentPreview({
 
     const chips = attachActionChips(dialogRef.current);
     const activeChip = target ? chips.indexOf(target) : -1;
+
+    // Space plays/pauses audio, unless focus is on a control that space already activates.
+    if (
+      audio &&
+      previewSrc &&
+      event.key === " " &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !(target && (target.tagName === "BUTTON" || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "A"))
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      void toggleAudioPlayback(attachment.id, () => Promise.resolve(playableAudioSrc(previewSrc, attachment.filename)));
+      return;
+    }
 
     // ⌘A (the "Select thread" key) selects the open document's text, never the whole app behind the modal.
     if (eventMatchesShortcut(event.nativeEvent, "selectThread") && !(target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA"))) {
@@ -1178,6 +1281,8 @@ export function AttachmentPreview({
         ) : null}
       </div>
     );
+  } else if (audio && previewSrc) {
+    body = <AudioPreviewPlayer id={attachment.id} src={previewSrc} filename={attachment.filename} />;
   } else if (pdf && previewSrc && !pdfFailed) {
     body = <PreviewLoading title="Loading preview" detail="Preparing this page…" />;
   } else if (status === "loading") {
@@ -1211,10 +1316,26 @@ export function AttachmentPreview({
   return createPortal(
     <div
       ref={overlayRef}
-      className={inline ? "attach-preview-overlay is-inline-zoom" : "attach-preview-overlay"}
+      className={[
+        "attach-preview-overlay",
+        inline ? "is-inline-zoom" : "",
+        docked ? "is-docked" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       role="presentation"
       onMouseDown={(event) => {
         downOnBackdropRef.current = event.target === event.currentTarget;
+        // Docked: clicking the preview focuses it, so Esc/arrows/zoom keys land
+        // here; clicking the composer focuses the draft. Click-only switching.
+        if (docked && event.target instanceof Element) {
+          const interactive = Boolean(
+            event.target.closest(
+              "button, input, textarea, select, a, [contenteditable='true'], .textLayer, .attach-preview-text, .docx-preview, iframe",
+            ),
+          );
+          if (previewMouseDownFocuses(interactive)) dialogRef.current?.focus({ preventScroll: true });
+        }
       }}
       onClick={(event) => {
         const closes = backdropClickCloses(downOnBackdropRef.current, event.target === event.currentTarget);
@@ -1225,9 +1346,9 @@ export function AttachmentPreview({
       {inline ? <div ref={scrimRef} className="inline-zoom-scrim" aria-hidden="true" /> : null}
       <div
         ref={dialogRef}
-        className={["attach-preview-card file-preview-card", inline ? "is-inline-image" : "", sheet ? "has-sheet" : "", docx ? "has-docx" : ""].filter(Boolean).join(" ")}
+        className={["attach-preview-card file-preview-card", inline ? "is-inline-image" : "", sheet ? "has-sheet" : "", docx ? "has-docx" : "", audio ? "has-audio" : ""].filter(Boolean).join(" ")}
         role="dialog"
-        aria-modal="true"
+        aria-modal={docked ? undefined : true}
         aria-labelledby="attach-preview-title"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
@@ -1450,6 +1571,6 @@ export function AttachmentPreview({
         />
       ) : null}
     </div>,
-    document.body,
+    docked && dock?.container ? dock.container : document.body,
   );
 }

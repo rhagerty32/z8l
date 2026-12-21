@@ -274,12 +274,29 @@ export const mailStore = {
     return databaseOrOpen().invites;
   },
 
+  /** Apple Intelligence summary cache in mail.sqlite. */
+  summaries() {
+    return databaseOrOpen().summaries;
+  },
+
+  readConversation(conversationID: string) {
+    return databaseOrOpen().readConversation(conversationID);
+  },
+
+  readPeople(emails: string[]) {
+    return databaseOrOpen().readPeople(emails);
+  },
+
   readThread(conversationID: string): Message[] {
     return databaseOrOpen().readThread(conversationID);
   },
 
   statsFacts(timeZone: string) {
     return databaseOrOpen().statsFacts(timeZone);
+  },
+
+  contactHistory(email: string) {
+    return databaseOrOpen().contactHistory(email);
   },
 
   usage() {

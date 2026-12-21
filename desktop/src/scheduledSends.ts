@@ -10,7 +10,57 @@ export type ScheduledSend = {
   createdConversation?: boolean;
   scheduleId?: string;
   draftId?: string;
+  /** The worker gave up sending. Kept (not removed) so the failure stays visible. */
+  failure?: string;
 };
+
+const PENDING_KEY_STORAGE = "z8l.pendingScheduleKeys";
+
+/**
+ * One idempotency key per scheduling attempt, keyed by what is being
+ * scheduled. If ingest fails ambiguously and the reader retries the same
+ * mail for the same time, the same key goes out and the worker replays the
+ * original record instead of scheduling a duplicate. Cleared on success.
+ */
+export function pendingScheduleKey(fingerprint: string): string {
+  let keys: Record<string, string> = {};
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(PENDING_KEY_STORAGE) ?? "{}");
+    if (parsed && typeof parsed === "object") keys = parsed as Record<string, string>;
+  } catch {
+    keys = {};
+  }
+  const existing = keys[fingerprint];
+  if (typeof existing === "string" && existing) return existing;
+  const key = `sched-${crypto.randomUUID()}`;
+  keys[fingerprint] = key;
+  try {
+    localStorage.setItem(PENDING_KEY_STORAGE, JSON.stringify(keys));
+  } catch {
+    /* The key still covers this attempt; only cross-restart replay is lost. */
+  }
+  return key;
+}
+
+export function clearPendingScheduleKey(fingerprint: string): void {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(PENDING_KEY_STORAGE) ?? "{}");
+    if (!parsed || typeof parsed !== "object") return;
+    const keys = parsed as Record<string, string>;
+    if (!(fingerprint in keys)) return;
+    delete keys[fingerprint];
+    localStorage.setItem(PENDING_KEY_STORAGE, JSON.stringify(keys));
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Failure reason from a worker record, or null when it has not failed. */
+export function scheduledFailureFromRecord(record: Record<string, unknown> | null): string | null {
+  if (!record || record.state !== "failed") return null;
+  const failure = record.failure as { reason?: unknown } | undefined;
+  return typeof failure?.reason === "string" && failure.reason ? failure.reason : "send_failed";
+}
 
 function load(): ScheduledSend[] {
   try {

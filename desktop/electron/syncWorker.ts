@@ -102,6 +102,7 @@ import { WriteEchoes } from "./historyEchoes.js";
 import { LabelBatcher, type BatchEntry } from "./labelBatcher.js";
 import { LabelOutbox, OutboxRunner, type ArchiveIntent } from "./labelOutbox.js";
 import { fileOutboxStorage } from "./labelOutboxStore.js";
+import { SendOutbox, fileSendOutboxStorage } from "./sendOutbox.js";
 import { unsubscribeMessage, type UnsubscribePayload } from "./unsubscribeRuntime.js";
 import type { UnsubscribeResult } from "./unsubscribe.js";
 import {
@@ -128,6 +129,7 @@ import {
   getScheduleIngest,
   patchScheduleIngest,
   postScheduleIngest,
+  scheduleIngestAmbiguous,
   type SchedulePatchBody,
 } from "./scheduleMail.js";
 import { isPlaceholderPhoto, ProfilePhotoSync } from "./profilePhotoSync.js";
@@ -350,6 +352,14 @@ class SyncWorker {
   );
   /** Archive and Unarchive intents: on disk the moment they are made, retried until Gmail has them. */
   private readonly outboxStorage = fileOutboxStorage(() => path.join(userDataDir(), "label-outbox.json"));
+  /** Undo-send jobs, persisted before the renderer clears the draft. See sendOutbox.ts. */
+  private readonly sendOutbox = new SendOutbox(
+    fileSendOutboxStorage(() => path.join(userDataDir(), "send-outbox.json")),
+    {
+      send: (payload) => this.sendMail(payload),
+      onResult: (event) => broadcastToWindows("z8l:send-result", event),
+    },
+  );
   private readonly outbox = new LabelOutbox(this.outboxStorage, realClock);
   private readonly outboxRunner = new OutboxRunner(this.outbox, {
     clock: realClock,
@@ -457,6 +467,9 @@ class SyncWorker {
     this.warmEsignThreads();
     // Archives that were still waiting for Gmail when the app last quit go out now.
     this.kickOutbox();
+    // Sends queued in the undo window when the app last quit/crashed complete
+    // now; one caught mid-send becomes a failed record for draft restore.
+    this.sendOutbox.recover();
     if (this.inQuotaBackoff()) {
       this.sweepQuotaBackoff(false);
     } else {
@@ -504,6 +517,7 @@ class SyncWorker {
       syncFraction: uiPreview ? 0 : this.indicator().fraction,
       syncLabel: uiPreview ? "" : this.indicator().label,
       firstSync: uiPreview ? false : this.firstSync,
+      mailDbRecovered: uiPreview ? false : mailStore.recoveredFromCorruption(),
       accountUnread: uiPreview ? null : (this.cache.accountUnread ?? null),
       labelCounts: uiPreview ? null : (this.cache.labelCounts ?? null),
       listPrefixes: uiPreview ? {} : (this.cache.listPrefixes ?? {}),
@@ -611,6 +625,7 @@ class SyncWorker {
     if (session) tokenStore.delete(session.email);
     this.stopLive();
     this.outbox.clear();
+    this.sendOutbox.clear();
     mailStore.clear();
     this.cache = emptyMail();
     this.authError = null;
@@ -834,6 +849,40 @@ class SyncWorker {
     }
   }
 
+  /**
+   * Queue an undo-send durably. Returns only once the record is fsynced, so
+   * the renderer clears the draft after this resolves, never before.
+   */
+  queueSend(payload: SendMailPayload, delayMs: number): { id: string; deadline: number } {
+    if (!this.live) throw new Error("Not signed in to Gmail.");
+    const record = this.sendOutbox.enqueue(payload, delayMs);
+    return { id: record.id, deadline: record.deadline };
+  }
+
+  /** Undo a queued send. False when it already left. */
+  cancelQueuedSend(id: string): boolean {
+    return this.sendOutbox.cancel(id);
+  }
+
+  listQueuedSends() {
+    return this.sendOutbox.list();
+  }
+
+  /** Failed queued sends awaiting draft restore in the renderer. */
+  listFailedSends() {
+    return this.sendOutbox.failed();
+  }
+
+  ackFailedSend(id: string): void {
+    this.sendOutbox.ack(id);
+  }
+
+  /** Quit flush: queued sends go out now instead of dying with the undo timer. */
+  async flushQueuedSends(): Promise<void> {
+    if (!this.live) return;
+    await this.sendOutbox.flushAll();
+  }
+
   /** Save the composer text as a Gmail draft. A reply uses the same thread. */
   async upsertGmailDraft(input: GmailDraftSave): Promise<{ draftId: string; gmailMessageID: string }> {
     if (this.uiPreview) throw new Error("UI preview does not write to Gmail.");
@@ -988,13 +1037,31 @@ class SyncWorker {
       throw new Error("Gmail did not return a draft id.");
     }
 
-    const ingest = await postScheduleIngest({
+    const ingestPayload = {
       draftId,
       sendAt: untilApproved ? null : new Date(sendAtMs).toISOString(),
       refreshToken: session.refreshToken,
+      idempotencyKey: payload.idempotencyKey,
+      senderEmail: account.email,
       review: payload.review,
-    });
+    };
+    let ingest = await postScheduleIngest(ingestPayload);
+    if (!ingest.ok && scheduleIngestAmbiguous(ingest)) {
+      // The worker may have recorded the schedule before the failure. One
+      // retry with the same idempotency key replays that record instead of
+      // creating a second schedule (and the replay cleanup below deletes
+      // this attempt's duplicate draft).
+      ingest = await postScheduleIngest(ingestPayload);
+    }
     if (!ingest.ok) {
+      if (!scheduleIngestAmbiguous(ingest)) {
+        // Definitively rejected: no schedule exists, so the draft we just
+        // created is an orphan. Delete it rather than leaving a duplicate
+        // for the reader's retry to sit beside.
+        await this.withSendClient((client) => client.deleteDraft(draftId)).catch(() => undefined);
+      }
+      // Ambiguous: keep the draft. The worker may reference it, and the
+      // reader's retry replays by idempotency key and cleans up then.
       throw new Error(ingest.error || "Could not queue the scheduled send.");
     }
 

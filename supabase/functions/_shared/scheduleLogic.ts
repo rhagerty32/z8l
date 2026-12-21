@@ -7,6 +7,8 @@
 export const KV_PREFIX = "mail:";
 /** Separate from mail rows so the cron never treats a key as a send. */
 export const IDEM_PREFIX = "idem:";
+/** Corrupt schedule rows are moved here, never silently deleted. Cron lists only KV_PREFIX. */
+export const CORRUPT_PREFIX = "corrupt:";
 export const MAX_ATTEMPTS = 5;
 export const PREVIEW_SCAN_WINDOW_MS = 10 * 60 * 1000;
 export const UNTIL_APPROVED_TOKEN_MS = 7 * 24 * 60 * 60 * 1000;
@@ -44,7 +46,7 @@ const ALLOWED_KEYS = new Set([
 ]);
 
 export type ScheduleKind = "send_later" | "review";
-export type ScheduleState = "scheduled" | "on_hold";
+export type ScheduleState = "scheduled" | "on_hold" | "failed";
 export type ReviewAction = "send_early" | "hold";
 
 export type QuietHours = {
@@ -77,6 +79,8 @@ export type ScheduleRecord = {
   quietHours?: QuietHours;
   usedTokens?: string[];
   quietDeferred?: boolean;
+  /** Set when sending gave up. The record is kept so the app can surface it; cron skips it. */
+  failure?: { reason: string; at: number; status?: number };
 };
 
 export type PublicSchedule = Omit<ScheduleRecord, "refreshToken" | "usedTokens">;
@@ -238,6 +242,10 @@ export function parseScheduleBody(body: unknown, now: number): Parsed {
   }
 
   const record: ScheduleRecord = { draftId, sendAt, refreshToken, attempts: 0, kind };
+  // Plain sends carry the sender too, so a failure can be mailed back to them.
+  if (typeof raw.senderEmail === "string" && raw.senderEmail.includes("@")) {
+    record.senderEmail = normalizeEmail(raw.senderEmail);
+  }
   if (kind === "review") {
     const reviewers = asEmailList(raw.reviewerEmails);
     if (!reviewers || reviewers.length === 0) return { ok: false, error: "reviewerEmails is required" };
@@ -569,6 +577,13 @@ export function applyPatch(record: ScheduleRecord, body: unknown, now: number): 
     next.quietDeferred = false;
   }
   if (raw.state === "on_hold" || raw.state === "scheduled") next.state = raw.state;
+  // Rescheduling a failed send is the retry path: clear the failure so cron
+  // picks it up again with a fresh attempt budget.
+  if (record.state === "failed" && (next.state === "scheduled" || raw.sendAt !== undefined || raw.releaseNow === true)) {
+    next.failure = undefined;
+    next.attempts = 0;
+    if (next.state === "failed") next.state = "scheduled";
+  }
   if (raw.previewThreadIds !== undefined) {
     const ids = asIdList(raw.previewThreadIds);
     if (!ids) {
@@ -1116,16 +1131,24 @@ export async function processDue(ctx: WorkerCtx): Promise<void> {
   do {
     const page = await ctx.kv.list({ prefix: KV_PREFIX, cursor });
     for (const key of page.keys) {
+      if (!key.name.startsWith(KV_PREFIX)) continue;
       const raw = await ctx.kv.get(key.name);
       if (!raw) continue;
+      const id = key.name.slice(KV_PREFIX.length);
       let record: ScheduleRecord;
       try {
         record = JSON.parse(raw) as ScheduleRecord;
-      } catch {
+        if (!record || typeof record.draftId !== "string" || typeof record.refreshToken !== "string") {
+          throw new Error("schedule record is missing draftId/refreshToken");
+        }
+      } catch (error) {
+        // Never silently delete a schedule: quarantine the raw row where a
+        // human can find it. There is no trustworthy sender to notify.
+        console.error(`[z8l] corrupt schedule record ${id} quarantined:`, error);
+        await ctx.kv.put(`${CORRUPT_PREFIX}${id}`, raw);
         await ctx.kv.delete(key.name);
         continue;
       }
-      const id = key.name.slice(KV_PREFIX.length);
       await advanceRecord(ctx, id, record, now);
     }
     cursor = page.list_complete ? undefined : page.cursor;
@@ -1133,6 +1156,7 @@ export async function processDue(ctx: WorkerCtx): Promise<void> {
 }
 
 async function advanceRecord(ctx: WorkerCtx, id: string, record: ScheduleRecord, now: number): Promise<void> {
+  if (record.state === "failed") return;
   let current = record;
   if (shouldReadPreview(current, now)) {
     const scanned = await scanPreview(ctx, current, now);
@@ -1206,24 +1230,64 @@ async function sendRecord(
     }
     const transient = response.status === 429 || response.status === 503;
     if (!transient && response.status >= 400 && response.status < 500) {
-      await ctx.kv.delete(key);
+      await markFailed(ctx, id, fresh, `gmail_${response.status}`, response.status);
       return { ok: false, error: `gmail_${response.status}` };
     }
-    await bumpAttempts(ctx, id, fresh);
+    await bumpAttempts(ctx, id, fresh, `gmail_${response.status}`, response.status);
     return { ok: false, error: `gmail_${response.status}` };
   } catch {
-    await bumpAttempts(ctx, id, record);
+    await bumpAttempts(ctx, id, record, "send_failed");
     return { ok: false, error: "send_failed" };
   }
 }
 
-async function bumpAttempts(ctx: WorkerCtx, id: string, record: ScheduleRecord): Promise<void> {
+async function bumpAttempts(
+  ctx: WorkerCtx,
+  id: string,
+  record: ScheduleRecord,
+  reason: string,
+  status?: number,
+): Promise<void> {
   const attempts = (record.attempts ?? 0) + 1;
   if (attempts >= MAX_ATTEMPTS) {
-    await ctx.kv.delete(recordKey(id));
+    await markFailed(ctx, id, { ...record, attempts }, reason, status);
     return;
   }
   await writeRecord(ctx.kv, id, { ...record, attempts });
+}
+
+/**
+ * A scheduled send that will never happen must not vanish silently: keep the
+ * record in a failed state the app can surface, and mail the sender. The
+ * Gmail draft is left where it is, so the mail itself is recoverable.
+ */
+async function markFailed(
+  ctx: WorkerCtx,
+  id: string,
+  record: ScheduleRecord,
+  reason: string,
+  status?: number,
+): Promise<void> {
+  const failed: ScheduleRecord = {
+    ...record,
+    state: "failed",
+    failure: { reason, at: ctx.now(), ...(status ? { status } : {}) },
+  };
+  await writeRecord(ctx.kv, id, failed);
+  await notifyFailure(ctx, failed, reason).catch(() => undefined);
+}
+
+async function notifyFailure(ctx: WorkerCtx, record: ScheduleRecord, reason: string): Promise<void> {
+  const to = record.ownerEmail ?? record.senderEmail;
+  if (!to) return;
+  const access = await ctx.gmail.refresh(record.refreshToken);
+  await ctx.gmail.notify(
+    access,
+    to,
+    "Scheduled email did not send",
+    `A scheduled email in z8l could not be sent (${reason}). ` +
+      "It was not delivered. The draft is still in Gmail Drafts, and the failed schedule is kept in z8l so you can retry or cancel it.",
+  );
 }
 
 export function plainTextsFromGmailThread(thread: unknown): ThreadMessage[] {

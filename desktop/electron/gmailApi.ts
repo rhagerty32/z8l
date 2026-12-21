@@ -4,7 +4,9 @@ import {
   gmailUnits,
   GMAIL_MINUTE_UNITS,
   GmailLimiter,
+  isIdempotentGmailRequest,
   isQuotaFailure,
+  isTransientStatus,
   MAX_ATTEMPTS,
   Priority,
   retryAfterFromMessage,
@@ -81,9 +83,12 @@ export function shouldRetryGmailRequest(
   parsed: { message: string; reason?: string },
   attempt: number,
   retryAfterMs?: number,
+  idempotent = true,
 ): boolean {
-  return shouldRetry(status, parsed, attempt, retryAfterMs);
+  return shouldRetry(status, parsed, attempt, retryAfterMs, idempotent);
 }
+
+export { isIdempotentGmailRequest };
 
 export function gmailRetryBackoffMs(attempt: number, retryAfterMs?: number): number {
   return backoffDelayMs(attempt, retryAfterMs);
@@ -93,13 +98,25 @@ export class GmailAPIError extends Error {
   readonly status: number;
   readonly retryAfterMs?: number;
   readonly reason?: string;
+  /**
+   * A non-idempotent call (a send, a draft create) failed in a way that does
+   * not prove Gmail rejected it — a 5xx or a dropped connection after the
+   * request went out. It may have committed. Never auto-retry these, and
+   * tell the user to check before resending by hand.
+   */
+  readonly ambiguous: boolean;
 
-  constructor(status: number, message: string, extras: { retryAfterMs?: number; reason?: string } = {}) {
+  constructor(
+    status: number,
+    message: string,
+    extras: { retryAfterMs?: number; reason?: string; ambiguous?: boolean } = {},
+  ) {
     super(status ? `Gmail API error (${status}): ${message}` : message);
     this.name = "GmailAPIError";
     this.status = status;
     this.retryAfterMs = extras.retryAfterMs;
     this.reason = extras.reason;
+    this.ambiguous = extras.ambiguous === true;
   }
 
   get isNotFound(): boolean {
@@ -907,9 +924,12 @@ export class GmailAPIClient {
   }
 
   /**
-   * One Gmail call: wait for quota budget, send, and retry quota errors, 5xx, and (for GETs)
-   * network failures with exponential backoff and jitter. Retries pay their units again,
-   * because Gmail counts rejected requests too.
+   * One Gmail call: wait for quota budget, send, and retry with exponential
+   * backoff and jitter. Quota rejections retry for every method (Gmail turned
+   * the call away before processing it). 5xx and network failures retry only
+   * for idempotent calls — replaying a send Gmail may already have committed
+   * delivers duplicates. Retries pay their units again, because Gmail counts
+   * rejected requests too.
    */
   private async execute(spec: RequestSpec): Promise<string> {
     const url = new URL(BASE + spec.path);
@@ -923,6 +943,7 @@ export class GmailAPIClient {
       headers["Content-Type"] = "application/json";
       body = JSON.stringify(spec.body);
     }
+    const idempotent = isIdempotentGmailRequest(spec.method, spec.path);
     let attempt = 0;
     while (true) {
       let response: Response;
@@ -934,10 +955,22 @@ export class GmailAPIClient {
           gmailCallLabel(spec.path, spec.query?.get("format") ?? null),
         );
       } catch (error) {
-        if (spec.method === "GET" && attempt < MAX_ATTEMPTS - 1) {
+        if (idempotent && attempt < MAX_ATTEMPTS - 1) {
           attempt += 1;
           await this.limiter.sleep(backoffDelayMs(attempt, undefined, this.random));
           continue;
+        }
+        if (!idempotent) {
+          // Keep the transport cause code (ENOTFOUND etc.): it is how the
+          // send queue tells "never reached Gmail, safe to retry offline"
+          // from an ambiguous dropped connection.
+          const cause = (error as { cause?: { code?: unknown } } | null)?.cause;
+          const code = typeof cause?.code === "string" ? ` (${cause.code})` : "";
+          throw new GmailAPIError(
+            0,
+            `${error instanceof Error ? error.message : String(error)}${code}${ambiguousHint(spec)}`,
+            { ambiguous: true },
+          );
         }
         throw error;
       }
@@ -946,7 +979,7 @@ export class GmailAPIClient {
       const parsed = parseGoogleError(text, response.status);
       const retryAfterMs =
         parseRetryAfterMs(response) ?? retryAfterFromMessage(parsed.message, this.limiter.now());
-      if (shouldRetry(response.status, parsed, attempt, retryAfterMs)) {
+      if (shouldRetry(response.status, parsed, attempt, retryAfterMs, idempotent)) {
         attempt += 1;
         const delay = backoffDelayMs(attempt, retryAfterMs, this.random);
         if (isQuotaFailure(response.status, parsed)) {
@@ -957,12 +990,25 @@ export class GmailAPIClient {
         }
         continue;
       }
-      throw new GmailAPIError(response.status, parsed.message, {
+      const ambiguous = !idempotent && isTransientStatus(response.status);
+      throw new GmailAPIError(response.status, `${parsed.message}${ambiguous ? ambiguousHint(spec) : ""}`, {
         retryAfterMs,
         reason: parsed.reason,
+        ambiguous,
       });
     }
   }
+}
+
+/** What to tell the user when a create may have committed despite the error. */
+function ambiguousHint(spec: RequestSpec): string {
+  if (spec.path === "users/me/messages/send") {
+    return " The message may have gone through — check Sent before resending.";
+  }
+  if (spec.path === "users/me/drafts") {
+    return " The draft may have been created — check Drafts before retrying.";
+  }
+  return " The change may have gone through — check before retrying.";
 }
 
 function fields(value: string): URLSearchParams {

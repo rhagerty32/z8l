@@ -4,6 +4,12 @@ import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { SCHEMA_SQL, SCHEMA_VERSION } from "./schema.ts";
 import { readState, writeState } from "./state.ts";
+import {
+  isSqliteCorruption,
+  quarantineSqliteFile,
+  sqliteCorruptionError,
+  sqliteIntegrityOk,
+} from "./recovery.ts";
 
 /** `index-<first 16 hex of sha256(lowercased email)>.sqlite`, one file per Google account. */
 export function indexFileName(accountEmail: string): string {
@@ -20,20 +26,53 @@ function pragmas(db: DatabaseSync): void {
   db.exec("PRAGMA busy_timeout=2000");
 }
 
-/** The indexer's connection: the only writer. Creates and migrates the schema. */
+/**
+ * The indexer's connection: the only writer. Creates and migrates the schema.
+ * A corrupt index is quarantined with a timestamp and rebuilt empty (the
+ * backfill re-runs because its state is gone) instead of crash-looping the
+ * search process on every launch. A newer schema or another account's index
+ * is not corruption and still throws, leaving the file untouched.
+ */
 export function openWriteDb(file: string, accountEmail: string): DatabaseSync {
-  if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (file === ":memory:") return openWriteDbOnce(file, accountEmail);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  try {
+    return openWriteDbOnce(file, accountEmail);
+  } catch (error) {
+    if (!isSqliteCorruption(error)) throw error;
+    const quarantined = quarantineSqliteFile(file);
+    console.log(
+      `[z8l-search] index was corrupt (${error instanceof Error ? error.message : error}); ` +
+        `moved to ${quarantined} and rebuilding`,
+    );
+    return openWriteDbOnce(file, accountEmail);
+  }
+}
+
+function openWriteDbOnce(file: string, accountEmail: string): DatabaseSync {
   const db = new DatabaseSync(file);
-  pragmas(db);
-  db.exec(SCHEMA_SQL);
-  const version = Number(readState(db, "schema_version") ?? "0");
-  if (version > SCHEMA_VERSION) throw new Error(`search index schema ${version} is newer than this build (${SCHEMA_VERSION})`);
-  if (version < SCHEMA_VERSION) writeState(db, { schema_version: String(SCHEMA_VERSION) });
-  const account = accountEmail.trim().toLowerCase();
-  const stored = readState(db, "account_id");
-  if (stored && stored !== account) throw new Error("search index belongs to another account");
-  if (!stored) writeState(db, { account_id: account });
-  return db;
+  try {
+    pragmas(db);
+    if (file !== ":memory:" && fs.existsSync(file) && fs.statSync(file).size > 0) {
+      if (!sqliteIntegrityOk(db)) throw sqliteCorruptionError("integrity_check failed");
+    }
+    db.exec(SCHEMA_SQL);
+    const version = Number(readState(db, "schema_version") ?? "0");
+    if (version > SCHEMA_VERSION) throw new Error(`search index schema ${version} is newer than this build (${SCHEMA_VERSION})`);
+    if (version < SCHEMA_VERSION) writeState(db, { schema_version: String(SCHEMA_VERSION) });
+    const account = accountEmail.trim().toLowerCase();
+    const stored = readState(db, "account_id");
+    if (stored && stored !== account) throw new Error("search index belongs to another account");
+    if (!stored) writeState(db, { account_id: account });
+    return db;
+  } catch (error) {
+    try {
+      db.close();
+    } catch {
+      /* Already closed. */
+    }
+    throw error;
+  }
 }
 
 /** The query thread's connection: read-only, never blocks the writer (WAL). */

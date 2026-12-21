@@ -8,9 +8,10 @@ import type { Mailbox } from "./types.ts";
  *
  * The delay runs from when this app first sees the thread, not from the
  * message timestamp: a poll can surface mail a minute late, and the reader
- * still gets the full window to copy the code. The same rule covers restart:
- * pending timers do not survive, so on launch the inbox is re-derived and
- * any code thread still sitting there archives one delay after launch.
+ * still gets the full window to copy the code. Only recent, unread code mail
+ * arms, though: a code thread that sat in the inbox while the app was closed
+ * for a weekend is the reader's to triage, not a launch sweep's to hide, and
+ * mail already read elsewhere is never armed.
  *
  * A thread the reader is looking at is never archived under them. The timer
  * rechecks instead, so it archives one recheck after they move on.
@@ -22,6 +23,13 @@ export const OTP_AUTO_ARCHIVE_DELAY_MS = 30_000;
 /** How often a due archive rechecks while the thread is open or being composed in. */
 export const OTP_AUTO_ARCHIVE_RECHECK_MS = 30_000;
 
+/**
+ * A code thread only arms while the message is this fresh. Sign-in codes
+ * expire in about this long anyway; older than that, the thread is ordinary
+ * inbox mail the reader has not triaged yet.
+ */
+export const OTP_AUTO_ARCHIVE_MAX_AGE_MS = 10 * 60_000;
+
 /** Handled keys kept across restarts. Older ones fall off; those threads are long archived. */
 export const OTP_AUTO_ARCHIVE_HANDLED_CAP = 500;
 
@@ -31,6 +39,7 @@ export type OtpArchiveCandidate = {
   subject: string;
   preview?: string;
   lastMessageAt: string;
+  unread?: boolean;
   pinnedAt?: string | null;
   hasDraft?: boolean;
   forwardParentID?: string;
@@ -59,14 +68,32 @@ function passesRowChecks(conversation: OtpArchiveCandidate): boolean {
   );
 }
 
-/** True when this inbox thread's newest incoming mail carries a sign-in code. */
+/**
+ * True when this inbox thread's newest incoming mail carries a numeric
+ * sign-in code. Auto-archive is stricter than the copy-code banner: an
+ * alphanumeric token near a keyword is enough to offer a copy, not enough
+ * to hide the thread.
+ */
 export function isOtpAutoArchiveEligible(
   conversation: OtpArchiveCandidate,
   messages?: OtpArchiveMessage[],
 ): boolean {
   if (!passesRowChecks(conversation)) return false;
   const loaded = messages && messages.length > 0 ? messages : undefined;
-  return otpCodeForThread(conversation.subject, loaded, conversation.preview) !== null;
+  const code = otpCodeForThread(conversation.subject, loaded, conversation.preview);
+  return code !== null && /^\d{4,8}$/.test(code);
+}
+
+/** Recent and unread: the only code mail that may arm an auto-archive. */
+export function isOtpAutoArchiveFresh(
+  conversation: Pick<OtpArchiveCandidate, "lastMessageAt" | "unread">,
+  now: number,
+  maxAgeMs: number = OTP_AUTO_ARCHIVE_MAX_AGE_MS,
+): boolean {
+  if (conversation.unread !== true) return false;
+  const at = Date.parse(conversation.lastMessageAt);
+  if (!Number.isFinite(at)) return false;
+  return now - at <= maxAgeMs;
 }
 
 export type OtpAutoArchiveDeps = {
@@ -84,6 +111,8 @@ export type OtpAutoArchiveDeps = {
   clearTimer?: (handle: unknown) => void;
   delayMs?: number;
   recheckMs?: number;
+  now?: () => number;
+  maxAgeMs?: number;
 };
 
 export class OtpAutoArchiveScheduler {
@@ -119,10 +148,18 @@ export class OtpAutoArchiveScheduler {
         this.markHandled(key);
       }
     }
+    const now = this.deps.now?.() ?? Date.now();
     for (const conversation of conversations) {
       if (!passesRowChecks(conversation)) continue;
       const key = otpArchiveKey(conversation);
       if (this.handled?.has(key) || this.pending.has(key)) continue;
+      // No launch sweep: code mail that is old, or already read, never arms.
+      // Marking it handled keeps every later scan from re-deciding it; a
+      // newer message in the thread re-arms under its own key.
+      if (!isOtpAutoArchiveFresh(conversation, now, this.deps.maxAgeMs)) {
+        if (this.detect(conversation, messagesById[conversation.id])) this.markHandled(key);
+        continue;
+      }
       if (!this.detect(conversation, messagesById[conversation.id])) continue;
       this.schedule(key, conversation.id, this.deps.delayMs ?? OTP_AUTO_ARCHIVE_DELAY_MS);
     }

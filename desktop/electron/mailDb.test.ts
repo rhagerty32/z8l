@@ -240,3 +240,37 @@ test("contact history finds threads by participant, sender, and recipient", { sk
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a corrupt mail.sqlite is quarantined and rebuilt empty, not a brick", { skip: sqliteOk ? false : "node:sqlite is not in this Node" }, async () => {
+  const { MailDatabase } = await import("./mailDb.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "z8l-mail-corrupt-"));
+  const file = path.join(dir, "mail.sqlite");
+  fs.writeFileSync(file, "this is not a sqlite database at all, just text padding padding");
+  const db = MailDatabase.open(file);
+  try {
+    assert.ok(db.recoveredFromCorruption, "recovery is reported");
+    assert.ok(fs.existsSync(db.recoveredFromCorruption!), "corrupt file is kept, not deleted");
+    assert.match(path.basename(db.recoveredFromCorruption!), /^mail\.sqlite\.corrupt-/);
+    assert.equal(db.isEmpty(), true, "rebuilt empty so sync refills from Gmail");
+    // The rebuilt database is fully usable.
+    db.apply(cache());
+    assert.equal(db.load().conversations.length, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a healthy mail.sqlite opens without recovery", { skip: sqliteOk ? false : "node:sqlite is not in this Node" }, async () => {
+  const { MailDatabase } = await import("./mailDb.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "z8l-mail-healthy-"));
+  const file = path.join(dir, "mail.sqlite");
+  const first = MailDatabase.open(file);
+  first.apply(cache());
+  const again = MailDatabase.open(file);
+  try {
+    assert.equal(again.recoveredFromCorruption, null);
+    assert.equal(again.load().conversations.length, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

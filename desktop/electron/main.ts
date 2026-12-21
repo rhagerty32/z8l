@@ -732,6 +732,13 @@ function registerIpc() {
     syncWorker.hashAttachments(Array.isArray(items) ? (items as FetchAttachmentPayload[]) : []),
   );
   ipcMain.handle("z8l:send-mail", (_event, payload: SendMailPayload) => syncWorker.sendMail(payload));
+  ipcMain.handle("z8l:queue-send", (_event, payload: SendMailPayload, delayMs: number) =>
+    syncWorker.queueSend(payload, typeof delayMs === "number" ? delayMs : 5000),
+  );
+  ipcMain.handle("z8l:cancel-queued-send", (_event, id: string) => syncWorker.cancelQueuedSend(id));
+  ipcMain.handle("z8l:list-queued-sends", () => syncWorker.listQueuedSends());
+  ipcMain.handle("z8l:list-failed-sends", () => syncWorker.listFailedSends());
+  ipcMain.handle("z8l:ack-failed-send", (_event, id: string) => syncWorker.ackFailedSend(id));
   ipcMain.handle("z8l:github-star-offer", () => githubStarOffer());
   ipcMain.handle("z8l:github-star", () => starRepository());
   ipcMain.handle("z8l:open-support-link", (_event, url: unknown) => {
@@ -1342,8 +1349,14 @@ app.on("before-quit", (event) => {
   if (apnsQuietSent) return;
   apnsQuietSent = true;
   event.preventDefault();
-  // Cap the wait. An offline Mac must not hold up quitting, and Squirrel can't swap the app until z8l exits.
-  void Promise.race([markApnsQuiet(), new Promise<void>((resolve) => setTimeout(resolve, 2000))]).finally(() => app.quit());
+  // Flush queued undo-sends so quitting inside the undo window sends the mail
+  // instead of losing it. Cap the wait: the queue is durable, so anything
+  // still unsent at the cap completes on next launch, and an offline Mac
+  // must not hold up quitting (Squirrel can't swap the app until z8l exits).
+  void Promise.race([
+    Promise.allSettled([markApnsQuiet(), syncWorker.flushQueuedSends()]),
+    new Promise<void>((resolve) => setTimeout(resolve, 15_000)),
+  ]).finally(() => app.quit());
 });
 
 app.on("window-all-closed", () => {

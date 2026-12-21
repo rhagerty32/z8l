@@ -105,6 +105,8 @@ export type Bootstrap = {
   syncLabel: string;
   /** A sync is running and the account has never finished one (see SyncProgress). */
   firstSync: boolean;
+  /** This launch quarantined a corrupt mail.sqlite and is rebuilding from Gmail. */
+  mailDbRecovered?: boolean;
   /** Unread threads outside spam and trash. Null before Gmail has answered. */
   accountUnread: number | null;
   /** Thread counts for inbox, categories, mailboxes, and user labels. Null before Gmail has answered. */
@@ -238,6 +240,26 @@ export type SendMailResult = {
   conversationID: string;
 };
 
+/** A queued undo-send persisted in the main process. See electron/sendOutbox.ts. */
+export type QueuedSendRecord = {
+  id: string;
+  payload: SendMailPayload;
+  deadline: number;
+  createdAt: number;
+  state: "queued" | "sending" | "failed";
+  attempts: number;
+  error?: string;
+  ambiguous?: boolean;
+};
+
+export type SendResultEvent = {
+  id: string;
+  status: "sent" | "failed" | "offline";
+  conversationID?: string;
+  error?: string;
+  ambiguous?: boolean;
+};
+
 export type FetchAttachmentPayload = {
   gmailMessageID: string;
   gmailAttachmentID: string;
@@ -279,6 +301,8 @@ export type ScheduleReviewMeta = {
 
 export type ScheduleMailPayload = SendMailPayload & {
   sendAt: string | null;
+  /** Stable across retries of one scheduling action, plain sends included. */
+  idempotencyKey?: string;
   review?: ScheduleReviewMeta;
 };
 
@@ -311,7 +335,8 @@ export type ReviewPreviewResult = {
 
 export type SchedulePatch = {
   sendAt?: string | null;
-  state?: "scheduled" | "on_hold";
+  state?: "scheduled" | "on_hold" | "failed";
+  failure?: { reason: string; at: number; status?: number };
   previewThreadIds?: string[];
   reviewerEmails?: string[];
   version?: number;
@@ -329,7 +354,8 @@ export type PublicSchedule = {
   id?: string;
   draftId?: string;
   sendAt?: number | null;
-  state?: "scheduled" | "on_hold";
+  state?: "scheduled" | "on_hold" | "failed";
+  failure?: { reason: string; at: number; status?: number };
   reviewerEmails?: string[];
   sendEarlyVotes?: string[];
   version?: number;
@@ -632,6 +658,15 @@ export type DesktopAPI = {
   /** Hash these attachments in the background (small files, two at a time, never in quota backoff). Returns the hashes it has. */
   hashAttachments?: (items: FetchAttachmentPayload[]) => Promise<Record<string, string>>;
   sendMail?: (payload: SendMailPayload) => Promise<SendMailResult>;
+  /** Persist an undo-send in the main process; resolves once durable, before the draft may clear. */
+  queueSend?: (payload: SendMailPayload, delayMs: number) => Promise<{ id: string; deadline: number }>;
+  /** Undo a queued send. False when it already left. */
+  cancelQueuedSend?: (id: string) => Promise<boolean>;
+  listQueuedSends?: () => Promise<QueuedSendRecord[]>;
+  /** Failed queued sends awaiting draft restore. */
+  listFailedSends?: () => Promise<QueuedSendRecord[]>;
+  ackFailedSend?: (id: string) => Promise<void>;
+  onSendResult?: (cb: (result: SendResultEvent) => void) => () => void;
   /** Whether `gh` is installed, and whether that login already starred the repo. */
   githubStarOffer?: () => Promise<GitHubStarOffer>;
   /** PUT the star. True only when GitHub returns 204. */

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CONV_ROW_HEIGHT } from "./listLayout.ts";
-import { gmailBeforeDay, loadOlderRequest, OLDER_MISS_CAP, OLDER_NEAR_PX, OLDER_PAGE_ROWS, olderFollowUp } from "./olderMail.ts";
+import { gmailBeforeDay, listPrefixKey, loadOlderRequest, OLDER_MISS_CAP, OLDER_NEAR_PX, OLDER_PAGE_ROWS, olderFollowUp } from "./olderMail.ts";
 import type { Nav } from "./types.ts";
 
 test("inbox-backed views page Gmail, and an open Gmail search pages too", () => {
@@ -16,11 +16,18 @@ test("inbox-backed views page Gmail, and an open Gmail search pages too", () => 
   assert.equal(loadOlderRequest(inbox, "invoice", { query: "other", exhausted: false }), null);
   assert.deepEqual(loadOlderRequest({ kind: "z8l", bucket: "feed" }, "", null), { kind: "z8l" });
   assert.deepEqual(loadOlderRequest({ kind: "tab", tab: "primary" }, "", null), { kind: "tab", tab: "primary" });
+  assert.deepEqual(loadOlderRequest({ kind: "tab", tab: "primary" }, "", null, ["updates", "social"]), {
+    kind: "tab",
+    tab: "primary",
+    foldTabs: ["social", "updates"],
+  });
   assert.deepEqual(loadOlderRequest({ kind: "all" }, "", null), { kind: "all" });
   assert.equal(loadOlderRequest({ kind: "waiting" }, "", null), null);
   assert.equal(loadOlderRequest({ kind: "todo" }, "", null), null);
   assert.equal(loadOlderRequest({ kind: "snoozed" }, "", null), null);
   assert.equal(loadOlderRequest({ kind: "scheduled" }, "", null), null);
+  assert.equal(listPrefixKey({ kind: "tab", tab: "primary" }), "box:tab:primary");
+  assert.equal(listPrefixKey({ kind: "tab", tab: "primary" }, ["promotions"]), "box:inbox");
 });
 
 test("the oldest row asks Gmail for the next day, so that day is included", () => {

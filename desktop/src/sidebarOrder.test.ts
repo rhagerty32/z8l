@@ -100,6 +100,15 @@ test("Inbox can never be turned off", () => {
   assert.deepEqual(sanitizeSidebarItems({ "view:primary": false }), {});
 });
 
+test("hiding a category tab is the unified-inbox switch, like Sent", () => {
+  assert.equal(sidebarPage("box:sent")?.detail, "Off keeps sent mail in your Inbox.");
+  assert.equal(sidebarPage("view:social")?.detail, "Off keeps this mail in your Inbox.");
+  assert.equal(sidebarPage("view:promotions")?.detail, "Off keeps this mail in your Inbox.");
+  assert.equal(sidebarPage("view:updates")?.detail, "Off keeps this mail in your Inbox.");
+  assert.equal(sidebarPage("view:forums")?.detail, "Off keeps this mail in your Inbox.");
+  assert.match(sidebarPage("view:primary")?.detail ?? "", /category tabs you hide/);
+});
+
 test("a hidden row stays hidden while it has a count", () => {
   assert.equal(sidebarRowShown(false), false);
   assert.equal(sidebarRowShown(true), true);

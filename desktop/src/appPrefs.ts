@@ -15,7 +15,6 @@ import { PANEL_LAYOUT, PANEL_CSS_VARS, readPanelWidth } from "./panelLayout";
 import { applyColorTheme } from "./colorTheme";
 import { applyStoredLayoutVars, readSplitRatio } from "./threadSplit";
 import { COPY_SHORTCUT_TARGETS, type CopyShortcutTarget } from "./copyLinks";
-import { hiddenCategoryLabelIds, hiddenCategoryTabs } from "./hiddenNotice";
 import { sanitizeSidebarIdOrder, sanitizeSidebarItems, sanitizeSidebarMailboxOrder } from "./sidebarOrder";
 import type { InboxSortMode } from "./types";
 import {
@@ -766,7 +765,7 @@ function publishMailWatchPrefs(next: AppPrefs) {
     enabled: next.desktopNotificationsEnabled,
     mutedSenders: next.mutedSenders,
     mutedThreadIDs: next.mutedThreadIDs,
-    skipLabelIds: hiddenCategoryLabelIds(hiddenCategoryTabs(next.sidebarItems)),
+    skipLabelIds: [],
   });
 }
 

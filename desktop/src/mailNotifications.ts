@@ -6,7 +6,7 @@ import {
 } from "./format";
 import { esignDocumentTitle, esignListLine, esignSenderName, parseEsignNotice } from "./esign/parse";
 import { getAppPrefs, isSenderMuted, isThreadMuted, requestDesktopNotifications } from "./appPrefs";
-import { hiddenCategoryTabs, skipsHiddenCategory } from "./hiddenNotice";
+import { hiddenCategoryTabs, inboxHoldsConversation } from "./hiddenNotice";
 import { z8lBucketFor } from "./inboxSort";
 import { shouldShowLocalMailBanner } from "./mailNotificationPolicy";
 import type { Conversation, Message, Person } from "./types";
@@ -183,9 +183,11 @@ async function notifyNewMail(
     if (conversation.mailbox === "drafts" || conversation.mailbox === "trash" || conversation.mailbox === "spam") {
       continue;
     }
-    if (skipsHiddenCategory(conversation, hiddenCategoryTabs(getAppPrefs().sidebarItems))) continue;
     if (isThreadMuted(conversation.id)) continue;
-    if (getAppPrefs().inboxSortMode === "z8l") {
+    const folded = hiddenCategoryTabs(getAppPrefs().sidebarItems);
+    const inUnifiedInbox =
+      inboxHoldsConversation(conversation, folded) && (conversation.inboxTab || "primary") !== "primary";
+    if (!inUnifiedInbox && getAppPrefs().inboxSortMode === "z8l") {
       const bucket = z8lBucketFor(conversation, input.messages[conversation.id] ?? []);
       if (bucket !== "imbox") continue;
     }

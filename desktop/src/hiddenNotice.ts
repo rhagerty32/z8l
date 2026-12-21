@@ -11,7 +11,7 @@ const TAB_LABEL: Record<(typeof HIDDEN_NOTICE_TABS)[number], string> = {
   forums: "CATEGORY_FORUMS",
 };
 
-/** Gmail category labels for the hidden rows. Apple push and the quit watcher skip these. */
+/** Gmail category labels for hidden rows. Folded into Inbox, they still notify. */
 export function hiddenCategoryLabelIds(tabs: readonly string[]): string[] {
   const ids: string[] = [];
   for (const tab of tabs) {
@@ -20,21 +20,39 @@ export function hiddenCategoryLabelIds(tabs: readonly string[]): string[] {
   return ids;
 }
 
-/** Sidebar category rows that are off. Their mail is not part of the visible unread count. */
+/** Sidebar category rows that are off. Their unarchived inbox mail folds into Inbox. */
 export function hiddenCategoryTabs(items: Readonly<Record<string, boolean>>): InboxTab[] {
   return HIDDEN_NOTICE_TABS.filter((tab) => !sidebarItemOn(items, `view:${tab}`));
 }
 
-export function skipsHiddenCategory(
+/** Inbox shows Primary plus every category tab the user hid. */
+export function inboxHoldsTab(tab: string | null | undefined, hiddenTabs: readonly string[]): boolean {
+  const id = tab || "primary";
+  return id === "primary" || hiddenTabs.includes(id);
+}
+
+export function inboxHoldsConversation(
   conversation: { mailbox: string; inboxTab?: string | null },
   hiddenTabs: readonly string[],
 ): boolean {
-  if (hiddenTabs.length === 0 || conversation.mailbox !== "inbox") return false;
-  return hiddenTabs.includes(conversation.inboxTab || "primary");
+  return conversation.mailbox === "inbox" && inboxHoldsTab(conversation.inboxTab, hiddenTabs);
 }
 
-/** Unread that can still show a banner. Hidden category rows are already out of the pulse. */
-export function noticeBadgeCount(accountUnread: number, hiddenRemoteUnread: number): number {
+/**
+ * Gmail list behind Inbox. Hidden categories are not on Primary's page, so Inbox
+ * pages the whole unarchived mailbox and keeps only the tabs it still holds.
+ */
+export function inboxPrefixKey(hiddenTabs: readonly string[]): "box:inbox" | "box:tab:primary" {
+  return hiddenTabs.length > 0 ? "box:inbox" : "box:tab:primary";
+}
+
+/** True when this Gmail prefix is the list Inbox is paging. Folded Sent uses the same keys. */
+export function isInboxPrefixKey(key: string | null): boolean {
+  return key === "box:inbox" || key === "box:tab:primary";
+}
+
+/** Unread that can still show a banner. Folded category unread stays in the total. */
+export function noticeBadgeCount(accountUnread: number, hiddenRemoteUnread = 0): number {
   const account = Number.isFinite(accountUnread) ? accountUnread : 0;
   const hidden = Number.isFinite(hiddenRemoteUnread) ? hiddenRemoteUnread : 0;
   return Math.max(0, account - Math.max(0, hidden));

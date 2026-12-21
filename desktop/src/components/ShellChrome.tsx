@@ -2,8 +2,9 @@ import { memo, useSyncExternalStore } from "react";
 import { toggleInspector, toggleSidebar, useAppPrefs } from "../appPrefs";
 import { Icon } from "../icons";
 import { toggleFilterNav } from "../inboxSort";
+import { hiddenCategoryTabs } from "../hiddenNotice";
 import { pulseStops, pulseUnreadCount } from "../pulseUnread";
-import { remoteUnreadForNav } from "../sidebarCounts";
+import { remoteInboxUnread, remoteUnreadForNav } from "../sidebarCounts";
 import { sidebarItemOn } from "../sidebarOrder";
 import { getSidebarSections, subscribeSidebarSections } from "../sidebarSections";
 import { liveSpaces } from "../spaces/spaceCloud";
@@ -120,7 +121,11 @@ function InboxPulse() {
   const unreadByStop = unreadIdsByNav(state, stops.map((stop) => stop.nav));
   const sources = stops.map((stop, index) => ({
     localIds: unreadByStop[index] ?? [],
-    remoteUnread: stop.overlaps ? null : remoteUnreadForNav(state.labelCounts, stop.nav),
+    remoteUnread: stop.overlaps
+      ? null
+      : stop.id === "view:primary"
+        ? remoteInboxUnread(state.labelCounts, hiddenCategoryTabs(prefs.sidebarItems))
+        : remoteUnreadForNav(state.labelCounts, stop.nav),
     overlaps: stop.overlaps,
   }));
   const spacesShowing = sidebarItemOn(prefs.sidebarItems, "group:spaces") && !sections.spacesCollapsed;

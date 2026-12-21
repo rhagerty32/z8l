@@ -1,3 +1,4 @@
+import { HIDDEN_NOTICE_TABS, inboxPrefixKey } from "./hiddenNotice.ts";
 import type { InboxTab, Mailbox, Nav } from "./types.ts";
 
 /** Matches `PAGE_SIZE` in the main-process older-mail query. One Gmail page of rows. */
@@ -19,7 +20,7 @@ export const OLDER_MISS_CAP = 40;
 /** What the sidebar is showing, when that view is a Gmail list we can page. */
 export type LoadOlderRequest = (
   | { kind: "mailbox"; mailbox: Mailbox }
-  | { kind: "tab"; tab: InboxTab }
+  | { kind: "tab"; tab: InboxTab; foldTabs?: InboxTab[] }
   | { kind: "z8l" }
   | { kind: "unread" }
   | { kind: "all" }
@@ -55,6 +56,7 @@ export function loadOlderRequest(
   nav: Nav,
   searchQuery: string,
   remote: { query: string; exhausted: boolean } | null,
+  foldTabs: readonly InboxTab[] = [],
 ): LoadOlderRequest | null {
   const query = searchQuery.trim();
   if (query) {
@@ -64,8 +66,13 @@ export function loadOlderRequest(
   switch (nav.kind) {
     case "mailbox":
       return { kind: "mailbox", mailbox: nav.mailbox };
-    case "tab":
+    case "tab": {
+      const folded = HIDDEN_NOTICE_TABS.filter((tab) => foldTabs.includes(tab));
+      if (nav.tab === "primary" && folded.length > 0) {
+        return { kind: "tab", tab: "primary", foldTabs: folded };
+      }
       return { kind: "tab", tab: nav.tab };
+    }
     case "z8l":
       return { kind: "z8l" };
     case "unread":
@@ -80,8 +87,8 @@ export function loadOlderRequest(
 }
 
 /** Cache key of the Gmail list behind a sidebar view. Matches the main process. */
-export function listPrefixKey(nav: Nav): string | null {
-  const request = loadOlderRequest(nav, "", null);
+export function listPrefixKey(nav: Nav, foldTabs: readonly InboxTab[] = []): string | null {
+  const request = loadOlderRequest(nav, "", null, foldTabs);
   if (!request || request.kind === "search") return null;
   switch (request.kind) {
     case "z8l":
@@ -89,6 +96,7 @@ export function listPrefixKey(nav: Nav): string | null {
     case "mailbox":
       return `box:${request.mailbox}`;
     case "tab":
+      if (request.tab === "primary" && request.foldTabs?.length) return inboxPrefixKey(request.foldTabs);
       return `box:tab:${request.tab}`;
     case "unread":
       return "q:unread";

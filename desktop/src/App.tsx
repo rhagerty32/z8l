@@ -87,12 +87,9 @@ import { toggleVerticalFromShortcut, useLayoutMode, useVerticalLayout } from "./
 import { VERTICAL_LAYOUT } from "./verticalLayout";
 import { VerticalSplit } from "./components/VerticalSplit";
 import { desktopAPI } from "./desktopApi";
-import { hiddenCategoryTabs, noticeBadgeCount } from "./hiddenNotice";
 import { syncMailBanners } from "./mailNotificationCenter";
-import { markReadSweep } from "./markReadQuery";
-import { remoteNavCount } from "./sidebarCounts";
 import { installEditorKeyHandler } from "./editorKeys";
-import { actions, getState, isMailboxListOnly, isShellReady, subscribe, unreadConversationIds, unreadCount, useAppPick } from "./store";
+import { actions, getState, isMailboxListOnly, isShellReady, subscribe, unreadCount, useAppPick } from "./store";
 import { beginHistoryGesture, installThreadTrail } from "./viewHistory";
 import { installViewHistory, travelView } from "./viewHistorySync";
 import { getSpacesState, spacesActions } from "./spaces/spacesStore";
@@ -364,20 +361,13 @@ export function App() {
     return () => window.removeEventListener("pagehide", park);
   }, []);
 
-  const hiddenSweepKey = useRef(new Map<string, string>());
   useEffect(() => {
     const current = getState();
-    const hidden = hiddenCategoryTabs(prefs.sidebarItems);
     const count = unreadCount(current, { kind: "unread" });
-    let hiddenRemote = 0;
-    for (const tab of hidden) {
-      hiddenRemote += remoteNavCount(current.labelCounts, { kind: "tab", tab }) ?? 0;
-    }
     applyDockBadge(count);
     syncMailBanners({
-      badgeCount: noticeBadgeCount(count, hiddenRemote),
+      badgeCount: count,
       accountEmail: current.account?.email ?? null,
-      hiddenTabs: hidden,
       conversations: current.conversations.map((conversation) => ({
         id: conversation.id,
         gmailThreadID: conversation.gmailThreadID,
@@ -386,23 +376,6 @@ export function App() {
         inboxTab: conversation.inboxTab,
       })),
     });
-    const email = current.account?.email ?? "";
-    const still = new Set<string>();
-    for (const tab of hidden) {
-      const remote = remoteNavCount(current.labelCounts, { kind: "tab", tab }) ?? 0;
-      const local = unreadConversationIds({ kind: "tab", tab }, current).length;
-      const key = `${email}:${tab}`;
-      still.add(key);
-      if (remote <= 0 && local <= 0) continue;
-      const stamp = `${remote}:${local}`;
-      if (hiddenSweepKey.current.get(key) === stamp) continue;
-      hiddenSweepKey.current.set(key, stamp);
-      const sweep = markReadSweep({ kind: "tab", tab }, null);
-      if (sweep) void desktopAPI()?.markQueryRead?.(sweep.query, sweep.labelIds);
-    }
-    for (const key of hiddenSweepKey.current.keys()) {
-      if (!still.has(key)) hiddenSweepKey.current.delete(key);
-    }
   }, [state.conversations, state.accountUnread, state.labelCounts, state.account, prefs.dockUnreadBadge, prefs.sidebarItems]);
 
   useEffect(() => {

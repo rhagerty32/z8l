@@ -1,5 +1,4 @@
 import { desktopAPI } from "./desktopApi.ts";
-import { skipsHiddenCategory } from "./hiddenNotice.ts";
 
 export type BannerConversation = {
   id: string;
@@ -11,16 +10,15 @@ export type BannerConversation = {
 
 const MAIL_PREFIX = "z8l.mail.";
 
-/** Tokens for threads that still count toward a mail banner. Hidden category rows do not. */
+/** Tokens for threads that still count toward a mail banner. Folded category mail stays. */
 export function keptBannerTokens(
   conversations: readonly BannerConversation[],
-  hiddenTabs: readonly string[] = [],
+  _hiddenTabs: readonly string[] = [],
 ): Set<string> {
   const keep = new Set<string>();
   for (const conversation of conversations) {
     if (!conversation.unread) continue;
     if (conversation.mailbox === "spam" || conversation.mailbox === "trash") continue;
-    if (skipsHiddenCategory(conversation, hiddenTabs)) continue;
     keep.add(conversation.id);
     if (conversation.gmailThreadID) keep.add(conversation.gmailThreadID);
   }

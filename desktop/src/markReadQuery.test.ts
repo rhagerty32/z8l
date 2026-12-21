@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { markReadSweep } from "./markReadQuery.ts";
+import { markReadSweep, markReadSweeps } from "./markReadQuery.ts";
 
 test("Mark all as read searches the row, and a hidden count is not required", () => {
   assert.deepEqual(markReadSweep({ kind: "tab", tab: "updates" }, null), {
@@ -18,4 +18,21 @@ test("Mark all as read searches the row, and a hidden count is not required", ()
   assert.equal(markReadSweep({ kind: "waiting" }, null), null);
   assert.equal(markReadSweep({ kind: "todo" }, null), null);
   assert.equal(markReadSweep({ kind: "label", id: "not a label" }, null), null);
+});
+
+test("Inbox mark-all-as-read includes folded categories and not archived mail", () => {
+  assert.deepEqual(markReadSweeps({ kind: "tab", tab: "primary" }, null, []), [
+    { query: "is:unread category:primary", labelIds: ["CATEGORY_PERSONAL"] },
+  ]);
+  assert.deepEqual(markReadSweeps({ kind: "tab", tab: "primary" }, null, ["updates"]), [
+    { query: "is:unread category:primary", labelIds: ["CATEGORY_PERSONAL"] },
+    { query: "is:unread category:updates", labelIds: ["CATEGORY_UPDATES"] },
+  ]);
+  assert.deepEqual(
+    markReadSweeps({ kind: "tab", tab: "primary" }, null, ["social", "promotions", "updates", "forums"]),
+    [{ query: "is:unread in:inbox", labelIds: ["INBOX"] }],
+  );
+  assert.deepEqual(markReadSweeps({ kind: "tab", tab: "updates" }, null, ["updates"]), [
+    { query: "is:unread category:updates", labelIds: ["CATEGORY_UPDATES"] },
+  ]);
 });

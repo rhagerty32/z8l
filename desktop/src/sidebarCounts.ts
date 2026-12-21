@@ -1,4 +1,5 @@
-import type { Nav } from "./types";
+import { HIDDEN_NOTICE_TABS } from "./hiddenNotice.ts";
+import type { InboxTab, Nav } from "./types.ts";
 
 /** Thread counts from `users.labels.get`. Drafts uses `threadsTotal`; the other rows use `threadsUnread`. */
 export type ThreadCount = { threadsUnread: number; threadsTotal: number };
@@ -50,6 +51,29 @@ export function remoteNavCount(counts: LabelCounts | null | undefined, nav: Nav)
   }
   if (nav.kind === "todo") return null;
   return null;
+}
+
+/**
+ * Unread for Inbox. Hidden category tabs fold into this row, so the badge is
+ * Primary plus those categories — or INBOX when every category row is off.
+ */
+export function remoteInboxUnread(counts: LabelCounts | null | undefined, foldTabs: readonly InboxTab[]): number | null {
+  if (!counts) return null;
+  const folded = HIDDEN_NOTICE_TABS.filter((tab) => foldTabs.includes(tab));
+  if (folded.length === HIDDEN_NOTICE_TABS.length) {
+    const inbox = counts.INBOX;
+    return inbox ? inbox.threadsUnread : null;
+  }
+  const primary = remoteNavCount(counts, { kind: "tab", tab: "primary" });
+  if (folded.length === 0) return primary;
+  if (primary === null) return null;
+  let total = primary;
+  for (const tab of folded) {
+    const n = remoteNavCount(counts, { kind: "tab", tab });
+    if (n === null) return null;
+    total += n;
+  }
+  return total;
 }
 
 /**

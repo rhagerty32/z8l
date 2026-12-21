@@ -1,4 +1,5 @@
-import type { Nav } from "./types.ts";
+import { HIDDEN_NOTICE_TABS } from "./hiddenNotice.ts";
+import type { InboxTab, Nav } from "./types.ts";
 
 /** Gmail search that holds every unread thread behind one sidebar row, plus the badge labels to clear. */
 export type MarkReadSweep = {
@@ -50,4 +51,28 @@ export function markReadSweep(nav: Nav, todoLabelId: string | null): MarkReadSwe
     return { query: `is:unread label:${todoLabelId}`, labelIds: [todoLabelId] };
   }
   return null;
+}
+
+/**
+ * Mark all as read for this row. Inbox includes every category tab folded into it.
+ * One search when the whole mailbox is Inbox; one search per category otherwise.
+ */
+export function markReadSweeps(
+  nav: Nav,
+  todoLabelId: string | null,
+  foldTabs: readonly InboxTab[] = [],
+): MarkReadSweep[] {
+  if (nav.kind === "tab" && nav.tab === "primary" && foldTabs.length > 0) {
+    const folded = HIDDEN_NOTICE_TABS.filter((tab) => foldTabs.includes(tab));
+    if (folded.length === HIDDEN_NOTICE_TABS.length) {
+      return [{ query: "is:unread in:inbox", labelIds: ["INBOX"] }];
+    }
+    const tabs: InboxTab[] = ["primary", ...folded];
+    return tabs.flatMap((tab) => {
+      const row = CATEGORY[tab];
+      return row ? [{ query: row.query, labelIds: [row.labelId] }] : [];
+    });
+  }
+  const one = markReadSweep(nav, todoLabelId);
+  return one ? [one] : [];
 }

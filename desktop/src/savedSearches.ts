@@ -34,6 +34,9 @@ function persist(list: SavedSearch[]): SavedSearch[] {
   return list;
 }
 
+/** Settings sync watches this localStorage key. */
+export const SAVED_SEARCHES_KEY = KEY;
+
 export function listSavedSearches(): SavedSearch[] {
   return load();
 }

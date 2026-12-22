@@ -150,6 +150,7 @@ function persist(next: Integrations) {
   integrations = next;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(publicIntegrations(next)));
+    // Settings sync watches z8l.integrations. Keys stay stripped.
   } catch {
     /* ignore */
   }
@@ -197,6 +198,17 @@ export function subscribeIntegrations(listener: () => void) {
 
 export function getIntegrations() {
   return integrations;
+}
+
+/** Re-read non-secret plugin options after a remote apply. Keys stay in the secret files. */
+export function reloadIntegrations() {
+  const stored = load();
+  integrations = {
+    ...stored,
+    grokBot: { ...stored.grokBot, key: integrations.grokBot.key },
+    muse: { ...stored.muse, key: integrations.muse.key },
+  };
+  emit();
 }
 
 export function useIntegrations() {

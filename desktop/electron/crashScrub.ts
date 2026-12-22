@@ -46,6 +46,10 @@ export function scrubText(input: string, options: ScrubOptions = {}): string {
   out = out.replace(OPAQUE_TOKEN, (token) =>
     /[0-9]/.test(token) && /[A-Za-z]/.test(token) ? "[id]" : token,
   );
+  out = out.replace(/z8l-sync:\/\/[^\s"'<>]+/gi, "[redacted]");
+  out = out.replace(/\bZ8L1(?:-[0-9A-Z]{4}){13}\b/gi, "[redacted]");
+  out = out.replace(/"ciphertext"\s*:\s*"[^"]*"/gi, '"ciphertext":"[redacted]"');
+  out = out.replace(/"nonce"\s*:\s*"[^"]*"/gi, '"nonce":"[redacted]"');
   return out;
 }
 

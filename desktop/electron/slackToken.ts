@@ -39,9 +39,11 @@ export const slackTokenStore = {
 
   save(session: SlackSession): void {
     file.save(JSON.stringify(session));
+    void import("./pluginSecretsSync.js").then((mod) => mod.notePluginSecretChanged("slack"));
   },
 
   clear(): void {
     file.clear();
+    void import("./pluginSecretsSync.js").then((mod) => mod.notePluginSecretCleared("slack"));
   },
 };

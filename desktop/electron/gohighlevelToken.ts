@@ -30,9 +30,14 @@ export const gohighlevelTokenStore = {
 
   save(creds: GoHighLevelCredentials): void {
     file.save(JSON.stringify(creds));
+    void import("./pluginSecretsSync.js").then((mod) => {
+      if (creds.token.trim()) mod.notePluginSecretChanged("gohighlevel");
+      else mod.notePluginSecretCleared("gohighlevel");
+    });
   },
 
   clear(): void {
     file.clear();
+    void import("./pluginSecretsSync.js").then((mod) => mod.notePluginSecretCleared("gohighlevel"));
   },
 };

@@ -14,9 +14,14 @@ export const hubspotTokenStore = {
 
   save(token: string): void {
     file.save(token);
+    void import("./pluginSecretsSync.js").then((mod) => {
+      if (token.trim()) mod.notePluginSecretChanged("hubspot");
+      else mod.notePluginSecretCleared("hubspot");
+    });
   },
 
   clear(): void {
     file.clear();
+    void import("./pluginSecretsSync.js").then((mod) => mod.notePluginSecretCleared("hubspot"));
   },
 };

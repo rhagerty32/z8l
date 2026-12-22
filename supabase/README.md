@@ -237,6 +237,19 @@ supabase functions deploy spaces-session --no-verify-jwt
 
 If the function is not deployed, or `Z8L_SUPABASE_URL` / `Z8L_SUPABASE_ANON_KEY` are missing, Spaces work locally only and the note says "Only on this Mac".
 
+## Settings sync and plugin config
+
+Non-secret settings and plugin options sync through `user_settings` and `user_plugin_configs`. RLS is `user_id = (select auth.uid())`, using the same Spaces JWT as Spaces sync. Plugin API keys and tokens never go in those tables.
+
+Plugin secrets sync through `user_plugin_secrets`. The Mac encrypts each plugin secret with ChaCha20-Poly1305 before upload. The server stores only ciphertext, a nonce, and a key fingerprint. The master key stays on the user's devices. There is no Vault table and no Edge Function for secrets.
+
+Ryan approves the migrations before they run. This PR ships the code only.
+
+```bash
+supabase db push                                         # adds 20261222120000_settings_and_plugin_sync.sql
+                                                         # and 20261222130000_plugin_secrets_e2ee.sql
+```
+
 ## Free tier
 
 - **Supabase Free:** 500,000 Edge Function invocations / month, 2 million Realtime messages / month, 200 concurrent Realtime connections, 100 messages / second. Each mailbox change is one Pub/Sub push (one invocation) and one broadcast (one message, plus one delivery per connected app). Each app holds one connection, registers about once an hour (one invocation). A busy mailbox of 200 changes a day is about 6,000 invocations and 6,000 messages a month, so the 200-connection cap is the real ceiling: about 200 signed-in apps online at once.

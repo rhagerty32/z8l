@@ -490,6 +490,13 @@ export function getColorTheme() {
   return state;
 }
 
+/** Re-read the color theme after a remote settings apply. */
+export function reloadColorTheme() {
+  state = loadState();
+  applyColorTheme();
+  emit();
+}
+
 export function subscribeColorTheme(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);

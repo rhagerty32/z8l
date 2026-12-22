@@ -48,6 +48,19 @@ test("scrubber redacts bearer, google, JWT and key=value secrets", () => {
   assert.match(scrubbed, /api_key=\[redacted\]/);
 });
 
+test("scrubber redacts plugin-sync QR payloads, recovery keys, and ciphertext fields", () => {
+  const line = [
+    "pair z8l-sync://v1?k=abcdefghijklmnopqrstuvwxyz0123456789ABCDE&fp=0123456789abcdef&kv=1",
+    "recovery Z8L1-0000-1111-2222-3333-4444-5555-6666-7777-8888-9999-AAAA-BBBB-CCCC",
+    '{"ciphertext":"YWJjZGVmZ2hpamtsbW5vcA==","nonce":"MTIzNDU2Nzg5MDEy"}',
+  ].join("\n");
+  const scrubbed = scrubText(line);
+  assert.ok(!scrubbed.includes("z8l-sync://"));
+  assert.ok(!scrubbed.includes("Z8L1-0000"));
+  assert.ok(!scrubbed.includes("YWJjZGVmZ2hpamtsbW5vcA=="));
+  assert.ok(!scrubbed.includes("MTIzNDU2Nzg5MDEy"));
+});
+
 test("scrubber redacts uuids and opaque ids, keeps long identifiers", () => {
   const scrubbed = scrubText(
     "install 3f8a2c1e-4b5d-4e6f-8a9b-0c1d2e3f4a5b msg AAbC123dEf456GhI789jKl012 in normalizeConversationListForDisplay",

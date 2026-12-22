@@ -15,6 +15,7 @@ import linearIcon from "../assets/linear.svg";
 import museIcon from "../assets/muse.svg";
 import ticktickIcon from "../assets/ticktick.svg";
 import { desktopAPI } from "../desktopApi";
+import { SettingsPluginKeySync } from "./SettingsPluginKeySync";
 import { settingsFindId } from "../settingsKeyboard";
 import {
   hubspotAddressConfigured,
@@ -240,6 +241,7 @@ export function SettingsIntegrations() {
                 onOpen={() => setPage("gohighlevel")}
               />
             </div>
+            <SettingsPluginKeySync />
           </div>
         </>
       ) : (

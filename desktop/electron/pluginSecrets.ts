@@ -21,6 +21,10 @@ export function loadPluginSecrets(): PluginSecretBundle {
 export function savePluginSecret(kind: "grok" | "muse", key: string): PluginSecretBundle {
   if (kind === "grok") grokKeyStore.save(key);
   else museKeyStore.save(key);
+  void import("./pluginSecretsSync.js").then((mod) => {
+    if (key.trim()) mod.notePluginSecretChanged(kind);
+    else mod.notePluginSecretCleared(kind);
+  });
   return loadPluginSecrets();
 }
 

@@ -804,6 +804,13 @@ export function useAppPrefs() {
   return useSyncExternalStore(subscribeAppPrefs, getAppPrefs, getAppPrefs);
 }
 
+/** Re-read localStorage after a remote settings apply. */
+export function reloadAppPrefs(): void {
+  prefs = loadPrefs();
+  applyListChrome(prefs);
+  emit();
+}
+
 export function patchAppPrefs(patch: Partial<AppPrefs> | ((prev: AppPrefs) => AppPrefs)) {
   const next = typeof patch === "function" ? patch(prefs) : { ...prefs, ...patch };
   if (typeof patch !== "function" && Object.prototype.hasOwnProperty.call(patch, "layoutMode")) {

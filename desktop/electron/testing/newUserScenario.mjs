@@ -26,7 +26,7 @@ const view = (b) => ({
   syncLabel: b.syncLabel,
   firstSync: b.firstSync,
   authError: b.authError,
-  livePollArmed: timers.some((ms) => ms === 60_000 || ms === 120_000),
+  livePollArmed: timers.some((ms) => ms === 30_000 || ms === 60_000 || ms === 120_000),
   hasDataMode: "dataMode" in b,
 });
 const out = { scenario, steps: {} };

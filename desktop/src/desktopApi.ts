@@ -1112,6 +1112,8 @@ export type DesktopAPI = {
   openedConversation?: (id: string) => void;
   /** ⌘W in the main window. Pop-out windows close themselves instead. */
   onCloseThread?: (callback: () => void) => () => void;
+  /** Wi-Fi or another network came back. Main syncs mail and reconnects push. */
+  networkOnline?: () => Promise<void>;
 };
 
 export function desktopAPI(): DesktopAPI | null {

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, safeStorage, screen, session, shell, type IpcMainInvokeEvent, type NativeImage, type WebContents } from "electron";
+import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, type IpcMainInvokeEvent, type NativeImage, type WebContents } from "electron";
 import fs from "node:fs";
 import os from "node:os";
 import { AttachmentFileDragStore, decodeAttachmentDataURL } from "./attachmentFileDrag.js";
@@ -31,6 +31,7 @@ import { validAccessToken } from "./oauth.js";
 import { attachEditorKeyBridge } from "./editorKeyBridge.js";
 import { setTypingBinder } from "./typingBridge.js";
 import { createTypingPresence } from "./typingPresence.js";
+import { bindMailWake } from "./mailWake.js";
 
 // Prefer TLS 1.3 X25519MLKEM768 for main-process HTTPS (Node/OpenSSL). Classical groups remain as peer fallbacks.
 preferHybridTlsKeyExchange();
@@ -649,8 +650,12 @@ function createWindow() {
     notificationOpens.markRendererGone();
   });
   win.on("focus", () => {
-    void syncWorker.poll();
+    syncWorker.setWindowFocused(true);
+    void syncWorker.poll("focus");
     checkNotificationClicks();
+  });
+  win.on("blur", () => {
+    syncWorker.setWindowFocused(BrowserWindow.getFocusedWindow() != null);
   });
   win.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);
@@ -704,7 +709,11 @@ function openThreadWindow(conversationID: string) {
   if (process.platform === "darwin") win.setWindowButtonVisibility(false);
   win.once("ready-to-show", () => win.show());
   win.on("focus", () => {
-    void syncWorker.poll();
+    syncWorker.setWindowFocused(true);
+    void syncWorker.poll("focus");
+  });
+  win.on("blur", () => {
+    syncWorker.setWindowFocused(BrowserWindow.getFocusedWindow() != null);
   });
   win.webContents.on("render-process-gone", (_event, details) => reloadAfterRendererGone(win, details));
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -873,6 +882,10 @@ function registerIpc() {
   });
   ipcMain.handle("z8l:resync", () => syncWorker.resync());
   ipcMain.handle("z8l:check-mail", () => syncWorker.checkMail());
+  ipcMain.handle("z8l:network-online", () => {
+    syncWorker.reconnectPush();
+    return syncWorker.poll("online");
+  });
   ipcMain.handle("z8l:gmail-usage", () => gmailUsage());
   ipcMain.handle("z8l:sync-part", (_event, part: unknown) => syncWorker.syncPart(part));
   ipcMain.handle("z8l:load-older", (_event, request: unknown) => syncWorker.loadOlder(request));
@@ -1621,10 +1634,18 @@ app.whenReady().then(() => {
   const syncApnsPresence = () => setApnsPresence(BrowserWindow.getFocusedWindow() != null);
   app.on("browser-window-focus", () => {
     syncApnsPresence();
+    syncWorker.setWindowFocused(true);
     void probeForUpdate();
   });
   app.on("browser-window-blur", () => {
-    setTimeout(syncApnsPresence, 0);
+    setTimeout(() => {
+      syncApnsPresence();
+      syncWorker.setWindowFocused(BrowserWindow.getFocusedWindow() != null);
+    }, 0);
+  });
+  bindMailWake({
+    powerMonitor,
+    target: syncWorker,
   });
   typing.start();
   void deviceSyncService().start();

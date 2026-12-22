@@ -224,6 +224,12 @@ function indexCache(cache: MailCache): Snap {
   };
 }
 
+function sameSnap(prev: unknown, next: unknown, byValue: boolean): boolean {
+  if (prev === next) return true;
+  if (!byValue || prev === undefined) return false;
+  return JSON.stringify(prev) === JSON.stringify(next);
+}
+
 function restrict(file: string) {
   if (file === ":memory:") return;
   for (const suffix of ["", "-wal", "-shm"]) {
@@ -331,7 +337,7 @@ export class MailDatabase {
   private static openOnce(filePath: string): MailDatabase {
     const db = new DatabaseSync(filePath);
     try {
-      db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
+      db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;");
       if (filePath !== ":memory:" && fs.existsSync(filePath) && fs.statSync(filePath).size > 0) {
         if (!sqliteIntegrityOk(db)) throw sqliteCorruptionError("integrity_check failed");
       }
@@ -715,13 +721,14 @@ export class MailDatabase {
     flush();
   }
 
-  apply(cache: MailCache): MailWriteStats {
+  apply(cache: MailCache, options?: { byValue?: boolean }): MailWriteStats {
     const stats: MailWriteStats = { written: 0, deleted: 0 };
+    const byValue = options?.byValue === true;
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      this.diffPeople(cache, stats);
-      this.diffConversations(cache, stats);
-      this.diffMessages(cache, stats);
+      this.diffPeople(cache, stats, byValue);
+      this.diffConversations(cache, stats, byValue);
+      this.diffMessages(cache, stats, byValue);
       this.diffLabels(cache, stats);
       this.diffMeta(cache, stats);
       this.db.exec("COMMIT");
@@ -864,11 +871,11 @@ export class MailDatabase {
     this.db.close();
   }
 
-  private diffPeople(cache: MailCache, stats: MailWriteStats) {
+  private diffPeople(cache: MailCache, stats: MailWriteStats, byValue: boolean) {
     const seen = new Set<string>();
     for (const [email, person] of Object.entries(cache.people)) {
       seen.add(email);
-      if (this.snap.people.get(email) === person) continue;
+      if (sameSnap(this.snap.people.get(email), person, byValue)) continue;
       this.upsertPerson.run(email, JSON.stringify(person));
       stats.written += 1;
     }
@@ -879,11 +886,11 @@ export class MailDatabase {
     }
   }
 
-  private diffConversations(cache: MailCache, stats: MailWriteStats) {
+  private diffConversations(cache: MailCache, stats: MailWriteStats, byValue: boolean) {
     const seen = new Set<string>();
     for (const conversation of cache.conversations) {
       seen.add(conversation.id);
-      if (this.snap.conversations.get(conversation.id) === conversation) continue;
+      if (sameSnap(this.snap.conversations.get(conversation.id), conversation, byValue)) continue;
       this.upsertConversation.run(conversation.id, JSON.stringify(conversation));
       stats.written += 1;
     }
@@ -903,7 +910,7 @@ export class MailDatabase {
     }
   }
 
-  private diffMessages(cache: MailCache, stats: MailWriteStats) {
+  private diffMessages(cache: MailCache, stats: MailWriteStats, byValue: boolean) {
     const seenConversations = new Set<string>();
     for (const [conversationID, list] of Object.entries(cache.messages)) {
       seenConversations.add(conversationID);
@@ -917,7 +924,7 @@ export class MailDatabase {
           stats.written += 1;
           return;
         }
-        if (prior.ref !== message) {
+        if (!sameSnap(prior.ref, message, byValue)) {
           this.upsertMessage.run(conversationID, message.id, pos, JSON.stringify(message));
           stats.written += 1;
           return;

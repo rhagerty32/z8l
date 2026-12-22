@@ -212,8 +212,8 @@ test("a ping becomes one nudge with the historyId, a burst folds into one traili
   socket.ping("503");
   socket.ping("502");
   socket.ping(504);
-  assert.deepEqual(h.notes, ["500"], "inside the 1 s window, held back");
-  await h.clock.advance(1100);
+  assert.deepEqual(h.notes, ["500"], "inside the 250 ms window, held back");
+  await h.clock.advance(300);
   assert.deepEqual(h.notes, ["500", "504"], "one trailing nudge with the newest id");
   socket.ping("not-a-number");
   socket.ping({ evil: true });
@@ -355,6 +355,23 @@ test("Gmail refusing the relay's topic shows Error in Settings but the app keeps
   assert.equal(h.sockets.length, 0, "no point connecting without a watch");
   assert.equal(h.push.active, false);
   h.push.stop();
+});
+
+test("reconnectIfNeeded catches up on a live socket and skips backoff after a drop", async () => {
+  const h = harness();
+  h.push.start();
+  const first = await connect(h);
+  assert.equal(h.catchUps, 1);
+  h.push.reconnectIfNeeded();
+  assert.equal(h.catchUps, 2, "a joined socket only asks for a history check");
+  first.serverDrops();
+  await tick();
+  h.push.reconnectIfNeeded();
+  const second = await connect(h, 1);
+  assert.equal(h.push.status.state, "active");
+  assert.equal(h.catchUps, 3, "reconnect after a drop catches up without waiting out the backoff");
+  h.push.stop();
+  void second;
 });
 
 test("stop closes the socket and nothing reconnects afterwards", async () => {

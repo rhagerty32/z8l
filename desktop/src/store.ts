@@ -144,6 +144,7 @@ import { foldedInboxTabs, inboxHoldsConversation, inboxHoldsTab, inboxPrefixKey,
 import { listPrefixKey } from "./olderMail";
 import { readClearOnSelect, readClearsOnNav } from "./unreadAdvance";
 import { followSyncFocus, selectedIdAfterSync } from "./syncSelection";
+import { deltaNeedsFullApply as deltaNeedsFullApplyRule } from "./deltaApply";
 import {
   collectSelfEmails,
   dropCoveredLocalSend,
@@ -2969,7 +2970,7 @@ async function hydrateUntilFull(api: DesktopAPI, id: string, key: string) {
 let resyncing = false;
 const REFRESH_TOAST_ID = "mail-refresh";
 /** Long enough to read the spinner when Gmail answers immediately. */
-const REFRESH_TOAST_MIN_MS = 700;
+const REFRESH_TOAST_MIN_MS = 280;
 let refreshGeneration = 0;
 let refreshToastLive = false;
 
@@ -3056,21 +3057,17 @@ function deltaTouchesMailbox(delta: MailDelta): boolean {
 }
 
 /**
- * The overlays applySnapshot layers on a full mailbox (pending sends, scheduled
- * sends, label catalog merge, focus) look at every thread. While any of them is in
- * play we rebuild the whole mailbox from the merged raw copy; otherwise only the
- * threads named in the delta are processed.
+ * Full rebuild only when the signed-in surface changes, a sync asks to focus a
+ * thread, or a label rename remaps ids on every conversation. Pending sends and
+ * routine label updates apply to the named threads.
  */
-function deltaNeedsFullApply(delta: MailDelta): boolean {
-  return (
-    !showsMail(state) ||
-    !showsMail(delta) ||
-    Boolean(delta.focusConversationID) ||
-    delta.gmailLabels !== undefined ||
-    pendingSends.size > 0 ||
-    queuedSends.size > 0 ||
-    listScheduledSends().length > 0
-  );
+function deltaNeedsFullApply(delta: MailDelta, renamedLabelIDs: Record<string, string> = {}): boolean {
+  return deltaNeedsFullApplyRule({
+    stateShowsMail: showsMail(state),
+    deltaShowsMail: showsMail(delta),
+    focusConversationID: delta.focusConversationID,
+    renamedLabelIDs,
+  });
 }
 
 function applyDelta(delta: MailDelta) {
@@ -3090,7 +3087,12 @@ function applyDelta(delta: MailDelta) {
     set(snapshotFlags(delta));
     return;
   }
-  if (deltaNeedsFullApply(delta)) {
+  let renamedLabelIDs: Record<string, string> = {};
+  if (delta.gmailLabels) {
+    const remote = overlayPendingRenames(delta.gmailLabels);
+    if (remote?.length) renamedLabelIDs = mergeRemoteUserLabels(state.gmailLabels, remote, removedLabelIDs).renamedIDs;
+  }
+  if (deltaNeedsFullApply(delta, renamedLabelIDs)) {
     applySnapshot({
       ...delta,
       people: merged.people,
@@ -3110,7 +3112,7 @@ function applyDelta(delta: MailDelta) {
       overlayConversationLabels(
         delta.upsertedConversations.map((conversation) => ({
           ...conversation,
-          userLabelIDs: remapLabelIDs(conversation.userLabelIDs, {}),
+          userLabelIDs: remapLabelIDs(conversation.userLabelIDs, renamedLabelIDs),
         })),
       ),
     ),
@@ -3118,7 +3120,7 @@ function applyDelta(delta: MailDelta) {
   );
   const replacements = new Map(changed.map((c) => [c.id, c]));
   const present = new Set<string>();
-  const conversations: Conversation[] = [];
+  let conversations: Conversation[] = [];
   for (const conversation of state.conversations) {
     if (removed.has(conversation.id)) continue;
     present.add(conversation.id);
@@ -3127,8 +3129,20 @@ function applyDelta(delta: MailDelta) {
   for (const conversation of changed) {
     if (!present.has(conversation.id) && !removed.has(conversation.id)) conversations.push(conversation);
   }
-  const incomingMessages = { ...state.messages, ...delta.messages };
+  let incomingMessages = { ...state.messages, ...delta.messages };
   for (const id of removed) delete incomingMessages[id];
+  const pendingMail = overlayPendingSendMail({
+    conversations,
+    messages: incomingMessages,
+    localConversations: state.conversations,
+    localMessages: state.messages,
+    pending: localOutgoingSends(),
+    selfEmails: collectSelfEmails(delta.account ?? state.account),
+  });
+  const scheduled = overlayScheduledSends(pendingMail);
+  conversations = scheduled.conversations;
+  incomingMessages = scheduled.messages;
+  const conversationSwap = new Map(pendingMail.conversationSwaps.map((swap) => [swap.localID, swap.gmailID]));
 
   let people = state.people;
   if (delta.people.length > 0) {
@@ -3138,7 +3152,8 @@ function applyDelta(delta: MailDelta) {
   people = withLockedNames(enrichPeopleFromMessages(people, delta.messages, state.account));
 
   const next = { ...state, conversations, messages: incomingMessages };
-  const current = state.selectedID ? conversations.find((c) => c.id === state.selectedID) : undefined;
+  const selectedBeforeSwap = state.selectedID ? (conversationSwap.get(state.selectedID) ?? state.selectedID) : state.selectedID;
+  const current = selectedBeforeSwap ? conversations.find((c) => c.id === selectedBeforeSwap) : undefined;
   // A Space thread often lives outside the mailbox the sidebar last had open. Keep it open
   // while Spaces is showing, or the next sync snaps the reader back to that mailbox.
   const keepSelected =
@@ -3148,10 +3163,10 @@ function applyDelta(delta: MailDelta) {
   // A sync used to treat "left this list" as "open the first row". That replaced the email
   // on screen while a reply was in progress (Unread after mark-read, a category change, a label).
   const picked = selectedIdAfterSync({
-    openId: state.selectedID,
+    openId: selectedBeforeSwap,
     readingClosed,
     stillPresent: Boolean(current),
-    listedPick: keepSelected ? state.selectedID : pickSelected(conversations, state.nav, state.selectedID),
+    listedPick: keepSelected ? selectedBeforeSwap : pickSelected(conversations, state.nav, selectedBeforeSwap),
   });
   const selectedID = locked ? locked : storedSelectedID(picked);
   const threadLayout = readingClosed
@@ -3164,6 +3179,7 @@ function applyDelta(delta: MailDelta) {
   if (rawMail) rawMail = { ...rawMail, messages };
   const shownThread = locked ?? picked;
   if (shownThread) rememberThreadBody(shownThread, messages[shownThread]);
+  const gmailLabels = delta.gmailLabels ? applyRemoteGmailLabels(delta.gmailLabels).labels : state.gmailLabels;
   set({
     ...snapshotFlags(delta),
     account: delta.account,
@@ -3172,6 +3188,7 @@ function applyDelta(delta: MailDelta) {
     messages,
     selectedID,
     threadLayout,
+    gmailLabels,
   });
   ingestMailDelta({
     accountEmail: delta.account?.email ?? null,

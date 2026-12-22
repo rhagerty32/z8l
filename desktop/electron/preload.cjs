@@ -432,6 +432,7 @@ contextBridge.exposeInMainWorld("z8l", {
     ipcRenderer.on("z8l:close-thread", handler);
     return () => ipcRenderer.removeListener("z8l:close-thread", handler);
   },
+  networkOnline: () => ipcRenderer.invoke("z8l:network-online"),
 });
 
 function markElectron() {

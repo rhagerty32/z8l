@@ -3267,7 +3267,11 @@ class SyncWorker {
 
   private startLive(): void {
     this.stopLive();
-    this.gmailPush = createGmailPush((historyId) => void this.nudge(historyId), () => void this.poll("push"));
+    this.gmailPush = createGmailPush(
+      (historyId) => void this.nudge(historyId),
+      () => void this.poll("push"),
+      (payload) => this.remoteDismissListener?.(payload),
+    );
     this.gmailPush?.start();
     this.armLiveTimer();
     this.armPushHealth();
@@ -4653,6 +4657,34 @@ class SyncWorker {
   onMailboxChange(listener: () => void): () => void {
     this.mailboxListeners.add(listener);
     return () => this.mailboxListeners.delete(listener);
+  }
+
+  private remoteDismissListener: ((payload: unknown) => void) | null = null;
+
+  onNotificationDismiss(listener: (payload: unknown) => void): void {
+    this.remoteDismissListener = listener;
+  }
+
+  /** Gmail thread ids that are still unread in Inbox. */
+  unreadInboxThreadIDs(): Set<string> {
+    const ids = new Set<string>();
+    if (!this.live) return ids;
+    for (const conversation of this.cache.conversations) {
+      if (!conversation.unread || conversation.mailbox !== "inbox" || !conversation.gmailThreadID) continue;
+      ids.add(conversation.gmailThreadID);
+    }
+    return ids;
+  }
+
+  conversationForThread(threadId: string): { id: string; gmailThreadID?: string; unread: boolean } | null {
+    if (!this.live) return null;
+    const conversation = this.cache.conversations.find((item) => item.gmailThreadID === threadId);
+    return conversation ? { id: conversation.id, gmailThreadID: conversation.gmailThreadID, unread: conversation.unread } : null;
+  }
+
+  /** Pull the mailbox after another device dismissed a banner. */
+  syncAfterRemoteDismiss(): void {
+    void this.poll("push");
   }
 
   /**

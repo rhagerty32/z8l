@@ -37,6 +37,38 @@ export function apnsEnv(env: EnvReader) {
   return { keyId, teamId, privateKey, bundleId };
 }
 
+/**
+ * iOS silent pushes. Prefers APNS_KEY_P8, then the Mac APNS_PRIVATE_KEY.
+ * Bundle defaults to email.z8l so a Mac APNS_BUNDLE_ID does not steal the iOS topic.
+ */
+export function iosApnsEnv(env: EnvReader) {
+  const keyId = value(env, "APNS_KEY_ID");
+  const teamId = value(env, "APNS_TEAM_ID");
+  const rawKey = value(env, "APNS_KEY_P8") ?? value(env, "APNS_PRIVATE_KEY");
+  if (!keyId || !teamId || !rawKey) return null;
+  // A Mac deploy may already set APNS_BUNDLE_ID to app.z8l.desktop. iOS keeps email.z8l
+  // unless APNS_IOS_BUNDLE_ID is set, or APNS_BUNDLE_ID itself is the iOS id.
+  const configuredBundle = value(env, "APNS_IOS_BUNDLE_ID") ?? value(env, "APNS_BUNDLE_ID");
+  const bundleId = configuredBundle && configuredBundle !== "app.z8l.desktop" ? configuredBundle : "email.z8l";
+  const useSandbox = (value(env, "APNS_USE_SANDBOX") ?? "").toLowerCase() === "true";
+  return { keyId, teamId, privateKey: rawKey, bundleId, useSandbox };
+}
+
+/** Cross-device dismiss: Google token, HMAC channel, and the service-role store. */
+export function dismissEnv(env: EnvReader) {
+  const allowedClientIds = (value(env, "GOOGLE_OAUTH_CLIENT_IDS") ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  const hmacSecret = value(env, "RELAY_HMAC_SECRET");
+  const supabaseUrl = value(env, "SUPABASE_URL");
+  const serviceKey = serviceKeyFrom(env);
+  return {
+    allowedClientIds,
+    config: allowedClientIds.length > 0 && hmacSecret && supabaseUrl && serviceKey ? { hmacSecret, store: { supabaseUrl, serviceKey } } : null,
+  };
+}
+
 /** Typing joins need the HMAC and JWT secrets, not the Gmail watch topic. */
 export function typingEnv(env: EnvReader) {
   const allowedClientIds = (value(env, "GOOGLE_OAUTH_CLIENT_IDS") ?? "")

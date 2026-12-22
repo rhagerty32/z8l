@@ -46,9 +46,14 @@ import {
   setNotificationOpenHandler,
   dismissAllMailNotifications,
   dismissMailNotifications,
+  dismissThreadNotification,
+  closeReadMailNotifications,
+  setMailNotificationClickHandler,
   showDesktopNotification,
   type DesktopNotificationPayload,
 } from "./notifications.js";
+import { handleMailNotificationClick, parseNotificationDismiss } from "./notificationTrack.js";
+import { postNotificationDismiss } from "./notificationDismiss.js";
 import {
   cancelAllMailNotifications,
   cancelAllSnoozeNotifications,
@@ -1401,13 +1406,28 @@ function registerIpc() {
     if (!payload.title.trim() && !payload.body.trim()) {
       return { ok: false, reason: "invalid" as const, detail: "Notification is missing a title or body." };
     }
+    const conversationID = typeof payload.conversationID === "string" ? payload.conversationID : undefined;
+    const gmailThreadID =
+      typeof payload.gmailThreadID === "string" && payload.gmailThreadID.trim()
+        ? payload.gmailThreadID.trim()
+        : conversationID
+          ? syncWorker.conversationRefs().find((ref) => ref.id === conversationID)?.gmailThreadID
+          : undefined;
     return showDesktopNotification({
       title: payload.title,
       subtitle: typeof payload.subtitle === "string" ? payload.subtitle : undefined,
       body: payload.body,
       iconDataURL: typeof payload.iconDataURL === "string" ? payload.iconDataURL : undefined,
-      conversationID: typeof payload.conversationID === "string" ? payload.conversationID : undefined,
+      conversationID,
+      gmailThreadID,
     });
+  });
+  ipcMain.handle("z8l:notification-dismiss", async (_event, payload: { threadId?: unknown; unreadCount?: unknown }) => {
+    const threadId = typeof payload?.threadId === "string" ? payload.threadId : "";
+    if (!threadId.trim()) return false;
+    dismissThreadNotification(threadId);
+    const unreadCount = typeof payload?.unreadCount === "number" ? payload.unreadCount : undefined;
+    return postNotificationDismiss({ threadId, unreadCount });
   });
   ipcMain.handle("z8l:schedule-snooze-notification", (_event, payload: SnoozeNotificationPayload) => {
     if (!payload || typeof payload.conversationID !== "string" || typeof payload.fireAt !== "string") {
@@ -1676,11 +1696,51 @@ app.whenReady().then(() => {
   syncWorker.restore();
   startTypingBench();
   startLocalSearch({ onMailboxChange: (fn) => syncWorker.onMailboxChange(fn), signedInAccount: () => syncWorker.signedInAccount() });
-  syncWorker.onMailboxChange(() => notificationOpens.mailboxChanged());
+  syncWorker.onMailboxChange(() => {
+    notificationOpens.mailboxChanged();
+    closeReadMailNotifications(syncWorker.unreadInboxThreadIDs());
+  });
+  syncWorker.onNotificationDismiss((payload) => {
+    const event = parseNotificationDismiss(payload);
+    if (!event) return;
+    dismissThreadNotification(event.threadId);
+    const conversation = syncWorker.conversationForThread(event.threadId);
+    if (conversation) {
+      dismissMailNotifications([conversation.id, event.threadId, `thread:${event.threadId}`]);
+      void cancelMailNotifications([conversation.id, event.threadId, `thread:${event.threadId}`]);
+    }
+    broadcastToWindows("z8l:notification-dismiss", {
+      threadId: event.threadId,
+      unreadCount: event.unreadCount,
+      conversationID: conversation?.id,
+    });
+    syncWorker.syncAfterRemoteDismiss();
+  });
   createWindow();
   // Wired after the first window exists, so a click that launched z8l never opens a second one.
   // Clicks that arrived earlier were held in notifications.ts and run now.
   setNotificationOpenHandler((raw, source) => notificationOpens.request(raw, source));
+  setMailNotificationClickHandler((threadId, conversationID) => {
+    const conversation = syncWorker.conversationForThread(threadId);
+    const unread = conversation?.unread === true;
+    const unreadCount = syncWorker.unreadInboxThreadIDs().size;
+    void handleMailNotificationClick({
+      threadId,
+      unread,
+      unreadCount: unread ? Math.max(0, unreadCount - 1) : unreadCount,
+      focusAndOpen: () => showMainWindow(),
+      markRead: () => {
+        const id = conversation?.id ?? conversationID;
+        if (id) void syncWorker.markRead(id);
+      },
+      closeLocal: (id) => {
+        dismissThreadNotification(id);
+      },
+      dismissRemote: (payload) => {
+        void postNotificationDismiss(payload);
+      },
+    });
+  });
   // If macOS still ate the first window during crash recovery, put one on screen.
   setTimeout(() => {
     const open = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed());

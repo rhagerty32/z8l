@@ -232,6 +232,7 @@ async function notifyNewMail(
       body,
       iconDataURL: personAvatarDataURL(sender),
       conversationID: conversation.id,
+      gmailThreadID: conversation.gmailThreadID,
     });
     posted += 1;
   }
@@ -243,6 +244,7 @@ export async function showNativeNotification(payload: {
   body: string;
   iconDataURL?: string;
   conversationID?: string;
+  gmailThreadID?: string;
 }): Promise<NotificationShowResult> {
   const api = desktopAPI();
   if (api?.showNotification) {

@@ -16,7 +16,9 @@ Nothing in this folder creates anything by itself. `supabase link`, `db push`, `
 
 | Path | What it is |
 | --- | --- |
-| `functions/gmail-push` | Pub/Sub push endpoint. Verifies Google's OIDC token (signature against Google's certs, audience, service-account email, expiry), decodes `{emailAddress, historyId}`, broadcasts `changed` + `historyId` to that user's private channel. 204 acks, 401/403 on bad auth, 502 (Pub/Sub retries) if Realtime is down. |
+| `functions/gmail-push` | Pub/Sub push endpoint. Verifies Google's OIDC token (signature against Google's certs, audience, service-account email, expiry), decodes `{emailAddress, historyId}`, broadcasts `changed` + `historyId` to that user's private channel. Also sends a silent iOS `gmail-sync` wake when APNs secrets are set. 204 acks, 401/403 on bad auth, 502 (Pub/Sub retries) if Realtime is down. |
+| `functions/apns-register` | Mac: `{ token }` stores a banner device. iOS: `{ email, deviceToken, platform, bundleId, sandbox }` upserts `push_devices`. `unregister: true` or `DELETE` removes the iOS token. |
+| `functions/notification-dismiss` | `{ email, threadId, unreadCount? }` broadcasts `notification-dismiss` on the same private `gmail:<id>` channel and sends a silent APNs push to that mailbox's iOS tokens. |
 | `functions/gmail-register` | The app sends its Google token. The function verifies it with Google (tokeninfo for an access token, JWKS for an ID token), requires it was issued to one of **our** OAuth client ids and the email is verified, then returns `{channel, topic, jwt, expiresAt, watchTopic}`. |
 | `functions/typing-join` | The app sends its Google token and the open thread's Message-IDs. Returns a one-hour JWT that can send and receive typing broadcasts on the opaque rooms for those ids. |
 | `functions/muse-inbox` | z8l opens an inbox with the user's Google token, then POSTs jobs. Muse polls `GET /watch/<token>` for a count, then reads and acks jobs with the inbox key. |
@@ -94,6 +96,7 @@ supabase functions deploy gmail-push --no-verify-jwt
 supabase functions deploy gmail-register --no-verify-jwt
 supabase functions deploy typing-join --no-verify-jwt
 supabase functions deploy apns-register --no-verify-jwt
+supabase functions deploy notification-dismiss --no-verify-jwt
 ```
 
 Then:
@@ -133,6 +136,22 @@ supabase secrets set \
   APNS_TEAM_ID="Y334ZZ5CZ4" \
   APNS_BUNDLE_ID="app.z8l.desktop" \
   APNS_PRIVATE_KEY="$(cat AuthKey_XXXXXXXXXX.p8)"
+```
+
+### Cross-device mark-read (Mac and iPhone)
+
+A read, archive, trash, or banner click on one device broadcasts `notification-dismiss` `{ type, threadId, unreadCount }` on the same private `gmail:<channel>` topic. The Mac closes `thread:<threadId>`. iPhone tokens live in `push_devices`. Silent APNs uses `APNS_KEY_P8` (PEM or base64 PEM), or `APNS_PRIVATE_KEY` if that is already set. iOS topic defaults to `email.z8l`. If APNs secrets are missing, the Realtime broadcast still succeeds and the function returns `apnsSkipped: true`.
+
+```bash
+supabase db push
+supabase secrets set \
+  APNS_KEY_ID="the key id" \
+  APNS_TEAM_ID="Y334ZZ5CZ4" \
+  APNS_KEY_P8="$(cat AuthKey_XXXXXXXXXX.p8)" \
+  APNS_USE_SANDBOX="false"
+supabase functions deploy apns-register --no-verify-jwt
+supabase functions deploy notification-dismiss --no-verify-jwt
+supabase functions deploy gmail-push --no-verify-jwt
 ```
 
 ## Every value you provide, and where it goes

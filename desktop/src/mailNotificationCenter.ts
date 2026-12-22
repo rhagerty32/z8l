@@ -22,7 +22,10 @@ export function keptBannerTokens(
     if (conversation.mailbox === "spam" || conversation.mailbox === "trash") continue;
     if (skipsHiddenCategory(conversation, hiddenTabs)) continue;
     keep.add(conversation.id);
-    if (conversation.gmailThreadID) keep.add(conversation.gmailThreadID);
+    if (conversation.gmailThreadID) {
+      keep.add(conversation.gmailThreadID);
+      keep.add(`thread:${conversation.gmailThreadID}`);
+    }
   }
   return keep;
 }
@@ -38,7 +41,8 @@ export function leftBannerTokens(previous: ReadonlySet<string> | null, next: Rea
 }
 
 function bareID(delivered: string): string {
-  return delivered.startsWith(MAIL_PREFIX) ? delivered.slice(MAIL_PREFIX.length) : delivered;
+  const withoutMail = delivered.startsWith(MAIL_PREFIX) ? delivered.slice(MAIL_PREFIX.length) : delivered;
+  return withoutMail.startsWith("thread:") ? withoutMail.slice("thread:".length) : withoutMail;
 }
 
 /**
@@ -54,7 +58,10 @@ export function staleDeliveredBannerIDs(
   const known = new Set<string>();
   for (const conversation of conversations) {
     known.add(conversation.id);
-    if (conversation.gmailThreadID) known.add(conversation.gmailThreadID);
+    if (conversation.gmailThreadID) {
+      known.add(conversation.gmailThreadID);
+      known.add(`thread:${conversation.gmailThreadID}`);
+    }
   }
   const drop = new Set<string>();
   for (const delivered of deliveredIDs) {

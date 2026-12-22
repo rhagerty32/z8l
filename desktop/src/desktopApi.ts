@@ -1047,7 +1047,11 @@ export type DesktopAPI = {
     body: string;
     iconDataURL?: string;
     conversationID?: string;
+    gmailThreadID?: string;
   }) => Promise<NotificationShowResult | void> | NotificationShowResult | void;
+  /** Close other devices' banners for this Gmail thread and update their badge. */
+  dismissRemoteNotification?: (payload: { threadId: string; unreadCount?: number }) => Promise<boolean> | boolean;
+  onNotificationDismiss?: (callback: (payload: { threadId: string; unreadCount?: number; conversationID?: string }) => void) => () => void;
   /** Put a sign-in code on the clipboard. Other text is refused. */
   copyOtp?: (code: string) => Promise<boolean>;
   scheduleSnoozeNotification?: (payload: {

@@ -64,6 +64,8 @@ export type RelayDeps = {
   store: { load(): WatchState | null; save(state: WatchState): void };
   /** Newest historyId from a ping. */
   onNotify(historyId: string): void;
+  /** A `notification-dismiss` broadcast from another device. */
+  onDismiss?(payload: unknown): void;
   /** Connected (or reconnected): do one normal history check in case pings were missed. */
   onCatchUp(): void;
   clock: Clock;
@@ -297,6 +299,9 @@ export class RelayPush {
         },
         onChanged: (historyId) => {
           if (this.alive(run)) this.ping(historyId);
+        },
+        onBroadcast: (event, payload) => {
+          if (this.alive(run) && event === "notification-dismiss") this.deps.onDismiss?.(payload);
         },
         onClosed: (info) => {
           if (this.channel === channel) {

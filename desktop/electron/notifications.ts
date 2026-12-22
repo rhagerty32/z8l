@@ -1,4 +1,5 @@
 import { app, Notification, nativeImage, type NativeImage } from "electron";
+import { ThreadNotificationTracker, threadNotificationKey } from "./notificationTrack.js";
 
 export type DesktopNotificationPayload = {
   title: string;
@@ -7,6 +8,8 @@ export type DesktopNotificationPayload = {
   /** PNG data URL for a sender avatar. On macOS this is an UNNotification attachment. */
   iconDataURL?: string;
   conversationID?: string;
+  /** Gmail thread id. Tracked as `thread:<threadId>` so another device can dismiss this banner. */
+  gmailThreadID?: string;
 };
 
 export type NotificationShowResult = {
@@ -25,6 +28,9 @@ export type NotificationAccess = {
 const live = new Set<Notification>();
 /** Mail banners still on screen, keyed by conversation id, so a read thread can dismiss its banner. */
 const byConversation = new Map<string, Notification>();
+/** Same banners keyed by `thread:<gmail thread id>`, matching the iOS dismiss contract. */
+const byThread = new ThreadNotificationTracker<Notification>();
+const threadByNotification = new WeakMap<Notification, string>();
 
 function extraIcon(dataURL: string | undefined): NativeImage | undefined {
   if (!dataURL?.startsWith("data:image/")) return undefined;
@@ -184,6 +190,7 @@ function postNotification(
   const body = payload.body.trim() || "New message";
   const senderIcon = useIcon ? extraIcon(payload.iconDataURL) : undefined;
   const conversationID = payload.conversationID?.trim() ?? "";
+  const gmailThreadID = payload.gmailThreadID?.trim() ?? "";
   const notification = new Notification({
     title,
     ...(payload.subtitle?.trim() ? { subtitle: payload.subtitle.trim() } : {}),
@@ -194,17 +201,24 @@ function postNotification(
   });
   live.add(notification);
   if (conversationID) byConversation.set(conversationID, notification);
+  if (gmailThreadID) {
+    byThread.track(gmailThreadID, notification);
+    threadByNotification.set(notification, gmailThreadID);
+  }
   const drop = () => {
     live.delete(notification);
     if (conversationID && byConversation.get(conversationID) === notification) {
       byConversation.delete(conversationID);
     }
+    const threadId = threadByNotification.get(notification);
+    if (threadId) byThread.forget(threadId, notification);
   };
 
   notification.on("click", () => {
     log("click", { title });
     drop();
     deliverConversationOpen(conversationID, "electron-click");
+    if (gmailThreadID) notifyMailClick?.(gmailThreadID, conversationID);
   });
   notification.on("close", () => {
     log("close", { title });
@@ -272,6 +286,30 @@ function closeNotification(notification: Notification) {
   }
 }
 
+type MailClickHandler = (threadId: string, conversationID: string) => void;
+let notifyMailClick: MailClickHandler | null = null;
+
+/** main.ts marks the thread read and broadcasts dismiss when a mail banner is clicked. */
+export function setMailNotificationClickHandler(handler: MailClickHandler | null) {
+  notifyMailClick = handler;
+}
+
+/** Close the tracked banner for `thread:<threadId>`. */
+export function dismissThreadNotification(threadId: string): boolean {
+  const key = threadNotificationKey(threadId);
+  if (!key) return false;
+  return byThread.close(key);
+}
+
+export function trackedMailThreadIDs(): string[] {
+  return byThread.threadIds();
+}
+
+/** Close banners whose Gmail thread is no longer unread in Inbox. */
+export function closeReadMailNotifications(unreadThreadIds: ReadonlySet<string>): string[] {
+  return byThread.closeRead(unreadThreadIds);
+}
+
 /** Dismiss the on-screen banner for each conversation. Notification Center removal is separate. */
 export function dismissMailNotifications(conversationIDs: readonly string[]) {
   const wanted = new Set(conversationIDs);
@@ -280,7 +318,10 @@ export function dismissMailNotifications(conversationIDs: readonly string[]) {
     closeNotification(notification);
     byConversation.delete(id);
     live.delete(notification);
+    const threadId = threadByNotification.get(notification);
+    if (threadId) byThread.forget(threadId, notification);
   }
+  for (const id of conversationIDs) dismissThreadNotification(id);
 }
 
 /** Dismiss every mail banner this process still holds. Snooze reminders are not in this set. */
@@ -288,4 +329,5 @@ export function dismissAllMailNotifications() {
   for (const notification of live) closeNotification(notification);
   live.clear();
   byConversation.clear();
+  byThread.clear();
 }

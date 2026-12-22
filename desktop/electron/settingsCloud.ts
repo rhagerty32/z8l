@@ -148,6 +148,36 @@ export class SettingsCloud {
     });
   }
 
+  async pullPluginSecrets(cursor: string): Promise<Record<string, unknown>[]> {
+    const filter = cursor ? `&server_updated_at=gt.${encodeURIComponent(cursor)}` : "";
+    const response = await this.rest(`user_plugin_secrets?select=*${filter}&order=server_updated_at.asc`);
+    const rows = (await response.json()) as unknown;
+    return Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [];
+  }
+
+  async pushPluginSecret(row: Record<string, unknown>): Promise<void> {
+    await this.rest("user_plugin_secrets?on_conflict=user_id,plugin_id", {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify(row),
+    });
+  }
+
+  async deletePluginSecret(pluginId: string): Promise<void> {
+    await this.rest(`user_plugin_secrets?plugin_id=eq.${encodeURIComponent(pluginId)}`, { method: "DELETE" });
+  }
+
+  async deleteAllPluginSecrets(userId: string): Promise<void> {
+    await this.rest(`user_plugin_secrets?user_id=eq.${encodeURIComponent(userId)}`, { method: "DELETE" });
+  }
+
+  async patchPluginSecretFlags(pluginId: string, hasSecret: boolean, secretUpdatedAt: string): Promise<void> {
+    await this.rest(`user_plugin_configs?plugin_id=eq.${encodeURIComponent(pluginId)}`, {
+      method: "PATCH",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({ has_secret: hasSecret, secret_updated_at: secretUpdatedAt }),
+    });
+  }
 }
 
 export function cloudErrorStatus(error: unknown): { offline: boolean; unconfigured: boolean } {

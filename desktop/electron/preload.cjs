@@ -163,6 +163,13 @@ contextBridge.exposeInMainWorld("z8l", {
     ipcRenderer.on("z8l:settings-remote-applied", handler);
     return () => ipcRenderer.removeListener("z8l:settings-remote-applied", handler);
   },
+  pluginKeySyncStatus: () => ipcRenderer.invoke("z8l:plugin-key-sync-status"),
+  pluginKeySyncEnable: () => ipcRenderer.invoke("z8l:plugin-key-sync-enable"),
+  pluginKeySyncQr: () => ipcRenderer.invoke("z8l:plugin-key-sync-qr"),
+  pluginKeySyncRecovery: () => ipcRenderer.invoke("z8l:plugin-key-sync-recovery"),
+  pluginKeySyncEnterRecovery: (value, replace) => ipcRenderer.invoke("z8l:plugin-key-sync-enter-recovery", value, replace),
+  pluginKeySyncReset: () => ipcRenderer.invoke("z8l:plugin-key-sync-reset"),
+  pluginKeySyncCopyRecovery: () => ipcRenderer.invoke("z8l:plugin-key-sync-copy-recovery"),
   setAutoRead: (target, on) => ipcRenderer.invoke("z8l:set-auto-read", target, on),
   listFilterRules: () => ipcRenderer.invoke("z8l:list-filter-rules"),
   createFilterRule: (draft) => ipcRenderer.invoke("z8l:create-filter-rule", draft),

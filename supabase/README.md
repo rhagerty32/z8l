@@ -241,10 +241,13 @@ If the function is not deployed, or `Z8L_SUPABASE_URL` / `Z8L_SUPABASE_ANON_KEY`
 
 Non-secret settings and plugin options sync through `user_settings` and `user_plugin_configs`. RLS is `user_id = (select auth.uid())`, using the same Spaces JWT as Spaces sync. Plugin API keys and tokens never go in those tables.
 
-Ryan approves the migration before it runs. This PR ships the code only.
+Plugin secrets sync through `user_plugin_secrets`. The Mac encrypts each plugin secret with ChaCha20-Poly1305 before upload. The server stores only ciphertext, a nonce, and a key fingerprint. The master key stays on the user's devices. There is no Vault table and no Edge Function for secrets.
+
+Ryan approves the migrations before they run. This PR ships the code only.
 
 ```bash
 supabase db push                                         # adds 20261222120000_settings_and_plugin_sync.sql
+                                                         # and 20261222130000_plugin_secrets_e2ee.sql
 ```
 
 ## Free tier

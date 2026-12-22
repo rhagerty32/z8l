@@ -34,6 +34,11 @@ export type SyncState = {
   touched: string[];
   firstSyncDone: boolean;
   held: Record<string, unknown>;
+  cursorSecrets: string;
+  keyFingerprint: string | null;
+  keyVersion: number;
+  secretSeen: Record<string, string>;
+  pendingSecrets: string[];
 };
 
 export function emptySyncState(deviceId: string): SyncState {
@@ -46,6 +51,11 @@ export function emptySyncState(deviceId: string): SyncState {
     touched: [],
     firstSyncDone: false,
     held: {},
+    cursorSecrets: "",
+    keyFingerprint: null,
+    keyVersion: 1,
+    secretSeen: {},
+    pendingSecrets: [],
   };
 }
 

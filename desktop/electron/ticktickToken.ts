@@ -14,9 +14,14 @@ export const ticktickTokenStore = {
 
   save(token: string): void {
     file.save(token);
+    void import("./pluginSecretsSync.js").then((mod) => {
+      if (token.trim()) mod.notePluginSecretChanged("ticktick");
+      else mod.notePluginSecretCleared("ticktick");
+    });
   },
 
   clear(): void {
     file.clear();
+    void import("./pluginSecretsSync.js").then((mod) => mod.notePluginSecretCleared("ticktick"));
   },
 };

@@ -8,6 +8,7 @@ import {
   isSyncedMacKey,
   isUnsetMacValue,
   lastWriteWins,
+  macPluginSecret,
   macPluginsToCanonical,
   macToCanonical,
   mergeListValues,
@@ -248,6 +249,18 @@ test("plugin mapping covers every plugin both directions", () => {
   assert.equal(canonicalPluginToMac(byId.gohighlevel, snapshot)[0].value, "1");
   assert.deepEqual(canonicalPluginToMac(byId.slack, snapshot), []);
   assert.deepEqual(canonicalPluginToMac(byId.ticktick, snapshot), []);
+});
+
+test("plugin secrets use the canonical string and never a hint", () => {
+  assert.deepEqual(macPluginSecret("grok", "", "bot-key"), { plugin_id: "grok", secret_name: "default", secret: "bot-key" });
+  assert.deepEqual(macPluginSecret("muse", "", "muse-key"), { plugin_id: "muse", secret_name: "", secret: "muse-key" });
+  assert.deepEqual(macPluginSecret("hubspot", "", "hub-token"), { plugin_id: "hubspot", secret_name: "", secret: "hub-token" });
+  const slack = JSON.stringify({ accessToken: "xoxp", userId: "U1", teamId: "T1", teamName: "Spot", userName: "Ryan" });
+  assert.equal(macPluginSecret("slack", "", slack)?.secret, slack);
+  const linear = JSON.stringify({ accessToken: "lin", userId: "1", userName: "Ryan", organizationName: "Spot" });
+  assert.equal(macPluginSecret("linear", "", linear)?.secret, linear);
+  assert.equal(macPluginSecret("ticktick", "", "tt")?.secret, "tt");
+  assert.equal(macPluginSecret("gohighlevel", "", JSON.stringify({ token: "ghl-token", locationId: "loc-1" }))?.secret, "ghl-token");
 });
 
 test("plugin config mapping never includes a secret field", () => {

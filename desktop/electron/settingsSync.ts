@@ -46,6 +46,11 @@ function readState(path: string, deviceId: string): SyncState {
       pluginKeys: parsed.pluginKeys ?? {},
       touched: Array.isArray(parsed.touched) ? parsed.touched : [],
       held: parsed.held ?? {},
+      cursorSecrets: typeof parsed.cursorSecrets === "string" ? parsed.cursorSecrets : "",
+      keyFingerprint: typeof parsed.keyFingerprint === "string" ? parsed.keyFingerprint : null,
+      keyVersion: typeof parsed.keyVersion === "number" ? parsed.keyVersion : 1,
+      secretSeen: parsed.secretSeen ?? {},
+      pendingSecrets: Array.isArray(parsed.pendingSecrets) ? parsed.pendingSecrets : [],
     };
   } catch {
     return emptySyncState(deviceId);
@@ -141,6 +146,11 @@ export class SettingsSync {
 
   snapshotState(): SyncState {
     return this.state;
+  }
+
+  replaceState(next: SyncState): void {
+    this.state = next;
+    this.persist();
   }
 
   localChanged(payload: LocalSettingsPayload): void {

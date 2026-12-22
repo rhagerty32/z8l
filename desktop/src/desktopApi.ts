@@ -788,6 +788,13 @@ export type DesktopAPI = {
   settingsLocalChanged?: (payload: unknown) => Promise<unknown>;
   settingsRemoteApplied?: (payload: unknown) => Promise<unknown>;
   onSettingsRemoteApplied?: (callback: (payload: { settings?: unknown[]; plugins?: unknown[] }) => void) => () => void;
+  pluginKeySyncStatus?: () => Promise<PluginKeySyncStatus>;
+  pluginKeySyncEnable?: () => Promise<PluginKeySyncStatus>;
+  pluginKeySyncQr?: () => Promise<string | null>;
+  pluginKeySyncRecovery?: () => Promise<string | null>;
+  pluginKeySyncEnterRecovery?: (value: string, replace?: boolean) => Promise<PluginKeySyncStatus>;
+  pluginKeySyncReset?: () => Promise<PluginKeySyncStatus>;
+  pluginKeySyncCopyRecovery?: () => Promise<boolean>;
   /** Gmail filters that mark new mail read, so the sidebar can show a check. */
   autoReadFilters?: () => Promise<AutoReadStatus>;
   /** Create or delete the mark-read filter for one sidebar stream. Existing mail is unchanged. */
@@ -1143,6 +1150,17 @@ export type CalendarEventWire = {
   iCalUID?: string;
   responseStatus?: "accepted" | "declined" | "tentative" | "needsAction";
   transparent?: boolean;
+};
+
+export type PluginKeySyncStatus = {
+  encryptionAvailable: boolean;
+  paired: boolean;
+  needsPairing: boolean;
+  mismatch: boolean;
+  decryptFailed: boolean;
+  message: string | null;
+  keyVersion: number | null;
+  fingerprint: string | null;
 };
 
 export type SpacesCloudResult<T> = ({ ok: true } & T) | { ok: false; error: string; offline?: boolean; unconfigured?: boolean };

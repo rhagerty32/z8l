@@ -54,9 +54,11 @@ export const linearTokenStore = {
 
   save(session: LinearSession): void {
     file.save(JSON.stringify(session));
+    void import("./pluginSecretsSync.js").then((mod) => mod.notePluginSecretChanged("linear"));
   },
 
   clear(): void {
     file.clear();
+    void import("./pluginSecretsSync.js").then((mod) => mod.notePluginSecretCleared("linear"));
   },
 };

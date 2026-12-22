@@ -659,6 +659,22 @@ export function canonicalPluginToMac(row: PluginConfigRow, snapshot: LocalSnapsh
   return [];
 }
 
+export function macPluginSecret(plugin: PluginId, secretName: string, raw: string): { plugin_id: PluginId; secret_name: string; secret: string } | null {
+  const secret = raw.trim();
+  if (!secret) return null;
+  if (plugin === "grok") return { plugin_id: "grok", secret_name: secretName || "default", secret };
+  if (plugin === "gohighlevel") {
+    try {
+      const parsed = asObject(JSON.parse(secret));
+      const token = asString(parsed?.token);
+      return token ? { plugin_id: plugin, secret_name: "", secret: token } : { plugin_id: plugin, secret_name: "", secret };
+    } catch {
+      return { plugin_id: plugin, secret_name: "", secret };
+    }
+  }
+  return { plugin_id: plugin, secret_name: "", secret };
+}
+
 export function keysForMacLocalKey(localKey: string): string[] {
   const map: Record<string, string[]> = {
     "z8l-signatures": ["signatures.library"],

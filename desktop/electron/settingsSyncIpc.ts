@@ -13,9 +13,12 @@ import { linearTokenStore } from "./linearToken.js";
 import { ticktickTokenStore } from "./ticktickToken.js";
 import { gohighlevelTokenStore } from "./gohighlevelToken.js";
 import { broadcastToWindows } from "./ipcSend.js";
+import { PluginSecretsSync, setPluginSecretsSync } from "./pluginSecretsSync.js";
+import { clipboard } from "electron";
 
 let cloud: SettingsCloud | null = null;
 let sync: SettingsSync | null = null;
+let secrets: PluginSecretsSync | null = null;
 let pullTimer: ReturnType<typeof setInterval> | null = null;
 
 function settingsCloud(): SettingsCloud {
@@ -65,6 +68,12 @@ function settingsSync(deviceId: () => string): SettingsSync {
   return sync;
 }
 
+function pluginSecrets(deviceId: () => string): PluginSecretsSync {
+  secrets ??= new PluginSecretsSync(settingsCloud(), settingsSync(deviceId), (message) => console.log(`[z8l] ${message}`));
+  setPluginSecretsSync(secrets);
+  return secrets;
+}
+
 function asPayload(value: unknown): LocalSettingsPayload | null {
   if (!value || typeof value !== "object") return null;
   const raw = value as Partial<LocalSettingsPayload>;
@@ -84,6 +93,7 @@ export function registerSettingsSyncIpc(ipcMain: IpcMain, deviceId: () => string
   ipcMain.handle("z8l:settings-sync-now", async () => {
     if (!tokenStore.load()?.email) return engine().status();
     await engine().syncNow();
+    await pluginSecrets(deviceId).syncNow();
     return engine().status();
   });
   ipcMain.handle("z8l:settings-local-changed", (_event, payload: unknown) => {
@@ -98,11 +108,32 @@ export function registerSettingsSyncIpc(ipcMain: IpcMain, deviceId: () => string
     pullTimer = setInterval(() => {
       if (!tokenStore.load()?.email) return;
       void engine().syncNow();
+      void pluginSecrets(deviceId).syncNow();
     }, 15 * 60 * 1000);
   }
+
+  ipcMain.handle("z8l:plugin-key-sync-status", () => pluginSecrets(deviceId).status());
+  ipcMain.handle("z8l:plugin-key-sync-enable", () => pluginSecrets(deviceId).enable());
+  ipcMain.handle("z8l:plugin-key-sync-qr", () => pluginSecrets(deviceId).showQrPayload());
+  ipcMain.handle("z8l:plugin-key-sync-recovery", () => pluginSecrets(deviceId).showRecoveryKey());
+  ipcMain.handle("z8l:plugin-key-sync-enter-recovery", (_event, value: unknown, replace: unknown) =>
+    pluginSecrets(deviceId).enterRecoveryKey(String(value ?? ""), replace === true),
+  );
+  ipcMain.handle("z8l:plugin-key-sync-enter-qr", (_event, value: unknown, replace: unknown) =>
+    pluginSecrets(deviceId).enterQrPayload(String(value ?? ""), replace === true),
+  );
+  ipcMain.handle("z8l:plugin-key-sync-reset", () => pluginSecrets(deviceId).reset());
+  ipcMain.handle("z8l:plugin-key-sync-copy-recovery", () => {
+    const key = pluginSecrets(deviceId).showRecoveryKey();
+    if (!key) return false;
+    clipboard.writeText(key);
+    return true;
+  });
 }
 
 export function stopSettingsSync(): void {
   sync?.stop();
   settingsCloud().reset();
+  setPluginSecretsSync(null);
+  secrets = null;
 }

@@ -63,6 +63,7 @@ export class RealtimeChannel {
   private refCounter = 0;
   private joinRef = "";
   private pendingHeartbeat: string | null = null;
+  private lastBeatAt: number | null = null;
   private joined = false;
   private opened = false;
   private closed = false;
@@ -75,6 +76,10 @@ export class RealtimeChannel {
 
   get isJoined(): boolean {
     return this.joined && !this.closed;
+  }
+
+  get lastHeartbeatAt(): number | null {
+    return this.lastBeatAt;
   }
 
   connect(): void {
@@ -221,7 +226,10 @@ export class RealtimeChannel {
     }
     const { event, topic, payload, ref } = message;
     if (topic === "phoenix" && event === "phx_reply") {
-      if (ref && ref === this.pendingHeartbeat) this.pendingHeartbeat = null;
+      if (ref && ref === this.pendingHeartbeat) {
+        this.pendingHeartbeat = null;
+        this.lastBeatAt = this.options.clock.now();
+      }
       return;
     }
     if (topic && topic !== this.fullTopic) {
@@ -234,6 +242,7 @@ export class RealtimeChannel {
         if (ref !== this.joinRef) return;
         if (payload?.status === "ok") {
           this.joined = true;
+          this.lastBeatAt = this.options.clock.now();
           this.options.onJoined();
         } else {
           const reason = replyReason(payload);

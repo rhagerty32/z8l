@@ -16,6 +16,7 @@ import { isMultiLayout } from "../threadLayout";
 import { findPreview, findPreviewFocusKey } from "../uiPreview";
 import { ThreadFindBar } from "./ThreadFindBar";
 import { TrafficLights } from "./TrafficLights";
+import { PushHealthIndicator } from "./PushHealthIndicator";
 import {
   closeWorkspaceFind,
   setWorkspaceFindQuery,
@@ -53,6 +54,7 @@ export const ShellChrome = memo(function ShellChrome({ bare = false }: { bare?: 
           </button>
         )}
         {bare ? null : <InboxPulse />}
+        {bare ? null : <PushHealthIndicator />}
         {bare ? null : <div id="shell-select-actions" className="shell-select-slot" />}
       </div>
       <div className="shell-chrome-end" id={bare ? "shell-pop-actions" : undefined}>

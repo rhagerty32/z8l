@@ -45,6 +45,8 @@ export function Avatar({
     <img
       src={src}
       alt=""
+      width={size}
+      height={size}
       className={brand ? "is-mark" : undefined}
       referrerPolicy="no-referrer"
       draggable={false}

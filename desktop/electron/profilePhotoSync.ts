@@ -22,6 +22,7 @@ type AvatarRecord = {
 const OWN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const OTHER_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const FILE_NAME = /^[a-f0-9]{64}\.(jpg|png)$/;
+const AVATAR_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 
 let index: Record<string, AvatarRecord> | null = null;
 let directoryCache: Record<string, string> = {};
@@ -93,7 +94,37 @@ function savePhoto(email: string, data: Buffer, contentType: string, remoteURL: 
   const fetchedAt = Date.now();
   loadIndex()[key] = { fetchedAt, remoteURL, fileName };
   saveIndex();
+  evictAvatarCache();
   return { email: key, pictureURL: avatarPictureURL(fileName), fetchedAt };
+}
+
+function evictAvatarCache(): void {
+  const snapshot = loadIndex();
+  const files = Object.entries(snapshot)
+    .filter(([, record]) => record.fileName && FILE_NAME.test(record.fileName))
+    .map(([email, record]) => {
+      const file = path.join(avatarsDir(), record.fileName);
+      let bytes = 0;
+      try {
+        bytes = fs.statSync(file).size;
+      } catch {
+        bytes = 0;
+      }
+      return { email, file, bytes, fetchedAt: record.fetchedAt };
+    })
+    .sort((a, b) => a.fetchedAt - b.fetchedAt);
+  let total = files.reduce((sum, item) => sum + item.bytes, 0);
+  for (const item of files) {
+    if (total <= AVATAR_CACHE_MAX_BYTES) break;
+    try {
+      fs.rmSync(item.file, { force: true });
+    } catch {
+      /* already gone */
+    }
+    snapshot[item.email] = { fetchedAt: item.fetchedAt, remoteURL: "", fileName: "" };
+    total -= item.bytes;
+  }
+  saveIndex();
 }
 
 function cachedDirectoryIfFresh(maxAge: number): Record<string, string> | null {

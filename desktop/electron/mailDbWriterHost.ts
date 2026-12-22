@@ -54,6 +54,14 @@ export class MailDbWriterHost {
     return this.send({ type: "clear" });
   }
 
+  replaceActionPayloads(bucket: string, rows: unknown[]): Promise<void> {
+    return this.send({ type: "replaceActionPayloads", bucket, rows });
+  }
+
+  replaceActionPayloadsSync(bucket: string, rows: unknown[], timeoutMs = 10_000): void {
+    this.sendSync({ type: "replaceActionPayloads", bucket, rows }, timeoutMs);
+  }
+
   flush(): Promise<void> {
     return this.send({ type: "flush" });
   }

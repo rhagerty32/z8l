@@ -55,6 +55,14 @@ CREATE TABLE IF NOT EXISTS attachment_hashes (
   PRIMARY KEY (gmail_message_id, part_key)
 );
 CREATE INDEX IF NOT EXISTS attachment_hashes_sha ON attachment_hashes(sha256);
+CREATE TABLE IF NOT EXISTS action_queue (
+  bucket TEXT NOT NULL,
+  id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  json TEXT NOT NULL,
+  PRIMARY KEY (bucket, id)
+);
+CREATE INDEX IF NOT EXISTS action_queue_bucket_seq ON action_queue(bucket, seq);
 `;
 
 /** SHA-256 of one attachment's decoded bytes, keyed by Gmail message and the part inside it. */
@@ -854,7 +862,7 @@ export class MailDatabase {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.exec(
-        "DELETE FROM messages; DELETE FROM conversations; DELETE FROM people; DELETE FROM attachment_hashes; DELETE FROM meta; DELETE FROM calendar_invites; DELETE FROM invite_scan; DELETE FROM invite_rsvp; DELETE FROM ai_summaries;",
+        "DELETE FROM messages; DELETE FROM conversations; DELETE FROM people; DELETE FROM attachment_hashes; DELETE FROM meta; DELETE FROM calendar_invites; DELETE FROM invite_scan; DELETE FROM invite_rsvp; DELETE FROM ai_summaries; DELETE FROM action_queue;",
       );
       this.setMeta(SOURCE, "sqlite");
       this.setMeta(CONFIRM_LEGACY, "0");
@@ -865,6 +873,50 @@ export class MailDatabase {
     }
     this.snap = indexCache(emptyMailCache());
     restrict(this.filePath);
+  }
+
+  loadActionPayloads(bucket: string): unknown[] {
+    const rows = this.db
+      .prepare(`SELECT json FROM action_queue WHERE bucket = ? ORDER BY seq ASC, id ASC`)
+      .all(bucket) as { json: string }[];
+    const out: unknown[] = [];
+    for (const row of rows) {
+      try {
+        out.push(JSON.parse(row.json) as unknown);
+      } catch {
+        /* skip a damaged row */
+      }
+    }
+    return out;
+  }
+
+  replaceActionPayloads(bucket: string, rows: readonly unknown[]): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare(`DELETE FROM action_queue WHERE bucket = ?`).run(bucket);
+      const insert = this.db.prepare(`INSERT INTO action_queue (bucket, id, seq, json) VALUES (?, ?, ?, ?)`);
+      rows.forEach((row, index) => {
+        const id =
+          row && typeof row === "object" && "id" in row && typeof (row as { id: unknown }).id === "string"
+            ? (row as { id: string }).id
+            : row && typeof row === "object" && "threadID" in row && "kind" in row
+              ? `${String((row as { threadID: unknown }).threadID)}:${String((row as { kind: unknown }).kind)}`
+              : `${bucket}-${index}`;
+        insert.run(bucket, id, index, JSON.stringify(row));
+      });
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  loadActionRows(): import("./actionQueue.js").ActionQueueRow[] {
+    return this.loadActionPayloads("mutation") as import("./actionQueue.js").ActionQueueRow[];
+  }
+
+  saveActionRows(rows: readonly import("./actionQueue.js").ActionQueueRow[]): void {
+    this.replaceActionPayloads("mutation", rows);
   }
 
   close(): void {

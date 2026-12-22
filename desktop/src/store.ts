@@ -7,6 +7,7 @@ import { createKeyedMemo, createLastValueMemo, sameInputs, type MemoInputs } fro
 import { createSelectorReader, shallowEqual } from "./selectorSnapshot.ts";
 import { flushSync } from "react-dom";
 import { isSignedOut, showsMail } from "./signedOut";
+import { localInboxFromSnapshot } from "./coldStart";
 import { preferredFromEmail } from "./sendAs";
 import { buildThreadEml, buildThreadPrintHtml, exportFilename } from "./threadExport";
 import { clearReplyReminder, setReplyReminder, takeDueReplyReminders } from "./remindIfNoReply";
@@ -2792,8 +2793,9 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     });
   }
   mailSeq = boot.seq ?? 0;
-  rawMail = showsMail(boot)
-    ? { conversations: boot.conversations, messages: boot.messages, people: boot.people, gmailLabels: boot.gmailLabels }
+  const local = localInboxFromSnapshot(boot, { conversations: [], messages: {}, people: {} });
+  rawMail = local.showMail
+    ? { conversations: local.conversations, messages: local.messages, people: local.people, gmailLabels: boot.gmailLabels }
     : null;
   const flags = snapshotFlags(boot);
 
@@ -3588,8 +3590,6 @@ function startSnoozeClock() {
 }
 
 export async function boot() {
-  await syncContactOverridesWithDisk();
-  void syncContactNotesWithDisk();
   const api = desktopAPI();
   if (!api || typeof api.bootstrap !== "function") {
     const previewSearch = mailSearchPreview();
@@ -3603,6 +3603,8 @@ export async function boot() {
     startSnoozeClock();
     syncAllSnoozeNotifications();
     markShellReady();
+    void syncContactOverridesWithDisk();
+    void syncContactNotesWithDisk();
     return;
   }
   api.onSnapshot((next) => applySnapshot(next));
@@ -3617,6 +3619,9 @@ export async function boot() {
   try {
     const snapshot = await api.bootstrap();
     applySnapshot(snapshot, true);
+    markShellReady();
+    void syncContactOverridesWithDisk();
+    void syncContactNotesWithDisk();
     void recoverQueuedSends();
     // UI preview only: a mailbox with files, for the command bar and Files view screens.
     if (filesPreview().seed) {
@@ -3672,10 +3677,9 @@ export async function boot() {
       actions().openSpaces();
       if (settingsWasOpen) set({ settingsOpen: true });
     }
-    const status = await api.draftStatus?.();
-    if (status) {
-      set({ draftReplyAvailable: status.available, draftReplyHelp: status.help });
-    }
+    void api.draftStatus?.().then((status) => {
+      if (status) set({ draftReplyAvailable: status.available, draftReplyHelp: status.help });
+    });
   } catch (error) {
     set({
       electron: true,

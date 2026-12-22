@@ -24,6 +24,10 @@ export function nextPrefetchIDs(
     const id = listedIDs[behind]!;
     if (!out.includes(id)) out.push(id);
   }
+  const above = listedIDs[at - 1];
+  const below = listedIDs[at + 1];
+  if (above && !out.includes(above)) out.push(above);
+  if (below && !out.includes(below)) out.push(below);
   return out;
 }
 
@@ -63,22 +67,50 @@ export function createPrefetcher(options: {
  * click usually opens straight into the whole message. Sweeping across rows fetches nothing,
  * and a row whose body is already here is skipped. Main joins a fetch already in flight.
  */
+/** Pointer dwell before a hover warm. Short enough to beat a click, long enough to ignore a sweep. */
+export const HOVER_PREFETCH_DELAY_MS = 90;
+/** Fast scrolling must not start a Gmail fetch for every row the pointer crosses. */
+export const HOVER_PREFETCH_MIN_INTERVAL_MS = 160;
+
 export function createHoverPrefetcher(options: {
   delayMs?: number;
+  minIntervalMs?: number;
   needsBody: (id: string) => boolean;
   fetch: (ids: string[]) => void;
+  now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
 }) {
-  const delay = options.delayMs ?? 150;
+  const delay = options.delayMs ?? HOVER_PREFETCH_DELAY_MS;
+  const minInterval = options.minIntervalMs ?? HOVER_PREFETCH_MIN_INTERVAL_MS;
+  const now = options.now ?? (() => Date.now());
   const setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = options.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
   let timer: unknown = null;
   let pending: string | null = null;
+  let lastFetchAt = 0;
   const cancel = () => {
     if (timer !== null) clearTimer(timer);
     timer = null;
     pending = null;
+  };
+  const arm = (id: string, wait: number) => {
+    timer = setTimer(() => {
+      timer = null;
+      if (pending !== id) return;
+      if (!options.needsBody(id)) {
+        pending = null;
+        return;
+      }
+      const since = now() - lastFetchAt;
+      if (lastFetchAt > 0 && since < minInterval) {
+        arm(id, minInterval - since);
+        return;
+      }
+      pending = null;
+      lastFetchAt = now();
+      options.fetch([id]);
+    }, wait);
   };
   return {
     enter(id: string) {
@@ -86,12 +118,7 @@ export function createHoverPrefetcher(options: {
       cancel();
       if (!options.needsBody(id)) return;
       pending = id;
-      timer = setTimer(() => {
-        timer = null;
-        pending = null;
-        if (!options.needsBody(id)) return;
-        options.fetch([id]);
-      }, delay);
+      arm(id, delay);
     },
     leave(id: string) {
       if (pending === id) cancel();

@@ -20,14 +20,14 @@ export function isInlineImageSrc(src: string): boolean {
   const lower = src.trim().toLowerCase();
   if (!lower) return false;
   if (lower.startsWith("cid:")) return true;
-  if (lower.startsWith("blob:") || lower.startsWith("z8l-blob:")) return true;
+  if (lower.startsWith("blob:") || lower.startsWith("z8l-blob:") || lower.startsWith("z8l-img:")) return true;
   if (lower.startsWith("data:image/")) return !lower.startsWith("data:image/svg");
   return lower.startsWith("https://") || lower.startsWith("http://");
 }
 
 export function isRemoteImageSrc(src: string): boolean {
   const lower = src.trim().toLowerCase();
-  return lower.startsWith("https://") || lower.startsWith("http://");
+  return lower.startsWith("https://") || lower.startsWith("http://") || lower.startsWith("z8l-img:");
 }
 
 /** A cid: that survived to render time was never swapped for the part, so it isn't in the message. */

@@ -358,6 +358,29 @@ export const mailStore = {
     }
   },
 
+  loadActionPayloads(bucket: string): unknown[] {
+    try {
+      return databaseOrOpen().loadActionPayloads(bucket);
+    } catch (error) {
+      console.log("[z8l] action queue not read:", error instanceof Error ? error.message : error);
+      return [];
+    }
+  },
+
+  replaceActionPayloads(bucket: string, rows: unknown[]): void {
+    const host = writerOrOpen();
+    if (host) {
+      try {
+        host.replaceActionPayloadsSync(bucket, rows);
+        return;
+      } catch (error) {
+        writerFailed = true;
+        writeError(error);
+      }
+    }
+    databaseOrOpen().replaceActionPayloads(bucket, rows);
+  },
+
   /** Calendar invite tables in mail.sqlite. */
   invites(): InviteStore {
     return databaseOrOpen().invites;

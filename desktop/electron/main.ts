@@ -121,6 +121,8 @@ import { mailStore, prefsStore } from "./mailStore.js";
 import { AVATAR_SCHEME, avatarFileForRequest } from "./profilePhotoSync.js";
 import { BLOB_SCHEME } from "./blobStore.js";
 import { blobStore } from "./blobs.js";
+import { IMAGE_CACHE_SCHEME, parseImageCacheRequest } from "./imageDiskCache.js";
+import { imageDiskCache } from "./imageCache.js";
 import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
 import { openMuseInbox, postMuseJob, type MusePostPayload } from "./museInbox.js";
 import {
@@ -209,6 +211,16 @@ protocol.registerSchemesAsPrivileged([
   {
     // Inline email images saved once on disk. CSP img-src names this scheme.
     scheme: BLOB_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+  {
+    scheme: IMAGE_CACHE_SCHEME,
     privileges: {
       standard: true,
       secure: true,
@@ -908,6 +920,11 @@ function registerIpc() {
   );
   ipcMain.handle("z8l:unsubscribe", (_event, payload: UnsubscribePayload) => syncWorker.unsubscribe(payload));
   ipcMain.handle("z8l:gmail-push-status", () => syncWorker.pushStatus());
+  ipcMain.handle("z8l:push-health", () => syncWorker.pushHealth());
+  ipcMain.handle("z8l:push-health-reconnect", () => {
+    syncWorker.reconnectPushAndCheck();
+    return syncWorker.pushHealth();
+  });
   ipcMain.handle("z8l:pop-thread", (_event, id: unknown) => {
     if (typeof id !== "string") return;
     const conversationID = id.trim().slice(0, 400);
@@ -1612,6 +1629,13 @@ app.whenReady().then(() => {
     const blob = blobStore.fileForRequest(request.url);
     if (!blob) return new Response("Not found", { status: 404 });
     return net.fetch(pathToFileURL(blob.file).href);
+  });
+  protocol.handle(IMAGE_CACHE_SCHEME, async (request) => {
+    const remote = parseImageCacheRequest(request.url);
+    if (!remote) return new Response("Not found", { status: 404 });
+    const cached = await imageDiskCache.load(remote);
+    if (!cached) return new Response("Not found", { status: 404 });
+    return net.fetch(pathToFileURL(cached.file).href);
   });
   installAppMenu();
   bindAppUpdater();

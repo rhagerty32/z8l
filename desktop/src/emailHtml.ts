@@ -1,4 +1,5 @@
 import { BoundedCache } from "./boundedCache.ts";
+import { remoteImagesAllowed } from "./remoteImages.ts";
 import { editorPlainText } from "./editorSettings.ts";
 import { isMentionLink, mentionAddress, MENTION_CLASS } from "./mentions.ts";
 import { isRichLayoutEmail, type RichLayoutHints } from "./emailLayout.ts";
@@ -1287,8 +1288,11 @@ function safeImage(doc: Document, sourceDoc: Document, source: HTMLElement): HTM
   const src = resolveImageSrc(sourceDoc, raw);
   if (!isSafeImageSrc(src)) return null;
   if (isSpacerImage(source, src)) return null;
+  const remote = /^https?:/i.test(src);
+  if (remote && !remoteImagesAllowed()) return null;
   const img = doc.createElement("img");
-  img.setAttribute("src", src);
+  img.setAttribute("src", remote ? `z8l-img://local/?u=${encodeURIComponent(src)}` : src);
+  if (remote) img.setAttribute("data-remote-src", src);
   img.setAttribute("referrerpolicy", "no-referrer");
   if (!isEmbeddedPhoto(src)) img.className = "mail-remote";
   const alt = (source.getAttribute("alt") ?? "").trim();
@@ -1362,7 +1366,7 @@ export function isSafeImageSrc(src: string): boolean {
   if (!src) return false;
   if (lower.startsWith("javascript:") || lower.startsWith("vbscript:")) return false;
   if (lower.startsWith("cid:")) return true;
-  if (lower.startsWith("blob:") || lower.startsWith("z8l-blob:")) return true;
+  if (lower.startsWith("blob:") || lower.startsWith("z8l-blob:") || lower.startsWith("z8l-img:")) return true;
   if (lower.startsWith("data:image/") && !lower.startsWith("data:image/svg")) return true;
   try {
     const url = new URL(src);
@@ -1573,7 +1577,7 @@ function sanitizeRawUrl(raw: string, allowMailto: boolean): string | null {
   const lower = value.toLowerCase();
   if (lower.startsWith("javascript:") || lower.startsWith("vbscript:")) return null;
   if (lower.startsWith("data:text/html")) return null;
-  if (lower.startsWith("cid:") || lower.startsWith("blob:") || lower.startsWith("z8l-blob:")) return value;
+  if (lower.startsWith("cid:") || lower.startsWith("blob:") || lower.startsWith("z8l-blob:") || lower.startsWith("z8l-img:")) return value;
   if (lower.startsWith("data:image/") && !lower.startsWith("data:image/svg")) return value;
   if (value.startsWith("//")) {
     try {

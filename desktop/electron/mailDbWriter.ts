@@ -9,7 +9,8 @@ export type MailDbWriterRequest =
   | { id: number; type: "putAttachmentHash"; row: AttachmentHashRow; sab?: SharedArrayBuffer }
   | { id: number; type: "clear"; sab?: SharedArrayBuffer }
   | { id: number; type: "flush"; sab?: SharedArrayBuffer }
-  | { id: number; type: "close"; sab?: SharedArrayBuffer };
+  | { id: number; type: "close"; sab?: SharedArrayBuffer }
+  | { id: number; type: "replaceActionPayloads"; bucket: string; rows: unknown[]; sab?: SharedArrayBuffer };
 
 export type MailDbWriterResponse = { id: number; ok: true } | { id: number; ok: false; error: string };
 
@@ -46,6 +47,7 @@ workerPort.on("message", (raw: MailDbWriterRequest) => {
     else if (raw.type === "writeThread") db.writeThread(raw.conversationID, raw.messages);
     else if (raw.type === "putAttachmentHash") db.putAttachmentHash(raw.row);
     else if (raw.type === "clear") db.clear();
+    else if (raw.type === "replaceActionPayloads") db.replaceActionPayloads(raw.bucket, raw.rows ?? []);
     else if (raw.type === "flush") {
       /* The queue is serial. A flush is done when every earlier write has finished. */
     } else if (raw.type === "close") {

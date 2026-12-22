@@ -121,6 +121,13 @@ export class RelayPush {
     return this.statusValue;
   }
 
+  healthSocket(): { joined: boolean; lastHeartbeatAt: number | null } {
+    return {
+      joined: this.joined && Boolean(this.channel?.isJoined),
+      lastHeartbeatAt: this.channel?.lastHeartbeatAt ?? null,
+    };
+  }
+
   get active(): boolean {
     return this.statusValue.state === "active";
   }

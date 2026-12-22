@@ -281,6 +281,7 @@ export type GmailDraftSave = {
   inReplyTo?: string;
   references?: string;
   attachments: SendMailAttachment[];
+  signatureTexts?: string[];
 };
 
 export type SendMailResult = {

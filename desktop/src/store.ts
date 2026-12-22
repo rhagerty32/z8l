@@ -116,7 +116,8 @@ import { getGoHighLevel } from "./gohighlevelStore";
 import { partitionRecipientLanes, visibleHubSpotLogRecipients } from "./sendRecipients";
 import { takeHubSpotAssociations, setHubSpotAssociations } from "./hubspotAssociations";
 import { noteComposerSendFailure } from "./composerNotice";
-import { editorCanSend, editorHasContent, editorPlainText } from "./editorSettings";
+import { composeBodyShouldSync } from "./draftUserContent";
+import { editorCanSend, editorPlainText } from "./editorSettings";
 import {
   composeDraftById,
   composeDraftRecord,
@@ -385,16 +386,7 @@ const VOLATILE_KEYS: ReadonlySet<string> = new Set<VolatileKey>([
 ]);
 
 function composeHasContent(draft: ComposeDraft): boolean {
-  return Boolean(
-    draft.to.trim() ||
-      draft.toEmails?.length ||
-      draft.cc?.length ||
-      draft.bcc?.length ||
-      draft.subject.trim() ||
-      editorHasContent(draft.body) ||
-      draft.attachments?.length ||
-      draft.pendingLabels?.length,
-  );
+  return composeBodyShouldSync(draft);
 }
 
 const emptyCompose: ComposeDraft = {

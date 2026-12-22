@@ -4,8 +4,10 @@
  * A new message is a Gmail draft too. The Drafts list shows it once Gmail sends it back.
  */
 
-import { noteComposeGmailDraft, listComposeDrafts } from "./composeDrafts";
+import { forgetComposeDraft, noteComposeGmailDraft, listComposeDrafts } from "./composeDrafts";
 import { desktopAPI, type SendMailAttachment } from "./desktopApi";
+import { configuredSignatureTexts } from "./draftSignatures";
+import { composeBodyShouldSync, gmailPayloadHasUserBody, isBlankGmailDraftError, replyBodyShouldSync } from "./draftUserContent";
 import { editorPlainText, emailHtmlFromEditor } from "./editorSettings";
 import {
   bumpGmailDraftEpoch,
@@ -19,7 +21,7 @@ import {
   resumeGmailDraft,
   type GmailDraftLink,
 } from "./gmailDraftLinks";
-import { clearReplyDraftText, draftHasText, replyDrafts, setReplyDraft } from "./replyDrafts";
+import { clearReplyDraftText, replyDrafts, setReplyDraft } from "./replyDrafts";
 import { showsMail } from "./signedOut";
 import { anchorMessageForReply, recipientsForSend } from "./replyRecipients";
 import { dropOpenDraftLocally, getState, subscribe } from "./store";
@@ -80,7 +82,7 @@ export function flushGmailDraftSync() {
 
 function noteReplyEmptied(id: string) {
   if (droppingReply || id.startsWith("compose:")) return;
-  if (draftHasText(replyDrafts.get(id)) || replyFiles(id).length > 0) {
+  if (replyBodyShouldSync(replyDrafts.get(id), replyFiles(id).length)) {
     emptiedReplies.delete(id);
     return;
   }
@@ -107,7 +109,7 @@ function cancelScheduled(key: string) {
 /** The user cleared this reply and then opened something else. Delete the Gmail draft now. */
 async function dropEmptyReplyDraft(id: string) {
   if (!emptiedReplies.has(id)) return;
-  if (draftHasText(replyDrafts.get(id)) || replyFiles(id).length > 0) return;
+  if (replyBodyShouldSync(replyDrafts.get(id), replyFiles(id).length)) return;
   const link = peekGmailDraftLink(id);
   const messageId = link?.gmailMessageID || emptiedReplies.get(id) || "";
   const scheduled = new Set(
@@ -177,6 +179,10 @@ function watchCompose() {
   if (open?.draftId && peekGmailDraftLink(OPEN_COMPOSE)) schedule(OPEN_COMPOSE, false);
   for (const draft of listComposeDrafts()) {
     const key = `compose:${draft.id}`;
+    if (!composeHasContent(draft.compose)) {
+      schedule(key, false);
+      continue;
+    }
     const fingerprint = composeFingerprint(draft.compose);
     if (peekGmailDraftLink(key)?.fingerprint === fingerprint && draft.gmailDraftId) continue;
     schedule(key, false);
@@ -187,10 +193,12 @@ function watchUnsavedReplies() {
   const state = getState();
   if (!showsMail(state) || state.uiPreview) return;
   for (const conversation of state.conversations) {
-    if (gmailDraftPaused(conversation.id) || !replyDrafts.hasText(conversation.id)) continue;
+    if (gmailDraftPaused(conversation.id)) continue;
+    if (!replyBodyShouldSync(replyDrafts.get(conversation.id), replyFiles(conversation.id).length)) continue;
     const parent = state.conversations.find((item) => item.id === conversation.forkParentID);
     if (!(conversation.gmailThreadID ?? parent?.gmailThreadID)) continue;
-    if (peekGmailDraftLink(conversation.id)?.draftId) continue;
+    const link = peekGmailDraftLink(conversation.id);
+    if (link?.draftId || link?.gmailMessageID) continue;
     schedule(conversation.id, false);
   }
 }
@@ -212,7 +220,7 @@ function adoptRemoteReplyDrafts(onlyId?: string) {
   if (!showsMail(state)) return;
   for (const conversation of state.conversations) {
     if (onlyId && conversation.id !== onlyId) continue;
-    if (gmailDraftPaused(conversation.id) || replyDrafts.hasText(conversation.id)) continue;
+    if (gmailDraftPaused(conversation.id) || replyBodyShouldSync(replyDrafts.get(conversation.id), replyFiles(conversation.id).length)) continue;
     const messages = state.messages[conversation.id] ?? [];
     const blocked = droppingReplies.get(conversation.id);
     if (blocked && !messages.some((message) => message.gmailMessageID === blocked && message.isDraft)) {
@@ -225,7 +233,19 @@ function adoptRemoteReplyDrafts(onlyId?: string) {
     }
     if (!draft?.gmailMessageID) continue;
     const html = draftEditorHtml(draft);
-    if (!draftHasText(html)) continue;
+    if (!replyBodyShouldSync(html, draft.attachments?.length ?? 0)) {
+      const remoteId = peekGmailDraftLink(conversation.id)?.draftId;
+      if (remoteId) void desktopAPI()?.deleteGmailDraft?.(remoteId).catch(() => undefined);
+      else if (draft.gmailMessageID) {
+        void desktopAPI()
+          ?.lookupGmailDraftId?.(draft.gmailMessageID)
+          .then((draftId) => {
+            if (draftId) return desktopAPI()?.deleteGmailDraft?.(draftId);
+          })
+          .catch(() => undefined);
+      }
+      continue;
+    }
     const link = peekGmailDraftLink(conversation.id);
     if (link?.gmailMessageID === draft.gmailMessageID && link.draftId) continue;
     putGmailDraftLink(conversation.id, {
@@ -261,6 +281,7 @@ async function push(key: string) {
     else await pushReply(key, token);
   } catch (error) {
     console.warn("[z8l] gmail draft sync", error);
+    if (isBlankGmailDraftError(error)) return;
     if (!gmailDraftPaused(key) && gmailDraftEpoch(key) === token) {
       const retry = timers.get(key);
       if (retry) clearTimeout(retry);
@@ -283,7 +304,7 @@ async function pushReply(key: string, token: number) {
   const html = replyDrafts.get(key);
   const link = peekGmailDraftLink(key);
   const files = state.draftAttachmentsByThread[key] ?? [];
-  if (!draftHasText(html) && files.length === 0) {
+  if (!replyBodyShouldSync(html, files.length)) {
     await discard(link?.draftId);
     if (gmailDraftEpoch(key) === token) forgetGmailDraftLink(key);
     return;
@@ -362,6 +383,8 @@ async function pushParkedCompose(key: string, token: number) {
   }
   if (!composeHasContent(stored.compose)) {
     await discard(stored.gmailDraftId ?? peekGmailDraftLink(key)?.draftId);
+    forgetComposeDraft(id);
+    dropOpenDraftLocally(id);
     if (gmailDraftEpoch(key) === token) forgetGmailDraftLink(key);
     return;
   }
@@ -424,6 +447,10 @@ async function saveDraft(
     const messageId = peekGmailDraftLink(key)?.gmailMessageID;
     if (messageId && api.lookupGmailDraftId) draftId = (await api.lookupGmailDraftId(messageId)) ?? undefined;
   }
+  if (!gmailPayloadHasUserBody({ text: input.text, html: input.html, attachments: input.attachments })) {
+    await discard(draftId);
+    return null;
+  }
   const result = await api.upsertGmailDraft({
     draftId,
     threadId: input.threadId,
@@ -437,6 +464,7 @@ async function saveDraft(
     inReplyTo: input.inReplyTo,
     references: input.references,
     attachments: input.attachments,
+    signatureTexts: configuredSignatureTexts(),
   });
   if (gmailDraftPaused(key) || gmailDraftEpoch(key) !== token) {
     await discard(result.draftId);
@@ -473,15 +501,7 @@ function composeFingerprint(compose: ComposeDraft): string {
 }
 
 function composeHasContent(draft: ComposeDraft): boolean {
-  return Boolean(
-    draft.to.trim() ||
-      draft.toEmails?.length ||
-      draft.cc?.length ||
-      draft.bcc?.length ||
-      draft.subject.trim() ||
-      draftHasText(draft.body) ||
-      draft.attachments?.length,
-  );
+  return composeBodyShouldSync(draft);
 }
 
 function outgoing(files: { filename: string; dataURL?: string; fileURL?: string }[]): SendMailAttachment[] {

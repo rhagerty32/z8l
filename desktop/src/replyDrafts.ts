@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { draftHasUserBody } from "./draftUserContent.ts";
 
 /**
  * Reply draft text lives here, not in the global app store.
@@ -31,15 +32,9 @@ export type ReplyDraftStoreOptions = {
   timers?: TimerApi;
 };
 
-/** Cheap emptiness test: no DOM parse, so it is safe to run on every keystroke. */
+/** Cheap emptiness test: no DOM parse, so it is safe to run on every keystroke. Signatures do not count. */
 export function draftHasText(html: string): boolean {
-  if (!html) return false;
-  return (
-    html
-      .replace(/<[^>]*>/g, "")
-      .replace(/&nbsp;|\u00a0/g, " ")
-      .trim().length > 0
-  );
+  return draftHasUserBody(html);
 }
 
 export function createReplyDraftStore(options: ReplyDraftStoreOptions = {}) {

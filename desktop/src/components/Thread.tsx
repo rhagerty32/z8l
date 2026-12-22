@@ -37,6 +37,7 @@ import { Icon } from "../icons";
 import { TodoToggle } from "./TodoToggle";
 import { stepPersonItem } from "../personPopoverNav";
 import { bubbleName, givenNameFrom, initialsFrom, isOwnMessage, selfEmailSet } from "../person";
+import { queuedIDForMessage, sentMessageRenderKey } from "../pendingSendOverlay";
 import { getAppPrefs, previewBodyCap, useAppPrefs } from "../appPrefs";
 import { bodyLikelyOverflows } from "../bodyOverflow";
 import type { ModifiedSendFollowUp } from "../modifiedSend";
@@ -1314,7 +1315,13 @@ export function Thread({
     () => namesFromPeople(state.people, selfEmails),
     [state.people, state.account?.email],
   );
-  const items = useMemo(() => timelineItems(messages, names), [messages, names]);
+  const items = useMemo(
+    () =>
+      timelineItems(messages, names).map((item) =>
+        item.kind === "message" ? { ...item, id: sentMessageRenderKey(item.message.id) } : item,
+      ),
+    [messages, names],
+  );
   const presentedAll = useMemo(
     () => presentTimeline(items, digestMinCount(prefs.threadRunStyle, prefs.threadAutoDigest)),
     [items, prefs.threadRunStyle, prefs.threadAutoDigest],
@@ -2838,7 +2845,7 @@ function TimelineRow({
         person={personForEmail(state.people, item.message.from)}
         threadMessages={state.messages[item.message.conversationID] ?? []}
         outgoing={isOwnMessage(item.message, selfEmailSet(state.account))}
-        queued={state.queuedSendIDs.includes(item.message.id)}
+        queued={Boolean(queuedIDForMessage(item.message.id, state.queuedSendIDs))}
         grouped={item.grouped}
         runRole={runRole}
         runStyle={runStyle}
@@ -2907,7 +2914,7 @@ function TimelineRow({
                 }
                 const message = content.entry.message;
                 return (
-                  <Fragment key={message.id}>
+                  <Fragment key={sentMessageRenderKey(message.id)}>
                   <ForwardedNotes
                     message={message}
                     people={state.people}
@@ -2920,7 +2927,7 @@ function TimelineRow({
                     person={personForEmail(state.people, message.from)}
                     threadMessages={state.messages[message.conversationID] ?? []}
                     outgoing={isOwnMessage(message, selfEmailSet(state.account))}
-                    queued={state.queuedSendIDs.includes(message.id)}
+                    queued={Boolean(queuedIDForMessage(message.id, state.queuedSendIDs))}
                     grouped={content.entry.grouped}
                     runRole={runRoleInSequence(
                       branchMessages,
@@ -3014,7 +3021,7 @@ function SenderDigest({
       ) : null}
       {expanded
         ? item.messages.map((message, index) => (
-            <Fragment key={message.id}>
+            <Fragment key={sentMessageRenderKey(message.id)}>
             <ForwardedNotes
               message={message}
               people={state.people}
@@ -3027,7 +3034,7 @@ function SenderDigest({
               person={person}
               threadMessages={item.messages}
               outgoing={isOwnMessage(message, selfEmailSet(state.account))}
-              queued={state.queuedSendIDs.includes(message.id)}
+              queued={Boolean(queuedIDForMessage(message.id, state.queuedSendIDs))}
               grouped
               runRole={item.runRoles[index] ?? (index === 0 ? "first" : index === item.messages.length - 1 ? "last" : "middle")}
               runStyle={runStyle === "digest" ? "spine" : runStyle}
@@ -3449,7 +3456,7 @@ function Bubble({
       },
     });
   };
-  useHoldHeightOnFill(bubbleRef, Boolean(message.isPartial), message.id);
+  useHoldHeightOnFill(bubbleRef, Boolean(message.isPartial), sentMessageRenderKey(message.id));
 
   const personFiles = uniqueFilesNow(
     threadMessages.filter((item) => item.from.toLowerCase() === who.email.toLowerCase()),
@@ -3655,7 +3662,7 @@ function Bubble({
       ]
         .filter(Boolean)
         .join(" ")}
-      data-message-id={message.id}
+      data-message-id={sentMessageRenderKey(message.id)}
       data-motion-row={motionKey}
       onContextMenu={(event) => {
         const hit = event.target;
@@ -3756,7 +3763,7 @@ function Bubble({
                 type="button"
                 className={unsendLeaving ? "bubble-unsend is-leaving" : "bubble-unsend"}
                 disabled={unsendLeaving}
-                onClick={() => actions().unsend(message.id)}
+                onClick={() => actions().unsend(queuedIDForMessage(message.id, state.queuedSendIDs) ?? message.id)}
               >
                 Unsend
               </button>
@@ -4696,7 +4703,7 @@ function ForwardMessages({
   return (
     <>
       {source.map((message) => (
-        <Fragment key={message.id}>
+        <Fragment key={sentMessageRenderKey(message.id)}>
           <ForwardedNotes
             message={message}
             people={state.people}
@@ -4709,7 +4716,7 @@ function ForwardMessages({
             person={personForEmail(state.people, message.from)}
             threadMessages={source}
             outgoing={isOwnMessage(message, selfEmailSet(state.account))}
-            queued={state.queuedSendIDs.includes(message.id)}
+            queued={Boolean(queuedIDForMessage(message.id, state.queuedSendIDs))}
             grouped={false}
             runRole="solo"
             runStyle={runStyle}
@@ -4727,12 +4734,12 @@ function ForwardMessages({
       ))}
       {notes.map((message) => (
         <Bubble
-          key={message.id}
+          key={sentMessageRenderKey(message.id)}
           message={message}
           person={personForEmail(state.people, message.from)}
           threadMessages={notes}
           outgoing={isOwnMessage(message, selfEmailSet(state.account))}
-          queued={state.queuedSendIDs.includes(message.id)}
+          queued={Boolean(queuedIDForMessage(message.id, state.queuedSendIDs))}
           grouped={false}
           runRole="solo"
           runStyle={runStyle}

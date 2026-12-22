@@ -1,3 +1,4 @@
+import { matchPendingSendsToGmail, pendingSendsUncovered, selfEmailSet } from "./pendingSendMatch.js";
 import type { Message } from "./types.js";
 
 /** A metadata sync is a snippet. Keep the body, quote, and signature already fetched. */
@@ -18,38 +19,47 @@ function keepFullBody(prev: Message | undefined, next: Message): Message {
   };
 }
 
-const PENDING_SEND_SLACK_MS = 120_000;
-
 /**
  * A send is shown before Gmail's thread includes it. That copy has no Gmail id.
  * A short threads.get must not delete it. Once Gmail's own copy is in the list, the copy goes.
  */
-function pendingSendsToKeep(existing: Message[] | undefined, incoming: Message[]): Message[] {
-  if (!existing?.length) return [];
-  const incomingIds = new Set(incoming.map((message) => message.id));
-  const covers = incoming.filter((message) => message.gmailMessageID && !message.isDraft);
-  const used = new Set<string>();
-  const kept: Message[] = [];
-  for (const local of existing) {
-    if (local.gmailMessageID || local.isDraft || incomingIds.has(local.id)) continue;
-    const from = local.from.trim().toLowerCase();
-    const at = Date.parse(local.sentAt);
-    const cover = covers.find((message) => {
-      if (used.has(message.id) || message.from.trim().toLowerCase() !== from) return false;
-      const sent = Date.parse(message.sentAt);
-      return Number.isFinite(at) && Number.isFinite(sent) && sent >= at - PENDING_SEND_SLACK_MS;
-    });
-    if (cover) {
-      used.add(cover.id);
-      continue;
-    }
-    kept.push(local);
-  }
-  return kept;
+function selfForMerge(
+  existing: Message[] | undefined,
+  incoming: Message[],
+  selfEmails?: Iterable<string>,
+): Set<string> {
+  return selfEmailSet(null, [
+    ...(selfEmails ?? []),
+    ...(existing ?? []).filter((message) => !message.gmailMessageID).map((message) => message.from),
+    ...incoming.filter((message) => message.fromSelf).map((message) => message.from),
+  ]);
 }
 
-function withPendingSends(existing: Message[] | undefined, incoming: Message[]): Message[] {
-  const extra = pendingSendsToKeep(existing, incoming);
+function pendingSendsToKeep(
+  existing: Message[] | undefined,
+  incoming: Message[],
+  selfEmails?: Iterable<string>,
+): Message[] {
+  return pendingSendsUncovered(existing, incoming, selfForMerge(existing, incoming, selfEmails));
+}
+
+/** A later partial read must not keep a local send that the full thread already replaced. */
+function dropCoveredPending(existing: Message[], selfEmails?: Iterable<string>): Message[] {
+  const matched = matchPendingSendsToGmail(
+    existing,
+    existing,
+    selfForMerge(existing, existing, selfEmails),
+  );
+  if (matched.size === 0) return existing;
+  return existing.filter((message) => !matched.has(message.id));
+}
+
+function withPendingSends(
+  existing: Message[] | undefined,
+  incoming: Message[],
+  selfEmails?: Iterable<string>,
+): Message[] {
+  const extra = pendingSendsToKeep(existing, incoming, selfEmails);
   if (extra.length === 0) return incoming;
   return [...incoming, ...extra].sort((a, b) => Date.parse(a.sentAt) - Date.parse(b.sentAt));
 }
@@ -58,6 +68,7 @@ export function mergeMessages(
   existing: Message[] | undefined,
   incoming: Message[],
   replace = false,
+  selfEmails?: Iterable<string>,
 ): Message[] {
   if (!incoming.length) return replace ? [] : (existing ?? []);
   if (!existing?.length) return incoming;
@@ -66,15 +77,17 @@ export function mergeMessages(
     return withPendingSends(
       existing,
       incoming.map((next) => keepFullBody(prevById.get(next.id), next)),
+      selfEmails,
     );
   }
   const incomingPartial = incoming.every((m) => m.isPartial);
   const existingFull = existing.some((m) => !m.isPartial);
-  if (incomingPartial && existingFull) return existing;
+  if (incomingPartial && existingFull) return dropCoveredPending(existing, selfEmails);
   const prevById = new Map(existing.map((message) => [message.id, message]));
   return withPendingSends(
     existing,
     incoming.map((next) => keepKnownFiles(prevById.get(next.id), next)),
+    selfEmails,
   );
 }
 

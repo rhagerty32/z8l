@@ -534,8 +534,11 @@ export function upsertCache(
 
   const messages = { ...cache.messages };
   for (const id of removed) delete messages[id];
+  const selfEmails = [cache.account?.email, ...(cache.account?.selfEmails ?? [])].filter(
+    (email): email is string => Boolean(email),
+  );
   for (const [id, list] of Object.entries(incoming.messages)) {
-    messages[id] = mergeMessages(messages[id], list, incoming.replaceMessages);
+    messages[id] = mergeMessages(messages[id], list, incoming.replaceMessages, selfEmails);
   }
 
   const people = mergeIncomingPeople(cache.people, incoming.people);

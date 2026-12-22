@@ -3,6 +3,7 @@ import type { MotionRow, PresenceEntry } from "./threadMotion";
 import { releaseAnchor, type ScrollAnchor } from "./threadMotionAnchor";
 import { reducedMotion, threadMotionRuntime } from "./threadMotionLoader";
 import type { PresentedItem } from "./threadDisplay";
+import { sentMessageRenderKey } from "./pendingSendOverlay";
 import type { Message } from "./types";
 
 const MOTION_ROW_ATTR = "data-motion-row";
@@ -16,12 +17,12 @@ function rowKey(item: PresentedItem) {
 function motionRowFor(item: PresentedItem, isOwn: (message: Message) => boolean): MotionRow {
   switch (item.kind) {
     case "message":
-      return { id: item.id, kind: "message", messageIDs: [item.message.id], own: isOwn(item.message) };
+      return { id: item.id, kind: "message", messageIDs: [sentMessageRenderKey(item.message.id)], own: isOwn(item.message) };
     case "senderDigest":
       return {
         id: item.id,
         kind: "digest",
-        messageIDs: item.messages.map((m) => m.id),
+        messageIDs: item.messages.map((m) => sentMessageRenderKey(m.id)),
         own: item.messages.length > 0 && item.messages.every((m) => isOwn(m)),
       };
     case "branchCluster":

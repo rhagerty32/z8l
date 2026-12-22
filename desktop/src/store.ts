@@ -142,6 +142,12 @@ import { foldedInboxTabs, inboxHoldsConversation, inboxHoldsTab, inboxPrefixKey,
 import { listPrefixKey } from "./olderMail";
 import { readClearOnSelect, readClearsOnNav } from "./unreadAdvance";
 import { followSyncFocus, selectedIdAfterSync } from "./syncSelection";
+import {
+  collectSelfEmails,
+  dropCoveredLocalSend,
+  overlayPendingSends as overlayPendingSendMail,
+  queuedIDForMessage,
+} from "./pendingSendOverlay";
 import { remoteInboxUnread, remoteNavCount, type LabelCounts } from "./sidebarCounts";
 import {
   findTodoLabel,
@@ -636,6 +642,7 @@ function handleSendResult(event: SendResultEvent) {
   if (event.status === "sent") {
     const conversationID = event.conversationID ?? job.conversationID;
     dropReplacedOptimistic(job.conversationID, conversationID);
+    dropCoveredOptimisticSend(job.conversationID, job.messageID, job.createdConversation);
     job.onSuccess?.(conversationID);
     if (!getState().uiPreview) void recordSuccessfulSend();
     return;
@@ -2811,7 +2818,9 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     return;
   }
 
-  const mail = overlayScheduledSends(overlayPendingSends(boot));
+  const pendingMail = overlayPendingSends(boot);
+  const mail = overlayScheduledSends(pendingMail);
+  const conversationSwap = new Map(pendingMail.conversationSwaps.map((swap) => [swap.localID, swap.gmailID]));
   const remoteLabels = applyRemoteGmailLabels(boot.gmailLabels);
   const conversations = applyHeldLabelRemoves(
     overlaySnoozeUnread(
@@ -2836,10 +2845,11 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     boot.focusConversationID && conversations.some((item) => item.id === boot.focusConversationID)
       ? boot.focusConversationID
       : null;
-  const openStillPresent = Boolean(state.selectedID && conversations.some((item) => item.id === state.selectedID));
+  const selectedBeforeSwap = state.selectedID ? (conversationSwap.get(state.selectedID) ?? state.selectedID) : state.selectedID;
+  const openStillPresent = Boolean(selectedBeforeSwap && conversations.some((item) => item.id === selectedBeforeSwap));
   const followFocus = followSyncFocus({
     focusId,
-    openId: state.selectedID,
+    openId: selectedBeforeSwap,
     readingClosed,
     composing: state.composing,
     openStillPresent,
@@ -2859,14 +2869,14 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
       selectedID = null;
       readingClosed = true;
     }
-  } else if (state.spacesOpen && state.selectedID && conversations.some((item) => item.id === state.selectedID)) {
-    selectedID = state.selectedID;
+  } else if (state.spacesOpen && selectedBeforeSwap && conversations.some((item) => item.id === selectedBeforeSwap)) {
+    selectedID = selectedBeforeSwap;
   } else {
     selectedID = selectedIdAfterSync({
-      openId: state.selectedID,
+      openId: selectedBeforeSwap,
       readingClosed,
-      stillPresent: Boolean(state.selectedID && conversations.some((item) => item.id === state.selectedID)),
-      listedPick: pickSelected(conversations, state.nav, state.selectedID),
+      stillPresent: Boolean(selectedBeforeSwap && conversations.some((item) => item.id === selectedBeforeSwap)),
+      listedPick: pickSelected(conversations, state.nav, selectedBeforeSwap),
     });
   }
   if (followFocus || locked) readingClosed = false;
@@ -4207,6 +4217,7 @@ export function actions() {
         ccEmails,
         bccEmails: bccEmails.length ? bccEmails : undefined,
         attachments,
+        ...(threading.inReplyTo ? { rfcInReplyTo: threading.inReplyTo } : {}),
       };
       pauseGmailDraft(conversationID);
       bumpGmailDraftEpoch(conversationID);
@@ -5311,34 +5322,35 @@ export function actions() {
     },
 
     unsend(messageID: string) {
-      const job = queuedSends.get(messageID);
+      const queuedID = queuedIDForMessage(messageID, [...queuedSends.keys()]) ?? messageID;
+      const job = queuedSends.get(queuedID);
       if (!job) return;
       if (job.durable) {
         // The main process owns the deadline; only restore once it confirms
         // the send was cancelled before leaving.
         void desktopAPI()
-          ?.cancelQueuedSend?.(messageID)
+          ?.cancelQueuedSend?.(queuedID)
           .then((cancelled) => {
             if (!cancelled) {
               pushActionToast({ verb: "Already sending — too late to unsend", undoable: false });
               return;
             }
-            if (queuedSends.get(messageID) !== job) return;
-            queuedSends.delete(messageID);
+            if (queuedSends.get(queuedID) !== job) return;
+            queuedSends.delete(queuedID);
             syncQueuedSendIDs();
             job.restore();
-            restoreTodoAfterUnsend(messageID, addTodoLabel);
-            forgetMailboxUndo(`send:${messageID}`);
+            restoreTodoAfterUnsend(queuedID, addTodoLabel);
+            forgetMailboxUndo(`send:${queuedID}`);
           })
           .catch(() => undefined);
         return;
       }
       if (job.timer) clearTimeout(job.timer);
-      queuedSends.delete(messageID);
+      queuedSends.delete(queuedID);
       syncQueuedSendIDs();
       job.restore();
-      restoreTodoAfterUnsend(messageID, addTodoLabel);
-      forgetMailboxUndo(`send:${messageID}`);
+      restoreTodoAfterUnsend(queuedID, addTodoLabel);
+      forgetMailboxUndo(`send:${queuedID}`);
     },
 
     cancelScheduled(messageID: string) {
@@ -5372,7 +5384,7 @@ export function actions() {
         deleteLocalComposeDraft(message.conversationID);
         return;
       }
-      if (queuedSends.has(message.id)) {
+      if (queuedSends.has(message.id) || queuedIDForMessage(message.id, [...queuedSends.keys()])) {
         actions().unsend(message.id);
         return;
       }
@@ -6996,6 +7008,11 @@ function fireGmailSend(
       pendingSends.delete(payload.optimisticConversationID);
       syncSendQueue();
       dropReplacedOptimistic(payload.optimisticConversationID, result.conversationID);
+      dropCoveredOptimisticSend(
+        payload.optimisticConversationID,
+        payload.optimisticMessage.id,
+        payload.kind === "new",
+      );
       hooks.onSuccess?.(result.conversationID);
       if (!getState().uiPreview) void recordSuccessfulSend();
     })
@@ -7028,14 +7045,31 @@ function dropReplacedOptimistic(optimisticID: string, ingestedID: string) {
   set({
     conversations: state.conversations.filter((item) => item.id !== optimisticID),
     messages,
+    selectedID: state.selectedID === optimisticID ? ingestedID : state.selectedID,
   });
 }
 
-function overlayPendingSends(boot: Bootstrap): {
-  conversations: Conversation[];
-  messages: Record<string, Message[]>;
-} {
-  const localOutgoing: { conversationID: string; kind: "reply" | "new"; messageID: string }[] = [
+/** Drop a leftover local reply once Gmail's copy is already on screen. */
+function dropCoveredOptimisticSend(conversationID: string, messageID: string, createdConversation: boolean) {
+  const cleaned = dropCoveredLocalSend({
+    conversations: state.conversations,
+    messages: state.messages,
+    conversationID,
+    messageID,
+    createdConversation,
+    selfEmails: collectSelfEmails(state.account),
+  });
+  if (!cleaned.dropped) return;
+  const swap = cleaned.conversationSwaps[0];
+  set({
+    conversations: cleaned.conversations,
+    messages: cleaned.messages,
+    selectedID: swap && state.selectedID === swap.localID ? swap.gmailID : state.selectedID,
+  });
+}
+
+function localOutgoingSends(): { conversationID: string; kind: "reply" | "new"; messageID: string }[] {
+  return [
     ...[...pendingSends.entries()].map(([conversationID, pending]) => ({
       conversationID,
       kind: pending.kind,
@@ -7047,27 +7081,27 @@ function overlayPendingSends(boot: Bootstrap): {
       messageID: job.messageID,
     })),
   ];
-  if (localOutgoing.length === 0 || boot.focusConversationID) {
-    return { conversations: boot.conversations, messages: boot.messages };
-  }
-  let conversations = boot.conversations;
-  const messages = { ...boot.messages };
-  for (const pending of localOutgoing) {
-    const id = pending.conversationID;
-    const localConversation = state.conversations.find((item) => item.id === id);
-    const localMessages = state.messages[id];
-    if (!localConversation || !localMessages) continue;
-    const pendingMessage = localMessages.find((item) => item.id === pending.messageID);
-    if (!pendingMessage) continue;
-    if (pending.kind === "new" && !conversations.some((item) => item.id === id)) {
-      conversations = [localConversation, ...conversations];
-    }
-    const incoming = messages[id] ?? [];
-    if (!incoming.some((item) => item.id === pending.messageID)) {
-      messages[id] = [...incoming, pendingMessage];
-    }
-  }
-  return { conversations, messages };
+}
+
+function overlayPendingSends(boot: Bootstrap): {
+  conversations: Conversation[];
+  messages: Record<string, Message[]>;
+  conversationSwaps: { localID: string; gmailID: string }[];
+} {
+  const overlaid = overlayPendingSendMail({
+    conversations: boot.conversations,
+    messages: boot.messages,
+    focusConversationID: boot.focusConversationID,
+    localConversations: state.conversations,
+    localMessages: state.messages,
+    pending: localOutgoingSends(),
+    selfEmails: collectSelfEmails(boot.account ?? state.account),
+  });
+  return {
+    conversations: overlaid.conversations,
+    messages: overlaid.messages,
+    conversationSwaps: overlaid.conversationSwaps,
+  };
 }
 
 function overlayScheduledSends(boot: {

@@ -37,6 +37,53 @@ test("a short read keeps the local send until Gmail's copy is in the thread", ()
   assert.deepEqual(landed.map((message) => message.id), ["old", "real"]);
 });
 
+test("a send-as alias Gmail copy replaces the local send that used the account address", () => {
+  const local = bubble({ id: "local", sentAt: "2026-01-01T00:00:00.000Z", body: "alias reply" });
+  const copy = bubble({
+    id: "real",
+    sentAt: "2026-01-01T00:00:02.000Z",
+    from: "alias@example.com",
+    fromSelf: true,
+    gmailMessageID: "m-alias",
+    body: "alias reply",
+  });
+  const landed = mergeMessages([local], [copy], true, ["me@example.com", "alias@example.com"]);
+  assert.deepEqual(landed.map((message) => message.id), ["real"]);
+});
+
+test("a partial sync drops a leftover local copy once Gmail's full copy is already cached", () => {
+  const local = bubble({ id: "local", sentAt: "2026-01-01T00:00:00.000Z", body: "just sent" });
+  const full = bubble({
+    id: "real",
+    sentAt: "2026-01-01T00:00:02.000Z",
+    gmailMessageID: "m-new",
+    body: "just sent",
+    isPartial: false,
+  });
+  const partial = bubble({
+    id: "real",
+    sentAt: "2026-01-01T00:00:02.000Z",
+    gmailMessageID: "m-new",
+    body: "just sent",
+    isPartial: true,
+  });
+  const kept = mergeMessages([local, full], [partial], false);
+  assert.deepEqual(kept.map((message) => message.id), ["real"]);
+});
+
+test("two quick local replies stay until each Gmail copy lands", () => {
+  const first = bubble({ id: "local-1", sentAt: "2026-01-01T00:00:00.000Z", body: "first reply" });
+  const second = bubble({ id: "local-2", sentAt: "2026-01-01T00:00:03.000Z", body: "second reply" });
+  const copy = bubble({
+    id: "real-1",
+    sentAt: "2026-01-01T00:00:01.000Z",
+    gmailMessageID: "m-1",
+    body: "first reply",
+  });
+  const landed = mergeMessages([first, second], [copy], true);
+  assert.deepEqual(landed.map((message) => message.id), ["real-1", "local-2"]);
+});
+
 test("a fetched thread that is missing the message history just added is withheld", () => {
   const required = new Map([["t1", ["m-new"]]]);
   assert.deepEqual(

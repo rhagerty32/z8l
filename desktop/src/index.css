@@ -26504,6 +26504,216 @@ a.linear-success-id:hover {
   gap: 8px;
 }
 
+/* Sync plugin keys sits under the plugin list. Same hairline well, chips, and inputs as Plugins. */
+.plugin-key-sync {
+  gap: 12px;
+}
+
+.plugin-key-sync .plugin-settings-section-head.is-split {
+  align-items: flex-start;
+}
+
+.plugin-key-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  margin-top: 1px;
+  padding: 0 0 0 8px;
+  border: 0;
+  border-left: 2px solid color-mix(in srgb, currentColor 46%, transparent);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--type-kicker);
+  font-weight: 640;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-2);
+  line-height: 1;
+}
+
+.plugin-key-status.is-connected {
+  color: color-mix(in srgb, #34c759 70%, var(--text));
+}
+
+.plugin-key-status.is-partial,
+.plugin-key-status.is-warn {
+  color: color-mix(in srgb, #e8b84a 68%, var(--text));
+}
+
+.plugin-key-status.is-off {
+  color: var(--text-3);
+}
+
+.plugin-key-status.is-error {
+  color: color-mix(in srgb, var(--danger) 70%, var(--text));
+}
+
+.plugin-key-fingerprint {
+  margin: 0;
+  font-size: var(--type-caption);
+  color: var(--text-3);
+}
+
+.plugin-key-fingerprint span {
+  font-family: var(--mono);
+  font-size: var(--type-kicker);
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+}
+
+.plugin-key-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.plugin-key-primary {
+  padding: 7px 12px;
+  font-size: var(--type-body);
+}
+
+.plugin-key-sync .ghost-chip,
+.plugin-key-sync .settings-save,
+.plugin-key-sync .primary-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.plugin-key-disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--type-caption);
+  font-weight: 560;
+}
+
+.plugin-key-disclosure:hover {
+  color: var(--text);
+}
+
+.plugin-key-disclosure:focus-visible,
+.plugin-key-sync .ghost-chip:focus-visible,
+.plugin-key-sync .settings-save:focus-visible,
+.plugin-key-sync .primary-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.plugin-key-recovery-form .settings-field-row {
+  max-width: none;
+}
+
+.plugin-key-recovery-form .settings-text-input {
+  font-family: var(--mono);
+  font-size: var(--type-caption);
+}
+
+.plugin-key-qr-panel {
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+}
+
+.plugin-key-qr-card {
+  flex: none;
+  padding: 16px;
+  border-radius: 18px;
+  background: #fff;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.06),
+    0 4px 12px rgba(0, 0, 0, 0.08),
+    0 16px 36px rgba(0, 0, 0, 0.1);
+}
+
+.plugin-key-qr-card svg {
+  display: block;
+  border-radius: 4px;
+}
+
+.plugin-key-qr-side {
+  flex: 1;
+  min-width: 220px;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.plugin-key-qr-close {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.plugin-key-recovery-block {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.plugin-key-recovery-code {
+  flex: 1 1 240px;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: var(--type-caption);
+  line-height: 1.45;
+  color: var(--text);
+  word-break: break-all;
+}
+
+.plugin-key-recovery-block .plugin-settings-note {
+  flex: 1 1 100%;
+}
+
+
+.plugin-key-sync .settings-save.plugin-key-reset {
+  color: color-mix(in srgb, var(--danger) 82%, var(--text));
+  border-color: color-mix(in srgb, var(--danger) 36%, var(--border));
+}
+
+.plugin-key-sync .settings-save.plugin-key-reset:hover:not(:disabled) {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+.plugin-key-sync .settings-save.plugin-key-reset.is-confirm {
+  color: var(--danger);
+}
+
+.plugin-key-sync .settings-save.is-copied {
+  color: color-mix(in srgb, #34c759 70%, var(--text));
+}
+
+.plugin-key-reset-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 1px;
+  border-top: 1px solid color-mix(in srgb, var(--danger) 36%, var(--border));
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
+}
+
+.plugin-key-sync .status-callout {
+  max-width: none;
+}
+
 .settings-plugins .settings-field {
   max-width: none;
   gap: 8px;

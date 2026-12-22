@@ -1,0 +1,694 @@
+/**
+ * Canonical setting keys ↔ Mac localStorage. Pure: no DOM, no IPC.
+ * Device-local keys never appear here.
+ */
+
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+export type LocalSnapshot = Record<string, string | null | undefined>;
+
+export type CanonicalRow = {
+  scope: string;
+  setting_key: string;
+  value: unknown;
+  updated_at?: string;
+  updated_by_device?: string;
+  deleted?: boolean;
+};
+
+export type ListValue = {
+  items: { id: string; [key: string]: unknown }[];
+  removed: { id: string; at: string }[];
+};
+
+export type SchedulePresetsValue = {
+  custom: unknown[];
+  default?: "tomorrow8" | "tonight" | "monday8";
+};
+
+export type PluginId = "grok" | "muse" | "hubspot" | "slack" | "linear" | "ticktick" | "gohighlevel";
+
+export const PLUGIN_IDS: PluginId[] = ["grok", "muse", "hubspot", "slack", "linear", "ticktick", "gohighlevel"];
+
+export const DEVICE_LOCAL_MAC_KEYS = [
+  "z8l.sidebarOpen",
+  "z8l.sidebarWidth",
+  "z8l.conversationListOpen",
+  "z8l.conversationListWidth",
+  "z8l.inspectorOpen",
+  "z8l.inspectorWidth",
+  "z8l.threadSplitRatio",
+  "z8l.threadSplitCol1",
+  "z8l.threadSplitRow",
+  "z8l.layoutMode",
+  "z8l.layoutTrigger",
+  "z8l.layoutManualVertical",
+  "z8l.layoutWidthBreakpoint",
+  "z8l.verticalSplitRatio",
+  "z8l.threadWidth",
+  "z8l.dockUnreadBadge",
+  "z8l-traffic-lights",
+  "z8l.glassOpacity",
+  "z8l.labelHotkeys",
+  "z8l.copyShortcutTarget",
+  "z8l.rowQuickActions",
+  "z8l.threadDoubleClick",
+  "z8l.threadMiddleClick",
+  "z8l.desktopNotificationsEnabled",
+  "z8l.composerDuringPreview",
+  "z8l.crashReportsEnabled",
+  "z8l.usageStatsEnabled",
+  "z8l.telemetryConsentVersion",
+  "z8l.backfill",
+  "z8l.mailSearchRecent",
+  "z8l.commandPaletteRecent",
+  "z8l.gmailDraftLinks.v1",
+] as const;
+
+export const SYNCED_MAC_KEYS = [
+  "z8l-signatures",
+  "z8l-slash-snippets",
+  "z8l.mutedSenders",
+  "z8l.mutedThreadIDs",
+  "z8l.teamEmails",
+  "z8l.savedSearches",
+  "z8l.schedulePresets",
+  "z8l.mentionDropCc",
+  "z8l.threadQuoteStyle",
+  "z8l.modifiedSend",
+  "z8l.otpAutoArchive",
+  "z8l.waitingEnabled",
+  "z8l.sendAsFrom",
+  "z8l.threadDensity",
+  "z8l.threadList",
+  "z8l.messagePreviewLength",
+  "z8l.avatarMarkFill",
+  "z8l.sidebarLabelOrder",
+  "z8l.sidebarMailboxOrder",
+  "z8l.sidebarItems",
+  "z8l.foldHiddenCategories",
+  "z8l-theme",
+  "z8l-color-theme",
+  "z8l.reviewWindow",
+  "z8l.appleIntelligence",
+  "z8l.pinnedReactions",
+  "z8l-locked-names",
+  "z8l.driveFolder",
+  "z8l.integrations",
+  "z8l-hubspot",
+  "z8l-linear",
+  "z8l.gohighlevelLogOnSend",
+] as const;
+
+const SYNCED = new Set<string>(SYNCED_MAC_KEYS);
+
+export function isSyncedMacKey(key: string): boolean {
+  return SYNCED.has(key);
+}
+
+export function accountScope(email: string): string {
+  return `account:${email.trim().toLowerCase()}`;
+}
+
+export function rowId(scope: string, key: string): string {
+  return `${scope}|${key}`;
+}
+
+function parseJson(raw: string | null | undefined): unknown {
+  if (raw == null || raw === "") return undefined;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return raw;
+  }
+}
+
+function asObject(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function asString(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function readBool(snapshot: LocalSnapshot, key: string, fallback: boolean): boolean {
+  const stored = snapshot[key];
+  if (stored === "0" || stored === "false") return false;
+  if (stored === "1" || stored === "true") return true;
+  return fallback;
+}
+
+function writeBool(value: unknown, fallback: boolean): string {
+  if (value === true || value === "1" || value === "true") return "1";
+  if (value === false || value === "0" || value === "false") return "0";
+  return fallback ? "1" : "0";
+}
+
+function lowerEmail(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+export const MAC_DEFAULTS: Record<string, unknown> = {
+  "signatures.library": { version: 2, signatures: [], byAccount: {}, fallback: { newMessages: null, replies: null }, aboveQuote: true },
+  "snippets.list": [],
+  "muted.senders": { items: [], removed: [] },
+  "muted.threads": { items: [], removed: [] },
+  "team.members": [],
+  "search.saved": [],
+  "schedule.presets": { custom: [] },
+  "behavior.mention_drop_cc": true,
+  "behavior.quoted_text": "chips",
+  "behavior.modified_send": "review",
+  "behavior.otp_auto_archive": true,
+  "behavior.waiting_enabled": true,
+  "behavior.default_reply_mode": "reply",
+  "behavior.auto_quote_original": true,
+  "display.density": "compact",
+  "display.avatars": true,
+  "display.preview_length": "medium",
+  "display.avatar_fill": true,
+  "display.thread_list": {},
+  "sidebar.label_order": [],
+  "sidebar.mailbox_order": [],
+  "sidebar.items": {},
+  "home.labels_on_home": false,
+  "home.views": [],
+  "appearance.theme_mode": "dark",
+  "appearance.color_theme": { presetId: "z8l", windowGradient: false, custom: {} },
+  "review.groups": [],
+  "ai.apple_intelligence": { enabled: true, draftedReplies: true, replySuggestions: true, summaries: true, dictation: true },
+  "reactions.pinned": [],
+  "contacts.locked_names": {},
+  "drive.folder": null,
+};
+
+export function defaultForKey(settingKey: string): unknown {
+  return MAC_DEFAULTS[settingKey] ?? null;
+}
+
+function mutedItems(ids: string[], extra?: Record<string, Record<string, unknown>>): ListValue {
+  return {
+    items: ids.map((id) => ({ id, ...(extra?.[id] ?? {}) })),
+    removed: [],
+  };
+}
+
+function listIds(value: unknown): string[] {
+  const obj = asObject(value);
+  const items = obj ? asArray(obj.items) : asArray(value);
+  const out: string[] = [];
+  for (const item of items) {
+    if (typeof item === "string" && item.trim()) out.push(item.trim());
+    else {
+      const row = asObject(item);
+      const id = asString(row?.id) || asString(row?.address);
+      if (id) out.push(id);
+    }
+  }
+  return out;
+}
+
+export function mergeListValues(local: unknown, remote: unknown): ListValue {
+  const left = normalizeList(local);
+  const right = normalizeList(remote);
+  const removed = new Map<string, string>();
+  for (const row of [...left.removed, ...right.removed]) {
+    const prev = removed.get(row.id);
+    if (!prev || row.at > prev) removed.set(row.id, row.at);
+  }
+  const items = new Map<string, { id: string; [key: string]: unknown }>();
+  for (const item of [...left.items, ...right.items]) {
+    const prev = items.get(item.id);
+    items.set(item.id, prev ? { ...prev, ...item } : item);
+  }
+  const kept: { id: string; [key: string]: unknown }[] = [];
+  for (const item of items.values()) {
+    const tomb = removed.get(item.id);
+    const addedAt = typeof item.mutedAt === "string" ? item.mutedAt : typeof item.addedAt === "string" ? item.addedAt : "";
+    if (tomb && (!addedAt || tomb >= addedAt)) continue;
+    kept.push(item);
+  }
+  return {
+    items: kept,
+    removed: [...removed.entries()].map(([id, at]) => ({ id, at })),
+  };
+}
+
+function normalizeList(value: unknown): ListValue {
+  const obj = asObject(value);
+  const items: { id: string; [key: string]: unknown }[] = [];
+  for (const item of obj ? asArray(obj.items) : asArray(value)) {
+    if (typeof item === "string" && item.trim()) items.push({ id: item.trim() });
+    else {
+      const row = asObject(item);
+      const id = asString(row?.id) || asString(row?.address);
+      if (row && id) items.push({ ...row, id });
+    }
+  }
+  const removed: { id: string; at: string }[] = [];
+  for (const item of obj ? asArray(obj.removed) : []) {
+    const row = asObject(item);
+    const id = asString(row?.id);
+    const at = asString(row?.at);
+    if (id && at) removed.push({ id, at });
+  }
+  return { items, removed };
+}
+
+function scheduleDefault(value: unknown): SchedulePresetsValue["default"] | undefined {
+  return value === "tomorrow8" || value === "tonight" || value === "monday8" ? value : undefined;
+}
+
+export function mergeSchedulePresets(local: unknown, remote: unknown): SchedulePresetsValue {
+  const a = asObject(local) ?? {};
+  const b = asObject(remote) ?? {};
+  const custom = Array.isArray(a.custom) ? a.custom : Array.isArray(b.custom) ? b.custom : [];
+  const out: SchedulePresetsValue = { custom };
+  const def = scheduleDefault(a.default) ?? scheduleDefault(b.default);
+  if (def) out.default = def;
+  return out;
+}
+
+export type Clocked = { updatedAt: string; device: string; dirty: boolean };
+
+export function lastWriteWins(local: Clocked | null, cloud: { updated_at: string; updated_by_device?: string } | null): "local" | "cloud" | "none" {
+  if (!cloud && !local) return "none";
+  if (!cloud) return local ? "local" : "none";
+  if (!local) return "cloud";
+  if (!local.dirty) return "cloud";
+  if (local.updatedAt > cloud.updated_at) return "local";
+  if (local.updatedAt < cloud.updated_at) return "cloud";
+  return local.device >= (cloud.updated_by_device ?? "") ? "local" : "cloud";
+}
+
+export function isUnsetMacValue(settingKey: string, value: unknown, touched: boolean): boolean {
+  if (touched) return false;
+  const fallback = defaultForKey(settingKey);
+  if (settingKey === "muted.senders" || settingKey === "muted.threads") {
+    return listIds(value).length === 0 && normalizeList(value).removed.length === 0;
+  }
+  if (Array.isArray(fallback)) return Array.isArray(value) ? value.length === 0 : true;
+  return JSON.stringify(value) === JSON.stringify(fallback);
+}
+
+function signaturesFromMac(snapshot: LocalSnapshot): unknown {
+  const parsed = parseJson(snapshot["z8l-signatures"]);
+  const obj = asObject(parsed);
+  if (obj) return obj;
+  return MAC_DEFAULTS["signatures.library"];
+}
+
+function snippetsFromMac(snapshot: LocalSnapshot, names: Record<string, string> = {}): unknown[] {
+  return asArray(parseJson(snapshot["z8l-slash-snippets"]))
+    .map((item) => asObject(item))
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item.id === "string" && typeof item.trigger === "string"))
+    .map((item) => ({
+      id: item.id,
+      trigger: item.trigger,
+      name: names[String(item.id)] ?? "",
+      html: typeof item.html === "string" ? item.html : "",
+    }));
+}
+
+function teamFromMac(snapshot: LocalSnapshot, names: Record<string, string> = {}): unknown[] {
+  return asArray(parseJson(snapshot["z8l.teamEmails"]))
+    .filter((item): item is string => typeof item === "string" && item.includes("@"))
+    .map((email) => ({ email: lowerEmail(email), name: names[lowerEmail(email)] ?? "" }));
+}
+
+function reviewFromMac(snapshot: LocalSnapshot, email: string): { groups: unknown[]; settings: unknown } {
+  const parsed = asObject(parseJson(snapshot["z8l.reviewWindow"])) ?? {};
+  const account = email.trim().toLowerCase();
+  const groups = asArray(parsed.groups).filter((item) => {
+    const row = asObject(item);
+    return row && (!account || asString(row.accountId).toLowerCase() === account || asString(row.accountId) === "local");
+  });
+  const settings = asArray(parsed.settings).find((item) => {
+    const row = asObject(item);
+    return row && (!account || asString(row.accountId).toLowerCase() === account || asString(row.accountId) === "local");
+  }) ?? null;
+  return { groups, settings };
+}
+
+export type MapContext = {
+  accountEmail: string;
+  snippetNames?: Record<string, string>;
+  teamNames?: Record<string, string>;
+  listRemoved?: Record<string, { id: string; at: string }[]>;
+  held?: Record<string, unknown>;
+};
+
+export function macToCanonical(snapshot: LocalSnapshot, ctx: MapContext): CanonicalRow[] {
+  const email = ctx.accountEmail.trim().toLowerCase();
+  const scopeAccount = email ? accountScope(email) : "global";
+  const senders = asArray(parseJson(snapshot["z8l.mutedSenders"])).filter((item): item is string => typeof item === "string").map(lowerEmail);
+  const threads = asArray(parseJson(snapshot["z8l.mutedThreadIDs"])).filter((item): item is string => typeof item === "string");
+  const threadList = asObject(parseJson(snapshot["z8l.threadList"])) ?? {};
+  const review = reviewFromMac(snapshot, email);
+  const rows: CanonicalRow[] = [
+    { scope: "global", setting_key: "signatures.library", value: signaturesFromMac(snapshot) },
+    { scope: "global", setting_key: "snippets.list", value: snippetsFromMac(snapshot, ctx.snippetNames) },
+    {
+      scope: "global",
+      setting_key: "muted.senders",
+      value: { ...mutedItems(senders), removed: ctx.listRemoved?.["muted.senders"] ?? [] },
+    },
+    {
+      scope: "global",
+      setting_key: "muted.threads",
+      value: { ...mutedItems(threads), removed: ctx.listRemoved?.["muted.threads"] ?? [] },
+    },
+    { scope: "global", setting_key: "team.members", value: teamFromMac(snapshot, ctx.teamNames) },
+    { scope: "global", setting_key: "search.saved", value: asArray(parseJson(snapshot["z8l.savedSearches"])) },
+    {
+      scope: "global",
+      setting_key: "schedule.presets",
+      value: mergeSchedulePresets({ custom: asArray(parseJson(snapshot["z8l.schedulePresets"])) }, ctx.held?.["schedule.presets"] ?? {}),
+    },
+    { scope: "global", setting_key: "behavior.mention_drop_cc", value: readBool(snapshot, "z8l.mentionDropCc", true) },
+    { scope: "global", setting_key: "behavior.quoted_text", value: snapshot["z8l.threadQuoteStyle"] === "peek" || snapshot["z8l.threadQuoteStyle"] === "none" || snapshot["z8l.threadQuoteStyle"] === "chips" ? snapshot["z8l.threadQuoteStyle"] : snapshot["z8l.threadQuoteStyle"] === "toggle" ? "peek" : "chips" },
+    { scope: "global", setting_key: "behavior.modified_send", value: snapshot["z8l.modifiedSend"] || "review" },
+    { scope: "global", setting_key: "behavior.otp_auto_archive", value: readBool(snapshot, "z8l.otpAutoArchive", true) },
+    { scope: "global", setting_key: "behavior.waiting_enabled", value: readBool(snapshot, "z8l.waitingEnabled", true) },
+    { scope: "global", setting_key: "display.density", value: snapshot["z8l.threadDensity"] === "comfortable" ? "comfortable" : "compact" },
+    { scope: "global", setting_key: "display.avatars", value: threadList.avatars !== false },
+    { scope: "global", setting_key: "display.preview_length", value: snapshot["z8l.messagePreviewLength"] || "medium" },
+    { scope: "global", setting_key: "display.avatar_fill", value: readBool(snapshot, "z8l.avatarMarkFill", true) },
+    { scope: "global", setting_key: "display.thread_list", value: threadList },
+    { scope: "global", setting_key: "sidebar.label_order", value: asArray(parseJson(snapshot["z8l.sidebarLabelOrder"])) },
+    { scope: "global", setting_key: "sidebar.mailbox_order", value: asArray(parseJson(snapshot["z8l.sidebarMailboxOrder"])) },
+    { scope: "global", setting_key: "sidebar.items", value: asObject(parseJson(snapshot["z8l.sidebarItems"])) ?? {} },
+    { scope: "global", setting_key: "home.labels_on_home", value: readBool(snapshot, "z8l.foldHiddenCategories", false) },
+    { scope: "global", setting_key: "appearance.theme_mode", value: snapshot["z8l-theme"] === "light" || snapshot["z8l-theme"] === "system" || snapshot["z8l-theme"] === "dark" ? snapshot["z8l-theme"] : "dark" },
+    { scope: "global", setting_key: "appearance.color_theme", value: asObject(parseJson(snapshot["z8l-color-theme"])) ?? MAC_DEFAULTS["appearance.color_theme"] },
+    { scope: "global", setting_key: "review.groups", value: review.groups },
+    { scope: "global", setting_key: "ai.apple_intelligence", value: asObject(parseJson(snapshot["z8l.appleIntelligence"])) ?? MAC_DEFAULTS["ai.apple_intelligence"] },
+    { scope: "global", setting_key: "reactions.pinned", value: asArray(parseJson(snapshot["z8l.pinnedReactions"])) },
+    { scope: "global", setting_key: "contacts.locked_names", value: asObject(parseJson(snapshot["z8l-locked-names"])) ?? {} },
+    { scope: "global", setting_key: "drive.folder", value: parseJson(snapshot["z8l.driveFolder"]) ?? null },
+  ];
+  if (email) {
+    const from = snapshot["z8l.sendAsFrom"]?.trim().toLowerCase();
+    if (from && from.includes("@")) rows.push({ scope: scopeAccount, setting_key: "compose.default_from", value: from });
+    if (review.settings) rows.push({ scope: scopeAccount, setting_key: "review.settings", value: review.settings });
+  }
+  for (const key of ["behavior.default_reply_mode", "behavior.auto_quote_original", "home.views"] as const) {
+    if (ctx.held && key in ctx.held) rows.push({ scope: "global", setting_key: key, value: ctx.held[key] });
+  }
+  return rows;
+}
+
+export type MacWrite = { key: string; value: string | null };
+
+export function canonicalToMac(row: CanonicalRow, snapshot: LocalSnapshot, ctx: MapContext): { writes: MacWrite[]; held?: unknown } {
+  if (row.deleted) return canonicalToMac({ ...row, deleted: false, value: defaultForKey(row.setting_key) }, snapshot, ctx);
+  const key = row.setting_key;
+  const value = row.value;
+  if (key === "signatures.library") return { writes: [{ key: "z8l-signatures", value: JSON.stringify(value ?? MAC_DEFAULTS[key]) }] };
+  if (key === "snippets.list") {
+    const snippets = asArray(value).map((item) => {
+      const rowItem = asObject(item) ?? {};
+      return { id: asString(rowItem.id), trigger: asString(rowItem.trigger), html: asString(rowItem.html) };
+    }).filter((item) => item.id && item.trigger);
+    return { writes: [{ key: "z8l-slash-snippets", value: JSON.stringify(snippets) }] };
+  }
+  if (key === "muted.senders") {
+    const ids = mergeListValues(value, { items: [], removed: [] }).items.map((item) => lowerEmail(item.id));
+    return { writes: [{ key: "z8l.mutedSenders", value: JSON.stringify(ids) }] };
+  }
+  if (key === "muted.threads") {
+    const ids = mergeListValues(value, { items: [], removed: [] }).items.map((item) => item.id);
+    return { writes: [{ key: "z8l.mutedThreadIDs", value: JSON.stringify(ids) }] };
+  }
+  if (key === "team.members") {
+    const emails = asArray(value)
+      .map((item) => (typeof item === "string" ? item : asString(asObject(item)?.email)))
+      .filter((email) => email.includes("@"))
+      .map(lowerEmail);
+    return { writes: [{ key: "z8l.teamEmails", value: JSON.stringify(emails) }] };
+  }
+  if (key === "search.saved") return { writes: [{ key: "z8l.savedSearches", value: JSON.stringify(asArray(value)) }] };
+  if (key === "schedule.presets") {
+    const merged = mergeSchedulePresets(value, { custom: asArray(parseJson(snapshot["z8l.schedulePresets"])) });
+    return { writes: [{ key: "z8l.schedulePresets", value: JSON.stringify(merged.custom) }], held: merged };
+  }
+  if (key === "behavior.mention_drop_cc") return { writes: [{ key: "z8l.mentionDropCc", value: writeBool(value, true) }] };
+  if (key === "behavior.quoted_text") {
+    const style = value === "peek" || value === "none" || value === "chips" ? value : "chips";
+    return { writes: [{ key: "z8l.threadQuoteStyle", value: style }] };
+  }
+  if (key === "behavior.modified_send") return { writes: [{ key: "z8l.modifiedSend", value: asString(value) || "review" }] };
+  if (key === "behavior.otp_auto_archive") return { writes: [{ key: "z8l.otpAutoArchive", value: writeBool(value, true) }] };
+  if (key === "behavior.waiting_enabled") return { writes: [{ key: "z8l.waitingEnabled", value: writeBool(value, true) }] };
+  if (key === "behavior.default_reply_mode" || key === "behavior.auto_quote_original" || key === "home.views") return { writes: [], held: value };
+  if (key === "compose.default_from") {
+    const email = asString(value).trim().toLowerCase();
+    return { writes: [{ key: "z8l.sendAsFrom", value: email.includes("@") ? email : null }] };
+  }
+  if (key === "display.density") return { writes: [{ key: "z8l.threadDensity", value: value === "comfortable" ? "comfortable" : "compact" }] };
+  if (key === "display.avatars") {
+    const current = asObject(parseJson(snapshot["z8l.threadList"])) ?? {};
+    return { writes: [{ key: "z8l.threadList", value: JSON.stringify({ ...current, avatars: value !== false }) }] };
+  }
+  if (key === "display.preview_length") {
+    const allowed = ["small", "medium", "large", "unlimited"];
+    return { writes: [{ key: "z8l.messagePreviewLength", value: allowed.includes(asString(value)) ? asString(value) : "medium" }] };
+  }
+  if (key === "display.avatar_fill") return { writes: [{ key: "z8l.avatarMarkFill", value: writeBool(value, true) }] };
+  if (key === "display.thread_list") {
+    const current = asObject(parseJson(snapshot["z8l.threadList"])) ?? {};
+    const next = asObject(value) ?? {};
+    return { writes: [{ key: "z8l.threadList", value: JSON.stringify({ ...current, ...next, avatars: next.avatars ?? current.avatars ?? true }) }] };
+  }
+  if (key === "sidebar.label_order") return { writes: [{ key: "z8l.sidebarLabelOrder", value: JSON.stringify(asArray(value)) }] };
+  if (key === "sidebar.mailbox_order") return { writes: [{ key: "z8l.sidebarMailboxOrder", value: JSON.stringify(asArray(value)) }] };
+  if (key === "sidebar.items") return { writes: [{ key: "z8l.sidebarItems", value: JSON.stringify(asObject(value) ?? {}) }] };
+  if (key === "home.labels_on_home") return { writes: [{ key: "z8l.foldHiddenCategories", value: writeBool(value, false) }] };
+  if (key === "appearance.theme_mode") {
+    const mode = value === "light" || value === "system" || value === "dark" ? value : "dark";
+    return { writes: [{ key: "z8l-theme", value: mode }] };
+  }
+  if (key === "appearance.color_theme") return { writes: [{ key: "z8l-color-theme", value: JSON.stringify(value ?? MAC_DEFAULTS[key]) }] };
+  if (key === "review.groups" || key === "review.settings") {
+    const current = asObject(parseJson(snapshot["z8l.reviewWindow"])) ?? { groups: [], settings: [], sends: [], composer: {} };
+    const email = ctx.accountEmail.trim().toLowerCase();
+    if (key === "review.groups") {
+      const others = asArray(current.groups).filter((item) => asString(asObject(item)?.accountId).toLowerCase() !== email);
+      return { writes: [{ key: "z8l.reviewWindow", value: JSON.stringify({ ...current, groups: [...others, ...asArray(value)], sends: current.sends ?? [], composer: current.composer ?? {} }) }] };
+    }
+    const others = asArray(current.settings).filter((item) => asString(asObject(item)?.accountId).toLowerCase() !== email);
+    const next = asObject(value);
+    return { writes: [{ key: "z8l.reviewWindow", value: JSON.stringify({ ...current, settings: next ? [...others, next] : others, sends: current.sends ?? [], composer: current.composer ?? {} }) }] };
+  }
+  if (key === "ai.apple_intelligence") return { writes: [{ key: "z8l.appleIntelligence", value: JSON.stringify(value ?? MAC_DEFAULTS[key]) }] };
+  if (key === "reactions.pinned") return { writes: [{ key: "z8l.pinnedReactions", value: JSON.stringify(asArray(value)) }] };
+  if (key === "contacts.locked_names") return { writes: [{ key: "z8l-locked-names", value: JSON.stringify(asObject(value) ?? {}) }] };
+  if (key === "drive.folder") return { writes: [{ key: "z8l.driveFolder", value: JSON.stringify(value ?? null) }] };
+  return { writes: [] };
+}
+
+export type PluginExtras = {
+  grokEnabled?: boolean;
+  grokPostUrl?: string;
+  museEnabled?: boolean;
+  museWatchUrl?: string;
+  museJobsUrl?: string;
+  museAckUrl?: string;
+  hubspotBcc?: string;
+  hubspotTracking?: boolean;
+  slackWorkspace?: string;
+  slackUser?: string;
+  linearTeamId?: string;
+  ghlLogOnSend?: boolean;
+  ghlLocationId?: string;
+  enabled?: Partial<Record<PluginId, boolean>>;
+};
+
+export type PluginConfigRow = {
+  plugin_id: PluginId;
+  enabled: boolean;
+  settings: Record<string, unknown>;
+};
+
+export function macPluginsToCanonical(snapshot: LocalSnapshot, extras: PluginExtras = {}): PluginConfigRow[] {
+  const integrations = asObject(parseJson(snapshot["z8l.integrations"])) ?? {};
+  const grok = asObject(integrations.grokBot) ?? {};
+  const muse = asObject(integrations.muse) ?? {};
+  const hubspot = asObject(parseJson(snapshot["z8l-hubspot"])) ?? {};
+  const linear = asObject(parseJson(snapshot["z8l-linear"])) ?? {};
+  const grokEnabled = extras.grokEnabled ?? grok.enabled === true;
+  const museEnabled = extras.museEnabled ?? muse.enabled === true;
+  return [
+    {
+      plugin_id: "grok",
+      enabled: extras.enabled?.grok ?? grokEnabled,
+      settings: {
+        bots: [{ id: "default", name: "Grok", postUrl: extras.grokPostUrl ?? asString(grok.postUrl) }],
+        activeBotId: "default",
+        includeThread: true,
+        includeAttachments: false,
+        inThreads: true,
+        inComposer: true,
+        draftAssist: false,
+      },
+    },
+    {
+      plugin_id: "muse",
+      enabled: extras.enabled?.muse ?? museEnabled,
+      settings: {
+        watchUrl: extras.museWatchUrl ?? asString(muse.watchUrl),
+        jobsUrl: extras.museJobsUrl ?? asString(muse.jobsUrl),
+        ackUrl: extras.museAckUrl ?? asString(muse.ackUrl),
+        handoff: museEnabled,
+        fromActions: false,
+        travelCards: false,
+        receiptCards: false,
+        accountScope: "all",
+      },
+    },
+    {
+      plugin_id: "hubspot",
+      enabled: extras.enabled?.hubspot ?? false,
+      settings: {
+        bccAddress: extras.hubspotBcc ?? asString(hubspot.bccAddress),
+        trackingEnabled: extras.hubspotTracking ?? hubspot.trackingEnabled !== false,
+        card: true,
+        autoLog: false,
+      },
+    },
+    {
+      plugin_id: "slack",
+      enabled: extras.enabled?.slack ?? false,
+      settings: {
+        forward: false,
+        channel: "",
+        channelId: "",
+        attachments: true,
+        badge: true,
+        workspace: extras.slackWorkspace ?? "",
+        user: extras.slackUser ?? "",
+      },
+    },
+    {
+      plugin_id: "linear",
+      enabled: extras.enabled?.linear ?? false,
+      settings: {
+        defaultTeamId: extras.linearTeamId ?? asString(linear.defaultTeamId),
+        create: true,
+        team: "",
+        teamId: extras.linearTeamId ?? asString(linear.defaultTeamId),
+        org: "",
+        chips: true,
+        notify: false,
+      },
+    },
+    {
+      plugin_id: "ticktick",
+      enabled: extras.enabled?.ticktick ?? false,
+      settings: { send: true, list: "", listId: "", due: "", complete: false },
+    },
+    {
+      plugin_id: "gohighlevel",
+      enabled: extras.enabled?.gohighlevel ?? false,
+      settings: {
+        locationId: extras.ghlLocationId ?? "",
+        logOnSend: extras.ghlLogOnSend ?? snapshot["z8l.gohighlevelLogOnSend"] === "1",
+        leadLookup: true,
+        pipelineBadge: true,
+        autoLog: extras.ghlLogOnSend ?? snapshot["z8l.gohighlevelLogOnSend"] === "1",
+      },
+    },
+  ];
+}
+
+export function canonicalPluginToMac(row: PluginConfigRow, snapshot: LocalSnapshot): MacWrite[] {
+  const settings = row.settings ?? {};
+  if (row.plugin_id === "grok") {
+    const integrations = asObject(parseJson(snapshot["z8l.integrations"])) ?? {};
+    const grok = asObject(integrations.grokBot) ?? {};
+    const bots = asArray(settings.bots);
+    const first = asObject(bots[0]) ?? {};
+    const postUrl = asString(first.postUrl) || asString(settings.postUrl) || asString(grok.postUrl);
+    return [{
+      key: "z8l.integrations",
+      value: JSON.stringify({
+        ...integrations,
+        grokBot: { ...grok, enabled: row.enabled, postUrl, key: "" },
+        muse: integrations.muse ?? { enabled: false, watchUrl: "", jobsUrl: "", ackUrl: "", key: "" },
+      }),
+    }];
+  }
+  if (row.plugin_id === "muse") {
+    const integrations = asObject(parseJson(snapshot["z8l.integrations"])) ?? {};
+    const muse = asObject(integrations.muse) ?? {};
+    return [{
+      key: "z8l.integrations",
+      value: JSON.stringify({
+        ...integrations,
+        grokBot: integrations.grokBot ?? { enabled: false, postUrl: "", key: "" },
+        muse: {
+          ...muse,
+          enabled: row.enabled,
+          watchUrl: asString(settings.watchUrl) || asString(muse.watchUrl),
+          jobsUrl: asString(settings.jobsUrl) || asString(muse.jobsUrl),
+          ackUrl: asString(settings.ackUrl) || asString(muse.ackUrl),
+          key: "",
+        },
+      }),
+    }];
+  }
+  if (row.plugin_id === "hubspot") {
+    return [{
+      key: "z8l-hubspot",
+      value: JSON.stringify({
+        bccAddress: asString(settings.bccAddress),
+        trackingEnabled: settings.trackingEnabled !== false,
+      }),
+    }];
+  }
+  if (row.plugin_id === "linear") {
+    return [{ key: "z8l-linear", value: JSON.stringify({ defaultTeamId: asString(settings.defaultTeamId) || asString(settings.teamId) }) }];
+  }
+  if (row.plugin_id === "gohighlevel") {
+    return [{ key: "z8l.gohighlevelLogOnSend", value: settings.logOnSend === true || settings.autoLog === true ? "1" : "0" }];
+  }
+  return [];
+}
+
+export function keysForMacLocalKey(localKey: string): string[] {
+  const map: Record<string, string[]> = {
+    "z8l-signatures": ["signatures.library"],
+    "z8l-slash-snippets": ["snippets.list"],
+    "z8l.mutedSenders": ["muted.senders"],
+    "z8l.mutedThreadIDs": ["muted.threads"],
+    "z8l.teamEmails": ["team.members"],
+    "z8l.savedSearches": ["search.saved"],
+    "z8l.schedulePresets": ["schedule.presets"],
+    "z8l.mentionDropCc": ["behavior.mention_drop_cc"],
+    "z8l.threadQuoteStyle": ["behavior.quoted_text"],
+    "z8l.modifiedSend": ["behavior.modified_send"],
+    "z8l.otpAutoArchive": ["behavior.otp_auto_archive"],
+    "z8l.waitingEnabled": ["behavior.waiting_enabled"],
+    "z8l.sendAsFrom": ["compose.default_from"],
+    "z8l.threadDensity": ["display.density"],
+    "z8l.threadList": ["display.avatars", "display.thread_list"],
+    "z8l.messagePreviewLength": ["display.preview_length"],
+    "z8l.avatarMarkFill": ["display.avatar_fill"],
+    "z8l.sidebarLabelOrder": ["sidebar.label_order"],
+    "z8l.sidebarMailboxOrder": ["sidebar.mailbox_order"],
+    "z8l.sidebarItems": ["sidebar.items"],
+    "z8l.foldHiddenCategories": ["home.labels_on_home"],
+    "z8l-theme": ["appearance.theme_mode"],
+    "z8l-color-theme": ["appearance.color_theme"],
+    "z8l.reviewWindow": ["review.settings", "review.groups"],
+    "z8l.appleIntelligence": ["ai.apple_intelligence"],
+    "z8l.pinnedReactions": ["reactions.pinned"],
+    "z8l-locked-names": ["contacts.locked_names"],
+    "z8l.driveFolder": ["drive.folder"],
+  };
+  return map[localKey] ?? [];
+}

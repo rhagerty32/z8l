@@ -100,6 +100,11 @@ function persistSnippets() {
   emitSnippets();
 }
 
+/** Settings sync watches z8l-slash-snippets through the localStorage wrapper. */
+export function slashSnippetsStorageKey() {
+  return SNIPPET_KEY;
+}
+
 export function subscribeSlashSnippets(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -107,6 +112,12 @@ export function subscribeSlashSnippets(listener: () => void) {
 
 export function getSlashSnippets() {
   return snippets;
+}
+
+/** Re-read snippets after a remote settings apply. */
+export function reloadSlashSnippets() {
+  snippets = loadSnippets();
+  emitSnippets();
 }
 
 export function upsertSlashSnippet(snippet: SlashSnippet) {

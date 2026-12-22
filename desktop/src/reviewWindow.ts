@@ -226,6 +226,11 @@ function persist() {
   }
 }
 
+/** Settings sync watches z8l.reviewWindow and never uploads sends or composer. */
+export function reviewWindowStorageKey() {
+  return STORAGE_KEY;
+}
+
 function store(): Persisted {
   if (!data) data = load();
   return data;
@@ -970,6 +975,11 @@ export function reloadReviewWindowForTests() {
   data = null;
   snapshot = null;
   emit();
+}
+
+/** Re-read review groups and settings after a remote apply. Sends and composer stay local. */
+export function reloadReviewWindow() {
+  reloadReviewWindowForTests();
 }
 
 /** Test hook. */

@@ -1,0 +1,108 @@
+import type { IpcMain } from "electron";
+import { timedFetch } from "./fetchTimeout.js";
+import { relayConfig, uiPreviewConfig } from "./config.js";
+import { validAccessToken } from "./oauth.js";
+import { tokenStore } from "./tokenStore.js";
+import { settingsSyncStatePath } from "./paths.js";
+import { SettingsCloud } from "./settingsCloud.js";
+import { SettingsSync, type LocalSettingsPayload } from "./settingsSync.js";
+import { grokKeyStore, museKeyStore } from "./pluginSecrets.js";
+import { hubspotTokenStore } from "./hubspotToken.js";
+import { slackTokenStore } from "./slackToken.js";
+import { linearTokenStore } from "./linearToken.js";
+import { ticktickTokenStore } from "./ticktickToken.js";
+import { gohighlevelTokenStore } from "./gohighlevelToken.js";
+import { broadcastToWindows } from "./ipcSend.js";
+
+let cloud: SettingsCloud | null = null;
+let sync: SettingsSync | null = null;
+let pullTimer: ReturnType<typeof setInterval> | null = null;
+
+function settingsCloud(): SettingsCloud {
+  cloud ??= new SettingsCloud({
+    config: uiPreviewConfig.isEnabled() ? null : relayConfig.get(),
+    account: () => tokenStore.load()?.email ?? null,
+    accessToken: () => validAccessToken(),
+    fetch: (url, init) => timedFetch(url, init),
+    nowSec: () => Math.floor(Date.now() / 1000),
+  });
+  return cloud;
+}
+
+function localPluginEnabled(): Record<string, boolean> {
+  return {
+    grok: Boolean(grokKeyStore.load()),
+    muse: Boolean(museKeyStore.load()),
+    hubspot: hubspotTokenStore.configured(),
+    slack: slackTokenStore.configured(),
+    linear: linearTokenStore.configured(),
+    ticktick: ticktickTokenStore.configured(),
+    gohighlevel: gohighlevelTokenStore.configured(),
+  };
+}
+
+function overlayEnabled(payload: LocalSettingsPayload): LocalSettingsPayload {
+  const enabled = localPluginEnabled();
+  return {
+    ...payload,
+    plugins: payload.plugins.map((row) => ({
+      ...row,
+      enabled: row.plugin_id === "grok" || row.plugin_id === "muse" ? row.enabled : Boolean(enabled[row.plugin_id]),
+    })),
+  };
+}
+
+function settingsSync(deviceId: () => string): SettingsSync {
+  sync ??= new SettingsSync({
+    cloud: settingsCloud(),
+    statePath: settingsSyncStatePath(),
+    account: () => tokenStore.load()?.email ?? null,
+    deviceId,
+    nowIso: () => new Date().toISOString(),
+    onRemote: (payload) => broadcastToWindows("z8l:settings-remote-applied", payload),
+    log: (message) => console.log(`[z8l] ${message}`),
+  });
+  return sync;
+}
+
+function asPayload(value: unknown): LocalSettingsPayload | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Partial<LocalSettingsPayload>;
+  if (typeof raw.accountEmail !== "string" || !Array.isArray(raw.settings) || !Array.isArray(raw.plugins)) return null;
+  return {
+    accountEmail: raw.accountEmail,
+    settings: raw.settings,
+    plugins: raw.plugins,
+    held: raw.held,
+    reason: raw.reason === "edit" ? "edit" : "snapshot",
+  };
+}
+
+export function registerSettingsSyncIpc(ipcMain: IpcMain, deviceId: () => string): void {
+  const engine = () => settingsSync(deviceId);
+  ipcMain.handle("z8l:settings-sync-status", () => engine().status());
+  ipcMain.handle("z8l:settings-sync-now", async () => {
+    if (!tokenStore.load()?.email) return engine().status();
+    await engine().syncNow();
+    return engine().status();
+  });
+  ipcMain.handle("z8l:settings-local-changed", (_event, payload: unknown) => {
+    const parsed = asPayload(payload);
+    if (!parsed) return engine().status();
+    engine().localChanged(overlayEnabled(parsed));
+    return engine().status();
+  });
+  ipcMain.handle("z8l:settings-remote-applied", () => engine().status());
+
+  if (!pullTimer) {
+    pullTimer = setInterval(() => {
+      if (!tokenStore.load()?.email) return;
+      void engine().syncNow();
+    }, 15 * 60 * 1000);
+  }
+}
+
+export function stopSettingsSync(): void {
+  sync?.stop();
+  settingsCloud().reset();
+}

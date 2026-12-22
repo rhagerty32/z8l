@@ -783,6 +783,11 @@ export type DesktopAPI = {
   spacesCloudPull?: () => Promise<SpacesCloudResult<{ rows: Record<string, unknown>[]; settings: Record<string, unknown> | null; userId: string }>>;
   spacesCloudPush?: (rows: Record<string, unknown>[]) => Promise<SpacesCloudResult<{ written: number }>>;
   spacesCloudSettings?: (settings: Record<string, unknown>) => Promise<SpacesCloudResult<{ saved: true }>>;
+  settingsSyncStatus?: () => Promise<{ configured: boolean; signedIn: boolean; firstSyncDone: boolean; dirty: number; lastError: string | null }>;
+  settingsSyncNow?: () => Promise<{ configured: boolean; signedIn: boolean; firstSyncDone: boolean; dirty: number; lastError: string | null }>;
+  settingsLocalChanged?: (payload: unknown) => Promise<unknown>;
+  settingsRemoteApplied?: (payload: unknown) => Promise<unknown>;
+  onSettingsRemoteApplied?: (callback: (payload: { settings?: unknown[]; plugins?: unknown[] }) => void) => () => void;
   /** Gmail filters that mark new mail read, so the sidebar can show a check. */
   autoReadFilters?: () => Promise<AutoReadStatus>;
   /** Create or delete the mark-read filter for one sidebar stream. Existing mail is unchanged. */

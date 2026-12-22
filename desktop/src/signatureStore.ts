@@ -104,6 +104,11 @@ export function setLibrary(next: SignatureLibrary | ((prev: SignatureLibrary) =>
   emit();
 }
 
+/** Settings sync reads this key through the localStorage wrapper in settingsSyncApply. */
+export function signatureLibraryStorageKey() {
+  return LIBRARY_KEY;
+}
+
 /** Re-read storage (tests and the UI preview harness). */
 export function reloadLibrary() {
   library = loadLibrary();

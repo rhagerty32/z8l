@@ -44,6 +44,11 @@ export function getGoHighLevel(): GoHighLevelState {
   return snapshot;
 }
 
+/** Re-read the log-on-send switch after a remote settings apply. */
+export function reloadGoHighLevel() {
+  setState({ logOnSend: loadLogOnSend() });
+}
+
 export async function refreshGoHighLevelStatus() {
   if (isUiPreviewEnv()) {
     setState({ configured: true });
@@ -82,6 +87,7 @@ export async function disconnectGoHighLevel() {
 export function setGoHighLevelLogOnSend(on: boolean) {
   try {
     localStorage.setItem(LOG_KEY, on ? "1" : "0");
+    // Settings sync watches z8l.gohighlevelLogOnSend. The token stays in gohighlevel-token.bin.
   } catch {
     /* ignore */
   }

@@ -83,10 +83,17 @@ export function getHubSpot(): HubSpotState {
   return snapshot;
 }
 
+/** Re-read HubSpot options after a remote settings apply. */
+export function reloadHubSpot() {
+  prefs = load();
+  emit();
+}
+
 export function setHubSpot(next: HubSpotPrefs | ((prev: HubSpotPrefs) => HubSpotPrefs)) {
   prefs = typeof next === "function" ? next(prefs) : next;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    // Settings sync watches z8l-hubspot. The token stays in hubspot-token.bin.
   } catch {
     /* ignore quota / private mode */
   }

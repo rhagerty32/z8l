@@ -154,6 +154,15 @@ contextBridge.exposeInMainWorld("z8l", {
   spacesCloudPull: () => ipcRenderer.invoke("z8l:spaces-cloud-pull"),
   spacesCloudPush: (rows) => ipcRenderer.invoke("z8l:spaces-cloud-push", rows),
   spacesCloudSettings: (settings) => ipcRenderer.invoke("z8l:spaces-cloud-settings", settings),
+  settingsSyncStatus: () => ipcRenderer.invoke("z8l:settings-sync-status"),
+  settingsSyncNow: () => ipcRenderer.invoke("z8l:settings-sync-now"),
+  settingsLocalChanged: (payload) => ipcRenderer.invoke("z8l:settings-local-changed", payload),
+  settingsRemoteApplied: (payload) => ipcRenderer.invoke("z8l:settings-remote-applied", payload),
+  onSettingsRemoteApplied: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on("z8l:settings-remote-applied", handler);
+    return () => ipcRenderer.removeListener("z8l:settings-remote-applied", handler);
+  },
   setAutoRead: (target, on) => ipcRenderer.invoke("z8l:set-auto-read", target, on),
   listFilterRules: () => ipcRenderer.invoke("z8l:list-filter-rules"),
   createFilterRule: (draft) => ipcRenderer.invoke("z8l:create-filter-rule", draft),

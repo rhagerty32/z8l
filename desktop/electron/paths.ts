@@ -97,6 +97,11 @@ export function deviceSyncIdentityPath(): string {
   return path.join(userDataDir(), "device-sync-identity.bin");
 }
 
+/** Settings sync cursor, dirty keys, and the device id used for last-write-wins. */
+export function settingsSyncStatePath(): string {
+  return path.join(userDataDir(), "settings-sync-state.json");
+}
+
 /** Domain icons saved once, so a Space thumbnail does not fetch the site again. */
 export function spaceIconsDir(): string {
   const dir = path.join(userDataDir(), "space-icons");

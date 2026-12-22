@@ -50,6 +50,11 @@ export function writeLinearDefaultTeamId(
   return defaultTeamId;
 }
 
+/** Settings sync watches z8l-linear through the localStorage wrapper. */
+export function linearPrefsStorageKey() {
+  return LINEAR_PREFS_KEY;
+}
+
 /** Saved team if Linear still returns it, otherwise the first team. */
 export function resolveDefaultTeam<T extends { id: string }>(
   teams: T[],

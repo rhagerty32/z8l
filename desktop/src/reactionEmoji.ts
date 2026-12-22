@@ -775,6 +775,12 @@ export function getPinnedReactions(): string[] {
   return currentPins();
 }
 
+/** Re-read pinned reactions after a remote settings apply. */
+export function reloadPinnedReactions() {
+  pins = readPins();
+  for (const listener of pinListeners) listener();
+}
+
 export function subscribePinnedReactions(listener: () => void): () => void {
   pinListeners.add(listener);
   return () => pinListeners.delete(listener);

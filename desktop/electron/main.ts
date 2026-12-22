@@ -4,6 +4,7 @@ import os from "node:os";
 import { AttachmentFileDragStore, decodeAttachmentDataURL } from "./attachmentFileDrag.js";
 import { downloadPathAllowed, isSilentDownloadURL, resolveDownloadDir, uniqueSavePath } from "./downloadSave.js";
 import { registerSpacesIpc } from "./spacesIpc.js";
+import { registerSettingsSyncIpc, stopSettingsSync } from "./settingsSyncIpc.js";
 import { fileDragIconFor, preloadFileDragIcons, rememberFileDragIcon } from "./fileDragIcon.js";
 import { readClipboardFiles } from "./clipboardRead.js";
 import { readDroppedFile } from "./droppedFile.js";
@@ -863,7 +864,10 @@ function registerIpc() {
   registerDeviceSyncIpc(ipcMain, deviceSyncService());
   ipcMain.handle("z8l:bootstrap", () => syncWorker.bootstrap());
   ipcMain.handle("z8l:google-sign-in", () => syncWorker.signIn());
-  ipcMain.handle("z8l:google-sign-out", () => syncWorker.signOut());
+  ipcMain.handle("z8l:google-sign-out", () => {
+    stopSettingsSync();
+    return syncWorker.signOut();
+  });
   ipcMain.handle("z8l:google-cancel", () => {
     syncWorker.cancelSignIn();
   });
@@ -883,6 +887,7 @@ function registerIpc() {
   );
   ipcMain.handle("z8l:search-files", (_event, request: unknown) => syncWorker.searchFiles(request));
   registerSpacesIpc(ipcMain, syncWorker);
+  registerSettingsSyncIpc(ipcMain, () => deviceSyncService().status().deviceId);
   ipcMain.handle("z8l:message-rfc-id", (_event, conversationID: unknown, messageID: unknown) =>
     typeof conversationID === "string" && typeof messageID === "string"
       ? syncWorker.resolveMessageID(conversationID, messageID)

@@ -10,6 +10,7 @@ import { boot } from "./store";
 import { startInviteAccess } from "./invites/inviteAccess";
 import { startShortcutBridge } from "./shortcutBridge";
 import { startDisplayPortrait } from "./verticalSession";
+import { startSettingsSyncClient } from "./settingsSyncApply";
 import { preloadLazyViews } from "./components/lazyViews";
 import "./theme";
 import "./chrome";
@@ -35,6 +36,7 @@ startGmailDraftSync();
 startInviteAccess();
 startShortcutBridge();
 startDisplayPortrait();
+startSettingsSyncClient();
 
 createRoot(document.getElementById("root")!).render(
   <ErrorBoundary>

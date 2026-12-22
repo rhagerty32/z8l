@@ -83,6 +83,11 @@ function persist(next: CustomSchedulePreset[]) {
   }
 }
 
+/** Settings sync watches z8l.schedulePresets through the localStorage wrapper. */
+export function schedulePresetsStorageKey() {
+  return STORAGE_KEY;
+}
+
 let customPresets = loadCustom();
 const listeners = new Set<() => void>();
 
@@ -97,6 +102,12 @@ export function subscribeSchedulePresets(listener: () => void) {
 
 export function listCustomSchedulePresets(): CustomSchedulePreset[] {
   return customPresets;
+}
+
+/** Re-read custom presets after a remote settings apply. */
+export function reloadSchedulePresets() {
+  customPresets = loadCustom();
+  emit();
 }
 
 export function listSchedulePresets(): SchedulePreset[] {

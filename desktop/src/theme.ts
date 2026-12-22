@@ -28,6 +28,13 @@ export function getTheme() {
   return theme;
 }
 
+/** Re-read the theme mode after a remote settings apply. */
+export function reloadTheme() {
+  theme = loadTheme();
+  applyTheme(theme);
+  emit();
+}
+
 export function setTheme(next: Theme) {
   theme = next;
   localStorage.setItem(STORAGE_KEY, next);

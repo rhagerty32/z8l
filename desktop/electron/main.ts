@@ -219,6 +219,15 @@ function windowFrom(event: IpcMainInvokeEvent) {
   return BrowserWindow.fromWebContents(event.sender);
 }
 
+function prefetchOptionsOf(value: unknown): { lane?: "visible" | "nudge"; enqueue?: boolean } | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const raw = value as { lane?: unknown; enqueue?: unknown };
+  const lane = raw.lane === "visible" || raw.lane === "nudge" ? raw.lane : undefined;
+  const enqueue = typeof raw.enqueue === "boolean" ? raw.enqueue : undefined;
+  if (lane === undefined && enqueue === undefined) return undefined;
+  return { lane, enqueue };
+}
+
 /** Portrait when the display under this window is taller than it is wide, including a rotated panel. */
 function windowDisplayPortrait(win: BrowserWindow): boolean {
   const display = screen.getDisplayMatching(win.getBounds());
@@ -889,8 +898,11 @@ function registerIpc() {
     mailStore.statsFacts(typeof timeZone === "string" ? timeZone : "UTC"),
   );
   ipcMain.handle("z8l:mail-usage", () => mailStore.usage()); // threads, messages, and database bytes
-  ipcMain.handle("z8l:prefetch-threads", (_event, ids: unknown) =>
-    syncWorker.prefetchThreads(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []),
+  ipcMain.handle("z8l:prefetch-threads", (_event, ids: unknown, options: unknown) =>
+    syncWorker.prefetchThreads(
+      Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [],
+      prefetchOptionsOf(options),
+    ),
   );
   ipcMain.handle("z8l:fetch-attachment", (_event, payload: FetchAttachmentPayload) =>
     syncWorker.fetchAttachment(payload),

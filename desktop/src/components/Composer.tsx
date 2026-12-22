@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { AppleIntelligenceIcon } from "./AppleIntelligenceIcon";
 import { useComposerDictation } from "../composerDictation";
+import { dictationEnterShouldSend } from "../dictationAudio";
 import { DictationOverlay } from "./DictationWave";
 import { Avatar } from "./Avatar";
 import { ComposerAttachmentChip } from "./AttachmentViews";
@@ -1715,8 +1716,10 @@ export function Composer({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [reviewKey, accountId]);
 
+  const dictationText = dictation.listening ? dictation.transcript.text.trim() : "";
   const sendReady =
-    (sendWithoutBody || editorCanSend(value, pendingAttachments.length)) && hasRecipient(addressing);
+    (sendWithoutBody || editorCanSend(value, pendingAttachments.length) || Boolean(dictationText)) &&
+    hasRecipient(addressing);
 
   const followUpRef = useRef<ModifiedSendFollowUp | undefined>(undefined);
 
@@ -1746,7 +1749,7 @@ export function Composer({
     }
     if (
       pendingAttachments.length === 0 &&
-      shouldWarnForgottenAttachment(editorPlainText(value)) &&
+      shouldWarnForgottenAttachment(`${editorPlainText(value)} ${dictationText}`.trim()) &&
       !attachOverride.current
     ) {
       if (attachWarn) {
@@ -1774,6 +1777,36 @@ export function Composer({
   onMinimizeRef.current = onMinimize;
   const trySendRef = useRef(trySend);
   trySendRef.current = trySend;
+
+  useEffect(() => {
+    if (!dictation.listening) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (
+        !dictationEnterShouldSend(
+          {
+            key: event.key,
+            shiftKey: event.shiftKey,
+            metaKey: event.metaKey,
+            ctrlKey: event.ctrlKey,
+            altKey: event.altKey,
+            isComposing: event.isComposing,
+          },
+          true,
+        )
+      ) {
+        return;
+      }
+      if (slashOpen || mentionOpen || markdownPasteOpen || attachWarn) return;
+      if (document.querySelector(".settings-modal, .command-palette, .keyboard-help")) return;
+      if (!wrapRef.current || !composerIsActive(wrapRef.current)) return;
+      if (!sendReady) return;
+      event.preventDefault();
+      event.stopPropagation();
+      trySendRef.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [dictation.listening, slashOpen, mentionOpen, markdownPasteOpen, attachWarn, sendReady]);
   const formatRef = useRef(runFormat);
   formatRef.current = runFormat;
   const reviewKeyRef = useRef(reviewKey);
@@ -2810,6 +2843,28 @@ export function Composer({
                 return;
               }
               if (eventMatchesShortcut(e, "send") || eventMatchesShortcut(e, "sendAlternate")) {
+                e.preventDefault();
+                trySend();
+                return;
+              }
+              if (
+                dictationEnterShouldSend(
+                  {
+                    key: e.key,
+                    shiftKey: e.shiftKey,
+                    metaKey: e.metaKey,
+                    ctrlKey: e.ctrlKey,
+                    altKey: e.altKey,
+                    isComposing: e.nativeEvent.isComposing,
+                  },
+                  dictation.listening,
+                ) &&
+                !slashOpen &&
+                !mentionOpen &&
+                !markdownPasteOpen &&
+                !attachWarn &&
+                sendReady
+              ) {
                 e.preventDefault();
                 trySend();
                 return;

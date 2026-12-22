@@ -38,6 +38,22 @@ export function noteDictationLevel(history: number[], samples: Float32Array) {
   history[history.length - 1] = Math.min(1, rms * 14);
 }
 
+/** Plain Enter sends the draft while dictation is listening. */
+export function dictationEnterShouldSend(
+  event: {
+    key: string;
+    shiftKey: boolean;
+    metaKey: boolean;
+    ctrlKey: boolean;
+    altKey: boolean;
+    isComposing: boolean;
+  },
+  listening: boolean,
+): boolean {
+  if (!listening || event.key !== "Enter" || event.isComposing) return false;
+  return !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
+}
+
 /** Committed sentences stay solid. The uncommitted tail is its own live bubble. */
 export function dictationBubbles(stable: string, text: string): { text: string; live: boolean }[] {
   const committed = stable.trim();
@@ -61,12 +77,20 @@ export async function startDictationMic(
     audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
   });
   const context = new AudioContext();
+  if (context.state === "suspended") await context.resume();
   const source = context.createMediaStreamSource(stream);
   const processor = context.createScriptProcessor(4096, 1, 1);
   const mute = context.createGain();
   mute.gain.value = 0;
   const downsample = createDownsampler(context.sampleRate);
+  let stopped = false;
+  const keepAlive = () => {
+    if (stopped || context.state === "closed") return;
+    if (context.state === "suspended") void context.resume();
+  };
+  context.addEventListener("statechange", keepAlive);
   processor.onaudioprocess = (event) => {
+    keepAlive();
     const raw = event.inputBuffer.getChannelData(0);
     onLevel?.(raw);
     const down = downsample(raw);
@@ -76,6 +100,8 @@ export async function startDictationMic(
   processor.connect(mute);
   mute.connect(context.destination);
   return () => {
+    stopped = true;
+    context.removeEventListener("statechange", keepAlive);
     processor.onaudioprocess = null;
     processor.disconnect();
     source.disconnect();

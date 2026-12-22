@@ -29,6 +29,7 @@ let fold: DictationFold = { stable: "" };
 let allowMicrophone = false;
 let killTimer: ReturnType<typeof setTimeout> | null = null;
 let stdout = "";
+let closing = false;
 
 export function dictationMicrophoneOpen(): boolean {
   return allowMicrophone;
@@ -61,6 +62,7 @@ function clearKillTimer() {
 export function stopDictation() {
   const current = child;
   allowMicrophone = false;
+  closing = true;
   if (!current) return;
   child = null;
   clearKillTimer();
@@ -85,8 +87,8 @@ export function writeDictationPcm(payload: unknown) {
   const current = child;
   const bytes = bytesFrom(payload);
   if (!current || !bytes || bytes.byteLength === 0 || bytes.byteLength % 4 !== 0) return;
-  const copy = Buffer.from(bytes);
-  const samples = new Float32Array(copy.buffer, copy.byteOffset, copy.byteLength / 4);
+  const samples = new Float32Array(bytes.byteLength / 4);
+  new Uint8Array(samples.buffer).set(bytes);
   try {
     current.stdin.write(encodePcmFrame(samples));
   } catch {
@@ -163,6 +165,7 @@ export async function startDictation(send: (event: DictationUiEvent) => void): P
   fold = { stable: "" };
   stdout = "";
   allowMicrophone = true;
+  closing = false;
   const proc = spawn(bin, [], { stdio: ["pipe", "pipe", "pipe"] });
   child = proc;
   proc.stdin.on("error", () => undefined);
@@ -184,6 +187,7 @@ export async function startDictation(send: (event: DictationUiEvent) => void): P
       send(event);
     }
   });
+  proc.stderr.on("data", () => undefined);
   proc.on("error", () => {
     if (child !== proc) return;
     allowMicrophone = false;
@@ -191,11 +195,13 @@ export async function startDictation(send: (event: DictationUiEvent) => void): P
     send({ type: "error", message: MISSING });
     send({ type: "end" });
   });
-  proc.on("close", () => {
+  proc.on("close", (code, signal) => {
     clearKillTimer();
     if (child !== proc) return;
+    const unexpected = !closing && (Boolean(signal) || (code != null && code !== 0));
     allowMicrophone = false;
     child = null;
+    if (unexpected) send({ type: "error", message: "Dictation stopped unexpectedly." });
     send({ type: "end" });
   });
   return { ok: true };

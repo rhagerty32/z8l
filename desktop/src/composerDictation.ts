@@ -214,6 +214,7 @@ export function useComposerDictation(options: {
     setTranscript({ text: "", stable: "" });
     setListening(true);
     setTitle("Starting dictation…");
+    optionsRef.current.editor()?.focus();
     unlistenRef.current = api.onDictation((event) => onEvent(event, token));
     void api.dictationStart().then(async (result) => {
       if (token !== generation.current) return;

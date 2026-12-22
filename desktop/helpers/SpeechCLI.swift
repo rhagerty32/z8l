@@ -96,6 +96,7 @@ struct SpeechCLI {
         )
         guard let inputFormat else { throw SpeechFailure.noAudioFormat }
         let converter = formatsMatch(inputFormat, target) ? nil : AVAudioConverter(from: inputFormat, to: target)
+        converter?.primeMethod = .none
         if converter == nil && !formatsMatch(inputFormat, target) {
             throw SpeechFailure.noAudioFormat
         }
@@ -174,16 +175,25 @@ private func readFrames(
         }
         pending.append(chunk)
         while pending.count >= 4 {
-            let byteCount = Int(readUInt32LE(pending.prefix(4)))
+            // Data.startIndex moves after removeFirst. Always slice from the
+            // current start, never from absolute 0 / 4.
+            let start = pending.startIndex
+            let headerEnd = pending.index(start, offsetBy: 4)
+            let byteCount = Int(readUInt32LE(pending.subdata(in: start..<headerEnd)))
             if byteCount == 0 {
                 return
             }
-            let frameEnd = 4 + byteCount
-            if pending.count < frameEnd {
+            // A length that is not whole Float32 samples means the pipe desynced.
+            if byteCount % MemoryLayout<Float>.size != 0 || byteCount > 256 * 1024 {
+                return
+            }
+            let frameBytes = 4 + byteCount
+            if pending.count < frameBytes {
                 break
             }
-            let payload = pending.subdata(in: 4..<frameEnd)
-            pending.removeFirst(frameEnd)
+            let frameEnd = pending.index(start, offsetBy: frameBytes)
+            let payload = pending.subdata(in: headerEnd..<frameEnd)
+            pending.removeFirst(frameBytes)
             guard let buffer = pcmBuffer(payload, format: format) else { continue }
             guard let input = converted(buffer, target: target, converter: converter) else { continue }
             continuation.yield(AnalyzerInput(buffer: input))
@@ -191,7 +201,7 @@ private func readFrames(
     }
 }
 
-private func readUInt32LE(_ data: Data.SubSequence) -> UInt32 {
+private func readUInt32LE(_ data: Data) -> UInt32 {
     var value: UInt32 = 0
     _ = withUnsafeMutableBytes(of: &value) { raw in
         data.copyBytes(to: raw)
@@ -219,7 +229,7 @@ private func converted(
 ) -> AVAudioPCMBuffer? {
     guard let converter else { return buffer }
     let ratio = target.sampleRate / buffer.format.sampleRate
-    let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
+    let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 32
     guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: max(capacity, 1)) else { return nil }
     var error: NSError?
     var fed = false

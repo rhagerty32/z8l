@@ -7,6 +7,7 @@ import { hashedColor, initialsFrom } from "./gmailMap.js";
 import { applyDirectoryNames, mergeIncomingPeople } from "./peopleMerge.js";
 import { mergeMessages } from "./messageMerge.js";
 import { MailDatabase, normalizeMailCache, type AttachmentHashRow } from "./mailDb.js";
+import { MailDbWriterHost } from "./mailDbWriterHost.js";
 import { applySentStamps } from "./recentRecipients.js";
 import { mailDbPath, mailPath, prefsPath, quotaBackoffPath } from "./paths.js";
 import { healContactSignatures } from "./contactSignature.js";
@@ -150,20 +151,51 @@ export const quotaBackoffStore = {
 
 /**
  * Mail persistence. `schedule` remembers the newest cache and, after a short quiet
- * period, writes the changed rows to mail.sqlite. Quit and sign-out call `flushSync`.
+ * period, writes the changed rows to mail.sqlite on a worker thread. Quit and
+ * sign-out call `flushSync`. Reads stay on the main-process connection.
  */
 const WRITE_DELAY_MS = 1500;
 const WRITE_MAX_WAIT_MS = 10_000;
 
 let database: MailDatabase | null = null;
+let writer: MailDbWriterHost | null = null;
+let writerFailed = false;
 let pending: MailCache | undefined;
 let dirty = false;
 let writeTimer: ReturnType<typeof setTimeout> | null = null;
 let firstDirtyAt = 0;
+let inflightWrite: Promise<void> = Promise.resolve();
 
 function databaseOrOpen(): MailDatabase {
   if (!database) database = MailDatabase.open(mailDbPath());
   return database;
+}
+
+function writerOrOpen(): MailDbWriterHost | null {
+  if (writerFailed) return null;
+  if (writer) return writer;
+  try {
+    databaseOrOpen();
+    writer = new MailDbWriterHost(mailDbPath());
+    return writer;
+  } catch (error) {
+    writerFailed = true;
+    writeError(error);
+    return null;
+  }
+}
+
+function applyCache(cache: MailCache): Promise<void> {
+  const host = writerOrOpen();
+  if (!host) {
+    databaseOrOpen().apply(cache);
+    return Promise.resolve();
+  }
+  return host.apply(cache).catch((error) => {
+    writerFailed = true;
+    writeError(error);
+    databaseOrOpen().apply(cache);
+  });
 }
 
 function clearWriteTimer() {
@@ -178,29 +210,32 @@ function writeError(error: unknown) {
 let writeFailures = 0;
 let writeRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
-function writePending() {
-  if (!dirty || !pending) return;
+function writePending(): Promise<void> {
+  if (!dirty || !pending) return inflightWrite;
   const cache = pending;
   dirty = false;
-  try {
-    databaseOrOpen().apply(cache);
-    writeFailures = 0;
-  } catch (error) {
-    dirty = true;
-    pending = cache;
-    writeError(error);
-    // Retry with backoff instead of waiting for the next unrelated schedule:
-    // a transient SQLite lock should not leave the cache unwritten until quit.
-    writeFailures += 1;
-    if (!writeRetryTimer) {
-      const wait = Math.min(60_000, 2_000 * 2 ** Math.min(writeFailures - 1, 5));
-      writeRetryTimer = setTimeout(() => {
-        writeRetryTimer = null;
-        writePending();
-      }, wait);
-      writeRetryTimer.unref?.();
-    }
-  }
+  inflightWrite = inflightWrite
+    .then(() => applyCache(cache))
+    .then(() => {
+      writeFailures = 0;
+    })
+    .catch((error) => {
+      dirty = true;
+      pending = cache;
+      writeError(error);
+      // Retry with backoff instead of waiting for the next unrelated schedule:
+      // a transient SQLite lock should not leave the cache unwritten until quit.
+      writeFailures += 1;
+      if (!writeRetryTimer) {
+        const wait = Math.min(60_000, 2_000 * 2 ** Math.min(writeFailures - 1, 5));
+        writeRetryTimer = setTimeout(() => {
+          writeRetryTimer = null;
+          void writePending();
+        }, wait);
+        writeRetryTimer.unref?.();
+      }
+    });
+  return inflightWrite;
 }
 
 function armWrite() {
@@ -209,7 +244,7 @@ function armWrite() {
   const wait = Math.max(0, Math.min(WRITE_DELAY_MS, WRITE_MAX_WAIT_MS - waited));
   writeTimer = setTimeout(() => {
     writeTimer = null;
-    writePending();
+    void writePending();
   }, wait);
   writeTimer.unref?.();
 }
@@ -259,20 +294,54 @@ export const mailStore = {
 
   flush(): Promise<void> {
     clearWriteTimer();
-    writePending();
-    return Promise.resolve();
+    return writePending().then(() => writer?.flush());
   },
 
   /** Write pending changes now. Used on quit and before sign-out. */
   flushSync(): void {
     clearWriteTimer();
-    writePending();
+    if (dirty && pending) {
+      const cache = pending;
+      dirty = false;
+      const host = writerOrOpen();
+      if (host) {
+        try {
+          host.applySync(cache);
+        } catch (error) {
+          dirty = true;
+          pending = cache;
+          writeError(error);
+          databaseOrOpen().apply(cache);
+        }
+        return;
+      }
+      try {
+        databaseOrOpen().apply(cache);
+      } catch (error) {
+        dirty = true;
+        pending = cache;
+        writeError(error);
+      }
+      return;
+    }
+    try {
+      writer?.flushSync();
+    } catch (error) {
+      writeError(error);
+    }
   },
 
   isDirty: () => dirty,
 
   /** Content hashes of attachments already downloaded. Kept in their own table so a re-sync of message JSON never wipes them. */
   putAttachmentHash(row: AttachmentHashRow): void {
+    const host = writerOrOpen();
+    if (host) {
+      void host.putAttachmentHash(row).catch((error) => {
+        console.log("[z8l] attachment hash not saved:", error instanceof Error ? error.message : error);
+      });
+      return;
+    }
     try {
       databaseOrOpen().putAttachmentHash(row);
     } catch (error) {
@@ -287,6 +356,29 @@ export const mailStore = {
       console.log("[z8l] attachment hashes not read:", error instanceof Error ? error.message : error);
       return [];
     }
+  },
+
+  loadActionPayloads(bucket: string): unknown[] {
+    try {
+      return databaseOrOpen().loadActionPayloads(bucket);
+    } catch (error) {
+      console.log("[z8l] action queue not read:", error instanceof Error ? error.message : error);
+      return [];
+    }
+  },
+
+  replaceActionPayloads(bucket: string, rows: unknown[]): void {
+    const host = writerOrOpen();
+    if (host) {
+      try {
+        host.replaceActionPayloadsSync(bucket, rows);
+        return;
+      } catch (error) {
+        writerFailed = true;
+        writeError(error);
+      }
+    }
+    databaseOrOpen().replaceActionPayloads(bucket, rows);
   },
 
   /** Calendar invite tables in mail.sqlite. */
@@ -324,7 +416,32 @@ export const mailStore = {
   },
 
   writeThread(conversationID: string, messages: Message[]): void {
+    const host = writerOrOpen();
+    if (host) {
+      void host.writeThread(conversationID, messages).catch((error) => {
+        console.log("[z8l] message spill failed:", error instanceof Error ? error.message : error);
+        try {
+          databaseOrOpen().writeThread(conversationID, messages);
+        } catch (fallback) {
+          console.log("[z8l] message spill failed:", fallback instanceof Error ? fallback.message : fallback);
+        }
+      });
+      return;
+    }
     databaseOrOpen().writeThread(conversationID, messages);
+  },
+
+  /** Same as `writeThread`, and resolves when the worker (or the fallback) has written. */
+  writeThreadAsync(conversationID: string, messages: Message[]): Promise<void> {
+    const host = writerOrOpen();
+    if (host) {
+      return host.writeThread(conversationID, messages).catch((error) => {
+        writeError(error);
+        databaseOrOpen().writeThread(conversationID, messages);
+      });
+    }
+    databaseOrOpen().writeThread(conversationID, messages);
+    return Promise.resolve();
   },
 
   adoptThread(conversationID: string, messages: Message[]): void {
@@ -348,6 +465,15 @@ export const mailStore = {
     clearWriteTimer();
     dirty = false;
     pending = undefined;
+    const host = writerOrOpen();
+    if (host) {
+      try {
+        host.applySync(cache);
+        return;
+      } catch (error) {
+        writeError(error);
+      }
+    }
     databaseOrOpen().apply(cache);
   },
 
@@ -355,8 +481,40 @@ export const mailStore = {
     clearWriteTimer();
     dirty = false;
     pending = undefined;
+    const host = writerOrOpen();
+    if (host) {
+      try {
+        host.flushSync();
+      } catch (error) {
+        writeError(error);
+      }
+    }
     databaseOrOpen().clear();
     fs.rmSync(blobBackupPath(), { force: true });
+  },
+
+  /** Stop the writer and close the read connection. Tests and quit use this. */
+  close(): void {
+    clearWriteTimer();
+    try {
+      this.flushSync();
+    } catch {
+      /* still close */
+    }
+    writer?.closeSync();
+    writer = null;
+    writerFailed = false;
+    try {
+      database?.close();
+    } catch {
+      /* already closed */
+    }
+    database = null;
+  },
+
+  /** Worker thread id while the writer is running. Null when writes fell back to this thread. */
+  writerThreadID(): number | null {
+    return writer?.threadID ?? null;
   },
 
   /** Keep the pre-migration cache until the migrated one has loaded cleanly once. */

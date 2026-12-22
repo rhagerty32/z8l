@@ -28,7 +28,7 @@ const SETUP_RETRY_MS = 15 * 60 * 1000;
 const STABLE_MS = 60 * 1000;
 /** Failed attempts in a row before the Settings status says "Error" instead of "Starting". */
 const ERROR_AFTER_FAILURES = 3;
-const BURST_COALESCE_MS = 1000;
+export const BURST_COALESCE_MS = 250;
 
 export type RegisterResult = {
   channel: string;
@@ -113,11 +113,19 @@ export class RelayPush {
   private watchProblem: string | undefined;
   private cooling = false;
   private stashed: string | null = null;
+  private backoffWake: (() => void) | null = null;
 
   constructor(private readonly deps: RelayDeps) {}
 
   get status(): PushStatus {
     return this.statusValue;
+  }
+
+  healthSocket(): { joined: boolean; lastHeartbeatAt: number | null } {
+    return {
+      joined: this.joined && Boolean(this.channel?.isJoined),
+      lastHeartbeatAt: this.channel?.lastHeartbeatAt ?? null,
+    };
   }
 
   get active(): boolean {
@@ -144,7 +152,26 @@ export class RelayPush {
     this.channel = null;
     this.joined = false;
     this.watchOk = false;
+    this.wakeBackoff();
     this.update();
+  }
+
+  /**
+   * After sleep, unlock, or a network return: catch up if the socket is still
+   * joined, otherwise drop the backoff and reconnect immediately.
+   */
+  reconnectIfNeeded(): void {
+    if (!this.running) {
+      this.start();
+      return;
+    }
+    if (this.joined && this.channel?.isJoined) {
+      this.deps.onCatchUp();
+      return;
+    }
+    this.failures = 0;
+    this.channel?.close();
+    this.wakeBackoff();
   }
 
   private alive(run: number): boolean {
@@ -200,8 +227,24 @@ export class RelayPush {
       this.joined = false;
       this.channel = null;
       this.update();
-      await clock.sleep(wait);
+      await this.waitBackoff(wait);
     }
+  }
+
+  private waitBackoff(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      this.backoffWake = resolve;
+      void this.deps.clock.sleep(ms).then(() => {
+        if (this.backoffWake === resolve) this.backoffWake = null;
+        resolve();
+      });
+    });
+  }
+
+  private wakeBackoff(): void {
+    const wake = this.backoffWake;
+    this.backoffWake = null;
+    wake?.();
   }
 
   private backoff(attempt: number): number {
@@ -314,7 +357,7 @@ export class RelayPush {
   }
 
   /**
-   * The first ping goes out at once. Pings inside the next second are folded into one trailing nudge with the
+   * The first ping goes out at once. Pings inside the next 250 ms are folded into one trailing nudge with the
    * newest historyId, so a burst of Gmail notifications costs one history check.
    */
   private ping(historyId: string): void {

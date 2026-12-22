@@ -703,6 +703,9 @@ export type DesktopAPI = {
   messageRfcID?: (conversationID: string, messageID: string) => Promise<string | null>;
   unsubscribe?: (payload: UnsubscribePayload) => Promise<UnsubscribeResult>;
   gmailPushStatus?: () => Promise<GmailPushStatus>;
+  pushHealth?: () => Promise<import("./pushHealthUi").PushHealthView & { unhealthySince?: number | null }>;
+  reconnectPushHealth?: () => Promise<import("./pushHealthUi").PushHealthView & { unhealthySince?: number | null }>;
+  onPushHealth?: (callback: (health: import("./pushHealthUi").PushHealthView) => void) => () => void;
   /** Open this thread in a window with no sidebar or inbox list. */
   popThread?: (conversationID: string) => Promise<void>;
   fetchAttachment?: (payload: FetchAttachmentPayload) => Promise<FetchAttachmentResult | null>;
@@ -1112,6 +1115,8 @@ export type DesktopAPI = {
   openedConversation?: (id: string) => void;
   /** ⌘W in the main window. Pop-out windows close themselves instead. */
   onCloseThread?: (callback: () => void) => () => void;
+  /** Wi-Fi or another network came back. Main syncs mail and reconnects push. */
+  networkOnline?: () => Promise<void>;
 };
 
 export function desktopAPI(): DesktopAPI | null {

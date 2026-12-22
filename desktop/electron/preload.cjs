@@ -92,6 +92,13 @@ contextBridge.exposeInMainWorld("z8l", {
   messageRfcID: (conversationID, messageID) => ipcRenderer.invoke("z8l:message-rfc-id", conversationID, messageID),
   unsubscribe: (payload) => ipcRenderer.invoke("z8l:unsubscribe", payload),
   gmailPushStatus: () => ipcRenderer.invoke("z8l:gmail-push-status"),
+  pushHealth: () => ipcRenderer.invoke("z8l:push-health"),
+  reconnectPushHealth: () => ipcRenderer.invoke("z8l:push-health-reconnect"),
+  onPushHealth: (callback) => {
+    const handler = (_event, health) => callback(health);
+    ipcRenderer.on("z8l:push-health", handler);
+    return () => ipcRenderer.removeListener("z8l:push-health", handler);
+  },
   popThread: (id) => ipcRenderer.invoke("z8l:pop-thread", id),
   hydrateThread: (id) => ipcRenderer.invoke("z8l:hydrate-thread", id),
   statsFacts: (timeZone) => ipcRenderer.invoke("z8l:stats-facts", timeZone),
@@ -432,6 +439,7 @@ contextBridge.exposeInMainWorld("z8l", {
     ipcRenderer.on("z8l:close-thread", handler);
     return () => ipcRenderer.removeListener("z8l:close-thread", handler);
   },
+  networkOnline: () => ipcRenderer.invoke("z8l:network-online"),
 });
 
 function markElectron() {

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, safeStorage, screen, session, shell, type IpcMainInvokeEvent, type NativeImage, type WebContents } from "electron";
+import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, type IpcMainInvokeEvent, type NativeImage, type WebContents } from "electron";
 import fs from "node:fs";
 import os from "node:os";
 import { AttachmentFileDragStore, decodeAttachmentDataURL } from "./attachmentFileDrag.js";
@@ -31,6 +31,7 @@ import { validAccessToken } from "./oauth.js";
 import { attachEditorKeyBridge } from "./editorKeyBridge.js";
 import { setTypingBinder } from "./typingBridge.js";
 import { createTypingPresence } from "./typingPresence.js";
+import { bindMailWake } from "./mailWake.js";
 
 // Prefer TLS 1.3 X25519MLKEM768 for main-process HTTPS (Node/OpenSSL). Classical groups remain as peer fallbacks.
 preferHybridTlsKeyExchange();
@@ -120,6 +121,8 @@ import { mailStore, prefsStore } from "./mailStore.js";
 import { AVATAR_SCHEME, avatarFileForRequest } from "./profilePhotoSync.js";
 import { BLOB_SCHEME } from "./blobStore.js";
 import { blobStore } from "./blobs.js";
+import { IMAGE_CACHE_SCHEME, parseImageCacheRequest } from "./imageDiskCache.js";
+import { imageDiskCache } from "./imageCache.js";
 import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
 import { openMuseInbox, postMuseJob, type MusePostPayload } from "./museInbox.js";
 import {
@@ -208,6 +211,16 @@ protocol.registerSchemesAsPrivileged([
   {
     // Inline email images saved once on disk. CSP img-src names this scheme.
     scheme: BLOB_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+  {
+    scheme: IMAGE_CACHE_SCHEME,
     privileges: {
       standard: true,
       secure: true,
@@ -649,8 +662,12 @@ function createWindow() {
     notificationOpens.markRendererGone();
   });
   win.on("focus", () => {
-    void syncWorker.poll();
+    syncWorker.setWindowFocused(true);
+    void syncWorker.poll("focus");
     checkNotificationClicks();
+  });
+  win.on("blur", () => {
+    syncWorker.setWindowFocused(BrowserWindow.getFocusedWindow() != null);
   });
   win.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);
@@ -704,7 +721,11 @@ function openThreadWindow(conversationID: string) {
   if (process.platform === "darwin") win.setWindowButtonVisibility(false);
   win.once("ready-to-show", () => win.show());
   win.on("focus", () => {
-    void syncWorker.poll();
+    syncWorker.setWindowFocused(true);
+    void syncWorker.poll("focus");
+  });
+  win.on("blur", () => {
+    syncWorker.setWindowFocused(BrowserWindow.getFocusedWindow() != null);
   });
   win.webContents.on("render-process-gone", (_event, details) => reloadAfterRendererGone(win, details));
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -873,6 +894,10 @@ function registerIpc() {
   });
   ipcMain.handle("z8l:resync", () => syncWorker.resync());
   ipcMain.handle("z8l:check-mail", () => syncWorker.checkMail());
+  ipcMain.handle("z8l:network-online", () => {
+    syncWorker.reconnectPush();
+    return syncWorker.poll("online");
+  });
   ipcMain.handle("z8l:gmail-usage", () => gmailUsage());
   ipcMain.handle("z8l:sync-part", (_event, part: unknown) => syncWorker.syncPart(part));
   ipcMain.handle("z8l:load-older", (_event, request: unknown) => syncWorker.loadOlder(request));
@@ -895,6 +920,11 @@ function registerIpc() {
   );
   ipcMain.handle("z8l:unsubscribe", (_event, payload: UnsubscribePayload) => syncWorker.unsubscribe(payload));
   ipcMain.handle("z8l:gmail-push-status", () => syncWorker.pushStatus());
+  ipcMain.handle("z8l:push-health", () => syncWorker.pushHealth());
+  ipcMain.handle("z8l:push-health-reconnect", () => {
+    syncWorker.reconnectPushAndCheck();
+    return syncWorker.pushHealth();
+  });
   ipcMain.handle("z8l:pop-thread", (_event, id: unknown) => {
     if (typeof id !== "string") return;
     const conversationID = id.trim().slice(0, 400);
@@ -1600,6 +1630,13 @@ app.whenReady().then(() => {
     if (!blob) return new Response("Not found", { status: 404 });
     return net.fetch(pathToFileURL(blob.file).href);
   });
+  protocol.handle(IMAGE_CACHE_SCHEME, async (request) => {
+    const remote = parseImageCacheRequest(request.url);
+    if (!remote) return new Response("Not found", { status: 404 });
+    const cached = await imageDiskCache.load(remote);
+    if (!cached) return new Response("Not found", { status: 404 });
+    return net.fetch(pathToFileURL(cached.file).href);
+  });
   installAppMenu();
   bindAppUpdater();
   setContactOverridesPath(contactOverridesPath);
@@ -1621,10 +1658,18 @@ app.whenReady().then(() => {
   const syncApnsPresence = () => setApnsPresence(BrowserWindow.getFocusedWindow() != null);
   app.on("browser-window-focus", () => {
     syncApnsPresence();
+    syncWorker.setWindowFocused(true);
     void probeForUpdate();
   });
   app.on("browser-window-blur", () => {
-    setTimeout(syncApnsPresence, 0);
+    setTimeout(() => {
+      syncApnsPresence();
+      syncWorker.setWindowFocused(BrowserWindow.getFocusedWindow() != null);
+    }, 0);
+  });
+  bindMailWake({
+    powerMonitor,
+    target: syncWorker,
   });
   typing.start();
   void deviceSyncService().start();

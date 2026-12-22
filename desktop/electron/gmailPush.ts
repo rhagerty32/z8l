@@ -33,6 +33,8 @@ export type PushLike = {
   readonly active: boolean;
   start(): void;
   stop(): void;
+  /** Rejoin or verify the relay socket after sleep, unlock, or a network return. */
+  reconnectIfNeeded?(): void;
 };
 
 export function shouldRenewWatch(state: WatchState | null, topic: string, now: number): boolean {

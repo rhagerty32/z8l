@@ -103,6 +103,13 @@ import { BackgroundSyncs, combineSyncIndicator, type BackgroundSync } from "./sy
 import type { ConversationInvite } from "./types.js";
 import { isNewerThanSynced, type PushLike, type PushStatus } from "./gmailPush.js";
 import { createGmailPush } from "./gmailPushRuntime.js";
+import {
+  decidePoll,
+  fallbackPollMs,
+  incrementalSyncWork,
+  newInboxPrefetchIDs,
+  type PollReason,
+} from "./syncPace.js";
 import { Priority, realClock, type PriorityValue } from "./gmailQuota.js";
 import { ResyncGate } from "./resyncGate.js";
 import { HydrateFlights } from "./hydrateFlights.js";
@@ -114,6 +121,9 @@ import { LabelOutbox, OutboxRunner, intentLabels, knownFromMessages, type Archiv
 import { notifyIntentEnqueued } from "./deviceSync/opsHook.js";
 import { fileOutboxStorage } from "./labelOutboxStore.js";
 import { SendOutbox, fileSendOutboxStorage } from "./sendOutbox.js";
+import { sqliteLabelOutboxStorage, sqliteSendOutboxStorage } from "./actionQueue.js";
+import { createPushHealthMonitor, pushHealthFromRelay, type PushHealthSnapshot } from "./pushHealth.js";
+import { RelayPush } from "./relayPush.js";
 import { unsubscribeMessage, type UnsubscribePayload } from "./unsubscribeRuntime.js";
 import type { UnsubscribeResult } from "./unsubscribe.js";
 import {
@@ -186,10 +196,8 @@ type PendingLabelWrite = { op: WriteFailureOp; conversationID: string; undo: Und
 
 /**
  * Fallback history.list poll. Gmail push does the real-time work when configured;
- * this only catches dropped notifications. It never runs faster than once a minute.
+ * this only catches dropped notifications.
  */
-const FALLBACK_POLL_MS = 60_000;
-const FALLBACK_POLL_WITH_PUSH_MS = 120_000;
 /** Safety net for threads history.list can miss. Two list calls (20 units) per run. */
 const PEEK_EVERY_MS = 10 * 60_000;
 /** How many of the newest snippet-only inbox threads get their full body fetched after a sync. */
@@ -309,6 +317,28 @@ function isCountLabel(id: string): boolean {
 
 const ESIGN_FROM = "esignature-noreply@google.com";
 
+function loadLabelOutboxRows(): ArchiveIntent[] {
+  const stored = mailStore.loadActionPayloads("label") as ArchiveIntent[];
+  if (stored.length > 0) return stored;
+  const legacy = fileOutboxStorage(() => path.join(userDataDir(), "label-outbox.json"));
+  const rows = legacy.load();
+  if (rows.length > 0) {
+    mailStore.replaceActionPayloads("label", rows);
+    legacy.save([]);
+    legacy.flush();
+  }
+  return rows;
+}
+
+function loadSendOutboxRows(): import("./types.js").QueuedSendRecord[] {
+  const stored = mailStore.loadActionPayloads("send") as import("./types.js").QueuedSendRecord[];
+  if (stored.length > 0) return stored;
+  const legacy = fileSendOutboxStorage(() => path.join(userDataDir(), "send-outbox.json"));
+  const rows = legacy.load();
+  if (rows.length > 0) mailStore.replaceActionPayloads("send", rows);
+  return rows;
+}
+
 function isEsignConversation(conversation: Conversation): boolean {
   if (conversation.esign) return true;
   if (esignDocumentTitle(conversation.subject)) return true;
@@ -348,6 +378,10 @@ class SyncWorker {
   private syncing = false;
   private liveTimer: ReturnType<typeof setTimeout> | null = null;
   private gmailPush: PushLike | null = null;
+  private windowFocused = true;
+  private lastFocusPollAt = 0;
+  private pollQueued = false;
+  private mailboxChangedThisSync = false;
   private readonly echoes = new WriteEchoes();
   private readonly labelBatcher = new LabelBatcher<PendingLabelWrite>(
     {
@@ -372,11 +406,17 @@ class SyncWorker {
       },
     },
   );
-  /** Archive and Unarchive intents: on disk the moment they are made, retried until Gmail has them. */
-  private readonly outboxStorage = fileOutboxStorage(() => path.join(userDataDir(), "label-outbox.json"));
-  /** Undo-send jobs, persisted before the renderer clears the draft. See sendOutbox.ts. */
+  /** Archive and Unarchive intents: on SQLite the moment they are made, retried until Gmail has them. */
+  private readonly outboxStorage = sqliteLabelOutboxStorage({
+    load: () => loadLabelOutboxRows(),
+    save: (rows) => mailStore.replaceActionPayloads("label", rows),
+  });
+  /** Undo-send jobs, persisted in SQLite before the renderer clears the draft. */
   private readonly sendOutbox = new SendOutbox(
-    fileSendOutboxStorage(() => path.join(userDataDir(), "send-outbox.json")),
+    sqliteSendOutboxStorage({
+      load: () => loadSendOutboxRows(),
+      save: (rows) => mailStore.replaceActionPayloads("send", rows),
+    }),
     {
       send: (payload) => this.sendMail(payload),
       onResult: (event) => broadcastToWindows("z8l:send-result", event),
@@ -410,6 +450,8 @@ class SyncWorker {
   private bodyKeep = new Set<string>();
   /** The open thread and a few neighbors. Everyone else stays in SQLite. */
   private readonly memoryHot = new Set<string>();
+  /** Thread bodies whose disk write is still in flight. */
+  private readonly spillingThreads = new Set<string>();
   private prefetchLimit: { threads: number; beforeMs: number | null; goal: number } = {
     threads: OLDER_PREFETCH_THREADS,
     beforeMs: null,
@@ -480,19 +522,21 @@ class SyncWorker {
       this.authError = null;
       return;
     }
-    this.migrateInlineImages();
-    this.applyBodyCull();
-    this.scheduleBodyCull();
+    // Load the saved mailbox from SQLite before the window asks for it.
+    // Auth refresh and Gmail stay off this path.
+    void this.cache;
     this.restoreQuotaBackoff();
     const session = tokenStore.load();
-    if (!session) return;
+    if (!session) {
+      this.deferRestoreWork();
+      return;
+    }
     if (!this.cache.account) {
       this.cache.account = accountFromProfile(session.email, session.name);
     }
     this.ensureAccountPerson(session);
     this.hydratePhotos();
     this.persist();
-    this.warmEsignThreads();
     // Archives that were still waiting for Gmail when the app last quit go out now.
     this.kickOutbox();
     // Sends queued in the undo window when the app last quit/crashed complete
@@ -509,6 +553,22 @@ class SyncWorker {
       });
     }
     this.startLive();
+    this.deferRestoreWork();
+  }
+
+  private restoreWorkStarted = false;
+
+  private deferRestoreWork(): void {
+    if (this.restoreWorkStarted) return;
+    this.restoreWorkStarted = true;
+    setImmediate(() => this.finishRestore());
+  }
+
+  private finishRestore(): void {
+    this.migrateInlineImages();
+    this.applyBodyCull();
+    this.scheduleBodyCull();
+    if (tokenStore.load()) this.warmEsignThreads();
   }
 
   /** Full snapshot. Resets the delta baseline, so the next push is relative to this one. */
@@ -682,7 +742,9 @@ class SyncWorker {
 
   /** New mail since the last history cursor. Does not rebuild the recent mailbox. */
   async checkMail(): Promise<void> {
-    await this.syncPart("all");
+    if (this.uiPreview) return;
+    this.authError = null;
+    await this.queueSync("automatic", true);
   }
 
   /** One piece of a manual sync: mail, labels, drafts, or unread counts. */
@@ -693,17 +755,17 @@ class SyncWorker {
     this.authError = null;
     if (part === "all") {
       await this.queueSync("automatic", true);
-    } else {
-      const run = this.syncChain.then(
-        () => this.runScopedSync(part),
-        () => this.runScopedSync(part),
-      );
-      this.syncChain = run.then(
-        () => undefined,
-        () => undefined,
-      );
-      await run;
+      return;
     }
+    const run = this.syncChain.then(
+      () => this.runScopedSync(part),
+      () => this.runScopedSync(part),
+    );
+    this.syncChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    await run;
     broadcastToWindows("z8l:snapshot", this.bootstrap());
   }
 
@@ -1349,6 +1411,17 @@ class SyncWorker {
    * After sync brings in new mail, fetch the full bodies of the newest inbox threads that only
    * have Gmail's snippet, in the background. Opening one then shows the whole message at once.
    */
+  /** Fetch full bodies for newly arrived Inbox threads before older background warming. */
+  private warmNewInboxBodies(ids: readonly string[]): void {
+    if (!this.live || ids.length === 0) return;
+    void (async () => {
+      for (const id of ids) {
+        if (this.spaceWorkPending()) return;
+        await this.hydrateThread(id, Priority.interactive).catch(() => undefined);
+      }
+    })();
+  }
+
   private warmNewestBodies(onlyIDs?: Iterable<string>): void {
     if (!this.live) return;
     const only = onlyIDs ? new Set(onlyIDs) : undefined;
@@ -3100,13 +3173,39 @@ class SyncWorker {
     return this.bootstrap();
   }
 
-  async poll(): Promise<void> {
+  async poll(reason: PollReason = "timer"): Promise<void> {
     if (!this.live) return;
     if (!tokenStore.load()) return;
     this.sweepQuotaBackoff(true);
     if (this.inQuotaBackoff()) return;
-    if (this.syncing) return;
+    const decision = decidePoll({
+      reason,
+      syncing: this.syncing,
+      now: Date.now(),
+      lastFocusPollAt: this.lastFocusPollAt,
+    });
+    if (reason === "focus" && decision !== "skip") this.lastFocusPollAt = Date.now();
+    if (decision === "skip") return;
+    if (decision === "queue") {
+      this.pollQueued = true;
+      return;
+    }
     await this.queueSync("automatic", false);
+    if (this.pollQueued) {
+      this.pollQueued = false;
+      await this.poll("timer");
+    }
+  }
+
+  /** Sleep, lock, or a dropped network left the relay socket stale. Rejoin and catch up. */
+  reconnectPush(): void {
+    this.gmailPush?.reconnectIfNeeded?.();
+  }
+
+  setWindowFocused(focused: boolean): void {
+    if (this.windowFocused === focused) return;
+    this.windowFocused = focused;
+    if (this.live) this.armLiveTimer();
   }
 
   /** A Gmail push notification arrived. Sync now unless we already hold that history id. */
@@ -3126,18 +3225,64 @@ class SyncWorker {
     return this.gmailPush?.status ?? { state: "off" };
   }
 
+  private readonly pushHealthMonitor = createPushHealthMonitor({
+    onChange: (snapshot) => broadcastToWindows("z8l:push-health", snapshot),
+  });
+  private pushHealthTimer: ReturnType<typeof setInterval> | null = null;
+
+  pushHealth(): PushHealthSnapshot {
+    this.notePushHealth();
+    return this.pushHealthMonitor.snapshot();
+  }
+
+  reconnectPushAndCheck(): void {
+    this.reconnectPush();
+    void this.checkMail();
+  }
+
+  private notePushHealth(): void {
+    const status = this.pushStatus();
+    const socket =
+      this.gmailPush instanceof RelayPush
+        ? this.gmailPush.healthSocket()
+        : { joined: status.state === "active", lastHeartbeatAt: status.state === "active" ? Date.now() : null };
+    const state = !this.live || status.state === "off"
+      ? "connected"
+      : pushHealthFromRelay(status, { ...socket, now: Date.now() });
+    this.pushHealthMonitor.note(state, status.detail);
+  }
+
+  private armPushHealth(): void {
+    if (this.pushHealthTimer) return;
+    this.pushHealthTimer = setInterval(() => this.notePushHealth(), 2_000);
+    this.pushHealthTimer.unref?.();
+    this.notePushHealth();
+  }
+
+  private stopPushHealth(): void {
+    if (this.pushHealthTimer) clearInterval(this.pushHealthTimer);
+    this.pushHealthTimer = null;
+    this.pushHealthMonitor.note("connected");
+  }
+
   private startLive(): void {
     this.stopLive();
-    this.gmailPush = createGmailPush((historyId) => void this.nudge(historyId), () => void this.poll());
+    this.gmailPush = createGmailPush((historyId) => void this.nudge(historyId), () => void this.poll("push"));
     this.gmailPush?.start();
-    const arm = () => {
-      const wait = this.gmailPush?.active ? FALLBACK_POLL_WITH_PUSH_MS : FALLBACK_POLL_MS;
-      this.liveTimer = setTimeout(() => {
-        void this.poll();
-        arm();
-      }, wait);
-    };
-    arm();
+    this.armLiveTimer();
+    this.armPushHealth();
+  }
+
+  private armLiveTimer(): void {
+    if (this.liveTimer) {
+      clearTimeout(this.liveTimer);
+      this.liveTimer = null;
+    }
+    const wait = fallbackPollMs(this.windowFocused);
+    this.liveTimer = setTimeout(() => {
+      void this.poll("timer");
+      this.armLiveTimer();
+    }, wait);
   }
 
   private stopLive(): void {
@@ -3146,6 +3291,7 @@ class SyncWorker {
       this.liveTimer = null;
     }
     this.gmailPush?.stop();
+    this.stopPushHealth();
   }
 
   private queueSync(kind: SyncKind, userVisible: boolean): Promise<boolean> {
@@ -3199,6 +3345,10 @@ class SyncWorker {
       // Every step above that changed mail already pushed. Only say more when the
       // visible sync state moved, so an idle poll sends nothing.
       if (userVisible || this.authError !== authErrorBefore) this.push();
+      if (this.pollQueued) {
+        this.pollQueued = false;
+        void this.poll("timer");
+      }
     }
   }
 
@@ -3221,10 +3371,9 @@ class SyncWorker {
       await this.refreshLabelCounts(token, userVisible ? Priority.interactive : Priority.background);
       return;
     }
+    this.mailboxChangedThisSync = false;
     await this.syncMailboxChanges(email, token, userVisible);
     if (userVisible) await this.pullDrafts(email, token);
-    if (userVisible) this.showSyncStep("Updating label counts…", 0.92);
-    await this.refreshLabelCounts(token, userVisible ? Priority.interactive : Priority.background);
   }
 
   /** History, and a peek when that history did not already rebuild the mailbox. */
@@ -3256,17 +3405,33 @@ class SyncWorker {
       didFull = true;
     }
     if ((this.cache.pendingThreadIDs?.length ?? 0) > 0) await this.drainPending(email, token);
-    // Walk Inbox and Sent until a page this mailbox already has. A thread history skipped still lands.
-    if (!didFull && !this.cache.catchUpTokens && this.knownThreadIDs().size > 0) {
-      await this.runCatchUp(email, token, true, this.knownThreadIDs());
-    }
     if (!didFull) {
-      await this.refreshSentHead().catch((error) => {
+      const work = incrementalSyncWork({
+        didFull: false,
+        peekDue: this.peekIsDue(),
+        catchUpTokens: Boolean(this.cache.catchUpTokens),
+        mailboxChanged: this.mailboxChangedThisSync,
+        userVisible,
+      });
+      // The full Inbox/Sent walk is the periodic safety net, not every push.
+      if (work.restartCatchUp && this.knownThreadIDs().size > 0) {
+        await this.runCatchUp(email, token, true, this.knownThreadIDs());
+      }
+      void this.refreshSentHead().catch((error) => {
         console.log("[z8l] sent head refresh failed:", messageOf(error));
       });
-      await this.runPeekNew(email, token);
+      if (work.peek) await this.runPeekNew(email, token);
+      if (work.refreshLabelCounts) {
+        if (userVisible) this.showSyncStep("Updating label counts…", 0.92);
+        await this.refreshLabelCounts(token, userVisible ? Priority.interactive : Priority.background);
+      }
     }
     return didFull;
+  }
+
+  private peekIsDue(): boolean {
+    const peekEvery = this.gmailPush?.active ? PEEK_EVERY_WITH_PUSH_MS : PEEK_EVERY_MS;
+    return Date.now() - this.peekedAt >= peekEvery;
   }
 
   /** One menu choice. `all` stays on the normal sync path. */
@@ -3444,6 +3609,7 @@ class SyncWorker {
     }
     const quiet =
       delta.conversations.length === 0 && delta.removedConversationIDs.length === 0 && delta.people.length === 0;
+    if (!quiet) this.mailboxChangedThisSync = true;
     if (quiet) {
       const historyMoved = Boolean(delta.historyID) && delta.historyID !== this.cache.historyID;
       const pendingMoved = pending.join("\0") !== (this.cache.pendingThreadIDs ?? []).join("\0");
@@ -3459,6 +3625,7 @@ class SyncWorker {
       this.warmEsignThreads();
       return;
     }
+    const knownIDs = new Set(this.cache.conversations.map((conversation) => conversation.id));
     this.ingest({
       ...delta,
       historyID: delta.historyID,
@@ -3473,6 +3640,7 @@ class SyncWorker {
       console.log(
         `[z8l] live ${email}: ${delta.conversations.length} updated, ${delta.removedConversationIDs.length} removed`,
       );
+      this.warmNewInboxBodies(newInboxPrefetchIDs(delta.conversations, knownIDs));
       this.warmNewestBodies(delta.conversations.map((c) => c.id));
       void this.refreshPhotos();
     }
@@ -3583,11 +3751,13 @@ class SyncWorker {
     );
     const mail = await GmailSync.peekNewThreads(email, token, known, this.staleInboxThreadIDs());
     if (mail.conversations.length === 0) return;
+    const knownIDs = new Set(this.cache.conversations.map((conversation) => conversation.id));
     this.ingest({ ...mail, replaceMessages: true });
     this.admit(mail.conversations);
     this.persist();
     this.push();
     console.log(`[z8l] peek ${email}: ${mail.conversations.length} new threads`);
+    this.warmNewInboxBodies(newInboxPrefetchIDs(mail.conversations, knownIDs));
     this.warmNewestBodies(mail.conversations.map((c) => c.id));
     void this.refreshPhotos();
   }
@@ -4136,15 +4306,31 @@ class SyncWorker {
         continue;
       }
       dropped = true;
-      try {
-        mailStore.writeThread(id, list);
-      } catch (error) {
-        next[id] = list;
-        console.log("[z8l] message spill failed:", messageOf(error));
-      }
+      next[id] = list;
+      if (this.spillingThreads.has(id)) continue;
+      this.spillingThreads.add(id);
+      void mailStore.writeThreadAsync(id, list).then(
+        () => {
+          this.spillingThreads.delete(id);
+          this.dropSpilledThread(id, list);
+        },
+        (error) => {
+          this.spillingThreads.delete(id);
+          console.log("[z8l] message spill failed:", messageOf(error));
+        },
+      );
     }
     if (!conversationChanged && !dropped) return;
     this.cache = { ...this.cache, conversations, messages: next };
+  }
+
+  /** Drop a thread body after the worker has written it, unless the window opened it again. */
+  private dropSpilledThread(id: string, list: Message[]): void {
+    if (this.memoryHot.has(id)) return;
+    if (this.cache.messages[id] !== list) return;
+    const messages = { ...this.cache.messages };
+    delete messages[id];
+    this.cache = { ...this.cache, messages };
   }
 
   /** Queue a debounced, atomic cache write. Never blocks the caller on disk. */
@@ -4155,7 +4341,6 @@ class SyncWorker {
 
   /** Write any pending cache change now (quit). */
   flushCache(): void {
-    this.outboxStorage.flush();
     mailStore.flushSync();
   }
 

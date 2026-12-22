@@ -16,6 +16,13 @@ test("j prefetches the four rows below plus the row behind, k the four above plu
   assert.deepEqual(nextPrefetchIDs(ids, "d", "e"), ["c", "b", "a", "e"]);
 });
 
+test("arrow selection always warms the thread above and below", () => {
+  assert.deepEqual(nextPrefetchIDs(ids, "c", "b").filter((id) => id === "b" || id === "d").sort(), ["b", "d"]);
+  assert.deepEqual(nextPrefetchIDs(ids, "c", "d").filter((id) => id === "b" || id === "d").sort(), ["b", "d"]);
+  assert.ok(nextPrefetchIDs(ids, "a", null).includes("b"));
+  assert.ok(nextPrefetchIDs(ids, "e", "d").includes("d"));
+});
+
 test("it stops at the ends of the list and with no known direction goes down", () => {
   assert.deepEqual(nextPrefetchIDs(ids, "d", "c"), ["e", "c"]);
   assert.deepEqual(nextPrefetchIDs(ids, "a", "b"), ["b"]);
@@ -42,15 +49,18 @@ test("holding j fetches once, for the row you stop on", () => {
 });
 
 test("hovering a row warms its body once after the pointer rests", async () => {
-  const { createHoverPrefetcher } = await import("./prefetch.ts");
+  const { createHoverPrefetcher, HOVER_PREFETCH_DELAY_MS } = await import("./prefetch.ts");
+  assert.ok(HOVER_PREFETCH_DELAY_MS >= 80 && HOVER_PREFETCH_DELAY_MS <= 100);
   const timers = new Map<number, () => void>();
   let next = 0;
   const fetched: string[][] = [];
   const loaded = new Set<string>(["done"]);
+  const delays: number[] = [];
   const p = createHoverPrefetcher({
     needsBody: (id) => !loaded.has(id),
     fetch: (ids) => fetched.push(ids),
-    setTimer: (fn) => {
+    setTimer: (fn, ms) => {
+      delays.push(ms);
       timers.set(next, fn);
       return next++;
     },
@@ -80,6 +90,45 @@ test("hovering a row warms its body once after the pointer rests", async () => {
   loaded.add("e");
   fireAll();
   assert.deepEqual(fetched, [["b"]]);
+  assert.ok(delays.every((ms) => ms >= 80 && ms <= 100));
+});
+
+test("hover prefetch cancels on leave and rate-limits a fast sweep", async () => {
+  const { createHoverPrefetcher } = await import("./prefetch.ts");
+  const timers = new Map<number, { fn: () => void; ms: number }>();
+  let next = 0;
+  const fetched: string[][] = [];
+  let now = 1_000;
+  const p = createHoverPrefetcher({
+    needsBody: () => true,
+    fetch: (ids) => fetched.push(ids),
+    now: () => now,
+    minIntervalMs: 150,
+    setTimer: (fn, ms) => {
+      timers.set(next, { fn, ms });
+      return next++;
+    },
+    clearTimer: (h) => timers.delete(h as number),
+  });
+  const fireDue = () => {
+    const due = [...timers.entries()];
+    timers.clear();
+    for (const [, timer] of due) timer.fn();
+  };
+  p.enter("a");
+  p.leave("a");
+  fireDue();
+  assert.deepEqual(fetched, []);
+  p.enter("b");
+  fireDue();
+  assert.deepEqual(fetched, [["b"]]);
+  now = 1_050;
+  p.enter("c");
+  fireDue();
+  assert.deepEqual(fetched, [["b"]], "a second hover inside the rate window waits");
+  now = 1_200;
+  fireDue();
+  assert.deepEqual(fetched, [["b"], ["c"]]);
 });
 
 test("visible prefetch keeps every viewport row that still needs a body", () => {

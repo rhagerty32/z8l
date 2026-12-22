@@ -337,6 +337,14 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    const onOnline = () => {
+      void desktopAPI()?.networkOnline?.();
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
+
+  useEffect(() => {
     return desktopAPI()?.onCloseThread?.(() => {
       const current = getState();
       const known = new Set(current.conversations.map((item) => item.id));
@@ -432,7 +440,7 @@ export function App() {
       if (eventMatchesShortcut(e, "refresh")) {
         if (e.repeat) return;
         e.preventDefault();
-        void actions().resync();
+        void actions().checkMail("all");
         return;
       }
       // Read the store at event time so this handler does not need to re-bind when the list cursor moves.

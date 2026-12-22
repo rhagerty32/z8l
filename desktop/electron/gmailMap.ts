@@ -236,12 +236,38 @@ function splitHtmlQuote(html: string): { visible: string; quoted: string } {
   if (hr >= 0 && (idx < 0 || hr < idx)) idx = hr;
   if (idx < 0) return { visible: html, quoted: "" };
   const open = html.lastIndexOf("<", idx);
-  const start = open >= 0 && idx - open < 240 ? open : idx;
+  const tagStart = open >= 0 && idx - open < 240 ? open : idx;
+  const start = expandQuoteStart(html, tagStart);
   const visible = html.slice(0, start);
-  if (visible.replace(/<[^>]+>/g, "").replace(/&nbsp;/gi, " ").trim().length < 8) {
+  if (!visible.replace(/<[^>]+>/g, "").replace(/&nbsp;/gi, " ").trim()) {
     return { visible: html, quoted: "" };
   }
   return { visible, quoted: html.slice(start) };
+}
+
+/** Keep the leading `<br>` spacer with the quote, not with the visible reply. */
+function expandQuoteStart(html: string, start: number): number {
+  let index = start;
+  while (index > 0) {
+    const before = html.slice(0, index);
+    const trimmed = before.replace(/(?:\s|&nbsp;|\u00a0)+$/i, "");
+    if (trimmed.length !== before.length) {
+      index = trimmed.length;
+      continue;
+    }
+    const br = /<br\s*\/?>$/i.exec(before);
+    if (br) {
+      index = br.index;
+      continue;
+    }
+    const emptyDiv = /<div\b[^>]*>\s*(?:<br\s*\/?>\s*)*<\/div>$/i.exec(before);
+    if (emptyDiv) {
+      index = emptyDiv.index;
+      continue;
+    }
+    break;
+  }
+  return index;
 }
 
 function splitPlainQuote(plain: string): { visible: string; quoted: string } {
@@ -253,7 +279,7 @@ function splitPlainQuote(plain: string): { visible: string; quoted: string } {
       cut = i;
       break;
     }
-    if (i + 1 < lines.length && /^On .{8,240}wrote:\s*$/i.test(`${trimmed} ${(lines[i + 1] ?? "").trim()}`)) {
+    if (trimmed && i + 1 < lines.length && /^On .{8,240}wrote:\s*$/i.test(`${trimmed} ${(lines[i + 1] ?? "").trim()}`)) {
       cut = i;
       break;
     }
@@ -286,7 +312,7 @@ function splitPlainQuote(plain: string): { visible: string; quoted: string } {
   }
   const visible = lines.slice(0, cut).join("\n").trim();
   const quoted = lines.slice(cut).join("\n").trim();
-  if (visible.length < 8) return { visible: plain, quoted: "" };
+  if (!visible) return { visible: plain, quoted: "" };
   return { visible, quoted };
 }
 

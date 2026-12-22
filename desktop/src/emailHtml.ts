@@ -852,6 +852,7 @@ function dropQuotedSubtrees(doc: Document) {
   ];
   for (const selector of selectors) {
     for (const el of [...doc.querySelectorAll(selector)]) {
+      dropQuoteSpacersBefore(el);
       let node: ChildNode | null = el;
       while (node) {
         const next: ChildNode | null = node.nextSibling;
@@ -859,6 +860,32 @@ function dropQuotedSubtrees(doc: Document) {
         node = next;
       }
     }
+  }
+}
+
+/** Drop the `<br>` spacer Gmail puts between the reply and the quoted block. */
+function dropQuoteSpacersBefore(el: Element) {
+  let prev = el.previousSibling;
+  while (prev) {
+    const current = prev;
+    prev = current.previousSibling;
+    if (current.nodeType === Node.TEXT_NODE) {
+      if ((current.textContent ?? "").replace(/\u00a0/g, " ").trim()) break;
+      current.parentNode?.removeChild(current);
+      continue;
+    }
+    if (current instanceof HTMLBRElement) {
+      current.parentNode?.removeChild(current);
+      continue;
+    }
+    if (current instanceof HTMLElement && current.tagName === "DIV") {
+      const text = (current.textContent ?? "").replace(/\u00a0/g, " ").trim();
+      if (!text && current.querySelector("br") && !current.querySelector("img, hr, table")) {
+        current.parentNode?.removeChild(current);
+        continue;
+      }
+    }
+    break;
   }
 }
 

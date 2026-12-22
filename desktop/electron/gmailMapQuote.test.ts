@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { clipMime } from "./gmailMap.js";
+
+function b64(text: string): string {
+  return Buffer.from(text, "utf8").toString("base64url");
+}
+
+const html = [
+  "<div>Thanks, I will take a look.</div>",
+  "<br>",
+  '<div class="gmail_quote">',
+  '<div dir="ltr" class="gmail_attr">On Sun, Dec 20, 2026 at 5:04 PM Maya Chen &lt;<a href="mailto:maya@northline.co">maya@northline.co</a>&gt; wrote:<br></div>',
+  '<blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">',
+  "<div>Can you review the lot plan?</div>",
+  "</blockquote></div>",
+].join("");
+
+const plain = [
+  "Thanks, I will take a look.",
+  "",
+  "On Sun, Dec 20, 2026 at 5:04 PM Maya Chen <maya@northline.co> wrote:",
+  "> Can you review the lot plan?",
+].join("\n");
+
+const shortHtml = html.replace("Thanks, I will take a look.", "Yes.");
+
+test("clipMime round-trips a z8l reply and keeps the bubble body clean", () => {
+  const clipped = clipMime(
+    {
+      mimeType: "multipart/alternative",
+      parts: [
+        { mimeType: "text/plain", body: { size: plain.length, data: b64(plain) } },
+        { mimeType: "text/html", body: { size: html.length, data: b64(html) } },
+      ],
+    },
+    { senderName: "Ryan Hagerty", senderEmail: "ryan@spotparking.app" },
+  );
+  assert.equal(clipped.body.trim(), "Thanks, I will take a look.");
+  assert.doesNotMatch(clipped.body, /wrote:/);
+  assert.doesNotMatch(clipped.htmlBody ?? "", /wrote:/);
+  assert.doesNotMatch(clipped.htmlBody ?? "", /gmail_quote/);
+  assert.match(clipped.quoted ?? "", /wrote:/);
+  assert.match(clipped.quoted ?? "", /lot plan/);
+  assert.match(clipped.rawHtml ?? "", /gmail_quote/);
+});
+
+test("clipMime splits a short reply from the generated quote", () => {
+  const clipped = clipMime({
+    mimeType: "text/html",
+    body: { size: shortHtml.length, data: b64(shortHtml) },
+  });
+  assert.equal(clipped.body.trim(), "Yes.");
+  assert.doesNotMatch(clipped.body, /wrote:/);
+  assert.match(clipped.quoted ?? "", /lot plan/);
+});
+
+test("clipMime splits the plain-text quote part when HTML is absent", () => {
+  const clipped = clipMime({
+    mimeType: "text/plain",
+    body: { size: plain.length, data: b64(plain) },
+  });
+  assert.equal(clipped.body.trim(), "Thanks, I will take a look.");
+  assert.match(clipped.quoted ?? "", /Maya Chen <maya@northline\.co> wrote:/);
+  assert.doesNotMatch(clipped.body, /wrote:/);
+});

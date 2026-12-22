@@ -338,6 +338,19 @@ test("a sized picture keeps its box, and a cid picture gets a reserve box", () =
   assert.equal(openImg?.classList.contains("z8l-img-reserve"), true);
 });
 
+test("a generated reply quote and its leading spacer drop out of the bubble", () => {
+  const html = emailHtmlForBubble(
+    "<div>Thanks, I will take a look.</div><br>" +
+      '<div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Sun, Dec 20, 2026 at 5:04 PM Maya Chen wrote:<br></div>' +
+      '<blockquote class="gmail_quote">Can you review the lot plan?</blockquote></div>',
+  );
+  assert.match(html, /Thanks, I will take a look/);
+  assert.doesNotMatch(html, /wrote:/);
+  assert.doesNotMatch(html, /gmail_quote/);
+  assert.doesNotMatch(html, /lot plan/);
+  assert.doesNotMatch(html, /<br\s*\/?>\s*$/i);
+});
+
 test("a gmail quote starts collapsed behind the ellipsis, and the signature stays out", () => {
   const html = emailHtmlForRawDocument(
     `<div>I think it's working</div><div class="gmail_quote"><div class="gmail_attr">On Sat wrote:</div><blockquote class="gmail_quote">Yoooo how's it going?</blockquote></div><div class="gmail_signature">Ryan Hagerty</div>`,

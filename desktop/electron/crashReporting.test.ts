@@ -28,6 +28,7 @@ function harness(overrides: Partial<CrashReportingDeps> = {}) {
     appVersion: "0.1.32",
     osVersion: "15.2",
     arch: "arm64",
+    platform: "macos",
     homeDir: "/Users/ryan",
     logFile,
     now: () => now,
@@ -92,6 +93,7 @@ test("capture queues a scrubbed payload with the PostgREST row shape", async () 
     assert.equal(payload.app_version, "0.1.32");
     assert.equal(payload.macos_version, "15.2");
     assert.equal(payload.arch, "arm64");
+    assert.equal(payload.platform, "macos");
     assert.equal(payload.error_type, "main-uncaught");
     assert.equal(payload.error_name, "Error");
     assert.match(payload.fingerprint, /^[0-9a-f]{64}$/);

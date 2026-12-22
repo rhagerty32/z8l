@@ -96,7 +96,8 @@ export type SettingsFindSection =
   | "review"
   | "sidebar"
   | "threadlist"
-  | "reading";
+  | "reading"
+  | "devices";
 
 export type SettingsFind = {
   section: SettingsFindSection;
@@ -163,6 +164,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "accounts", label: "Local search", keywords: "search local hybrid semantic gmail index" },
   { section: "accounts", label: "Downloads", keywords: "download folder attachments save" },
   { section: "integrations", label: "GoHighLevel", keywords: "integrations gohighlevel ghl highlevel crm contacts private integration token location" },
+  { section: "devices", label: "Paired devices", keywords: "phone sync pair pairing qr iphone mobile transfer wifi lan unpair add a phone" },
 ];
 
 export function settingsFindId(label: string): string {
@@ -186,4 +188,63 @@ export function settingsFindsMatching(query: string): SettingsFind[] {
   return SETTINGS_FINDS.filter((item) => settingsQueryMatches(q, item.label, item.keywords)).sort(
     (a, b) => settingsFindRank(q, a) - settingsFindRank(q, b),
   );
+}
+
+/** Old target ids that still open the row they were renamed away from. */
+const SETTINGS_TARGET_ALIASES: Record<string, string> = {
+  slash: "slash-commands",
+  team: "your-team",
+};
+
+export type SettingsUnfold = "muted-threads" | "muted-senders";
+
+/** The row a settings link should open. An old id follows the rename. */
+export function resolveSettingsTarget(raw: string): SettingsFind | null {
+  const key = raw.trim().toLowerCase();
+  if (!key) return null;
+  const id = SETTINGS_TARGET_ALIASES[key] ?? key;
+  return SETTINGS_FINDS.find((item) => settingsFindId(item.label) === id) ?? null;
+}
+
+/** Nested pages that must open before the row can scroll into view. */
+export function settingsFindUnfold(find: SettingsFind): SettingsUnfold | null {
+  const id = settingsFindId(find.label);
+  if (id === "muted-threads" || id === "muted-senders") return id;
+  return null;
+}
+
+let settingsTarget: string | null = null;
+let settingsTargetGen = 0;
+let settingsTargetFocus = false;
+const targetListeners = new Set<() => void>();
+
+export function requestSettingsTarget(id: string | null, focus = false) {
+  const find = id ? resolveSettingsTarget(id) : null;
+  const resolved = find ? settingsFindId(find.label) : null;
+  settingsTargetFocus = focus && resolved != null;
+  if (resolved === settingsTarget && !focus) return;
+  settingsTarget = resolved;
+  settingsTargetGen += 1;
+  for (const listener of targetListeners) listener();
+}
+
+export function getSettingsTarget(): string | null {
+  return settingsTarget;
+}
+
+export function getSettingsTargetGen(): number {
+  return settingsTargetGen;
+}
+
+export function consumeSettingsTargetFocus(): boolean {
+  const focus = settingsTargetFocus;
+  settingsTargetFocus = false;
+  return focus;
+}
+
+export function subscribeSettingsTarget(listener: () => void) {
+  targetListeners.add(listener);
+  return () => {
+    targetListeners.delete(listener);
+  };
 }

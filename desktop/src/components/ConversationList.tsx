@@ -32,7 +32,9 @@ import { foldedInboxTabs } from "../hiddenNotice";
 import { listPrefixKey, loadOlderRequest, OLDER_MISS_CAP, OLDER_NEAR_PX, olderFollowUp } from "../olderMail";
 import { remoteNavCount } from "../sidebarCounts";
 import { showsMail } from "../signedOut";
-import { actions, getState, leaveThreadHover, listedConversations, listedForwardIndex, useAppPick, useDeferredAppPick, useListInputsVersion, userLabelsOn, warmThreadNow, warmThreadOnHover, warmVisibleThreads, type AppState } from "../store";
+import { actions, getState, leaveThreadHover, listedConversations, listedForwardIndex, useAppPick, useAppSelector, useDeferredAppPick, useListInputsVersion, userLabelsOn, warmThreadNow, warmThreadOnHover, warmVisibleThreads, type AppState } from "../store";
+import { useReplyDraftHasText } from "../replyDrafts";
+import { listRowNeedsDraftIcon } from "../threadListDraft";
 import { conversationHasTodo, resolveTodoLabelId } from "../todo";
 import { labelSwatch } from "../labelStorage";
 import type { Conversation, GmailLabel, InboxSortMode, Message, Person } from "../types";
@@ -1265,6 +1267,27 @@ type RowProps = {
   onMenu: (id: string, x: number, y: number, returnTo: HTMLElement) => void;
 };
 
+function DraftMark() {
+  return (
+    <span className="conv-draft-mark" title="Draft" aria-label="Draft">
+      <Icon name="drafts" size={12} />
+    </span>
+  );
+}
+
+function useDraftIcon(id: string, scheduled: boolean, timeShowsDraft: boolean, hasDraftFlag: boolean, anyMessageDraft: boolean) {
+  const replyText = useReplyDraftHasText(id);
+  const draftFiles = useAppSelector((state) => state.draftAttachmentsByThread[id]?.length ?? 0);
+  return listRowNeedsDraftIcon({
+    scheduled,
+    timeShowsDraft,
+    hasDraftFlag,
+    anyMessageDraft,
+    replyText,
+    draftFiles,
+  });
+}
+
 const PinCell = memo(function PinCell({
   conversation,
   people: state,
@@ -1278,6 +1301,13 @@ const PinCell = memo(function PinCell({
   onMenu: openMenu,
 }: RowProps) {
   const self = selfEmailSet(state.account);
+  const showDraftIcon = useDraftIcon(
+    conversation.id,
+    Boolean(conversation.scheduledAt),
+    false,
+    Boolean(conversation.hasDraft),
+    false,
+  );
   const esignTitle = conversation.invite || conversation.localTitle?.trim() ? null : esignDocumentTitle(conversation.subject);
   const title = esignTitle || conversationTitle(conversation, state.people, self);
   const drag = useSplitDrag();
@@ -1340,6 +1370,7 @@ const PinCell = memo(function PinCell({
       ) : null}
       <PinnedAvatarCluster people={pinPeopleFor(state, conversation)} diameter={46} />
       <span className="pin-title">
+        {showDraftIcon ? <DraftMark /> : null}
         {conversation.forkParentID ? <Icon name="fork" size={11} /> : null}
         {renaming ? (
           <ThreadRenameField id={conversation.id} value={title} wellClassName="conv-rename-well" />
@@ -1442,6 +1473,14 @@ const ConversationRow = memo(function ConversationRow({
   const messageCount = loaded ? visibleThreadMessages(messages).length : (conversation.messageCount ?? 0);
   const faceScheduled = !loaded && Boolean(conversation.scheduledAt);
   const faceDraft = !loaded && Boolean(conversation.hasDraft) && !conversation.scheduledAt;
+  const timeShowsDraft = Boolean((last?.isDraft && !last.scheduledAt) || faceDraft);
+  const showDraftIcon = useDraftIcon(
+    conversation.id,
+    Boolean(conversation.scheduledAt || last?.scheduledAt || faceScheduled),
+    timeShowsDraft,
+    Boolean(conversation.hasDraft),
+    messages.some((message) => message.isDraft && !message.scheduledAt),
+  );
   const rowLabels = userLabelsOn(conversation, labels);
   const todoLabelId = resolveTodoLabelId(labels);
   const todoOn = conversationHasTodo(conversation, todoLabelId);
@@ -1561,6 +1600,7 @@ const ConversationRow = memo(function ConversationRow({
         }
         senderMarks={
           <>
+            {showDraftIcon ? <DraftMark /> : null}
             {conversation.forkParentID ? (
               <span className="conv-fork" title="Split from another thread">
                 <Icon name="fork" size={12} />

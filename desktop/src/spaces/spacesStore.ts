@@ -5,7 +5,7 @@ import { getState as getAppState } from "../store";
 import type { Conversation, Message } from "../types";
 import type { CalendarAccess, CalendarEvent, Space, SpaceRules, SpaceTab, SpaceThumb } from "./spaceTypes";
 import { emptyBackfill, emptyRules } from "./spaceTypes";
-import { sanitizeEvents, sanitizeSpace } from "./spaceSanitize";
+import { recoverFormerSharedSpaces, sanitizeEvents, sanitizeSpace } from "./spaceSanitize";
 import { sanitizeRules } from "./spaceRules";
 import { defaultThumb, reconcileThumb } from "./spaceThumb";
 import { finishHistory, finishLocal, pendingQueries, recordPage, resetBackfill, resumeStatus, startLocal } from "./spaceBackfill";
@@ -211,6 +211,7 @@ export async function loadSpaces(): Promise<void> {
     try {
       const snap = await api.spacesLoad();
       spaces = snap.spaces.map(sanitizeSpace).filter((s): s is Space => Boolean(s));
+      spaces = recoverFormerSharedSpaces(spaces, snap.formerShared ?? []);
       events = sanitizeEvents(snap.events);
       dismissed = snap.calendarDismissed;
       fetchedAt = snap.eventsFetchedAt;
@@ -240,6 +241,7 @@ export async function loadSpaces(): Promise<void> {
   });
   void api?.spacesBytes?.().then((dbBytes) => set({ dbBytes }), () => {});
   for (const domain of new Set(spaces.flatMap((space) => space.rules.domains))) ensureDomainIcon(domain);
+  persist();
   void syncCloud();
   // Edits on another Mac show up within minutes, and right away when this window comes back.
   if (typeof window !== "undefined" && api?.spacesCloudPull) {
@@ -485,72 +487,7 @@ export const spacesActions = {
     void syncCloud();
   },
 
-  /**
-   * Collaborative Spaces: one local Space per shared Space I belong to. The one I created keeps its own id
-   * (it was a solo Space first); one I joined is mirrored as `shared:<id>`. Mirrors never sync to my own
-   * Supabase rows (canSync needs a UUID). A Space I left or lost goes; a linked solo Space just unlinks.
-   */
-  mirrorShared(list: { spaceId: string; name: string; description: string; rules: { domains: string[]; emails: string[]; exclusions: string[] }; role: "owner" | "member"; orgDomain: string }[]) {
-    if (!state.loaded) return;
-    const wanted = new Map(list.map((x) => [x.spaceId, x]));
-    const rebuild: string[] = [];
-    const now = Date.now();
-    set((prev) => {
-      const seen = new Set<string>();
-      const spaces: Space[] = [];
-      for (const space of prev.spaces) {
-        const link = space.shared?.spaceId;
-        if (!link) {
-          spaces.push(space);
-          continue;
-        }
-        const w = wanted.get(link);
-        if (!w) {
-          if (space.id.startsWith("shared:")) continue;
-          const { shared: _drop, ...solo } = space;
-          spaces.push(solo);
-          continue;
-        }
-        seen.add(link);
-        const rules = sanitizeRules({ ...space.rules, domains: w.rules.domains, emails: w.rules.emails, exclusions: w.rules.exclusions, keywordRules: [] });
-        if (JSON.stringify(rules) !== JSON.stringify(space.rules)) rebuild.push(space.id);
-        spaces.push({ ...space, name: w.name.slice(0, 80) || space.name, description: w.description.slice(0, 300), rules, shared: { spaceId: link, role: w.role, orgDomain: w.orgDomain } });
-      }
-      for (const w of list) {
-        if (seen.has(w.spaceId)) continue;
-        const rules = sanitizeRules({ domains: w.rules.domains, emails: w.rules.emails, exclusions: w.rules.exclusions, keywordRules: [] });
-        const id = `shared:${w.spaceId}`;
-        spaces.push({
-          id,
-          name: w.name.slice(0, 80) || "Shared Space",
-          description: w.description.slice(0, 300),
-          thumb: defaultThumb(w.name, rules.domains),
-          rules,
-          muted: [],
-          pins: [],
-          closedLoops: [],
-          note: "",
-          offlineAttachments: false,
-          createdAt: now,
-          updatedAt: now,
-          backfill: emptyBackfill(),
-          shared: { spaceId: w.spaceId, role: w.role, orgDomain: w.orgDomain },
-        });
-        rebuild.push(id);
-      }
-      const live = liveSpaces(spaces);
-      return { spaces, selectedId: live.some((x) => x.id === prev.selectedId) ? prev.selectedId : (live[0]?.id ?? null) };
-    });
-    persist();
-    for (const id of rebuild) void buildSpace(id);
-  },
-
-  /** The solo Space I just shared is now linked to its shared Space on the server. */
-  linkShared(id: string, shared: NonNullable<Space["shared"]>) {
-    patchSpace(id, (s) => ({ ...s, shared, rules: { ...s.rules, keywordRules: [] } }));
-  },
-
-  /** Collaborative Spaces: hand-added threads (exact threads only). */
+  /** Hand-added threads (exact threads only). */
   setManualThreads(id: string, fn: (ids: string[]) => string[]) {
     patchSpace(id, (s) => {
       const next = [...new Set(fn(s.manualThreads ?? []))].slice(-2000);
@@ -558,7 +495,7 @@ export const spacesActions = {
     });
   },
 
-  /** Collaborative Spaces: threads any member excluded (from the server) plus my own pending exclusions. */
+  /** Threads kept out of this Space. */
   setExcludedThreads(id: string, ids: string[]) {
     const next = [...new Set(ids)].slice(-5000);
     const space = spaceById(id);
@@ -585,8 +522,7 @@ function scheduleCloudPush() {
 /**
  * Pull, merge (newer edit wins), save the merge locally, push what is newer here. Local stays the source
  * for startup and offline use; Supabase makes the same Spaces show up on any Mac signed in to this
- * Google account. Mail never leaves this Mac here: only a Collaborative Space the user joined shares
- * matching messages, through sharedStore.ts and the main process. Calendar events and topic indexes stay.
+ * Google account. Mail never leaves this Mac. Calendar events and topic indexes stay.
  */
 export function syncCloud(): Promise<void> {
   if (syncing) {
@@ -696,7 +632,7 @@ function runHistory(id: string): Promise<void> {
       const token = space.backfill.cursors[query];
       let page;
       try {
-        page = await api.spacesBackfill({ query, ...(token ? { pageToken: token } : {}), ...(space.shared ? { light: true } : {}) });
+        page = await api.spacesBackfill({ query, ...(token ? { pageToken: token } : {}) });
       } catch {
         await new Promise((r) => setTimeout(r, RETRY_MS));
         continue;

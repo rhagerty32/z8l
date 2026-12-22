@@ -6,7 +6,7 @@ import path from "node:path";
 const APP_NAME = "z8l";
 const BUNDLE_ID = "app.z8l.desktop";
 const TEAM_ID = "Y334ZZ5CZ4";
-const COPY_VERSION = "12";
+const COPY_VERSION = "13";
 const LSREGISTER =
   "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 const ICON_SIZES = [
@@ -187,6 +187,12 @@ export function resolveElectronBinary(desktopRoot, stockBinary) {
     run("plutil", ["-replace", "NSUserNotificationAlertStyle", "-string", "banner", plist]);
   } catch {
     run("plutil", ["-insert", "NSUserNotificationAlertStyle", "-string", "banner", plist]);
+  }
+  const micUsage = "z8l uses the microphone to dictate into a message. Speech stays on this Mac.";
+  try {
+    run("plutil", ["-replace", "NSMicrophoneUsageDescription", "-string", micUsage, plist]);
+  } catch {
+    run("plutil", ["-insert", "NSMicrophoneUsageDescription", "-string", micUsage, plist]);
   }
   try {
     installAppIcns(dest, desktopRoot);

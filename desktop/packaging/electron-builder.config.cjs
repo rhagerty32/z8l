@@ -34,6 +34,7 @@ module.exports = {
     ],
     extraResources: [
       { from: "helpers/z8l-reply-draft", to: "helpers/z8l-reply-draft" },
+      { from: "helpers/z8l-speech", to: "helpers/z8l-speech" },
       { from: "helpers/libz8l_snooze_notify.dylib", to: "helpers/libz8l_snooze_notify.dylib" },
       { from: "helpers/libz8l_app_icon.dylib", to: "helpers/libz8l_app_icon.dylib" },
       { from: "../Resources/AppIcons", to: "AppIcons" },
@@ -69,6 +70,10 @@ module.exports = {
       { target: "zip", arch: ["arm64"] },
     ],
     minimumSystemVersion: "12.0",
+    extendInfo: {
+      NSMicrophoneUsageDescription:
+        "z8l uses the microphone to dictate into a message. Speech stays on this Mac.",
+    },
     // electron-builder 27 moved the signing options under mac.sign. gatekeeperAssess is gone:
     // @electron/osx-sign 2 no longer runs `spctl --assess`, which is what `false` turned off.
     sign: {

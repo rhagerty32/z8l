@@ -77,6 +77,20 @@ export function messageTime(iso: string): string {
   return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
+/** True when two stamps fall in the same local minute. */
+export function sameClockMinute(a: string, b: string): boolean {
+  const left = new Date(a);
+  const right = new Date(b);
+  if (!Number.isFinite(left.getTime()) || !Number.isFinite(right.getTime())) return false;
+  return (
+    left.getFullYear() === right.getFullYear() &&
+    left.getMonth() === right.getMonth() &&
+    left.getDate() === right.getDate() &&
+    left.getHours() === right.getHours() &&
+    left.getMinutes() === right.getMinutes()
+  );
+}
+
 export function scheduledSendLabel(iso: string): string {
   const date = new Date(iso);
   if (!Number.isFinite(date.getTime())) return "Scheduled";

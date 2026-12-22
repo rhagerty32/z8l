@@ -106,6 +106,7 @@ import { LabelBatcher, type BatchEntry } from "./labelBatcher.js";
 import { buildFilterRule, describeFilter, isBlockFilter, type FilterDraft } from "./filterRules.js";
 import { attachmentOverLimit, attachmentTooLargeMessage, MAX_ATTACHMENT_BYTES } from "./attachmentLimit.js";
 import { LabelOutbox, OutboxRunner, intentLabels, knownFromMessages, type ArchiveIntent, type IntentKind } from "./labelOutbox.js";
+import { notifyIntentEnqueued } from "./deviceSync/opsHook.js";
 import { fileOutboxStorage } from "./labelOutboxStore.js";
 import { SendOutbox, fileSendOutboxStorage } from "./sendOutbox.js";
 import { unsubscribeMessage, type UnsubscribePayload } from "./unsubscribeRuntime.js";
@@ -376,7 +377,7 @@ class SyncWorker {
       onResult: (event) => broadcastToWindows("z8l:send-result", event),
     },
   );
-  private readonly outbox = new LabelOutbox(this.outboxStorage, realClock);
+  private readonly outbox = new LabelOutbox(this.outboxStorage, realClock, notifyIntentEnqueued);
   private readonly outboxRunner = new OutboxRunner(this.outbox, {
     clock: realClock,
     send: (intent, attempt) => this.sendIntent(intent, attempt.forceRefresh),
@@ -1724,9 +1725,7 @@ class SyncWorker {
   async backfillSpace(request: unknown): Promise<SpaceBackfillPage> {
     const parsed = spaceBackfillRequest(request);
     if (!parsed) return { ids: [], next: "", added: 0, error: "Bad backfill request" };
-    // Header pages stay at background priority, so a share's interactive fetches go first.
-    // The share hold lasts minutes after Gmail is idle. Refusing pages for that hold leaves
-    // Older history on placeholders with the meter at "Nothing is calling Gmail."
+    // Header pages stay at background priority so live mail stays first.
     this.noteSpaceWork();
     if (!this.live) return { ids: [], next: "", added: 0, skipped: true };
     const email = this.cache.account?.email;
@@ -1740,9 +1739,7 @@ class SyncWorker {
       const fresh = page.ids.filter((id) => !known.has(id));
       let added = 0;
       if (fresh.length > 0) {
-        // A shared Space asks for headers only. The share pass reads each full thread once, when it uploads it.
-        const detail = parsed.light ? "metadata" : SPACE_BACKFILL_DETAIL;
-        const mail = await GmailSync.hydrate(email, token, fresh, detail, Priority.background);
+        const mail = await GmailSync.hydrate(email, token, fresh, SPACE_BACKFILL_DETAIL, Priority.background);
         added = mail.conversations.length;
         if (added > 0) {
           this.ingest({ ...mail, replaceMessages: true });
@@ -2124,22 +2121,6 @@ class SyncWorker {
       });
     } catch (error) {
       console.log("[z8l] attachment fetch failed:", messageOf(error));
-      return null;
-    }
-  }
-
-  /** Raw bytes of one attachment for a Collaborative Space upload. Null when offline, missing or over `maxBytes`. */
-  async sharedAttachmentBytes(gmailMessageID: string, gmailAttachmentID: string, maxBytes: number): Promise<Buffer | null> {
-    if (!this.live || !tokenStore.load() || !gmailMessageID.trim() || !gmailAttachmentID.trim()) return null;
-    try {
-      return await this.withSendClient(async (client) => {
-        const att = await client.attachment(gmailMessageID.trim(), gmailAttachmentID.trim());
-        if (!att?.data) return null;
-        const bytes = decodeBase64Url(att.data);
-        return bytes.length === 0 || bytes.length > maxBytes ? null : bytes;
-      });
-    } catch (error) {
-      console.log("[z8l] shared attachment fetch failed:", messageOf(error));
       return null;
     }
   }

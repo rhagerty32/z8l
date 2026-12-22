@@ -1,5 +1,5 @@
-import { BookOpen, ChartColumn, CircleUser, Keyboard, List, PanelLeft, PenLine, Plug, SlidersHorizontal, SunMoon, Tag, Users } from "lucide-react";
-import { settingsFindsMatching, settingsQueryMatches } from "../settingsKeyboard";
+import { BookOpen, ChartColumn, CircleUser, Keyboard, List, PanelLeft, PenLine, Plug, SlidersHorizontal, Smartphone, SunMoon, Tag, Users } from "lucide-react";
+import { settingsFindId, settingsFindsMatching, settingsQueryMatches, type SettingsFind } from "../settingsKeyboard";
 import { actions, type AppState, type SettingsSection } from "../store";
 
 export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: string; icon: typeof SunMoon }[] = [
@@ -13,6 +13,7 @@ export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: 
   { id: "labels", label: "Labels", keywords: "tags color hotkey sidebar show hide", icon: Tag },
   { id: "review", label: "Review Window", keywords: "reviewers delay quiet hours", icon: Users },
   { id: "integrations", label: "Plugins", keywords: "integrations slack hubspot grok Muse linear issue ticktick todo", icon: Plug },
+  { id: "devices", label: "Devices", keywords: "phone sync pair pairing qr iphone mobile transfer wifi lan unpair", icon: Smartphone },
   { id: "stats", label: "Stats for nerds", keywords: "stats nerds activity heatmap recipients hours volume emails per day", icon: ChartColumn },
   { id: "accounts", label: "Account", keywords: "google sign-in sign out mailbox sync backfill download folder downloads history storage local search hybrid semantic index updates version build drive", icon: CircleUser },
 ];
@@ -27,6 +28,29 @@ export function pointerMovedToSettingsChrome(next: EventTarget | null): boolean 
 }
 
 const SIDEBAR_FOOTER = new Set<SettingsSection>(["stats", "accounts"]);
+
+function SettingsFindRow({
+  item,
+  selected,
+  onOpen,
+}: {
+  item: SettingsFind;
+  selected: boolean;
+  onOpen?: (id: string) => void;
+}) {
+  const id = settingsFindId(item.label);
+  return (
+    <button
+      className={["settings-find-row", selected ? "is-selected" : ""].filter(Boolean).join(" ")}
+      type="button"
+      data-settings-find-hit={id}
+      onClick={() => onOpen?.(id)}
+    >
+      <span>{item.label}</span>
+      <small>{settingsSectionLabel(item.section)}</small>
+    </button>
+  );
+}
 
 function SettingsNavRow({
   section,
@@ -71,17 +95,22 @@ export function SettingsSidebar({
   state,
   query = "",
   selectedKey,
+  selectedFindId,
   onSelectKey,
+  onOpenFind,
   onPointerSelectionEnd,
 }: {
   state: AppState;
   query?: string;
   selectedKey?: string | null;
+  selectedFindId?: string | null;
   onSelectKey?: (key: string) => void;
+  onOpenFind?: (id: string) => void;
   /** Pointer left the nav without entering another row. Restore keyboard selection. */
   onPointerSelectionEnd?: () => void;
 }) {
-  const findSections = new Set(settingsFindsMatching(query).map((item) => item.section));
+  const finds = settingsFindsMatching(query);
+  const findSections = new Set(finds.map((item) => item.section));
   const sections = SETTINGS_SECTIONS.filter(
     (section) => settingsQueryMatches(query, section.label, section.keywords) || findSections.has(section.id),
   );
@@ -92,6 +121,18 @@ export function SettingsSidebar({
     <aside className="settings-sidebar">
       <nav id="settings-section-nav" className="settings-sidebar-menu" aria-label="Preference sections">
         <div className="settings-sidebar-nav">
+          {query.trim() && finds.length > 0 ? (
+            <div className="settings-find-list">
+              {finds.map((item) => (
+                <SettingsFindRow
+                  key={settingsFindId(item.label)}
+                  item={item}
+                  selected={selectedFindId === settingsFindId(item.label)}
+                  onOpen={onOpenFind}
+                />
+              ))}
+            </div>
+          ) : null}
           {sections.length === 0 ? <p className="settings-nav-empty">No sections match</p> : null}
           {main.map((section) => (
             <SettingsNavRow key={section.id} section={section} {...rowProps} />

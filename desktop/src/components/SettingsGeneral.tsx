@@ -23,7 +23,7 @@ import { sendTestNotification } from "../mailNotifications";
 import { conversationTitle } from "../format";
 import { desktopAPI, type AppUpdateStatus } from "../desktopApi";
 import { defaultInboxNav } from "../inboxSort";
-import { settingsFindId } from "../settingsKeyboard";
+import { settingsFindId, settingsFindsMatching, settingsFindUnfold } from "../settingsKeyboard";
 import { version as appBuild } from "../../package.json";
 import { isUiPreviewEnv, updatePreview } from "../uiPreview";
 import { updateRowView } from "../updateRow";
@@ -131,10 +131,22 @@ export function SettingsGeneral({ state }: { state: AppState }) {
   }, [page]);
 
   useEffect(() => {
+    const onUnfold = (event: Event) => {
+      const detail = (event as CustomEvent<string>).detail;
+      if (detail === "muted-threads" || detail === "muted-senders") setPage(detail);
+    };
+    window.addEventListener("z8l-settings-unfold", onUnfold);
+    return () => window.removeEventListener("z8l-settings-unfold", onUnfold);
+  }, []);
+
+  useEffect(() => {
     const input = paneRef.current?.closest(".settings-modal")?.querySelector<HTMLInputElement>(".settings-modal-filter input");
     if (!input) return;
     const onInput = () => {
-      if (input.value.trim()) setPage(null);
+      const hits = settingsFindsMatching(input.value);
+      const unfold = hits[0] ? settingsFindUnfold(hits[0]) : null;
+      if (unfold) setPage(unfold);
+      else if (input.value.trim()) setPage(null);
     };
     input.addEventListener("input", onInput);
     return () => input.removeEventListener("input", onInput);
@@ -583,7 +595,7 @@ export function AppleIntelligenceSetting() {
       note={
         status && !status.available
           ? status.help
-          : "On-device drafting, auto-fill suggestions, and summaries. Turn this off to stop all Apple Intelligence features in z8l."
+          : "On-device dictation, drafting, auto-fill suggestions, and summaries. Turn this off to stop all Apple Intelligence features in z8l."
       }
       extra={
         <PrefSwitch
@@ -595,6 +607,11 @@ export function AppleIntelligenceSetting() {
     >
       {ai.enabled ? (
         <div className="pref-control-stack">
+          <ToggleRow
+            label="Dictation"
+            on={ai.dictation}
+            onChange={(on) => patch({ dictation: on })}
+          />
           <ToggleRow
             label="Drafted replies"
             on={ai.draftedReplies}

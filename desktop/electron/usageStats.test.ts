@@ -30,6 +30,7 @@ function harness(overrides: Partial<UsageStatsDeps> = {}) {
     config: () => CONFIG,
     appVersion: "0.1.32",
     osVersion: "15.2",
+    platform: "macos",
     now: () => now,
     fetchImpl: async (url, init) => {
       calls.push({ url: String(url), init: init ?? {} });
@@ -43,6 +44,7 @@ function harness(overrides: Partial<UsageStatsDeps> = {}) {
     appVersion: "0.1.32",
     osVersion: "15.2",
     arch: "arm64",
+    platform: "macos",
     now: () => now,
     newId: () => "11111111-2222-4333-8444-555555555555",
   };
@@ -118,10 +120,11 @@ test("aggregation and day rollover", async () => {
     assert.equal(body.emails_sent, 3);
     assert.equal(body.plugin_muse, 2);
     assert.equal(body.plugin_slack, 0);
+    assert.equal(body.platform, "macos");
     // No free-form fields in the payload.
     assert.deepEqual(Object.keys(body).sort(), [
       "app_version", "day", "emails_received", "emails_sent", "errors", "install_id", "launches",
-      "macos_version", "plugin_grok", "plugin_hubspot", "plugin_linear", "plugin_muse",
+      "macos_version", "platform", "plugin_grok", "plugin_hubspot", "plugin_linear", "plugin_muse",
       "plugin_slack", "plugin_ticktick", "session_minutes",
     ]);
   } finally {

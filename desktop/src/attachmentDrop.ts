@@ -15,6 +15,7 @@ import {
   type ThreadDrop,
 } from "./localFileDrop";
 import { actions, getState } from "./store";
+import { threadOpenedByFileDrop } from "./threadFileDrop";
 
 /** Prefer this window's copy of the message so bytes already cached here are reused. */
 function dragInThisWindow(drag: AttachmentDrag): AttachmentDrag {
@@ -61,7 +62,16 @@ async function addOsFilesToThread(
   for (const file of added) actions().addDraftAttachment(threadID, file);
   const state = getState();
   // A subthread is already on screen. Opening it as the main thread removes the return bar.
-  if (!stay && (state.selectedID !== threadID || state.composing)) actions().selectConversation(threadID);
+  if (
+    threadOpenedByFileDrop({
+      stay,
+      selectedID: state.selectedID,
+      composing: state.composing,
+      threadID,
+    })
+  ) {
+    actions().selectConversation(threadID);
+  }
   return true;
 }
 

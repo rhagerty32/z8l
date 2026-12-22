@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { PANEL_LAYOUT, readPanelWidth } from "./panelLayout.ts";
+import { PANEL_LAYOUT, readPanelWidth, sidebarDragHides } from "./panelLayout.ts";
 
 test("readPanelWidth uses the designed default when nothing is stored", () => {
   assert.equal(readPanelWidth(null, "sidebar"), PANEL_LAYOUT.sidebar.default);
@@ -13,6 +13,12 @@ test("readPanelWidth keeps an explicit width and clamps the rest", () => {
   assert.equal(readPanelWidth(0, "sidebar"), PANEL_LAYOUT.sidebar.min);
   assert.equal(readPanelWidth("nope", "inspector"), PANEL_LAYOUT.inspector.default);
   assert.equal(readPanelWidth(900, "conversationList"), PANEL_LAYOUT.conversationList.max);
+});
+
+test("dragging the sidebar past its minimum width hides it", () => {
+  assert.equal(sidebarDragHides(PANEL_LAYOUT.sidebar.min), false);
+  assert.equal(sidebarDragHides(PANEL_LAYOUT.sidebar.min - 1), true);
+  assert.equal(sidebarDragHides(PANEL_LAYOUT.sidebar.default), false);
 });
 
 test("the list opens wide enough to show a full subject", () => {

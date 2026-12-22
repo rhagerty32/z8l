@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { settingsEscapeAction, settingsFindId, settingsFindsMatching, settingsQueryMatches } from "./settingsKeyboard.ts";
+import {
+  requestSettingsTarget,
+  resolveSettingsTarget,
+  settingsEscapeAction,
+  settingsFindId,
+  settingsFindUnfold,
+  settingsFindsMatching,
+  settingsQueryMatches,
+  getSettingsTarget,
+} from "./settingsKeyboard.ts";
 
 test("escape backs out of a section, then a filter, then closes", () => {
   assert.equal(settingsEscapeAction({ query: "", inPane: true, nested: true }), "ignore");
@@ -44,4 +53,20 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsFindsMatching("dark mode")[0]?.label, "Color mode");
   assert.equal(settingsFindsMatching("signature")[0]?.section, "compose");
   assert.equal(settingsFindsMatching("integrations").length > 0, true);
+});
+
+test("a settings target id opens that row, and an old id follows the rename", () => {
+  assert.equal(resolveSettingsTarget("quiet-hours")?.label, "Quiet hours");
+  assert.equal(resolveSettingsTarget("quiet-hours")?.section, "review");
+  assert.equal(resolveSettingsTarget("slash")?.label, "Slash commands");
+  assert.equal(resolveSettingsTarget("slash")?.section, "compose");
+  assert.equal(resolveSettingsTarget("team")?.label, "Your team");
+  assert.equal(resolveSettingsTarget("team")?.section, "reading");
+  assert.equal(resolveSettingsTarget("no-such-row"), null);
+  assert.equal(settingsFindUnfold(resolveSettingsTarget("muted-threads")!), "muted-threads");
+  assert.equal(settingsFindUnfold(resolveSettingsTarget("quiet-hours")!), null);
+  requestSettingsTarget("slash");
+  assert.equal(getSettingsTarget(), "slash-commands");
+  requestSettingsTarget(null);
+  assert.equal(getSettingsTarget(), null);
 });

@@ -100,9 +100,9 @@ test("dismissal parsing tolerates junk", () => {
 });
 
 test("peek cover fits line count, zero when off or dismissed", () => {
-  assert.equal(summaryPeekCover(true, false, 1), 48);
-  assert.equal(summaryPeekCover(true, false, 2), 66);
-  assert.equal(summaryPeekCover(true, false, 0), 48);
+  assert.equal(summaryPeekCover(true, false, 1), 100);
+  assert.equal(summaryPeekCover(true, false, 2), 118);
+  assert.equal(summaryPeekCover(true, false, 0), 100);
   assert.equal(summaryPeekCover(false, false, 2), 0);
   assert.equal(summaryPeekCover(true, true, 2), 0);
 });

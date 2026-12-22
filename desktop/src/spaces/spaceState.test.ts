@@ -16,7 +16,7 @@ import {
   gmailLabelTerm,
 } from "./spaceBackfill.ts";
 import { defaultThumb, monogramLetter, nextThumbSource, reconcileThumb, sameSiteIcon, swatchFor, thumbCandidates, thumbOptions } from "./spaceThumb.ts";
-import { sanitizeSpace } from "./spaceSanitize.ts";
+import { recoverFormerSharedSpaces, sanitizeSpace } from "./spaceSanitize.ts";
 import { canSync, liveSpaces, mergeCloud, rowToSpace, spaceToRow, TOMBSTONE_KEEP_MS } from "./spaceCloud.ts";
 import { rules, space } from "./spaceTestKit.ts";
 import { emptyBackfill } from "./spaceTypes.ts";
@@ -48,18 +48,10 @@ test("two-stage backfill: local pass, then resumable history, then done", () => 
   assert.equal(buildStages(s, { granted: false, done: false }).percent, 100);
 });
 
-test("a shared Space searches all mail once, then only new rules", () => {
-  const done = space({
-    rules: rules({ domains: ["evolutionpgs.com"] }),
-    shared: { spaceId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", role: "owner", orgDomain: "spotparking.com" },
-  });
-  const legacy = { ...done, backfill: finishHistory({ rules: done.rules, backfill: done.backfill }, 0, 1) };
-  assert.equal(legacy.backfill.coveredKey.includes("share:full"), false);
-  const again = pendingQueries(legacy);
-  assert.equal(again.length, 1);
-  assert.equal(again[0].includes("newer_than"), false);
+test("a finished Space backfill does not search again until a rule is new", () => {
+  const done = space({ rules: rules({ domains: ["evolutionpgs.com"] }) });
   const full = { ...done, backfill: finishHistory(done, 0, 1) };
-  assert.ok(full.backfill.coveredKey.includes("share:full"));
+  assert.equal(full.backfill.coveredKey.includes("share:full"), false);
   assert.deepEqual(pendingQueries(full), []);
 });
 
@@ -123,6 +115,42 @@ test("sanitizeSpace drops junk and keeps tombstones", () => {
   assert.equal(s!.name, "EPGS");
   assert.equal(s!.deletedAt, 5);
   assert.ok(s!.note.length <= 4000);
+});
+
+test("sanitizeSpace keeps an owner Space as solo and turns a joined mirror into a solo Space", () => {
+  const mirror = sanitizeSpace({
+    id: "shared:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    name: "EPGS",
+    rules: { domains: ["evolutionpgs.com"], emails: [], exclusions: [], keywordRules: [] },
+  });
+  assert.ok(mirror);
+  assert.equal(mirror!.id.startsWith("shared:"), false);
+  assert.match(mirror!.id, /^[0-9a-f-]{36}$/i);
+  assert.equal(mirror!.name, "EPGS");
+  const owner = sanitizeSpace({
+    id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    name: "EPGS",
+    updatedAt: 2_000,
+    shared: { spaceId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", role: "owner", orgDomain: "spotparking.com" },
+    manualThreads: ["t1"],
+  });
+  assert.ok(owner);
+  assert.equal("shared" in owner!, false);
+  assert.deepEqual(owner!.manualThreads, ["t1"]);
+  assert.ok(owner!.updatedAt > 2_000, "unlink bumps updatedAt so a solo tombstone cannot hide the Space");
+});
+
+test("recoverFormerSharedSpaces revives a tombstoned Space that sharing had replaced", () => {
+  const local = [
+    space({ id: "ba5f84cc-8fe4-4346-ab8b-ba6ff967f61e", name: "United" }),
+    space({ id: "c92e54bf-c240-45b4-b07e-f2f55fa5d273", name: "EPGS", deletedAt: 5, updatedAt: 5 }),
+  ];
+  const next = recoverFormerSharedSpaces(local, [{ name: "EPGS", description: "", rules: { domains: ["evolutionpgs.com"], emails: [], exclusions: [] } }]);
+  const epgs = next.find((s) => s.name === "EPGS");
+  assert.ok(epgs);
+  assert.equal(epgs!.deletedAt, undefined);
+  assert.equal(epgs!.id, "c92e54bf-c240-45b4-b07e-f2f55fa5d273");
+  assert.equal(next.filter((s) => !s.deletedAt).map((s) => s.name).sort().join(","), "EPGS,United");
 });
 
 test("cloud rows round-trip; backfill never leaves the Mac", () => {

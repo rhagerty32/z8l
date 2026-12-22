@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { stepPersonItem } from "../personPopoverNav";
 import {
@@ -7,11 +7,18 @@ import {
   consumeSettingsNav,
   peekSettingsNav,
   resolveSettingsReturn,
+  consumeSettingsTargetFocus,
+  getSettingsTarget,
+  getSettingsTargetGen,
+  requestSettingsTarget,
+  resolveSettingsTarget,
   settingsEscapeAction,
   settingsFindId,
+  settingsFindUnfold,
   settingsFindsMatching,
   settingsQueryMatches,
   subscribeSettingsNav,
+  subscribeSettingsTarget,
   type SettingsNavRequest,
 } from "../settingsKeyboard";
 import {
@@ -149,6 +156,9 @@ function SettingsModalView({ state }: { state: AppState }) {
   const [query, setQuery] = useState(previewSeed.query);
   const queryRef = useRef(query);
   queryRef.current = query;
+  const hadQuery = useRef(false);
+  const targetId = useSyncExternalStore(subscribeSettingsTarget, getSettingsTarget, () => null);
+  const targetGen = useSyncExternalStore(subscribeSettingsTarget, getSettingsTargetGen, () => 0);
   const [selectedKey, setSelectedKey] = useState<string | null>("close");
   const preview = state.settingsSection === "theme";
   const sectionTitle = settingsSectionLabel(state.settingsSection);
@@ -242,12 +252,39 @@ function SettingsModalView({ state }: { state: AppState }) {
   const closeRef = useRef(close);
   closeRef.current = close;
 
+  const openFind = (id: string, focus = false) => {
+    const find = resolveSettingsTarget(id);
+    if (!find) return;
+    if (state.settingsSection !== find.section) actions().selectSettingsSection(find.section);
+    requestSettingsTarget(settingsFindId(find.label), focus);
+  };
+
   useEffect(() => {
-    const findSections = new Set(settingsFindsMatching(query).map((item) => item.section));
+    const q = query.trim();
+    if (!q) {
+      if (hadQuery.current) requestSettingsTarget(null);
+      hadQuery.current = false;
+      return;
+    }
+    hadQuery.current = true;
+    const hits = settingsFindsMatching(q);
+    if (!hits[0]) {
+      requestSettingsTarget(null);
+      return;
+    }
+    requestSettingsTarget(settingsFindId(hits[0].label));
+    actions().selectSettingsSection(hits[0].section);
+    setSelectedKey(hits[0].section);
+  }, [query]);
+
+  useEffect(() => {
+    const hits = settingsFindsMatching(query);
+    const findSections = new Set(hits.map((item) => item.section));
     const visible = SETTINGS_SECTIONS.filter(
       (section) => settingsQueryMatches(query, section.label, section.keywords) || findSections.has(section.id),
     );
     if (!visible.length) return;
+    if (hits[0] && hits[0].section === state.settingsSection) return;
     if (!visible.some((section) => section.id === state.settingsSection)) {
       actions().selectSettingsSection(visible[0].id);
       setSelectedKey(visible[0].id);
@@ -263,8 +300,37 @@ function SettingsModalView({ state }: { state: AppState }) {
       .map((item) => root.querySelector<HTMLElement>(`[data-settings-find="${CSS.escape(settingsFindId(item.label))}"]`))
       .filter((el): el is HTMLElement => Boolean(el));
     for (const node of nodes) node.classList.add("is-settings-hit");
-    nodes[0]?.scrollIntoView({ block: "start" });
-  }, [query, state.settingsSection]);
+    const target = targetId ? resolveSettingsTarget(targetId) : null;
+    const sameSection = target != null && target.section === state.settingsSection;
+    const focusId = sameSection && target ? settingsFindId(target.label) : null;
+    if (sameSection && target) {
+      const unfold = settingsFindUnfold(target);
+      if (unfold) window.dispatchEvent(new CustomEvent("z8l-settings-unfold", { detail: unfold }));
+    }
+    const focus = consumeSettingsTargetFocus();
+    const reveal = () => {
+      const matches = focusId
+        ? [...root.querySelectorAll<HTMLElement>(`[data-settings-find="${CSS.escape(focusId)}"]`)]
+        : [];
+      const node = matches.at(-1) ?? nodes[0];
+      if (!node) return;
+      let parent: HTMLElement | null = node.parentElement;
+      while (parent) {
+        if (parent instanceof HTMLDetailsElement) parent.open = true;
+        parent = parent.parentElement;
+      }
+      node.classList.add("is-settings-hit");
+      node.scrollIntoView({ block: "start" });
+      if (!focus) return;
+      const control = node.querySelector<HTMLElement>(
+        "input, button, select, textarea, [role='switch'], [role='radio'], a[href]",
+      );
+      (control ?? node).focus({ preventScroll: true });
+    };
+    reveal();
+    const frame = window.requestAnimationFrame(reveal);
+    return () => window.cancelAnimationFrame(frame);
+  }, [query, state.settingsSection, targetId, targetGen]);
 
   useLayoutEffect(() => {
     let frame = 0;
@@ -401,9 +467,27 @@ function SettingsModalView({ state }: { state: AppState }) {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target instanceof HTMLElement ? event.target : null;
     if (target?.dataset.settingsKey === "filter") {
-      const navs = settingsNavRows(dialogRef.current);
+      const finds = settingsFindsMatching(query);
       const down = event.key === "ArrowDown" || event.key === "Home" || event.key === "End";
       const up = event.key === "ArrowUp";
+      if ((down || up) && finds.length) {
+        event.preventDefault();
+        event.stopPropagation();
+        const ids = finds.map((item) => settingsFindId(item.label));
+        const current = ids.indexOf(getSettingsTarget() ?? "");
+        const moveKey = event.key === "ArrowUp" ? "ArrowUp" : event.key === "ArrowDown" ? "ArrowDown" : event.key;
+        const next = finds[stepPersonItem(ids.length, current, moveKey)];
+        if (next) openFind(settingsFindId(next.label));
+        return;
+      }
+      if ((event.key === "Enter" || event.key === "ArrowRight") && finds.length && !event.shiftKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        const id = getSettingsTarget() ?? settingsFindId(finds[0].label);
+        openFind(id, true);
+        return;
+      }
+      const navs = settingsNavRows(dialogRef.current);
       if ((down || up) && navs.length) {
         event.preventDefault();
         event.stopPropagation();
@@ -604,7 +688,9 @@ function SettingsModalView({ state }: { state: AppState }) {
               state={state}
               query={query}
               selectedKey={selectedKey}
+              selectedFindId={targetId}
               onSelectKey={setSelectedKey}
+              onOpenFind={(id) => openFind(id, true)}
               onPointerSelectionEnd={releasePointerSelection}
             />
           </div>

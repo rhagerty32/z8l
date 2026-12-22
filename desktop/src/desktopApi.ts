@@ -17,6 +17,48 @@ export type GmailUsage = {
 
 export type SearchMailRequest = { query: string; more?: boolean };
 
+/** Mirrors electron/deviceSync/service.ts DeviceSyncStatus (kept local so the renderer tsconfig stays node-free). */
+export type DeviceSyncPeer = {
+  deviceId: string;
+  name: string;
+  identityPub: string;
+  pairedAt: number;
+  lastSyncAt: number | null;
+};
+
+export type DeviceSyncStatus = {
+  deviceId: string;
+  deviceName: string;
+  peers: DeviceSyncPeer[];
+  connectedPeerId: string | null;
+  pairing: {
+    qrPayload: string;
+    expiresAt: number;
+    confirmCode: string | null;
+    peerName: string | null;
+  } | null;
+  progress: {
+    peerDeviceId: string;
+    peerName: string;
+    preparing: boolean;
+    receivedChunks: number;
+    totalChunks: number;
+    totalBytes: number;
+    emailCount: number;
+  } | null;
+  lastError: string | null;
+};
+
+export type DeviceSyncRemoteOp = {
+  id: string;
+  device: string;
+  lamport: number;
+  wall: number;
+  type: string;
+  target: string;
+  payload: Record<string, unknown>;
+};
+
 /** Older files for the command bar: Gmail mail with a file that matches `query`, cached so local search finds them. */
 export type SearchFilesRequest = { query: string };
 
@@ -383,6 +425,20 @@ export type DraftStatus = {
   help: string;
 };
 
+export type DictationStatus = {
+  available: boolean;
+  help: string;
+};
+
+export type DictationStart = { ok: true } | { ok: false; help: string };
+
+export type DictationUiEvent =
+  | { type: "ready" }
+  | { type: "phase"; message: string }
+  | { type: "update"; text: string; stable: string }
+  | { type: "error"; message: string }
+  | { type: "end" };
+
 export type DraftReplyResult = {
   kind: string;
   body: string;
@@ -574,39 +630,6 @@ export type GmailPushStatus = {
   lastNotificationAt?: number;
 };
 
-/** Collaborative Spaces rows as PostgREST returns them; the renderer sanitizes (sharedSpaceModel.ts). */
-export type SharedRowWire = Record<string, unknown>;
-export type SharedSpaceWire = {
-  space: SharedRowWire;
-  me: SharedRowWire | null;
-  members: SharedRowWire[];
-  invites: SharedRowWire[];
-  messages: SharedRowWire[];
-  attachments: SharedRowWire[];
-  sources: SharedRowWire[];
-  pins: SharedRowWire[];
-  blobs: SharedRowWire[];
-  activity: SharedRowWire[];
-  overrides: SharedRowWire[];
-  labels: SharedRowWire[];
-};
-export type SharedSnapshotWire = { userId: string | null; hd: string | null | undefined; spaces: SharedSpaceWire[]; invites: SharedRowWire[] };
-export type SharedSyncReportWire = {
-  committed: number;
-  have: number;
-  refused: Record<string, number>;
-  unshared: number;
-  roots: Record<string, string>;
-  excluded: string[];
-  error?: string;
-  /** Shareable mail is still on this Mac, so the pass should run again. */
-  again?: boolean;
-};
-export type SharedThreadPlanWire = {
-  rootKey: string;
-  messages: { key: string; from: string; fromName: string; sentAt: string; snippet: string; refusal: string | null }[];
-};
-
 export type SyncPart = "all" | "mail" | "labels" | "drafts" | "counts";
 
 export type FilterDraftWire = {
@@ -696,6 +719,8 @@ export type DesktopAPI = {
   queueSend?: (payload: SendMailPayload, delayMs: number) => Promise<{ id: string; deadline: number }>;
   /** Undo a queued send. False when it already left. */
   cancelQueuedSend?: (id: string) => Promise<boolean>;
+  /** Send every durable queued message now. Used by the undo-window Send now action. */
+  flushQueuedSends?: () => Promise<void>;
   listQueuedSends?: () => Promise<QueuedSendRecord[]>;
   /** Failed queued sends awaiting draft restore. */
   listFailedSends?: () => Promise<QueuedSendRecord[]>;
@@ -733,7 +758,7 @@ export type DesktopAPI = {
   spacesSave?: (spaces: unknown[]) => Promise<{ ok: true; saved: number } | { ok: false; error: string }>;
   spacesBytes?: () => Promise<number>;
   /** One background-priority Gmail page for a Space's history pass. */
-  spacesBackfill?: (request: { query: string; pageToken?: string; light?: boolean }) => Promise<SpaceBackfillPageWire>;
+  spacesBackfill?: (request: { query: string; pageToken?: string }) => Promise<SpaceBackfillPageWire>;
   /**
    * Google Calendar on the one signed-in account. `access`: none, read (calendar.readonly, from
    * Spaces) or events (calendar.events: also RSVP). `calendarGrant` asks for calendar.events.
@@ -755,18 +780,6 @@ export type DesktopAPI = {
   spacesCloudPull?: () => Promise<SpacesCloudResult<{ rows: Record<string, unknown>[]; settings: Record<string, unknown> | null; userId: string }>>;
   spacesCloudPush?: (rows: Record<string, unknown>[]) => Promise<SpacesCloudResult<{ written: number }>>;
   spacesCloudSettings?: (settings: Record<string, unknown>) => Promise<SpacesCloudResult<{ saved: true }>>;
-  /** Collaborative Spaces (shared-spaces.sqlite cache; Postgres through RLS; R2 through spaces-share). */
-  sharedSnapshot?: () => Promise<SharedSnapshotWire | null>;
-  sharedPull?: () => Promise<SpacesCloudResult<{ snapshot: SharedSnapshotWire }>>;
-  sharedRpc?: (name: string, args: Record<string, unknown>) => Promise<SpacesCloudResult<{ data: unknown }>>;
-  sharedAction?: (route: string, body: Record<string, unknown>) => Promise<SpacesCloudResult<{ data: unknown }>>;
-  sharedSync?: (
-    spaceId: string,
-    threads: { threadId: string; subject: string; mailbox?: string; reason: "rule" | "manual" }[],
-  ) => Promise<SharedSyncReportWire | SpacesCloudResult<Record<string, never>>>;
-  sharedThread?: (spaceId: string, threadId: string, subject: string) => Promise<SharedThreadPlanWire | null>;
-  sharedBody?: (spaceId: string, blobId: string) => Promise<SpacesCloudResult<{ body?: { text: string; html?: string }; archived?: string }>>;
-  sharedFile?: (spaceId: string, blobId: string) => Promise<SpacesCloudResult<{ dataURL?: string; byteCount?: number; archived?: string }>>;
   /** Gmail filters that mark new mail read, so the sidebar can show a check. */
   autoReadFilters?: () => Promise<AutoReadStatus>;
   /** Create or delete the mark-read filter for one sidebar stream. Existing mail is unchanged. */
@@ -830,10 +843,24 @@ export type DesktopAPI = {
   saveContactOverrides?: (overrides: Record<string, unknown>) => Promise<Record<string, unknown>>;
   loadContactNotes?: () => Promise<Record<string, unknown>>;
   saveContactNotes?: (notes: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  /** Settings › Devices: paired phones, pairing QR state, transfer progress. */
+  deviceSyncStatus?: () => Promise<DeviceSyncStatus>;
+  deviceSyncAddPhone?: () => Promise<DeviceSyncStatus>;
+  deviceSyncCancelPairing?: () => Promise<DeviceSyncStatus>;
+  deviceSyncUnpair?: (deviceId: string) => Promise<DeviceSyncStatus>;
+  onDeviceSyncStatus?: (callback: (status: DeviceSyncStatus) => void) => () => void;
+  /** Remote ops main could not apply itself (waiting/draft/settings, uncached threads). */
+  onDeviceSyncOps?: (callback: (ops: DeviceSyncRemoteOp[]) => void) => () => void;
   /** Contact page history/files/stats folded from the local mail cache. No Gmail traffic. */
   contactHistory?: (email: string) => Promise<ContactHistory>;
   draftStatus?: () => Promise<DraftStatus>;
   draftReply?: (prompt: string) => Promise<DraftReplyResult>;
+  /** On-device streaming dictation. Audio stays on this Mac. */
+  dictationStatus?: () => Promise<DictationStatus>;
+  dictationStart?: () => Promise<DictationStart>;
+  dictationStop?: () => Promise<void>;
+  dictationAudio?: (pcm: ArrayBuffer) => void;
+  onDictation?: (callback: (event: DictationUiEvent) => void) => () => void;
   /** On-device Apple Intelligence summary, cached in SQLite until the thread changes. */
   summary?: (request: SummaryRequest) => Promise<SummaryOutcome>;
   hubspotStatus?: () => Promise<{ configured: boolean }>;
@@ -1117,6 +1144,8 @@ export type SpacesSnapshotWire = {
   events: CalendarEventWire[];
   calendarDismissed: boolean;
   eventsFetchedAt: number | null;
+  /** Leftover shared-Space cache rows, used once to restore a solo Space after sharing is removed. */
+  formerShared?: { name: string; description?: string; rules?: { domains?: string[]; emails?: string[]; exclusions?: string[] } }[];
 };
 
 export type SpaceBackfillPageWire = {

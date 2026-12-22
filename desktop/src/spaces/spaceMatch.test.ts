@@ -324,7 +324,7 @@ test("topics: phrases across subjects, '&' joins, stop words and the Space name 
   assert.ok(!topics.some((t) => t.label === "Revenue Share"));
 });
 
-test("Collaborative Spaces: an excluded thread is out whatever the rules say; a hand-added one is in (never from Trash)", () => {
+test("an excluded thread is out whatever the rules say; a hand-added one is in (never from Trash)", () => {
   const r = rules({ domains: ["evolutionpgs.com"] });
   const res = matchSpace({ rules: r, excludedThreads: ["fees"], manualThreads: ["personal", "binned"] }, {
     conversations: [

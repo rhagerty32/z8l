@@ -77,6 +77,8 @@ export function sanitizeSpace(raw: unknown): Space | null {
   const id = str(r.id, 80);
   const name = str(r.name, 80).trim();
   if (!id || !name) return null;
+  // Joined shared Spaces lived only as local mirrors. Keep the Space as a solo filter over this Mac's mail.
+  const localId = id.startsWith("shared:") ? newLocalId() : id;
   const rulesRaw = (r.rules ?? {}) as Record<string, unknown>;
   const rules = sanitizeRules({
     domains: strs(rulesRaw.domains),
@@ -84,8 +86,11 @@ export function sanitizeSpace(raw: unknown): Space | null {
     exclusions: strs(rulesRaw.exclusions),
     keywordRules: keywordRules(rulesRaw.keywordRules),
   });
+  const savedAt = num(r.updatedAt) ?? Date.now();
+  // An owner Space that was linked keeps its local id. Bump the edit time so a solo tombstone cannot hide it.
+  const updatedAt = r.shared ? Math.max(savedAt + 1, Date.now()) : savedAt;
   return {
-    id,
+    id: localId,
     name,
     description: str(r.description, 300),
     thumb: thumbOf(r.thumb, name, rules.domains),
@@ -97,22 +102,77 @@ export function sanitizeSpace(raw: unknown): Space | null {
     noteEditedAt: num(r.noteEditedAt),
     offlineAttachments: r.offlineAttachments === true,
     createdAt: num(r.createdAt) ?? Date.now(),
-    updatedAt: num(r.updatedAt) ?? Date.now(),
+    updatedAt,
     ...(num(r.deletedAt) ? { deletedAt: num(r.deletedAt) } : {}),
     backfill: backfill(r.backfill),
-    ...sharedFields(r),
+    ...localThreadFields(r),
   };
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function newLocalId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  const hex = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16));
+  hex[12] = "4";
+  hex[16] = ((parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
+  const h = hex.join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
 
-/** Collaborative Space link and the hand-added / excluded thread lists. Malformed values are dropped. */
-function sharedFields(r: Record<string, unknown>): Pick<Space, "shared" | "manualThreads" | "excludedThreads"> {
-  const out: Pick<Space, "shared" | "manualThreads" | "excludedThreads"> = {};
-  const sh = r.shared as Record<string, unknown> | undefined;
-  if (sh && typeof sh === "object" && typeof sh.spaceId === "string" && UUID.test(sh.spaceId)) {
-    out.shared = { spaceId: sh.spaceId.toLowerCase(), role: sh.role === "owner" ? "owner" : "member", orgDomain: str(sh.orgDomain, 253).toLowerCase() };
+export type FormerSharedSpace = {
+  name: string;
+  description?: string;
+  rules?: { domains?: string[]; emails?: string[]; exclusions?: string[] };
+};
+
+/**
+ * Sharing hid some solo Spaces behind a shared copy. After the share UI is gone, revive a
+ * tombstoned Space with the same name, or add a solo Space from the leftover shared cache.
+ */
+export function recoverFormerSharedSpaces(local: Space[], cached: FormerSharedSpace[]): Space[] {
+  const out = local.map((space) => ({ ...space }));
+  const liveNames = new Set(out.filter((space) => !space.deletedAt).map((space) => space.name.trim().toLowerCase()));
+  for (const item of cached) {
+    const name = item.name.trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (liveNames.has(key)) continue;
+    const tomb = out.find((space) => space.deletedAt && space.name.trim().toLowerCase() === key);
+    const now = Date.now();
+    if (tomb) {
+      const { deletedAt: _drop, ...rest } = tomb;
+      Object.assign(tomb, rest, { deletedAt: undefined, updatedAt: Math.max(now, tomb.updatedAt + 1) });
+      delete tomb.deletedAt;
+    } else {
+      const rules = sanitizeRules({
+        domains: item.rules?.domains ?? [],
+        emails: item.rules?.emails ?? [],
+        exclusions: item.rules?.exclusions ?? [],
+        keywordRules: [],
+      });
+      out.push({
+        id: newLocalId(),
+        name: name.slice(0, 80),
+        description: (item.description ?? "").slice(0, 300),
+        thumb: defaultThumb(name, rules.domains),
+        rules,
+        muted: [],
+        pins: [],
+        closedLoops: [],
+        note: "",
+        offlineAttachments: false,
+        createdAt: now,
+        updatedAt: now,
+        backfill: emptyBackfill(),
+      });
+    }
+    liveNames.add(key);
   }
+  return out;
+}
+
+/** Hand-added and excluded thread lists. Malformed values are dropped. */
+function localThreadFields(r: Record<string, unknown>): Pick<Space, "manualThreads" | "excludedThreads"> {
+  const out: Pick<Space, "manualThreads" | "excludedThreads"> = {};
   const manual = strs(r.manualThreads).slice(0, 2000);
   if (manual.length) out.manualThreads = manual;
   const excluded = strs(r.excludedThreads).slice(0, 5000);

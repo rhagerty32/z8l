@@ -1,3 +1,4 @@
+import { timedFetch } from "./fetchTimeout.js";
 import type { GoHighLevelCredentials } from "./gohighlevelToken.js";
 
 export type { GoHighLevelCredentials };
@@ -45,7 +46,9 @@ class GoHighLevelError extends Error {
   }
 }
 
-type FetchImpl = typeof fetch;
+type FetchImpl = (input: string | URL, init?: RequestInit) => Promise<Response>;
+
+const defaultFetch: FetchImpl = (input, init) => timedFetch(input, init);
 
 async function loadStoredCredentials(): Promise<GoHighLevelCredentials | null> {
   const { gohighlevelTokenStore } = await import("./gohighlevelToken.js");
@@ -63,7 +66,7 @@ async function credentials(override?: GoHighLevelCredentials): Promise<GoHighLev
 async function ghlJson<T>(
   path: string,
   init: RequestInit = {},
-  fetchImpl: FetchImpl = fetch,
+  fetchImpl: FetchImpl = defaultFetch,
   override?: GoHighLevelCredentials,
 ): Promise<T> {
   const creds = await credentials(override);
@@ -140,7 +143,7 @@ export async function gohighlevelStatus(): Promise<{ configured: boolean; locati
 export async function verifyAndSaveGoHighLevel(
   token: string,
   locationId: string,
-  fetchImpl: FetchImpl = fetch,
+  fetchImpl: FetchImpl = defaultFetch,
 ): Promise<{ configured: boolean; locationId: string }> {
   const next = { token: token.trim(), locationId: locationId.trim() };
   if (!next.token || !next.locationId) {
@@ -168,7 +171,7 @@ export async function disconnectGoHighLevel(): Promise<{ configured: boolean; lo
 
 export async function searchGoHighLevelContacts(
   query: string,
-  fetchImpl: FetchImpl = fetch,
+  fetchImpl: FetchImpl = defaultFetch,
   override?: GoHighLevelCredentials,
 ): Promise<GoHighLevelContact[]> {
   const creds = await credentials(override);
@@ -188,14 +191,14 @@ export async function searchGoHighLevelContacts(
 
 export async function lookupGoHighLevelContacts(
   emails: string[],
-  fetchImpl: FetchImpl = fetch,
+  fetchImpl: FetchImpl = defaultFetch,
   override?: GoHighLevelCredentials,
 ): Promise<GoHighLevelContact[]> {
   const unique = [...new Set(emails.map((email) => email.trim().toLowerCase()).filter(Boolean))].slice(0, 8);
   const found: GoHighLevelContact[] = [];
   for (const email of unique) {
     const matches = await searchGoHighLevelContacts(email, fetchImpl, override).catch(() => []);
-    const exact = matches.find((contact) => contact.email.toLowerCase() === email) ?? matches[0];
+    const exact = matches.find((contact) => contact.email.toLowerCase() === email);
     if (exact && !found.some((contact) => contact.id === exact.id)) found.push(exact);
   }
   return found;
@@ -203,7 +206,7 @@ export async function lookupGoHighLevelContacts(
 
 export async function upsertGoHighLevelContact(
   input: GoHighLevelUpsertInput,
-  fetchImpl: FetchImpl = fetch,
+  fetchImpl: FetchImpl = defaultFetch,
   override?: GoHighLevelCredentials,
 ): Promise<GoHighLevelContact> {
   const creds = await credentials(override);
@@ -232,7 +235,7 @@ export async function upsertGoHighLevelContact(
 export async function addGoHighLevelNote(
   contactId: string,
   body: string,
-  fetchImpl: FetchImpl = fetch,
+  fetchImpl: FetchImpl = defaultFetch,
   override?: GoHighLevelCredentials,
 ): Promise<void> {
   const creds = await credentials(override);
@@ -247,7 +250,7 @@ export async function addGoHighLevelNote(
 export async function addGoHighLevelTags(
   contactId: string,
   tags: string[],
-  fetchImpl: FetchImpl = fetch,
+  fetchImpl: FetchImpl = defaultFetch,
   override?: GoHighLevelCredentials,
 ): Promise<string[]> {
   const creds = await credentials(override);
@@ -264,7 +267,7 @@ export async function addGoHighLevelTags(
 
 export async function createGoHighLevelTask(
   input: GoHighLevelTaskInput,
-  fetchImpl: FetchImpl = fetch,
+  fetchImpl: FetchImpl = defaultFetch,
   override?: GoHighLevelCredentials,
 ): Promise<{ id: string; title: string }> {
   const creds = await credentials(override);
@@ -287,7 +290,7 @@ export async function createGoHighLevelTask(
 }
 
 export async function listGoHighLevelWorkflows(
-  fetchImpl: FetchImpl = fetch,
+  fetchImpl: FetchImpl = defaultFetch,
   override?: GoHighLevelCredentials,
 ): Promise<GoHighLevelWorkflow[]> {
   const creds = await credentials(override);
@@ -309,7 +312,7 @@ export async function listGoHighLevelWorkflows(
 export async function enrollGoHighLevelWorkflow(
   contactId: string,
   workflowId: string,
-  fetchImpl: FetchImpl = fetch,
+  fetchImpl: FetchImpl = defaultFetch,
   override?: GoHighLevelCredentials,
 ): Promise<void> {
   const creds = await credentials(override);
@@ -330,7 +333,7 @@ export type GoHighLevelLogPayload = {
 /** Log a sent email as a note on each matched recipient contact. Unmatched recipients are skipped. */
 export async function logGoHighLevelEmail(
   payload: GoHighLevelLogPayload,
-  fetchImpl: FetchImpl = fetch,
+  fetchImpl: FetchImpl = defaultFetch,
   override?: GoHighLevelCredentials,
 ): Promise<number> {
   if (!override && !(await gohighlevelConfigured())) return 0;

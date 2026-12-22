@@ -153,18 +153,21 @@ export function summaryPeekVisible(state: SummaryState): boolean {
  * Scroll clearance reserved above the composer for the peek strip. The
  * strip's height fits its content: padding-top 10px + lines × 18.2px
  * (13px × 1.4) + padding-bottom 32px, minus the 24px tucked behind the
- * composer card, plus a 12px gap to the last message — 48px for one
- * line, 66px for two. The line count comes from the rendered strip
+ * composer card, plus a 64px gap to the last message — 100px for one
+ * line, 118px for two. The line count comes from the rendered strip
  * (data-lines), so clearance changes only when a summary loads or
  * rewraps, never on hover/pin lift. Before the strip mounts (probe /
  * loading delay) the one-line value is reserved: the prompt targets a
  * single sentence, and the skeleton strip is one line tall, so the
  * common case never shifts; a two-line summary grows clearance with the
  * strip at load. Off/dismissed reserves nothing.
+ *
+ * The 64px gap keeps the last line above the strip when the composer
+ * rests at one line.
  */
 export function summaryPeekCover(enabled: boolean, dismissed: boolean, lines: number): number {
   if (!enabled || dismissed) return 0;
-  return lines >= 2 ? 66 : 48;
+  return lines >= 2 ? 118 : 100;
 }
 
 /**

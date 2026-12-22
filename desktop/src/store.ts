@@ -17,6 +17,7 @@ import { readLayoutMode } from "./verticalLayout";
 import { noteThreadOpened } from "./replyFocus";
 import { OtpAutoArchiveScheduler } from "./otpAutoArchive.ts";
 import { noteOpenedThread } from "./viewHistory";
+import { requestSettingsTarget, resolveSettingsTarget, settingsFindId } from "./settingsKeyboard";
 import { messagesForList } from "./conversationFace";
 import { conversationTitle, snippet } from "./format";
 import {
@@ -221,7 +222,8 @@ export type SettingsSection =
   | "review"
   | "sidebar"
   | "threadlist"
-  | "reading";
+  | "reading"
+  | "devices";
 
 /** Pre-reorganization section ids (deep links, view history) land on their new home. */
 const LEGACY_SETTINGS_SECTIONS: Record<string, SettingsSection> = {
@@ -229,6 +231,8 @@ const LEGACY_SETTINGS_SECTIONS: Record<string, SettingsSection> = {
   threads: "reading",
   signature: "compose",
   slash: "compose",
+  appearance: "theme",
+  plugins: "integrations",
 };
 
 const SETTINGS_SECTIONS = new Set<string>([
@@ -244,6 +248,7 @@ const SETTINGS_SECTIONS = new Set<string>([
   "sidebar",
   "threadlist",
   "reading",
+  "devices",
 ]);
 
 export function resolveSettingsSection(section: string): SettingsSection {
@@ -3624,20 +3629,6 @@ export async function boot() {
         meta: snapshot.messages,
         ...fixtures.previewSelection(spacesSeed.mode),
       });
-      // Collaborative Spaces frames (Figma 311:295172): `?spaces=shared-*`.
-      if (spacesSeed.mode.startsWith("shared-")) {
-        const shared = await import("./uiPreviewShared");
-        const { seedSharedPreview } = await import("./spaces/sharedStore");
-        const seed = shared.sharedPreviewSeed(spacesSeed.mode);
-        set({ people: { ...getState().people, ...shared.previewPeople() } });
-        if (seed.linkEpgs) {
-          const { getSpacesState } = await import("./spaces/spacesStore");
-          seedSpacesPreview({ spaces: getSpacesState().spaces.map((sp) => (sp.id === fixtures.PREVIEW_SPACE_IDS.epgs ? shared.linkPreviewSpace(sp) : sp)) });
-        }
-        (window as unknown as { __z8lSharedPlans?: unknown; __z8lLeavePreview?: unknown }).__z8lSharedPlans = seed.plans;
-        (window as unknown as { __z8lLeavePreview?: unknown }).__z8lLeavePreview = seed.leave;
-        seedSharedPreview(seed.state);
-      }
       // Keep a seeded settings modal open over Spaces.
       const settingsWasOpen = state.settingsOpen;
       actions().openSpaces();
@@ -5664,12 +5655,20 @@ export function actions() {
 
     /** Send everything in the undo window now (offline-queue "Send now"). */
     flushSendQueue() {
+      let flushDurable = false;
       for (const job of [...queuedSends.values()]) {
+        if (job.durable) {
+          // The main-process outbox still owns this payload. Flushing it
+          // there sends once; calling job.flush() would send a second copy.
+          flushDurable = true;
+          continue;
+        }
         if (job.timer) clearTimeout(job.timer);
         queuedSends.delete(job.messageID);
         forgetMailboxUndo(`send:${job.messageID}`);
         job.flush();
       }
+      if (flushDurable) void desktopAPI()?.flushQueuedSends?.();
       syncQueuedSendIDs();
       failedSendCount = 0;
       syncSendQueue();
@@ -5775,7 +5774,13 @@ export function actions() {
     },
 
     openSettings(section: SettingsSection | string = "general") {
-      set({ settingsOpen: true, composing: false, settingsSection: resolveSettingsSection(section) });
+      const find = resolveSettingsTarget(section);
+      requestSettingsTarget(find ? settingsFindId(find.label) : null, Boolean(find));
+      set({
+        settingsOpen: true,
+        composing: false,
+        settingsSection: find?.section ?? resolveSettingsSection(section),
+      });
     },
 
     selectSettingsSection(section: SettingsSection | string) {

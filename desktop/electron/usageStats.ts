@@ -54,6 +54,8 @@ export type UsageStatsDeps = {
   config: () => RelayConfig | null;
   appVersion: string;
   osVersion: string;
+  /** Live column accepts `macos` or `ios`. This desktop app reports `macos`. */
+  platform: string;
   fetchImpl?: FetchImpl;
   now?: () => number;
 };
@@ -208,6 +210,7 @@ export type UsageStatsPayload = {
   install_id: string;
   app_version: string;
   macos_version: string;
+  platform: string;
   emails_sent: number;
   emails_received: number;
   errors: number;
@@ -232,6 +235,7 @@ export function usagePayload(
     install_id: installId,
     app_version: deps.appVersion.slice(0, 64),
     macos_version: deps.osVersion.slice(0, 64),
+    platform: deps.platform.slice(0, 32),
     emails_sent: counters.emails_sent,
     emails_received: counters.emails_received,
     errors: counters.errors,

@@ -5,7 +5,7 @@
  */
 
 export type AppleIntelligencePrefs = {
-  /** Master switch. Off means no model calls at all. */
+  /** Master switch. Off means no on-device model calls at all. */
   enabled: boolean;
   /** On-device AI prompts: composer button, slash item, command palette. */
   draftedReplies: boolean;
@@ -13,6 +13,8 @@ export type AppleIntelligencePrefs = {
   replySuggestions: boolean;
   /** Thread summaries: the peek strip above the composer. */
   summaries: boolean;
+  /** Composer dictation. Speech stays on this Mac. */
+  dictation: boolean;
 };
 
 export const DEFAULT_APPLE_INTELLIGENCE_PREFS: AppleIntelligencePrefs = {
@@ -20,6 +22,7 @@ export const DEFAULT_APPLE_INTELLIGENCE_PREFS: AppleIntelligencePrefs = {
   draftedReplies: true,
   replySuggestions: true,
   summaries: true,
+  dictation: true,
 };
 
 export function sanitizeAppleIntelligencePrefs(value: unknown): AppleIntelligencePrefs {
@@ -39,10 +42,11 @@ export function sanitizeAppleIntelligencePrefs(value: unknown): AppleIntelligenc
       typeof raw.draftedReplies === "boolean" ? draftedReplies : DEFAULT_APPLE_INTELLIGENCE_PREFS.replySuggestions,
     ),
     summaries: bool(raw.summaries, DEFAULT_APPLE_INTELLIGENCE_PREFS.summaries),
+    dictation: bool(raw.dictation, DEFAULT_APPLE_INTELLIGENCE_PREFS.dictation),
   };
 }
 
-export type AppleIntelligenceFeature = "draftedReplies" | "replySuggestions" | "summaries";
+export type AppleIntelligenceFeature = "draftedReplies" | "replySuggestions" | "summaries" | "dictation";
 
 /** A feature runs only when the master switch and its own switch are on. */
 export function appleIntelligenceFeatureEnabled(

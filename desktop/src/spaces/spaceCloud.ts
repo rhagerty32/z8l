@@ -151,10 +151,9 @@ export function liveSpaces(spaces: Space[]): Space[] {
   return spaces.filter((space) => !space.deletedAt);
 }
 
-/** Machine-local Collaborative Space fields a cloud row never carries. */
-function localOnly(space: Space): Pick<Space, "shared" | "manualThreads" | "excludedThreads"> {
+/** Machine-local Space fields a cloud row never carries. */
+function localOnly(space: Space): Pick<Space, "manualThreads" | "excludedThreads"> {
   return {
-    ...(space.shared ? { shared: space.shared } : {}),
     ...(space.manualThreads ? { manualThreads: space.manualThreads } : {}),
     ...(space.excludedThreads ? { excludedThreads: space.excludedThreads } : {}),
   };

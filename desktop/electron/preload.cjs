@@ -112,6 +112,7 @@ contextBridge.exposeInMainWorld("z8l", {
   sendMail: (payload) => ipcRenderer.invoke("z8l:send-mail", payload),
   queueSend: (payload, delayMs) => ipcRenderer.invoke("z8l:queue-send", payload, delayMs),
   cancelQueuedSend: (id) => ipcRenderer.invoke("z8l:cancel-queued-send", id),
+  flushQueuedSends: () => ipcRenderer.invoke("z8l:flush-queued-sends"),
   listQueuedSends: () => ipcRenderer.invoke("z8l:list-queued-sends"),
   listFailedSends: () => ipcRenderer.invoke("z8l:list-failed-sends"),
   ackFailedSend: (id) => ipcRenderer.invoke("z8l:ack-failed-send", id),
@@ -153,14 +154,6 @@ contextBridge.exposeInMainWorld("z8l", {
   spacesCloudPull: () => ipcRenderer.invoke("z8l:spaces-cloud-pull"),
   spacesCloudPush: (rows) => ipcRenderer.invoke("z8l:spaces-cloud-push", rows),
   spacesCloudSettings: (settings) => ipcRenderer.invoke("z8l:spaces-cloud-settings", settings),
-  sharedSnapshot: () => ipcRenderer.invoke("z8l:shared-snapshot"),
-  sharedPull: () => ipcRenderer.invoke("z8l:shared-pull"),
-  sharedRpc: (name, args) => ipcRenderer.invoke("z8l:shared-rpc", name, args),
-  sharedAction: (route, body) => ipcRenderer.invoke("z8l:shared-action", route, body),
-  sharedSync: (spaceId, threads) => ipcRenderer.invoke("z8l:shared-sync", spaceId, threads),
-  sharedThread: (spaceId, threadId, subject) => ipcRenderer.invoke("z8l:shared-thread", spaceId, threadId, subject),
-  sharedBody: (spaceId, blobId) => ipcRenderer.invoke("z8l:shared-body", spaceId, blobId),
-  sharedFile: (spaceId, blobId) => ipcRenderer.invoke("z8l:shared-file", spaceId, blobId),
   setAutoRead: (target, on) => ipcRenderer.invoke("z8l:set-auto-read", target, on),
   listFilterRules: () => ipcRenderer.invoke("z8l:list-filter-rules"),
   createFilterRule: (draft) => ipcRenderer.invoke("z8l:create-filter-rule", draft),
@@ -191,9 +184,32 @@ contextBridge.exposeInMainWorld("z8l", {
   saveContactOverrides: (overrides) => ipcRenderer.invoke("z8l:contact-overrides:save", overrides),
   loadContactNotes: () => ipcRenderer.invoke("z8l:contact-notes:load"),
   saveContactNotes: (notes) => ipcRenderer.invoke("z8l:contact-notes:save", notes),
+  deviceSyncStatus: () => ipcRenderer.invoke("z8l:device-sync-status"),
+  deviceSyncAddPhone: () => ipcRenderer.invoke("z8l:device-sync-add-phone"),
+  deviceSyncCancelPairing: () => ipcRenderer.invoke("z8l:device-sync-cancel-pairing"),
+  deviceSyncUnpair: (deviceId) => ipcRenderer.invoke("z8l:device-sync-unpair", deviceId),
+  onDeviceSyncStatus: (callback) => {
+    const handler = (_event, status) => callback(status);
+    ipcRenderer.on("z8l:device-sync-status", handler);
+    return () => ipcRenderer.removeListener("z8l:device-sync-status", handler);
+  },
+  onDeviceSyncOps: (callback) => {
+    const handler = (_event, ops) => callback(ops);
+    ipcRenderer.on("z8l:device-sync-ops", handler);
+    return () => ipcRenderer.removeListener("z8l:device-sync-ops", handler);
+  },
   contactHistory: (email) => ipcRenderer.invoke("z8l:contact-history", email),
   draftStatus: () => ipcRenderer.invoke("z8l:draft-status"),
   draftReply: (prompt) => ipcRenderer.invoke("z8l:draft-reply", prompt),
+  dictationStatus: () => ipcRenderer.invoke("z8l:dictation-status"),
+  dictationStart: () => ipcRenderer.invoke("z8l:dictation-start"),
+  dictationStop: () => ipcRenderer.invoke("z8l:dictation-stop"),
+  dictationAudio: (pcm) => ipcRenderer.send("z8l:dictation-audio", pcm),
+  onDictation: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on("z8l:dictation", handler);
+    return () => ipcRenderer.removeListener("z8l:dictation", handler);
+  },
   summary: (request) => ipcRenderer.invoke("z8l:summary", request),
   hubspotStatus: () => ipcRenderer.invoke("z8l:hubspot-status"),
   hubspotSetToken: (token) => ipcRenderer.invoke("z8l:hubspot-set-token", token),

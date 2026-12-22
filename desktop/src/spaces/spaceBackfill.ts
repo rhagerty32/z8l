@@ -64,9 +64,8 @@ export function historyQueries(rules: SpaceRules, keys?: string[], opts?: { newe
 }
 
 /** Queries still to run: new rules not yet started, plus any with a saved page token. */
-export function pendingQueries(space: Pick<Space, "rules" | "backfill"> & { shared?: unknown }): string[] {
-  // A shared Space that finished under the old 90-day search runs once more, with no date cap.
-  const keys = space.shared && !space.backfill.coveredKey.includes("share:full") ? rulesKey(space.rules) : newRuleKeys(space);
+export function pendingQueries(space: Pick<Space, "rules" | "backfill">): string[] {
+  const keys = newRuleKeys(space);
   const fresh = historyQueries(space.rules, keys);
   const cursors = space.backfill.cursors;
   return fresh.filter((q) => cursors[q] !== "");
@@ -77,13 +76,11 @@ export function startLocal(backfill: SpaceBackfill, now: number): SpaceBackfill 
 }
 
 /** Stage 1 done. Goes to history when Gmail has anything new to search, else straight to done. */
-function coveredKeys(space: { rules: Space["rules"]; shared?: unknown }): string[] {
-  const keys = rulesKey(space.rules);
-  if (space.shared) keys.push("share:full");
-  return keys;
+function coveredKeys(space: { rules: Space["rules"] }): string[] {
+  return rulesKey(space.rules);
 }
 
-export function finishLocal(space: Pick<Space, "rules" | "backfill"> & { shared?: unknown }, found: number, ms: number, now: number): SpaceBackfill {
+export function finishLocal(space: Pick<Space, "rules" | "backfill">, found: number, ms: number, now: number): SpaceBackfill {
   const base = { ...space.backfill, localFound: found, localMs: Math.max(0, Math.round(ms)) };
   if (pendingQueries({ ...space, backfill: base }).length === 0) {
     return { ...base, status: "done", coveredKey: coveredKeys(space), finishedAt: now };
@@ -97,7 +94,7 @@ export function recordPage(backfill: SpaceBackfill, query: string, next: string,
 }
 
 /** Every query finished: remember what was covered, forget the cursors. */
-export function finishHistory(space: Pick<Space, "rules" | "backfill"> & { shared?: unknown }, meetings: number, now: number): SpaceBackfill {
+export function finishHistory(space: Pick<Space, "rules" | "backfill">, meetings: number, now: number): SpaceBackfill {
   return { ...space.backfill, status: "done", coveredKey: coveredKeys(space), cursors: {}, finishedAt: now, meetingsMatched: meetings };
 }
 

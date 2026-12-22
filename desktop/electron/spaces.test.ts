@@ -158,7 +158,7 @@ test("history backfill never fetches full bodies, so the 7-day body rule is unto
   assert.equal(out.t[1].body.length, 5000);
   assert.equal(spaceBackfillRequest({ query: "x".repeat(MAX_SPACE_QUERY + 1) }), null);
   assert.deepEqual(spaceBackfillRequest({ query: " from:a.com ", pageToken: "" }), { query: "from:a.com" });
-  assert.deepEqual(spaceBackfillRequest({ query: "from:a.com", light: true }), { query: "from:a.com", light: true });
+  assert.deepEqual(spaceBackfillRequest({ query: "from:a.com" }), { query: "from:a.com" });
 });
 
 test("thread meta for Spaces carries headers and a short excerpt, never HTML or bytes", () => {

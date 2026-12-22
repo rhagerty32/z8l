@@ -1,5 +1,5 @@
 import { slackTokenStore } from "./slackToken.js";
-import { timedFetch } from "./fetchTimeout.js";
+import { timedFetch, UPLOAD_FETCH_TIMEOUT_MS } from "./fetchTimeout.js";
 import { slackOAuthConfigured } from "./slackOAuth.js";
 
 export type SlackConversation = {
@@ -263,11 +263,15 @@ async function uploadFile(args: {
     length: args.bytes.length,
   });
 
-  const upload = await timedFetch(urlPayload.upload_url, {
-    method: "POST",
-    headers: { "Content-Type": args.mimeType || "application/octet-stream" },
-    body: new Uint8Array(args.bytes),
-  });
+  const upload = await timedFetch(
+    urlPayload.upload_url,
+    {
+      method: "POST",
+      headers: { "Content-Type": args.mimeType || "application/octet-stream" },
+      body: new Uint8Array(args.bytes),
+    },
+    UPLOAD_FETCH_TIMEOUT_MS,
+  );
   if (!upload.ok) {
     throw new SlackError(`Slack file upload failed (${upload.status}).`);
   }

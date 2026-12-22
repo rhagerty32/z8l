@@ -96,7 +96,7 @@ export type Message = {
   attachments: Attachment[];
   gmailMessageID?: string;
   rfcMessageID?: string;
-  /** Normalized single Message-ID from In-Reply-To. Collaborative Spaces use it to honour thread exclusions. */
+  /** Normalized single Message-ID from In-Reply-To. */
   rfcInReplyTo?: string;
   quotedBody?: string;
   signatureBody?: string;

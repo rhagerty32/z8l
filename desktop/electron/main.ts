@@ -1,10 +1,9 @@
-import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, screen, session, shell, type IpcMainInvokeEvent, type NativeImage, type WebContents } from "electron";
+import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, safeStorage, screen, session, shell, type IpcMainInvokeEvent, type NativeImage, type WebContents } from "electron";
 import fs from "node:fs";
 import os from "node:os";
 import { AttachmentFileDragStore, decodeAttachmentDataURL } from "./attachmentFileDrag.js";
 import { downloadPathAllowed, isSilentDownloadURL, resolveDownloadDir, uniqueSavePath } from "./downloadSave.js";
 import { registerSpacesIpc } from "./spacesIpc.js";
-import { registerSharedSpacesIpc } from "./sharedSpacesIpc.js";
 import { fileDragIconFor, preloadFileDragIcons, rememberFileDragIcon } from "./fileDragIcon.js";
 import { readClipboardFiles } from "./clipboardRead.js";
 import { readDroppedFile } from "./droppedFile.js";
@@ -62,6 +61,13 @@ import {
   type SnoozeNotificationPayload,
 } from "./scheduledNotifications.js";
 import { draftStatus, generateDraftReply, generateSummary } from "./appleIntelligence.js";
+import {
+  dictationStatus,
+  installDictationPermissions,
+  startDictation,
+  stopDictation,
+  writeDictationPcm,
+} from "./speechDictation.js";
 import { getOrGenerateSummary, type SummaryRequest } from "./summaries.js";
 import {
   hubspotConfigured,
@@ -143,7 +149,10 @@ import {
 import { NotificationOpenRouter } from "./notificationOpenRouter.js";
 import { loadContactNotes, saveContactNotes, setContactNotesPath } from "./contactNotesStore.js";
 import { loadContactOverrides, saveContactOverrides, setContactOverridesPath } from "./contactOverridesStore.js";
-import { contactNotesPath, contactOverridesPath, prefsPath, userDataDir } from "./paths.js";
+import { blobsDir, contactNotesPath, contactOverridesPath, deviceSyncIdentityPath, mailDbPath, prefsPath, userDataDir } from "./paths.js";
+import { DeviceSyncService, identityFileIO } from "./deviceSync/service.js";
+import { registerDeviceSyncIpc } from "./deviceSync/ipc.js";
+import { createRemoteOpApplier } from "./deviceSync/applyOps.js";
 import { installAppLog, installCrashHandlers } from "./appLog.js";
 import {
   captureCrash,
@@ -460,6 +469,7 @@ function crashDeps(): CrashReportingDeps {
     appVersion: app.getVersion(),
     osVersion: telemetryOsVersion(),
     arch: process.arch,
+    platform: "macos",
     homeDir: os.homedir(),
     logFile: crashLogFile,
   };
@@ -472,6 +482,7 @@ function usageDeps(): UsageStatsDeps {
     config: () => relayConfig.get(),
     appVersion: app.getVersion(),
     osVersion: telemetryOsVersion(),
+    platform: "macos",
   };
 }
 
@@ -531,12 +542,7 @@ async function countedPlugin<T>(plugin: string, run: () => Promise<T>): Promise<
   const result = await run();
   const ok =
     result == null || typeof result !== "object" || !("ok" in result) || (result as { ok: unknown }).ok !== false;
-  if (ok) {
-    const counted = countUsage(usageDeps(), { plugin });
-    console.log(`[z8l] usage: plugin ${plugin} ${counted ? "counted" : "not counted (opted out or unconfigured)"}`);
-  } else {
-    console.log(`[z8l] usage: plugin ${plugin} not counted (action failed)`);
-  }
+  if (ok) countUsage(usageDeps(), { plugin });
   return result;
 }
 
@@ -801,7 +807,51 @@ function isSharedAttachmentDrag(value: unknown): boolean {
   return true;
 }
 
+let deviceSync: DeviceSyncService | null = null;
+
+/** Mac side of phone sync: pairing, LAN snapshot, op-log. See electron/deviceSync/. */
+function deviceSyncService(): DeviceSyncService {
+  deviceSync ??= new DeviceSyncService({
+    userDataDir: userDataDir(),
+    snapshotPaths: {
+      mailDbPath: mailDbPath(),
+      blobsDir: blobsDir(),
+      prefsPath: prefsPath(),
+      contactNotesPath: contactNotesPath(),
+      stagingParent: userDataDir(),
+    },
+    identityIO: identityFileIO(deviceSyncIdentityPath(), {
+      encryptionAvailable: () => safeStorage.isEncryptionAvailable(),
+      encrypt: (text) => safeStorage.encryptString(text),
+      decrypt: (raw) => safeStorage.decryptString(raw),
+    }),
+    accountEmail: () => syncWorker.signedInAccount(),
+    applyRemoteOps: createRemoteOpApplier({
+      mutations: {
+        conversationIdForThread: (threadId) =>
+          syncWorker.conversationRefs().find((ref) => ref.gmailThreadID === threadId)?.id ?? null,
+        systemLabelId: (name) =>
+          (syncWorker.bootstrap().gmailLabels ?? []).find(
+            (label) => label.name.toLowerCase() === name.toLowerCase(),
+          )?.id ?? null,
+        archive: (id) => syncWorker.archive(id),
+        unarchive: (id) => syncWorker.unarchive(id),
+        trash: (id) => syncWorker.trash(id),
+        untrash: (id) => syncWorker.untrash(id, undefined),
+        markRead: (id) => syncWorker.markRead(id),
+        markUnread: (id) => syncWorker.markUnread(id),
+        setStarred: (id, starred) => syncWorker.setStarred(id, starred),
+        setThreadUserLabels: (id, add, remove) => syncWorker.setThreadUserLabels(id, add, remove),
+      },
+      onRendererOps: (ops) => broadcastToWindows("z8l:device-sync-ops", ops),
+    }),
+    onStatus: (status) => broadcastToWindows("z8l:device-sync-status", status),
+  });
+  return deviceSync;
+}
+
 function registerIpc() {
+  registerDeviceSyncIpc(ipcMain, deviceSyncService());
   ipcMain.handle("z8l:bootstrap", () => syncWorker.bootstrap());
   ipcMain.handle("z8l:google-sign-in", () => syncWorker.signIn());
   ipcMain.handle("z8l:google-sign-out", () => syncWorker.signOut());
@@ -824,7 +874,6 @@ function registerIpc() {
   );
   ipcMain.handle("z8l:search-files", (_event, request: unknown) => syncWorker.searchFiles(request));
   registerSpacesIpc(ipcMain, syncWorker);
-  registerSharedSpacesIpc(ipcMain, syncWorker);
   ipcMain.handle("z8l:message-rfc-id", (_event, conversationID: unknown, messageID: unknown) =>
     typeof conversationID === "string" && typeof messageID === "string"
       ? syncWorker.resolveMessageID(conversationID, messageID)
@@ -906,6 +955,7 @@ function registerIpc() {
     syncWorker.queueSend(payload, typeof delayMs === "number" ? delayMs : 5000),
   );
   ipcMain.handle("z8l:cancel-queued-send", (_event, id: string) => syncWorker.cancelQueuedSend(id));
+  ipcMain.handle("z8l:flush-queued-sends", () => syncWorker.flushQueuedSends());
   ipcMain.handle("z8l:list-queued-sends", () => syncWorker.listQueuedSends());
   ipcMain.handle("z8l:list-failed-sends", () => syncWorker.listFailedSends());
   ipcMain.handle("z8l:ack-failed-send", (_event, id: string) => syncWorker.ackFailedSend(id));
@@ -1032,6 +1082,17 @@ function registerIpc() {
   );
   ipcMain.handle("z8l:draft-status", () => draftStatus());
   ipcMain.handle("z8l:draft-reply", (_event, prompt: string) => generateDraftReply(prompt));
+  ipcMain.handle("z8l:dictation-status", () => dictationStatus());
+  ipcMain.handle("z8l:dictation-start", (event) => {
+    const sender = event.sender;
+    return startDictation((payload) => {
+      if (!sender.isDestroyed()) sender.send("z8l:dictation", payload);
+    });
+  });
+  ipcMain.handle("z8l:dictation-stop", () => {
+    stopDictation();
+  });
+  ipcMain.on("z8l:dictation-audio", (_event, payload: unknown) => writeDictationPcm(payload));
   ipcMain.handle("z8l:summary", (_event, payload: unknown) => {
     const body = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
     const request: SummaryRequest = {
@@ -1510,6 +1571,7 @@ app.whenReady().then(() => {
   syncMailWatchAgent(readMailWatchPrefs().enabled);
   preloadFileDragIcons(path.join(app.getPath("temp"), "z8l-drag-icons"));
   stripImageReferrers(session.defaultSession);
+  installDictationPermissions(session.defaultSession);
   installSilentDownloads();
   protocol.handle(AVATAR_SCHEME, (request) => {
     const file = avatarFileForRequest(request.url);
@@ -1548,6 +1610,7 @@ app.whenReady().then(() => {
     setTimeout(syncApnsPresence, 0);
   });
   typing.start();
+  void deviceSyncService().start();
   syncWorker.restore();
   startTypingBench();
   startLocalSearch({ onMailboxChange: (fn) => syncWorker.onMailboxChange(fn), signedInAccount: () => syncWorker.signedInAccount() });
@@ -1603,6 +1666,7 @@ app.on("before-quit", (event) => {
   attachmentFiles?.clear();
   clearAppPresence();
   syncWorker.flushCache();
+  deviceSync?.stop();
   typing.stop();
   if (apnsQuietSent) return;
   apnsQuietSent = true;

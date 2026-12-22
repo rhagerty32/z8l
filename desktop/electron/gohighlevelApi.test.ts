@@ -54,6 +54,15 @@ test("lookup prefers the exact email match", async () => {
   assert.equal(contacts[0]?.id, "c1");
 });
 
+test("lookup ignores a fuzzy hit that is not the requested email", async () => {
+  const fetchImpl = (async () =>
+    jsonResponse({
+      contacts: [{ id: "c0", email: "other@example.com" }],
+    })) as typeof fetch;
+  const contacts = await lookupGoHighLevelContacts(["sam@example.com"], fetchImpl, creds);
+  assert.deepEqual(contacts, []);
+});
+
 test("upsert posts location, email, and tags", async () => {
   let body = "";
   const fetchImpl = (async (_input: string | URL, init?: RequestInit) => {

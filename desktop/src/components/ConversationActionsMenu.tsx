@@ -28,7 +28,7 @@ import { formatShortcut, getBinding } from "../shortcuts";
 import { selfEmailSet } from "../person";
 import { sortLabels } from "../labelStorage";
 import { LabelTagIcon } from "./LabelTag";
-import { SpaceMenuItems } from "./spaces/SharedLite";
+import { SpaceMenuItems } from "./spaces/SpaceMenuItems";
 import { conversationHasTodo, resolveTodoLabelId, sidebarUserLabels } from "../todo";
 
 const MOVE_FOLDERS: { id: Mailbox; label: string; icon: "primary" | "archive" | "spam" | "trash" }[] = [

@@ -56,6 +56,11 @@ export function clampPanelWidth(
   return Math.round(clamp(next, spec.min, Math.max(spec.min, Math.min(spec.max, maxByWindow))));
 }
 
+/** Dragging the sidebar narrower than its minimum hides it. */
+export function sidebarDragHides(requestedWidth: number): boolean {
+  return requestedWidth < PANEL_LAYOUT.sidebar.min;
+}
+
 export function applyPanelWidthVar(panel: ResizablePanel, width: number) {
   const px = `${Math.round(width)}px`;
   document.documentElement.style.setProperty(PANEL_CSS_VARS[panel], px);

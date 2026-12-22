@@ -9,6 +9,7 @@ import {
   Minus,
   Maximize2,
   Minimize2,
+  Mic,
   Paperclip,
   Plus,
   Quote,
@@ -18,6 +19,8 @@ import {
   Users,
 } from "lucide-react";
 import { AppleIntelligenceIcon } from "./AppleIntelligenceIcon";
+import { useComposerDictation } from "../composerDictation";
+import { DictationOverlay } from "./DictationWave";
 import { Avatar } from "./Avatar";
 import { ComposerAttachmentChip } from "./AttachmentViews";
 import { ComposerColorMenus } from "./ComposerColorMenus";
@@ -165,7 +168,7 @@ import {
 
 const maxComposerHeight = 160;
 const expandedComposerMin = 280;
-const composerRestHeight = 80;
+const composerRestHeight = 52;
 
 type FormatState = {
   bold: boolean;
@@ -1061,6 +1064,14 @@ export function Composer({
     refreshMention();
   };
 
+  const dictation = useComposerDictation({
+    editor: () => ref.current,
+    emit: emitChange,
+    history: history.current,
+    suspended: parked,
+    sessionKey,
+  });
+
   const fitInsertedImages = (root: HTMLElement) => {
     watchComposerImageFit(
       root,
@@ -1617,6 +1628,7 @@ export function Composer({
   };
 
   const hasFormatButtons =
+    dictation.visible ||
     Boolean(onPendingAttachmentsChange) ||
     Boolean(onDraftReply) ||
     Boolean(onScheduleLater) ||
@@ -1716,6 +1728,7 @@ export function Composer({
 
   const deliver = () => {
     if (!sendReady) return;
+    dictation.stop();
     collapseExpanded();
     const followUp = followUpRef.current;
     followUpRef.current = undefined;
@@ -1957,6 +1970,13 @@ export function Composer({
           e.target.value = "";
         }}
       />
+      {dictation.listening ? (
+        <DictationOverlay
+          text={dictation.transcript.text}
+          stable={dictation.transcript.stable}
+          levelsRef={dictation.levelsRef}
+        />
+      ) : null}
       <div className="composer-card">
         {parked ? (
           <button type="button" className="composer-parked" onClick={resumeParked}>
@@ -2923,6 +2943,23 @@ export function Composer({
             >
               <div className="composer-toolbar-groups">
                 <div className="composer-toolbar-group">
+                  {dictation.visible ? (
+                    <button
+                      className={
+                        dictation.listening ? "composer-tool is-active is-recording" : "composer-tool"
+                      }
+                      type="button"
+                      data-composer-tool=""
+                      title={dictation.title}
+                      aria-label={dictation.title}
+                      aria-pressed={dictation.listening}
+                      disabled={dictation.disabled}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={dictation.toggle}
+                    >
+                      <Mic size={15} strokeWidth={1.75} aria-hidden />
+                    </button>
+                  ) : null}
                   {onPendingAttachmentsChange ? (
                     <button
                       className="composer-tool"

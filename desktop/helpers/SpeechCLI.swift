@@ -1,0 +1,239 @@
+import AVFAudio
+import Foundation
+import Speech
+
+/// Streaming on-device dictation. Stdin is little-endian frames: a UInt32 byte
+/// count, then that many Float32 samples at 16 kHz, mono. A zero count ends
+/// the session. Stdout is one JSON object per line.
+
+private let inputRate: Double = 16_000
+
+private enum SpeechFailure: LocalizedError {
+    case unavailable
+    case unsupportedLocale
+    case noAudioFormat
+
+    var errorDescription: String? {
+        switch self {
+        case .unavailable:
+            "On-device dictation is not available on this Mac."
+        case .unsupportedLocale:
+            "On-device dictation is not available for this language."
+        case .noAudioFormat:
+            "On-device dictation could not open an audio format."
+        }
+    }
+}
+
+private func emit(_ payload: [String: Any]) {
+    guard JSONSerialization.isValidJSONObject(payload),
+          let data = try? JSONSerialization.data(withJSONObject: payload),
+          let line = String(data: data, encoding: .utf8) else { return }
+    print(line)
+    fflush(stdout)
+}
+
+@main
+struct SpeechCLI {
+    static func main() async {
+        if CommandLine.arguments.contains("--status") {
+            await printStatus()
+            return
+        }
+        do {
+            try await listen()
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            emit(["type": "error", "message": message])
+            emit(["type": "end"])
+            exit(1)
+        }
+    }
+
+    static func printStatus() async {
+        guard #available(macOS 26.0, *) else {
+            emit([
+                "available": false,
+                "help": "On-device dictation needs macOS 26.",
+            ])
+            return
+        }
+        let locale = await DictationTranscriber.supportedLocale(equivalentTo: .current)
+        if locale == nil {
+            emit([
+                "available": false,
+                "help": "On-device dictation is not available for this language.",
+            ])
+            return
+        }
+        emit([
+            "available": true,
+            "help": "Dictation stays on this Mac. The speech model downloads the first time you use it.",
+        ])
+    }
+
+    static func listen() async throws {
+        guard #available(macOS 26.0, *) else { throw SpeechFailure.unavailable }
+        guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: .current) else {
+            throw SpeechFailure.unsupportedLocale
+        }
+        let transcriber = DictationTranscriber(
+            locale: locale,
+            contentHints: [],
+            transcriptionOptions: [.punctuation],
+            reportingOptions: [.volatileResults, .frequentFinalization],
+            attributeOptions: []
+        )
+        try await installAssets(for: transcriber)
+        guard let target = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+            throw SpeechFailure.noAudioFormat
+        }
+        let inputFormat = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: inputRate,
+            channels: 1,
+            interleaved: false
+        )
+        guard let inputFormat else { throw SpeechFailure.noAudioFormat }
+        let converter = formatsMatch(inputFormat, target) ? nil : AVAudioConverter(from: inputFormat, to: target)
+        if converter == nil && !formatsMatch(inputFormat, target) {
+            throw SpeechFailure.noAudioFormat
+        }
+
+        let analyzer = SpeechAnalyzer(
+            modules: [transcriber],
+            options: SpeechAnalyzer.Options(priority: .userInitiated, modelRetention: .whileInUse)
+        )
+        try await analyzer.prepareToAnalyze(in: target)
+
+        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+        let results = Task {
+            for try await result in transcriber.results {
+                let piece = String(result.text.characters)
+                emit([
+                    "type": "result",
+                    "text": piece,
+                    "final": result.isFinal,
+                ])
+            }
+        }
+
+        let reader = DispatchQueue(label: "z8l.speech.stdin")
+        reader.async {
+            readFrames(format: inputFormat, target: target, converter: converter, continuation: continuation)
+            continuation.finish()
+        }
+
+        emit(["type": "ready"])
+        do {
+            try await analyzer.start(inputSequence: stream)
+            try await analyzer.finalizeAndFinishThroughEndOfInput()
+            try await results.value
+        } catch {
+            continuation.finish()
+            results.cancel()
+            throw error
+        }
+        emit(["type": "end"])
+    }
+
+    @available(macOS 26.0, *)
+    static func installAssets(for transcriber: DictationTranscriber) async throws {
+        let modules: [any SpeechModule] = [transcriber]
+        switch await AssetInventory.status(forModules: modules) {
+        case .unsupported:
+            throw SpeechFailure.unavailable
+        case .installed:
+            return
+        case .supported, .downloading:
+            guard let request = try await AssetInventory.assetInstallationRequest(supporting: modules) else { return }
+            emit(["type": "phase", "message": "Downloading the speech model…"])
+            try await request.downloadAndInstall()
+        @unknown default:
+            throw SpeechFailure.unavailable
+        }
+    }
+}
+
+private func formatsMatch(_ lhs: AVAudioFormat, _ rhs: AVAudioFormat) -> Bool {
+    lhs.sampleRate == rhs.sampleRate && lhs.channelCount == rhs.channelCount && lhs.commonFormat == rhs.commonFormat
+}
+
+private func readFrames(
+    format: AVAudioFormat,
+    target: AVAudioFormat,
+    converter: AVAudioConverter?,
+    continuation: AsyncStream<AnalyzerInput>.Continuation
+) {
+    let handle = FileHandle.standardInput
+    var pending = Data()
+    while true {
+        let chunk = handle.readData(ofLength: 64 * 1024)
+        if chunk.isEmpty {
+            return
+        }
+        pending.append(chunk)
+        while pending.count >= 4 {
+            let byteCount = Int(readUInt32LE(pending.prefix(4)))
+            if byteCount == 0 {
+                return
+            }
+            let frameEnd = 4 + byteCount
+            if pending.count < frameEnd {
+                break
+            }
+            let payload = pending.subdata(in: 4..<frameEnd)
+            pending.removeFirst(frameEnd)
+            guard let buffer = pcmBuffer(payload, format: format) else { continue }
+            guard let input = converted(buffer, target: target, converter: converter) else { continue }
+            continuation.yield(AnalyzerInput(buffer: input))
+        }
+    }
+}
+
+private func readUInt32LE(_ data: Data.SubSequence) -> UInt32 {
+    var value: UInt32 = 0
+    _ = withUnsafeMutableBytes(of: &value) { raw in
+        data.copyBytes(to: raw)
+    }
+    return UInt32(littleEndian: value)
+}
+
+private func pcmBuffer(_ data: Data, format: AVAudioFormat) -> AVAudioPCMBuffer? {
+    let count = data.count / MemoryLayout<Float>.size
+    guard count > 0, data.count % MemoryLayout<Float>.size == 0 else { return nil }
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
+          let channel = buffer.floatChannelData else { return nil }
+    buffer.frameLength = AVAudioFrameCount(count)
+    data.withUnsafeBytes { raw in
+        guard let base = raw.bindMemory(to: Float.self).baseAddress else { return }
+        channel[0].update(from: base, count: count)
+    }
+    return buffer
+}
+
+private func converted(
+    _ buffer: AVAudioPCMBuffer,
+    target: AVAudioFormat,
+    converter: AVAudioConverter?
+) -> AVAudioPCMBuffer? {
+    guard let converter else { return buffer }
+    let ratio = target.sampleRate / buffer.format.sampleRate
+    let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
+    guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: max(capacity, 1)) else { return nil }
+    var error: NSError?
+    var fed = false
+    converter.convert(to: output, error: &error) { _, status in
+        if fed {
+            status.pointee = .noDataNow
+            return nil
+        }
+        fed = true
+        status.pointee = .haveData
+        return buffer
+    }
+    if error != nil || output.frameLength == 0 {
+        return nil
+    }
+    return output
+}

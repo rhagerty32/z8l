@@ -45,6 +45,7 @@ export type CrashReportPayload = {
   app_version: string;
   macos_version: string;
   arch: string;
+  platform: string;
   error_type: CrashErrorType;
   error_name: string | null;
   message: string | null;
@@ -77,6 +78,8 @@ export type CrashReportingDeps = {
   appVersion: string;
   osVersion: string;
   arch: string;
+  /** Live column accepts `macos` or `ios`. This desktop app reports `macos`. */
+  platform: string;
   homeDir?: string | null;
   /** Path of the app log file, for the scrubbed tail. */
   logFile?: string | null;
@@ -275,6 +278,7 @@ export function buildCrashPayload(
     app_version: deps.appVersion.slice(0, 64),
     macos_version: deps.osVersion.slice(0, 64),
     arch: deps.arch.slice(0, 32),
+    platform: deps.platform.slice(0, 32),
     error_type: input.errorType,
     error_name: scrub(name, 200),
     message: scrubbedMessage,

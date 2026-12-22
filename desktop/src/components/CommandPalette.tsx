@@ -122,6 +122,8 @@ import { sidebarUserLabels } from "../todo";
 import { useActivePlugins, type ActivePlugins } from "../pluginActive";
 import { requestSettingsNav } from "../settingsKeyboard";
 import { defaultInboxNav, shortcutNavLabel } from "../inboxSort";
+import { SETTINGS_FINDS, settingsFindId } from "../settingsKeyboard";
+import { settingsSectionLabel } from "./SettingsSidebar";
 import {
   actions,
   conversationWaitingStatus,
@@ -150,6 +152,8 @@ type PaletteCommand = {
   /** Leave focus where the command puts it, instead of returning to the opener. */
   keepFocus?: boolean;
   group: Exclude<PaletteGroup, "mail" | "filters" | "searches">;
+  /** Extra words for search. They stay off the row. */
+  keywords?: string;
   run: () => void;
 };
 
@@ -1919,6 +1923,7 @@ function commandMatch(item: PaletteCommand, query: string) {
       { text: item.subtitle, weight: 0.62 },
       { text: (COMMAND_ALIASES[item.id] ?? []).join(" "), weight: 0.92 },
       { text: commandSearchText(item), weight: 0.45 },
+      { text: item.keywords ?? "", weight: 0.7 },
     ],
     query,
   );
@@ -2524,6 +2529,7 @@ function paletteCommands(
     { id: "labels", title: "Labels" },
     { id: "review", title: "Review Window" },
     { id: "integrations", title: "Plugins" },
+    { id: "devices", title: "Devices" },
     { id: "stats", title: "Stats for nerds" },
     { id: "accounts", title: "Account" },
   ];
@@ -2827,6 +2833,16 @@ function paletteCommands(
       icon: <Settings size={14} strokeWidth={1.75} />,
       group: "settings" as const,
       run: () => actions().openSettings(section.id),
+    })),
+    ...SETTINGS_FINDS.map((find) => ({
+      id: `settings-find-${settingsFindId(find.label)}`,
+      title: find.label,
+      subtitle: `Settings · ${settingsSectionLabel(find.section)}`,
+      keywords: find.keywords,
+      icon: <Settings size={14} strokeWidth={1.75} />,
+      keepFocus: true,
+      group: "settings" as const,
+      run: () => actions().openSettings(settingsFindId(find.label)),
     })),
     {
       id: "settings-next-section",

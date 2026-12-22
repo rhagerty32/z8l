@@ -87,9 +87,14 @@ export function spacesDbPath(): string {
   return path.join(userDataDir(), "spaces.sqlite");
 }
 
-/** Collaborative Spaces cache (what teammates shared, my share state). Separate from mail.sqlite and spaces.sqlite. */
-export function sharedSpacesDbPath(): string {
+/** Old Collaborative Spaces cache. Read once so a shared Space can come back as a solo Space. */
+export function formerSharedSpacesDbPath(): string {
   return path.join(userDataDir(), "shared-spaces.sqlite");
+}
+
+/** Device-sync identity + paired peers, safeStorage-encrypted like the token store. */
+export function deviceSyncIdentityPath(): string {
+  return path.join(userDataDir(), "device-sync-identity.bin");
 }
 
 /** Domain icons saved once, so a Space thumbnail does not fetch the site again. */

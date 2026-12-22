@@ -1,6 +1,8 @@
 import type { IpcMain } from "electron";
+import fs from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { timedFetch } from "./fetchTimeout.js";
-import { spaceIconsDir, spacesDbPath } from "./paths.js";
+import { formerSharedSpacesDbPath, spaceIconsDir, spacesDbPath } from "./paths.js";
 import { SpacesDb, type SpacesSnapshot } from "./spacesDb.js";
 import type { syncWorker as SyncWorkerInstance } from "./syncWorker.js";
 import { relayConfig, uiPreviewConfig } from "./config.js";
@@ -34,11 +36,48 @@ function spacesDb(): SpacesDb {
 
 const EMPTY: SpacesSnapshot = { spaces: [], events: [], calendarDismissed: false, eventsFetchedAt: null };
 
+type FormerSharedSpace = { name: string; description?: string; rules?: { domains?: string[]; emails?: string[]; exclusions?: string[] } };
+
+function formerSharedSpaces(): FormerSharedSpace[] {
+  const file = formerSharedSpacesDbPath();
+  if (!fs.existsSync(file)) return [];
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+    const rows = db.prepare("SELECT json FROM rows WHERE kind = 'space'").all() as { json: string }[];
+    const out: FormerSharedSpace[] = [];
+    for (const row of rows) {
+      try {
+        const parsed = JSON.parse(row.json) as { name?: unknown; description?: unknown; rules?: { domains?: unknown; emails?: unknown; exclusions?: unknown } };
+        if (typeof parsed.name !== "string" || !parsed.name.trim()) continue;
+        const rules = parsed.rules ?? {};
+        out.push({
+          name: parsed.name.trim(),
+          description: typeof parsed.description === "string" ? parsed.description : "",
+          rules: {
+            domains: Array.isArray(rules.domains) ? rules.domains.filter((x): x is string => typeof x === "string") : [],
+            emails: Array.isArray(rules.emails) ? rules.emails.filter((x): x is string => typeof x === "string") : [],
+            exclusions: Array.isArray(rules.exclusions) ? rules.exclusions.filter((x): x is string => typeof x === "string") : [],
+          },
+        });
+      } catch {
+        // A bad cache row is skipped.
+      }
+    }
+    return out;
+  } catch (error) {
+    console.log("[z8l] former shared Spaces cache unreadable:", error instanceof Error ? error.message : String(error));
+    return [];
+  } finally {
+    db?.close();
+  }
+}
+
 /** Spaces IPC. Local metadata plus read-only Calendar on the one signed-in account. */
 export function registerSpacesIpc(ipcMain: IpcMain, worker: typeof SyncWorkerInstance): void {
   ipcMain.handle("z8l:spaces-load", () => {
     try {
-      return spacesDb().load();
+      return { ...spacesDb().load(), formerShared: formerSharedSpaces() };
     } catch (error) {
       console.log("[z8l] spaces load failed:", error instanceof Error ? error.message : String(error));
       return EMPTY;

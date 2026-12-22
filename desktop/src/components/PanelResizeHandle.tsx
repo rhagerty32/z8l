@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getAppPrefs, patchAppPrefs, useAppPrefs } from "../appPrefs";
+import { getAppPrefs, patchAppPrefs, setSidebarOpen, useAppPrefs } from "../appPrefs";
 import {
   applyPanelWidthVar,
   clampPanelWidth,
   PANEL_LAYOUT,
+  sidebarDragHides,
   type ResizablePanel,
 } from "../panelLayout";
 import { getState } from "../store";
@@ -121,7 +122,14 @@ export function PanelResizeHandle({ panel, edge }: Props) {
         const session = drag.current;
         if (!session) return;
         const delta = event.clientX - session.startX;
-        const next = measure(session.startWidth + (edge === "end" ? delta : -delta));
+        const requested = session.startWidth + (edge === "end" ? delta : -delta);
+        if (panel === "sidebar" && sidebarDragHides(requested)) {
+          applyPanelWidthVar(panel, session.startWidth);
+          endDrag(null);
+          setSidebarOpen(false);
+          return;
+        }
+        const next = measure(requested);
         session.lastWidth = next;
         applyPanelWidthVar(panel, next);
       }}

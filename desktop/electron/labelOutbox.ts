@@ -212,6 +212,8 @@ export class LabelOutbox {
   constructor(
     private readonly storage: OutboxStorage,
     private readonly clock: Clock,
+    /** Observer for every newly recorded intent (device-sync op-log). Not called for intents restored from disk. */
+    private readonly onEnqueue?: (intent: ArchiveIntent) => void,
   ) {
     for (const intent of storage.load()) {
       if (!intent || typeof intent.threadID !== "string" || !INTENT_KINDS.includes(intent.kind)) continue;
@@ -273,6 +275,7 @@ export class LabelOutbox {
     };
     this.intents.set(key, intent);
     this.save();
+    this.onEnqueue?.(intent);
     return intent;
   }
 

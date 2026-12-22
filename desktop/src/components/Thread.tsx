@@ -1,4 +1,3 @@
-import { SharedThreadBadge } from "./spaces/SharedLite";
 import { inviteRowTitle } from "../invites/inviteFormat";
 import { esignDocumentTitle, esignInThread, esignSenderName } from "../esign/parse";
 import { SignatureCard } from "../esign/SignatureCard";
@@ -32,7 +31,7 @@ import { decodeHtmlEntities } from "../htmlEntities.ts";
 import { HtmlPreviewModal, RawHtmlViewer } from "./lazyViews";
 import { editorPlainText } from "../editorSettings";
 import { allowReplyFieldFocus } from "../replyFocus";
-import { conversationTitle, dateSeparator, messageTime, personForEmail, scheduledSendLabel, snippet } from "../format";
+import { conversationTitle, dateSeparator, messageTime, personForEmail, sameClockMinute, scheduledSendLabel, snippet } from "../format";
 import { beginSplitDrag, consumeSplitDragClick, listCardRect, useSplitDrag } from "../threadSplitDrag";
 import { Icon } from "../icons";
 import { TodoToggle } from "./TodoToggle";
@@ -142,7 +141,8 @@ import {
   uniqueFilesNow,
   useUniqueThreadFiles,
 } from "./AttachmentViews";
-import { DedupeContext, clearPendingReveal, onRevealAttachment, pendingRevealFor, useThreadDedupe } from "../attachmentDedupeState";
+import { hiddenRepeatsFor } from "../attachmentDedupe";
+import { DedupeContext, clearPendingReveal, onRevealAttachment, pendingRevealFor, useDedupe, useThreadDedupe } from "../attachmentDedupeState";
 import { notesVendorLogo, senderProductLogo } from "../smartCards/brands.tsx";
 import { Avatar } from "./Avatar";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
@@ -532,6 +532,13 @@ function HeaderPeople({
   );
 }
 
+function headerPeopleLabel(others: Person[]): string {
+  if (others.length === 0) return "Just you";
+  if (others.length === 1) return others[0]!.name;
+  if (others.length === 2) return `${others[0]!.name} and ${others[1]!.name}`;
+  return `${others[0]!.name}, ${others[1]!.name} and ${others.length - 2} more`;
+}
+
 function addPerson(people: StableState["people"], source: StableState["people"], email?: string) {
   const key = email?.trim().toLowerCase();
   if (!key || people[key]) return;
@@ -691,7 +698,7 @@ export function Thread({
       // preview reserve change mid-hover — the spacer shrank, the
       // bottom re-pin fired, and the thread scrolled under the cursor.
       // Instead clearance follows the strip's rendered line count
-      // (data-lines, 48px one line / 66px two): it changes only when a
+      // (data-lines, 100px one line / 118px two): it changes only when a
       // summary loads or rewraps, never on hover/pin. Before the strip
       // mounts the one-line value is reserved (skeleton is one line);
       // off/dismissed returns to normal.
@@ -2212,18 +2219,19 @@ export function Thread({
             </span>
           </button>
         ) : null}
-        <div className="thread-heading">
-          <span
-            className={canDragPane ? "thread-kicker thread-subject-handle" : "thread-kicker"}
-            title={canDragPane ? "Drag to move this pane" : undefined}
-            onPointerDown={startPaneDrag}
-          >
-            {forwardPanel
-              ? "Thread"
-              : conversation.invite && conversation.invite.state !== "reply"
-                ? "Invitation"
-                : "Conversation"}
-          </span>
+        <div
+          className="thread-heading"
+          onPointerDown={canDragPane ? startPaneDrag : undefined}
+        >
+          {forwardPanel || (conversation.invite && conversation.invite.state !== "reply") ? (
+            <span
+              className={canDragPane ? "thread-kicker thread-subject-handle" : "thread-kicker"}
+              title={canDragPane ? "Drag to move this pane" : undefined}
+              onPointerDown={startPaneDrag}
+            >
+              {forwardPanel ? "Thread" : "Invitation"}
+            </span>
+          ) : null}
           <h2>
             {canDragPane ? (
               <span className="thread-subject-grip" title="Drag to move this pane" aria-hidden onPointerDown={startPaneDrag} />
@@ -2243,9 +2251,9 @@ export function Thread({
               <HighlightedText text={title} terms={searchTerms} />
             </span>
             )}
-            <SharedThreadBadge conversationId={conversation.id} />
             {renaming ? null : <SubjectCopyButton text={title} />}
           </h2>
+          {forwardPanel ? null : <p className="thread-with">{headerPeopleLabel(others)}</p>}
         </div>
         <div className="thread-people-swap">
           <HeaderPeople
@@ -3381,8 +3389,21 @@ function Bubble({
   }, [message, invitePlan.hideCalendarFiles, esignView.siblingIds, threadMessages]);
   const filling = useShowAfter(Boolean(message.isPartial));
   const showName = !grouped || Boolean(esign);
-  const showTime = true;
   const scheduled = Boolean(message.scheduledAt);
+  const previousMessage = useMemo(() => {
+    const index = threadMessages.findIndex((item) => item.id === message.id);
+    return index > 0 ? threadMessages[index - 1] : undefined;
+  }, [threadMessages, message.id]);
+  const quietTime = Boolean(
+    grouped &&
+      !esign &&
+      !scheduled &&
+      previousMessage &&
+      sameClockMinute(previousMessage.sentAt, message.sentAt),
+  );
+  const showTime = !quietTime;
+  const { index: dedupeIndex } = useDedupe();
+  const hasHiddenRepeats = hiddenRepeatsFor(message, dedupeIndex, isHiddenAttachmentChip).length > 0;
   const showRail = runStyle === "spine" && ((grouped && !esign) || runRole === "first");
   const showAvatar = !grouped || Boolean(esign);
   const prefs = useAppPrefs();
@@ -3681,7 +3702,7 @@ function Bubble({
         ) : null}
       </div>
       <div className="bubble-col">
-        {showName || showTime ? (
+        {showName || showTime || unsendShown || scheduled || hasHiddenRepeats ? (
           <div className="bubble-meta">
             {showName ? (
               renaming && !outgoing ? (
@@ -3873,6 +3894,11 @@ function Bubble({
           ) : null}
           <AttachmentList message={shownFiles} />
           <HiddenInviteFileNote message={message} />
+          {quietTime ? (
+            <time className="bubble-hover-time" dateTime={message.sentAt}>
+              {messageTime(message.sentAt)}
+            </time>
+          ) : null}
         </div>
         <MessageReactionChips
           chips={reactionChips}

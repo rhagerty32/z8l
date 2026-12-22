@@ -11,7 +11,7 @@ export type ThreadWidth = "comfortable" | "wide" | "full";
 export type RunRole = "solo" | "first" | "middle" | "last";
 
 export const THREAD_RUN_STYLES: { id: ThreadRunStyle; title: string; detail: string }[] = [
-  { id: "spine", title: "Spine", detail: "Time on every message, a rail for follow-ups." },
+  { id: "spine", title: "Spine", detail: "A rail for follow-ups. The time shows when it changes." },
   { id: "envelope", title: "Envelope", detail: "One well with dividers between sends." },
   { id: "digest", title: "Digest", detail: "Collapse same-sender bursts to a header." },
 ];

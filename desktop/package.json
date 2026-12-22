@@ -12,6 +12,7 @@
     "node": ">=24.5.0"
   },
   "scripts": {
+    "postinstall": "node scripts/ensure-plist-default-export.mjs",
     "dev": "node scripts/build-speech.mjs && node scripts/build-reply-draft.mjs && node scripts/build-snooze-notify.mjs && node scripts/build-app-icon.mjs && node scripts/dev.mjs",
     "preview:ui": "Z8L_UI_PREVIEW=1 npm run dev",
     "build:reply-draft": "node scripts/build-reply-draft.mjs",

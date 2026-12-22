@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { htmlToText, peelEmail, presentQuoted } from "./emailPeel.ts";
+import { htmlToText, peelEmail, presentQuoted, splitHtmlQuote } from "./emailPeel.ts";
 import { decodeHtmlEntities } from "./htmlEntities.ts";
 
 test("plain peelEmail decodes Gmail entities without treating them as HTML", () => {
@@ -275,6 +275,17 @@ test("a marked sign-off still peels when the contact block was already removed",
   assert.match(peeled.visibleText, /holidays/);
   assert.doesNotMatch(peeled.visibleText, /Best,/);
   assert.doesNotMatch(peeled.visibleHtml, /Best,/);
+});
+
+test("splitHtmlQuote keeps a leading Gmail spacer with the quoted block", () => {
+  const html =
+    "<div>Thanks, I will take a look.</div><br>" +
+    '<div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Sun, Dec 20, 2026 at 5:04 PM Maya Chen wrote:<br></div>' +
+    '<blockquote class="gmail_quote">Can you review the lot plan?</blockquote></div>';
+  const split = splitHtmlQuote(html);
+  assert.equal(htmlToText(split.visible).trim(), "Thanks, I will take a look.");
+  assert.match(split.quoted, /^<br>/i);
+  assert.match(split.quoted, /wrote:/);
 });
 
 test("peelEmail returns the remembered result for the same body and hints", () => {

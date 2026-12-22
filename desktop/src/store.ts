@@ -127,6 +127,7 @@ import {
   saveComposeDraft,
 } from "./composeDrafts";
 import { looksLikeHtml } from "./emailHtml";
+import { outgoingReplyBodies } from "./replyQuote";
 import { pendingLabelIDs, type SlashLabel } from "./slashCommands";
 import { anchorMessageForReply, recipientsForSend, replyAllFromMessage, replyFromMessage } from "./replyRecipients";
 import {
@@ -4282,6 +4283,7 @@ export function actions() {
         }));
       };
       const parent = state.conversations.find((c) => c.id === conversation.forkParentID);
+      const outgoing = quotedReplyBodies(signed, existingMessages);
       const payload: SendMailPayload = {
         kind: "reply",
         optimisticConversationID: conversationID,
@@ -4291,8 +4293,8 @@ export function actions() {
         cc: ccEmails,
         bcc: bccEmails,
         subject: conversation.subject,
-        text: editorPlainText(signed),
-        html: looksLikeHtml(signed) ? signed : undefined,
+        text: outgoing.text,
+        html: outgoing.html,
         threadId: conversation.gmailThreadID ?? parent?.gmailThreadID,
         inReplyTo: threading.inReplyTo,
         references: threading.references,
@@ -4907,6 +4909,7 @@ export function actions() {
         ? state.conversations.find((c) => c.id === conversation.forkParentID)
         : undefined;
       const scheduleFingerprint = `reply:${conversationID}:${sendAt}:${scheduleSnippet(signed)}`;
+      const outgoing = quotedReplyBodies(signed, existingMessages);
       fireGmailSchedule(
         {
           kind: "reply",
@@ -4916,8 +4919,8 @@ export function actions() {
           cc: ccEmails,
           bcc: bccEmails,
           subject: conversation.subject,
-          text: editorPlainText(signed),
-          html: looksLikeHtml(signed) ? signed : undefined,
+          text: outgoing.text,
+          html: outgoing.html,
           threadId: conversation.gmailThreadID ?? parent?.gmailThreadID,
           inReplyTo: threading.inReplyTo,
           references: threading.references,
@@ -6459,7 +6462,9 @@ function commitReviewedReply(conversationID: string) {
   setComposerReview(conversationID, stateNow.account.email, { enabled: false, extraEmails: [], quietAccepted: false });
   if (!showsMail(getState())) return;
   const parent = conversation.forkParentID ? stateNow.conversations.find((item) => item.id === conversation.forkParentID) : undefined;
-  const threading = threadingHeaders(stateNow.messages[conversationID] ?? []);
+  const priorMessages = stateNow.messages[conversationID] ?? [];
+  const threading = threadingHeaders(priorMessages);
+  const outgoing = quotedReplyBodies(signed, priorMessages);
   void publishReviewed(send, {
     kind: "reply",
     optimisticConversationID: conversationID,
@@ -6468,8 +6473,8 @@ function commitReviewedReply(conversationID: string) {
     cc: ccEmails,
     bcc: bccEmails,
     subject: conversation.subject,
-    text: editorPlainText(signed),
-    html: looksLikeHtml(signed) ? signed : undefined,
+    text: outgoing.text,
+    html: outgoing.html,
     threadId: conversation.gmailThreadID ?? parent?.gmailThreadID,
     inReplyTo: threading.inReplyTo,
     references: threading.references,
@@ -6830,6 +6835,11 @@ async function retryReviewed(id: string) {
   }
   setReviewBusy(id, "retry");
   try {
+  const signed = message.htmlBody ?? message.body;
+  const priorMessages = (getState().messages[send.conversationId] ?? []).filter((item) => item.id !== message.id);
+  const outgoing = priorMessages.some((item) => !item.isDraft && !item.scheduledAt)
+    ? quotedReplyBodies(signed, priorMessages)
+    : { text: editorPlainText(signed), html: message.htmlBody };
   await publishReviewed(send, {
     kind: "new",
     optimisticConversationID: send.conversationId,
@@ -6838,8 +6848,8 @@ async function retryReviewed(id: string) {
     cc: [],
     bcc: message.bccEmails ?? [],
     subject: conversation.subject,
-    text: editorPlainText(message.body),
-    html: message.htmlBody,
+    text: outgoing.text,
+    html: outgoing.html,
     attachments: outgoingAttachments(message.attachments),
     sendAt: send.sendAt,
     threadId: conversation.gmailThreadID,
@@ -7169,6 +7179,15 @@ function findLocalMessage(messageID: string): { conversationID: string; message:
     if (message) return { conversationID, message };
   }
   return null;
+}
+
+function quotedReplyBodies(signed: string, messages: Message[]) {
+  return outgoingReplyBodies({
+    signed,
+    messages,
+    people: state.people,
+    queuedIDs: state.queuedSendIDs,
+  });
 }
 
 function threadingHeaders(messages: Message[]): { inReplyTo?: string; references?: string } {

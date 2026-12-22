@@ -171,10 +171,10 @@ export function splitHtmlQuote(html: string): { visible: string; quoted: string 
   consider(html.search(/[-–—_]{2,}.{0,20}forwarded message/i));
 
   if (earliest < 0) return { visible: html, quoted: "" };
-  const start = tagStartBefore(html, earliest);
+  const start = expandQuoteStart(html, tagStartBefore(html, earliest));
   const visible = html.slice(0, start);
   const quoted = html.slice(start);
-  if (visibleTextLength(visible) < MIN_VISIBLE) return { visible: html, quoted: "" };
+  if (visibleTextLength(visible) === 0) return { visible: html, quoted: "" };
   return { visible, quoted };
 }
 
@@ -192,7 +192,7 @@ export function splitPlainQuote(text: string): { visible: string; quoted: string
       cut = index;
       break;
     }
-    if (index + 1 < lines.length) {
+    if (trimmed && index + 1 < lines.length) {
       const combined = `${trimmed} ${(lines[index + 1] ?? "").trim()}`;
       if (isOnWrote(combined)) {
         cut = index;
@@ -204,7 +204,7 @@ export function splitPlainQuote(text: string): { visible: string; quoted: string
   const visible = lines.slice(0, cut).join("\n");
   const quoted = lines.slice(cut).join("\n");
   const visibleText = visible.trim();
-  if (visibleText.length < MIN_VISIBLE) {
+  if (!visibleText) {
     const cutLine = (lines[cut] ?? "").trim();
     if (isOriginalMessageLine(cutLine) || isSeparatorLine(cutLine)) {
       return { visible: visibleText, quoted };
@@ -605,6 +605,31 @@ function tagStartBefore(html: string, index: number): number {
   const slice = html.slice(from, index);
   const open = slice.lastIndexOf("<");
   return open >= 0 ? from + open : index;
+}
+
+/** Keep the leading `<br>` spacer with the quote, not with the visible reply. */
+function expandQuoteStart(html: string, start: number): number {
+  let index = start;
+  while (index > 0) {
+    const before = html.slice(0, index);
+    const trimmed = before.replace(/(?:\s|&nbsp;|\u00a0)+$/i, "");
+    if (trimmed.length !== before.length) {
+      index = trimmed.length;
+      continue;
+    }
+    const br = /<br\s*\/?>$/i.exec(before);
+    if (br) {
+      index = br.index;
+      continue;
+    }
+    const emptyDiv = /<div\b[^>]*>\s*(?:<br\s*\/?>\s*)*<\/div>$/i.exec(before);
+    if (emptyDiv) {
+      index = emptyDiv.index;
+      continue;
+    }
+    break;
+  }
+  return index;
 }
 
 function visibleTextLength(html: string): number {

@@ -13,7 +13,7 @@ import { buildThreadEml, buildThreadPrintHtml, exportFilename } from "./threadEx
 import { clearReplyReminder, setReplyReminder, takeDueReplyReminders } from "./remindIfNoReply";
 import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type QueuedSendRecord, type SendMailPayload, type SendResultEvent, type SyncPart, type WriteFailure, type WriteFailureOp } from "./desktopApi";
 import { profileEnabled, profileGmailSwitch, profileNote } from "./profile";
-import { beginSearchResultsLayout, endSearchResultsLayout, getAppPrefs, isThreadMuted, setThreadMuted, subscribeAppPrefs } from "./appPrefs";
+import { applyDockBadge, beginSearchResultsLayout, endSearchResultsLayout, getAppPrefs, isThreadMuted, setThreadMuted, subscribeAppPrefs } from "./appPrefs";
 import { readLayoutMode } from "./verticalLayout";
 import { noteThreadOpened } from "./replyFocus";
 import { OtpAutoArchiveScheduler } from "./otpAutoArchive.ts";
@@ -144,6 +144,7 @@ import { defaultInboxNav, resolveNav, z8lBucketFor } from "./inboxSort";
 import { foldedInboxTabs, inboxHoldsConversation, inboxHoldsTab, inboxPrefixKey, isInboxPrefixKey } from "./hiddenNotice.ts";
 import { listPrefixKey } from "./olderMail";
 import { readClearOnSelect, readClearsOnNav } from "./unreadAdvance";
+import { applyRemoteUnreadCount, dismissThreadAcrossDevices } from "./notificationDismiss";
 import { followSyncFocus, selectedIdAfterSync } from "./syncSelection";
 import { deltaNeedsFullApply as deltaNeedsFullApplyRule } from "./deltaApply";
 import {
@@ -1348,8 +1349,19 @@ function applyPaneRemoval(prev: AppState, id: string): AppState {
   return { ...prev, threadLayout: nextLayout, selectedID };
 }
 
+function currentUnreadBadge(): number {
+  return unreadCount(state, { kind: "unread" });
+}
+
+function dismissConversationNotification(id: string) {
+  const conversation = state.conversations.find((item) => item.id === id);
+  if (!conversation) return;
+  dismissThreadAcrossDevices(conversation, currentUnreadBadge());
+}
+
 function markThreadOpened(id: string) {
   dismissSnoozeUnread(id);
+  dismissConversationNotification(id);
   if (!showsMail(state)) return;
   void desktopAPI()?.markRead(id);
   const list = messagesForOpenThread(state.messages[id], id);
@@ -1372,7 +1384,10 @@ function markReadNow(ids: readonly string[]) {
   if (!showsMail(state) || ids.length === 0) return;
   const api = desktopAPI();
   if (!api) return;
-  for (const id of ids) void api.markRead(id);
+  for (const id of ids) {
+    dismissConversationNotification(id);
+    void api.markRead(id);
+  }
 }
 
 function prefersReducedMotion() {
@@ -2681,6 +2696,26 @@ function requestOpenNotifiedConversation(id: string) {
   revealNotifiedConversation();
 }
 
+/** Another device read or dismissed this thread. Update local unread state, then let the next delta confirm. */
+function applyRemoteNotificationDismiss(payload: { threadId?: string; unreadCount?: number; conversationID?: string }) {
+  const threadId = typeof payload.threadId === "string" ? payload.threadId.trim() : "";
+  const conversationID = typeof payload.conversationID === "string" ? payload.conversationID.trim() : "";
+  const conversation =
+    (conversationID ? state.conversations.find((item) => item.id === conversationID) : undefined) ??
+    (threadId ? state.conversations.find((item) => item.gmailThreadID === threadId) : undefined);
+  if (conversation?.unread) {
+    const list = state.messages[conversation.id] ?? [];
+    set({
+      conversations: state.conversations.map((item) => (item.id === conversation.id ? { ...item, unread: false } : item)),
+      messages: {
+        ...state.messages,
+        [conversation.id]: list.map((message) => (message.unread ? { ...message, unread: false } : message)),
+      },
+    });
+  }
+  applyDockBadge(applyRemoteUnreadCount(payload.unreadCount, unreadCount(state, { kind: "unread" })));
+}
+
 /**
  * Open the banner's thread wherever it lives: switch to its mailbox, label, tab or bucket,
  * and leave a search or split that would keep it off screen. Then tell main it opened.
@@ -3616,6 +3651,7 @@ export async function boot() {
     followRefreshToast(progress.label);
   });
   api.onOpenConversation?.((id) => requestOpenNotifiedConversation(id));
+  api.onNotificationDismiss?.((payload) => applyRemoteNotificationDismiss(payload));
   try {
     const snapshot = await api.bootstrap();
     applySnapshot(snapshot, true);
@@ -3960,6 +3996,7 @@ export function actions() {
       if (state.spacesOpen || options?.immediate) applySelection();
       else runWithForkTransition(from, to, applySelection);
       if (clearID) markReadNow([clearID]);
+      if (to?.unread) dismissConversationNotification(id);
       if (showsMail(state) && !threadBodyReady(openedMessages)) void desktopAPI()?.hydrateThread(id);
       threadPrefetcher.schedule(id, from?.id ?? null);
     },
@@ -5159,6 +5196,7 @@ export function actions() {
       }
       const snap = captureSelection();
       applyArchiveMove(id);
+      dismissConversationNotification(id);
       recordMailboxUndo(
         {
           label: "Archived",
@@ -5206,6 +5244,7 @@ export function actions() {
       trashOrigin.set(id, { mailbox: prevMailbox, inboxTab: prevTab });
       if (showsMail(state)) void desktopAPI()?.trash(id);
       moveMailbox(id, "trash");
+      dismissConversationNotification(id);
       recordMailboxUndo(
         {
           label: "Trashed",
@@ -5465,6 +5504,7 @@ export function actions() {
         },
       });
       if (showsMail(state)) void desktopAPI()?.markRead(id);
+      dismissConversationNotification(id);
       recordMailboxUndo(
         {
           label: "Marked read",

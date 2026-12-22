@@ -365,6 +365,12 @@ contextBridge.exposeInMainWorld("z8l", {
   requestNotificationAccess: () => ipcRenderer.invoke("z8l:request-notification-access"),
   notificationPolicy: () => ipcRenderer.invoke("z8l:notification-policy"),
   showNotification: (payload) => ipcRenderer.invoke("z8l:show-notification", payload),
+  dismissRemoteNotification: (payload) => ipcRenderer.invoke("z8l:notification-dismiss", payload),
+  onNotificationDismiss: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on("z8l:notification-dismiss", handler);
+    return () => ipcRenderer.removeListener("z8l:notification-dismiss", handler);
+  },
   copyOtp: (code) => ipcRenderer.invoke("z8l:copy-otp", code),
   setCrashReportsEnabled: (on) => ipcRenderer.invoke("z8l:set-crash-reports-enabled", on === true),
   setUsageStatsEnabled: (on) => ipcRenderer.invoke("z8l:set-usage-stats-enabled", on === true),

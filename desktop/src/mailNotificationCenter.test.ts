@@ -47,6 +47,7 @@ test("trash and spam leave the badge, so their banners drop", () => {
 test("a banner matches the Gmail thread id when that is what Notification Center stored", () => {
   const conversations = [unread("local", { gmailThreadID: "gmail-1", unread: false })];
   assert.deepEqual(staleDeliveredBannerIDs(conversations, ["gmail-1"]), ["gmail-1"]);
+  assert.deepEqual(staleDeliveredBannerIDs(conversations, ["thread:gmail-1"]), ["gmail-1"]);
 });
 
 test("a hidden Updates thread drops its banner while folding is off", () => {

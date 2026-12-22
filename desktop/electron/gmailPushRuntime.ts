@@ -48,7 +48,11 @@ const watchStore = {
  * Without the relay, this returns null and the app runs on the slow fallback poll alone.
  * `onCatchUp` is one normal history check, run after the relay connection (re)joins.
  */
-export function createGmailPush(onNotify: (historyId: string) => void, onCatchUp: () => void = () => {}): PushLike | null {
+export function createGmailPush(
+  onNotify: (historyId: string) => void,
+  onCatchUp: () => void = () => {},
+  onDismiss: (payload: unknown) => void = () => {},
+): PushLike | null {
   const config = relayConfig.get();
   if (!config) return null;
   const WS = (globalThis as { WebSocket?: new (url: string) => SocketLike }).WebSocket;
@@ -71,6 +75,7 @@ export function createGmailPush(onNotify: (historyId: string) => void, onCatchUp
     store: { load: watchStore.load, save: watchStore.save },
     onNotify,
     onCatchUp,
+    onDismiss,
     onRealtime: (channel) => bindTypingChannel(channel),
     clock: realClock,
     log: (message) => console.log(message),

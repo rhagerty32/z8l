@@ -37,6 +37,8 @@ export type RealtimeOptions = {
   onJoined(): void;
   /** A "changed" ping. `historyId` is validated as a decimal string. */
   onChanged(historyId: string): void;
+  /** Other mailbox broadcasts, including `notification-dismiss` from another device. */
+  onBroadcast?(event: string, payload: unknown): void;
   /** Called once per connection, whatever the reason. */
   onClosed(info: CloseInfo): void;
 };
@@ -252,6 +254,10 @@ export class RealtimeChannel {
       case "broadcast": {
         if (!this.joined) return;
         const inner = payload as { event?: unknown; payload?: { historyId?: unknown } } | undefined;
+        if (typeof inner?.event === "string" && inner.event !== "changed") {
+          this.options.onBroadcast?.(inner.event, inner.payload);
+          return;
+        }
         if (inner?.event !== "changed") return;
         const historyId = inner.payload?.historyId;
         if (typeof historyId === "string" && /^\d{1,20}$/.test(historyId)) this.options.onChanged(historyId);

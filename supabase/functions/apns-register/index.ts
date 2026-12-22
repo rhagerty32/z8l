@@ -22,6 +22,7 @@ Deno.serve((request) => {
     verifyUser: (token) => verifyGoogleUser(token, { fetch: doFetch, certs }, { allowedClientIds: env.allowedClientIds, nowSec: Math.floor(nowMs() / 1000) }),
     nowMs,
     fetch: doFetch,
+    store: supabaseUrl && serviceKey ? { supabaseUrl, serviceKey } : null,
     config:
       env.config && supabaseUrl && serviceKey
         ? { hmacSecret: env.config.hmacSecret, store: { supabaseUrl, serviceKey } }

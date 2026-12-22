@@ -24,7 +24,13 @@ enabled = true
 verify_jwt = false
 
 # The Mac app sends its APNs device token with the user's Google token.
+# iOS registers `{ email, deviceToken }` on the same function.
 [functions.apns-register]
+enabled = true
+verify_jwt = false
+
+# Cross-device mark-read: broadcast notification-dismiss and wake iOS devices.
+[functions.notification-dismiss]
 enabled = true
 verify_jwt = false
 

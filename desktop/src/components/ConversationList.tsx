@@ -64,6 +64,7 @@ import {
   rowsHeight,
   type RowWindow,
 } from "../listLayout";
+import { visibleViewportIDs } from "../prefetch";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { RowQuickActions, runRowQuick } from "./RowQuickActions";
 import { holdQuickRow } from "../rowQuickInput";
@@ -311,6 +312,8 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
 
   // Virtual window over the unpinned rows.
   const [win, setWin] = useState<RowWindow>({ start: 0, end: LIST_OVERSCAN_ROWS * 4 });
+  const [viewWin, setViewWin] = useState<RowWindow>({ start: 0, end: 12 });
+  const [pinsOnScreen, setPinsOnScreen] = useState(true);
   const [focusKeepId, setFocusKeepId] = useState<string | null>(null);
   const [revealId, setRevealId] = useState<string | null>(null);
   const geometry = useRef({ offset: 0, viewport: 0 });
@@ -318,6 +321,8 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   restCount.current = rest.length;
   const restRef = useRef(rest);
   restRef.current = rest;
+  const pinnedCount = useRef(pinned.length);
+  pinnedCount.current = pinned.length;
   /** Row parked at the top of the viewport, so a page can sort in without moving what you're reading. */
   const scrollAnchor = useRef<{ id: string; offset: number } | null>(null);
   const [wideRows, setWideRows] = useState(false);
@@ -375,7 +380,18 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
       rowHeight,
       count: restCount.current,
     });
+    const nextView = rowWindow({
+      scrollTop: scroller.scrollTop,
+      viewportHeight: scroller.clientHeight,
+      offset: rowsTop,
+      rowHeight,
+      count: restCount.current,
+      overscan: 0,
+    });
     setWin((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
+    setViewWin((prev) => (prev.start === nextView.start && prev.end === nextView.end ? prev : nextView));
+    const pinsVisible = pinnedCount.current > 0 && scroller.scrollTop < rowsTop;
+    setPinsOnScreen((prev) => (prev === pinsVisible ? prev : pinsVisible));
     const list = restRef.current;
     const index = Math.min(list.length - 1, Math.max(0, Math.floor((scroller.scrollTop - rowsTop) / rowHeight)));
     const row = list[index];
@@ -598,27 +614,20 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     rename?.surface === "list" ? rename.id : null,
   ].map((id) => (id ? restIndex.get(id) : undefined));
   const shown = renderedIndexes(win, keepAlive, rest.length);
-  const warmKey = [
-    ...pinned.map((conversation) => conversation.id),
-    ...shown.map((index) => rest[index]?.id ?? ""),
-  ]
-    .filter(Boolean)
-    .join("|");
+  const warmKey = visibleViewportIDs(
+    pinned.map((conversation) => conversation.id),
+    rest.map((conversation) => conversation.id),
+    viewWin,
+    pinsOnScreen && pinned.length > 0,
+  ).join("|");
   useEffect(() => {
-    const scroller = scrollRef.current;
-    if (!warmKey) return;
-    let timer = 0;
-    const arm = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => warmVisibleThreads(warmKey.split("|")), 420);
-    };
-    arm();
-    scroller?.addEventListener("scroll", arm, { passive: true });
-    return () => {
-      window.clearTimeout(timer);
-      scroller?.removeEventListener("scroll", arm);
-    };
+    if (!warmKey) {
+      warmVisibleThreads([]);
+      return;
+    }
+    warmVisibleThreads(warmKey.split("|"));
   }, [warmKey]);
+  useEffect(() => () => warmVisibleThreads([]), []);
 
   const onMenu = useCallback((id: string, x: number, y: number, returnTo: HTMLElement) => {
     setMenu((open) => (open?.id === id ? null : { id, x, y, returnTo }));

@@ -1,13 +1,15 @@
 /**
  * Which threads to warm after the selection moves with j/k. In the direction of
- * travel, the next `count` rows after the new selection. Moving from nothing, or to
- * a row that is not listed, prefetches nothing.
+ * travel, the next `count` rows after the new selection, plus the row behind it.
+ * Moving from nothing, or to a row that is not listed, prefetches nothing.
  */
+export const PREFETCH_AHEAD = 4;
+
 export function nextPrefetchIDs(
   listedIDs: readonly string[],
   selectedID: string,
   previousID: string | null,
-  count = 2,
+  count = PREFETCH_AHEAD,
 ): string[] {
   const at = listedIDs.indexOf(selectedID);
   if (at < 0) return [];
@@ -17,12 +19,17 @@ export function nextPrefetchIDs(
   for (let i = at + step; i >= 0 && i < listedIDs.length && out.length < count; i += step) {
     out.push(listedIDs[i]!);
   }
+  const behind = at - step;
+  if (behind >= 0 && behind < listedIDs.length) {
+    const id = listedIDs[behind]!;
+    if (!out.includes(id)) out.push(id);
+  }
   return out;
 }
 
 /**
  * Debounced prefetch. Holding j sweeps through rows; only the row you stop on, and
- * the two after it, are fetched.
+ * the rows after it, are fetched.
  */
 export function createPrefetcher(options: {
   delayMs?: number;
@@ -92,8 +99,38 @@ export function createHoverPrefetcher(options: {
   };
 }
 
-/** How many on-screen rows to warm in one background batch. */
-export const VISIBLE_PREFETCH_CAP = 6;
+/** Safety cap so a tall window cannot enqueue unbounded Gmail work. A typical viewport is ~15 rows. */
+export const VISIBLE_PREFETCH_CAP = 40;
+
+/** Dwell before warming rows that stayed in the viewport. Fast scrolling fetches nothing. */
+export const VISIBLE_PREFETCH_DELAY_MS = 1200;
+
+/**
+ * Rows actually in the sidebar viewport: pinned only when that grid is on screen, then the
+ * unpinned rows whose indexes fall in `viewport` (no overscan). Off-screen pinned rows and
+ * virtualized overscan rows are left out so they cannot starve the visible ones.
+ */
+export function visibleViewportIDs(
+  pinned: readonly string[],
+  rest: readonly string[],
+  viewport: { start: number; end: number },
+  pinsVisible: boolean,
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (id: string | undefined) => {
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    out.push(id);
+  };
+  if (pinsVisible) {
+    for (const id of pinned) push(id);
+  }
+  const start = Math.max(0, viewport.start);
+  const end = Math.min(rest.length, Math.max(start, viewport.end));
+  for (let i = start; i < end; i++) push(rest[i]);
+  return out;
+}
 
 /**
  * The first `cap` ids that still need a body, in list order. Duplicates are skipped.
@@ -117,33 +154,48 @@ export function visiblePrefetchIDs(
 
 /**
  * Debounced warm of the rows on screen. A fling through the list fetches nothing.
- * The batch that remains after `delayMs` is capped and sent at background priority.
+ * `want` is called as soon as the viewport changes so main can drop queued off-screen
+ * rows; `fetch` runs only after the list has sat still for `delayMs`.
  */
 export function createVisiblePrefetcher(options: {
   delayMs?: number;
   cap?: number;
   needs: (id: string) => boolean;
   fetch: (ids: string[]) => void;
+  want?: (ids: readonly string[]) => void;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
 }) {
-  const delay = options.delayMs ?? 180;
+  const delay = options.delayMs ?? VISIBLE_PREFETCH_DELAY_MS;
   const cap = options.cap ?? VISIBLE_PREFETCH_CAP;
   const setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = options.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
   let timer: unknown = null;
+  let pending: readonly string[] = [];
+  const fire = (ids: readonly string[]) => {
+    const batch = visiblePrefetchIDs(ids, options.needs, cap);
+    options.fetch(batch);
+  };
   return {
     schedule(ids: readonly string[]) {
+      pending = ids;
+      options.want?.(ids);
       if (timer !== null) clearTimer(timer);
+      if (ids.length === 0) {
+        timer = null;
+        options.fetch([]);
+        return;
+      }
       timer = setTimer(() => {
         timer = null;
-        const batch = visiblePrefetchIDs(ids, options.needs, cap);
-        if (batch.length > 0) options.fetch(batch);
+        fire(pending);
       }, delay);
     },
     cancel() {
       if (timer !== null) clearTimer(timer);
       timer = null;
+      pending = [];
+      options.want?.([]);
     },
   };
 }

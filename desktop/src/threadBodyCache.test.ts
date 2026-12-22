@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import { cachedThreadBody, messagesForOpenThread, rememberThreadBody, threadBodyReady } from "./threadBodyCache.ts";
+import test, { beforeEach } from "node:test";
+import {
+  cachedThreadBody,
+  clearThreadBodies,
+  ingestThreadBodies,
+  messagesForOpenThread,
+  peekThreadBody,
+  rememberThreadBody,
+  THREAD_BODY_CACHE_MAX,
+  threadBodyCached,
+  threadBodyReady,
+} from "./threadBodyCache.ts";
 import type { Message } from "./types";
 
 function message(id: string, partial = false): Message {
@@ -16,6 +26,10 @@ function message(id: string, partial = false): Message {
   };
 }
 
+beforeEach(() => {
+  clearThreadBodies();
+});
+
 test("an unsent draft snippet still counts as a full thread", () => {
   const list = [message("1"), { ...message("2", true), isDraft: true }];
   assert.equal(threadBodyReady(list), true);
@@ -30,4 +44,33 @@ test("a full body is reused and a snippet is not", () => {
   assert.equal(cachedThreadBody("b"), undefined);
   assert.equal(messagesForOpenThread(undefined, "a")?.[0]?.id, "1");
   assert.equal(messagesForOpenThread([message("3")], "missing")?.[0]?.id, "3");
+});
+
+test("a prefetched body survives prune and opens without waiting on IPC", () => {
+  ingestThreadBodies({ warm: [message("m1")], snip: [message("s", true)] });
+  assert.equal(threadBodyCached("warm"), true);
+  assert.equal(threadBodyCached("snip"), false);
+  assert.equal(peekThreadBody("warm")?.[0]?.id, "m1");
+  const opened = messagesForOpenThread(undefined, "warm");
+  assert.equal(threadBodyReady(opened), true);
+  assert.equal(opened?.[0]?.body, "hello");
+});
+
+test("a later snippet delta drops the cached full body so it can be warmed again", () => {
+  rememberThreadBody("t", [message("m")]);
+  ingestThreadBodies({ t: [message("m", true)] });
+  assert.equal(threadBodyCached("t"), false);
+  assert.equal(messagesForOpenThread(undefined, "t"), undefined);
+});
+
+test("the LRU keeps the newest prefetched bodies within the memory bound", () => {
+  assert.ok(THREAD_BODY_CACHE_MAX >= 24);
+  const oldestFirst = Array.from({ length: THREAD_BODY_CACHE_MAX + 5 }, (_, i) => `t${i}`);
+  const messages = Object.fromEntries(oldestFirst.map((id) => [id, [message(id)]]));
+  ingestThreadBodies(messages, oldestFirst);
+  assert.equal(threadBodyCached("t0"), false);
+  assert.equal(threadBodyCached("t4"), false);
+  assert.equal(threadBodyCached(`t${THREAD_BODY_CACHE_MAX + 4}`), true);
+  assert.equal(threadBodyCached("t5"), true);
+  assert.equal(peekThreadBody("t5")?.[0]?.id, "t5");
 });

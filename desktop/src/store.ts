@@ -186,7 +186,13 @@ import { recordSuccessfulSend } from "./githubStarPrompt.ts";
 import { mergeMailDelta, type RawMailbox } from "./mailDelta";
 import { createHoverPrefetcher, createPrefetcher, createVisiblePrefetcher } from "./prefetch";
 import { blocksThreadPane, threadNeedsWarm } from "./threadWarm";
-import { messagesForOpenThread, rememberThreadBody, threadBodyReady } from "./threadBodyCache";
+import {
+  ingestThreadBodies,
+  messagesForOpenThread,
+  rememberThreadBody,
+  threadBodyCached,
+  threadBodyReady,
+} from "./threadBodyCache";
 import { writeFailureToast } from "./writeFailure";
 import {
   focusListRow,
@@ -2614,21 +2620,28 @@ function snapshotFlags(boot: BootstrapFlags): Partial<AppState> {
   };
 }
 
-/** Live mode: after j/k settles, warm the next two threads in the direction of travel. */
+function threadNeedsBody(id: string): boolean {
+  if (!showsMail(state) || id === state.selectedID) return false;
+  if (threadBodyReady(state.messages[id]) || threadBodyCached(id)) return false;
+  return threadNeedsWarm(state.messages[id]);
+}
+
+/** Live mode: after j/k settles, warm the next few threads in the direction of travel. */
 const threadPrefetcher = createPrefetcher({
   listed: () => listedConversations().map((c) => c.id),
-  fetch: (ids) => void desktopAPI()?.prefetchThreads?.(ids),
+  fetch: (ids) => void desktopAPI()?.prefetchThreads?.(ids, { lane: "nudge" }),
 });
 
 const hoverPrefetcher = createHoverPrefetcher({
-  needsBody: (id) => showsMail(state) && id !== state.selectedID && threadNeedsWarm(state.messages[id]),
-  fetch: (ids) => void desktopAPI()?.prefetchThreads?.(ids),
+  needsBody: (id) => threadNeedsBody(id),
+  fetch: (ids) => void desktopAPI()?.prefetchThreads?.(ids, { lane: "nudge" }),
 });
 
-/** Rows on screen. Background priority, and only after the list stops moving. */
+/** Rows in the viewport. Background priority, and only after the list has sat still. */
 const visiblePrefetcher = createVisiblePrefetcher({
-  needs: (id) => showsMail(state) && id !== state.selectedID && threadNeedsWarm(state.messages[id]),
-  fetch: (ids) => void desktopAPI()?.prefetchThreads?.(ids),
+  needs: (id) => threadNeedsBody(id),
+  want: (ids) => void desktopAPI()?.prefetchThreads?.([...ids], { lane: "visible", enqueue: false }),
+  fetch: (ids) => void desktopAPI()?.prefetchThreads?.(ids, { lane: "visible" }),
 });
 
 /** Pointer rested on a list row: warm that thread's full body before the click. */
@@ -2642,7 +2655,7 @@ export function warmThreadOnHover(id: string) {
  */
 export function warmThreadNow(id: string) {
   hoverPrefetcher.leave(id);
-  if (!showsMail(state) || !threadNeedsWarm(state.messages[id])) return;
+  if (!showsMail(state) || !threadNeedsBody(id)) return;
   void desktopAPI()?.hydrateThread(id);
 }
 
@@ -2708,7 +2721,7 @@ function residentMessageIds(
   return keep;
 }
 
-/** The window keeps the open thread, a split, and drafts. The rest of the bodies stay in SQLite. */
+/** The window keeps the open thread, a split, and drafts. Prefetched bodies live in threadBodyCache. */
 function pruneMessages(
   messages: Record<string, Message[]>,
   selectedID: string | null,
@@ -2871,6 +2884,10 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     : !resetSelection
       ? retainLayout(state.threadLayout, (id) => drafted.conversations.some((item) => item.id === id))
       : null;
+  const oldestFirst = [...drafted.conversations]
+    .sort((a, b) => (Date.parse(a.lastMessageAt) || 0) - (Date.parse(b.lastMessageAt) || 0))
+    .map((conversation) => conversation.id);
+  ingestThreadBodies(drafted.messages, oldestFirst);
   const messages = pruneMessages(drafted.messages, shownID, keptLayout, drafted.conversations);
   if (rawMail) rawMail = { ...rawMail, messages };
   set({
@@ -3139,6 +3156,7 @@ function applyDelta(delta: MailDelta) {
     : state.threadLayout
       ? retainLayout(state.threadLayout, (id) => present.has(id) || replacements.has(id))
       : state.threadLayout;
+  ingestThreadBodies(delta.messages);
   const messages = pruneMessages(incomingMessages, openThreadID(locked ?? picked), threadLayout, conversations);
   if (rawMail) rawMail = { ...rawMail, messages };
   const shownThread = locked ?? picked;
@@ -7336,7 +7354,10 @@ function moveMailbox(id: string, mailbox: Mailbox, inboxTab?: InboxTab | null) {
     const selectedID = (neighbor && still.some((c) => c.id === neighbor) ? neighbor : still[0]?.id) ?? null;
     return { ...afterRemoval, selectedID };
   });
-  if (state.selectedID && state.selectedID !== previousSelected) markThreadOpened(state.selectedID);
+  if (state.selectedID && state.selectedID !== previousSelected) {
+    markThreadOpened(state.selectedID);
+    threadPrefetcher.schedule(state.selectedID, previousSelected);
+  }
 }
 
 export const TABS: { id: InboxTab; label: string }[] = [

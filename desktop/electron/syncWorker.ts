@@ -77,7 +77,8 @@ import {
   type OlderQuery,
   threadsNeedingFiles,
 } from "./olderMail.js";
-import { BODY_CULL_EVERY_MS, cullStaleBodies } from "./bodyCull.js";
+import { BODY_CULL_EVERY_MS, cullStaleBodies, newestInboxThreadIDs, NEWEST_INBOX_BODY_KEEP } from "./bodyCull.js";
+import { createThreadPrefetchQueue } from "./threadPrefetch.js";
 import { SPACE_BACKFILL_DETAIL, SPACE_BACKFILL_PAGE, spaceBackfillRequest, type SpaceBackfillPage } from "./spaceBackfillPolicy.js";
 import {
   CALENDAR_SCOPE,
@@ -188,7 +189,7 @@ const FALLBACK_POLL_WITH_PUSH_MS = 120_000;
 /** Safety net for threads history.list can miss. Two list calls (20 units) per run. */
 const PEEK_EVERY_MS = 10 * 60_000;
 /** How many of the newest snippet-only inbox threads get their full body fetched after a sync. */
-const WARM_NEWEST_BODIES = 5;
+const WARM_NEWEST_BODIES = NEWEST_INBOX_BODY_KEEP;
 const PEEK_EVERY_WITH_PUSH_MS = 30 * 60_000;
 /** Background hashing of repeat-attachment candidates (#24). Small files only, two downloads at a time. */
 const HASH_MAX_BYTES = 10_000_000;
@@ -386,6 +387,10 @@ class SyncWorker {
   private outboxTimer: ReturnType<typeof setTimeout> | null = null;
   private resyncGate = new ResyncGate();
   private hydrating = new HydrateFlights();
+  private threadPrefetch = createThreadPrefetchQueue({
+    isWarm: (id) => !this.threadNeedsPrefetch(id),
+    hydrate: (id) => this.hydrateThread(id, Priority.background),
+  });
   private olderFlight = new Map<string, Promise<OlderPageResult>>();
   /** The list being filled in the background. A newer sidebar view replaces it. */
   private prefetchRequest: unknown = null;
@@ -1556,15 +1561,17 @@ class SyncWorker {
     if (push) this.push();
   }
 
-  /** Replace week-old message bodies with snippets. Threads opened this session are skipped. */
+  /** Replace week-old message bodies with snippets. Opened threads and the newest inbox stay whole. */
   private applyBodyCull(): boolean {
     const now = Date.now();
     let changed = false;
     const resident = { ...this.cache.messages };
+    const keep = new Set(this.bodyKeep);
+    for (const id of newestInboxThreadIDs(this.cache.conversations)) keep.add(id);
     mailStore.forEachThread((id, list) => {
       const current = resident[id] ?? list;
       const input = { [id]: current };
-      const next = cullStaleBodies(input, now, this.bodyKeep);
+      const next = cullStaleBodies(input, now, keep);
       if (next === input) return;
       changed = true;
       const culled = next[id] ?? [];
@@ -2039,18 +2046,44 @@ class SyncWorker {
   }
 
   /**
-   * Warm the cache for threads the user is likely to open next (j/k in live mode).
-   * Same fetch as opening a thread, minus marking it read. Background priority: a thread the
-   * user actually opened, or any send, goes ahead of it in the Gmail quota queue.
+   * True when a background warm would still call Gmail. Already-hydrated SQLite
+   * threads return false so they never consume a prefetch slot.
    */
-  async prefetchThreads(ids: string[]): Promise<void> {
+  private threadNeedsPrefetch(conversationID: string): boolean {
+    if (!this.live) return false;
+    const conversation = this.cache.conversations.find((item) => item.id === conversationID);
+    if (!conversation || conversation.forkParentID || !conversation.gmailThreadID) return false;
+    const existing = this.messagesOf(conversationID);
+    const textReady = existing.length > 0 && !existing.some(snippetBlocksPane);
+    if (!textReady) return true;
+    const unresolvedCid = existing.some(
+      (m) => htmlHasUnresolvedCid(m.htmlBody) || htmlHasUnresolvedCid(m.rawHtmlBody),
+    );
+    const missingRawHtml = existing.some((m) => !m.isPartial && !m.rawHtmlBody && Boolean(m.htmlBody));
+    const leftoverInlineChips = existing.some((m) => messageHasLeftoverInlineChips(m));
+    return unresolvedCid || missingRawHtml || leftoverInlineChips;
+  }
+
+  /**
+   * Warm the cache for threads the user is likely to open next (visible rows, j/k, triage).
+   * Same fetch as opening a thread, minus marking it read. A few run at once at background
+   * priority; a thread the user actually opened, or any send, goes ahead in the Gmail quota queue.
+   * `visible` replaces the viewport set so a scroll drops queued off-screen rows. `nudge` is the
+   * neighbors of the selection. `enqueue: false` updates that set without starting hydrates.
+   */
+  async prefetchThreads(
+    ids: string[],
+    options?: { lane?: "visible" | "nudge"; enqueue?: boolean },
+  ): Promise<void> {
     if (!this.live) return;
-    // j/k sends two. The on-screen warm sends up to six. Eight is the hard cap
-    // so a long list cannot fill the background queue.
-    for (const id of ids.slice(0, 8)) {
-      if (typeof id !== "string") continue;
-      await this.hydrateThread(id, Priority.background);
+    const lane = options?.lane === "visible" ? "visible" : "nudge";
+    const enqueue = options?.enqueue !== false;
+    if (lane === "visible") {
+      if (enqueue) this.threadPrefetch.prefetchVisible(ids);
+      else this.threadPrefetch.setVisible(ids);
+      return;
     }
+    this.threadPrefetch.prefetchNudge(ids);
   }
 
   async unsubscribe(payload: UnsubscribePayload): Promise<UnsubscribeResult> {

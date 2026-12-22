@@ -61,10 +61,25 @@ function cullMessage<M extends CullableMessage>(message: M, now: number): M {
   };
 }
 
+/** Newest inbox threads whose bodies stay local across restarts, even past `BODY_KEEP_MS`. */
+export const NEWEST_INBOX_BODY_KEEP = 24;
+
+export function newestInboxThreadIDs(
+  conversations: readonly { id: string; mailbox?: string; lastMessageAt?: string }[],
+  limit = NEWEST_INBOX_BODY_KEEP,
+): string[] {
+  if (limit <= 0) return [];
+  return conversations
+    .filter((conversation) => conversation.mailbox === "inbox")
+    .sort((a, b) => (Date.parse(b.lastMessageAt ?? "") || 0) - (Date.parse(a.lastMessageAt ?? "") || 0))
+    .slice(0, limit)
+    .map((conversation) => conversation.id);
+}
+
 /**
  * Drop stored HTML and long text once a message is a week old. The thread, headers,
  * snippet, and attachment names stay, so the list does not change. `keep` is threads
- * opened this session; their bodies stay until the next launch.
+ * opened this session plus the newest inbox threads; those bodies stay until the next launch.
  * Returns the same record when nothing changed.
  */
 export function cullStaleBodies<M extends CullableMessage>(

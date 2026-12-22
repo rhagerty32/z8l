@@ -693,8 +693,11 @@ export type DesktopAPI = {
   mailUsage?: () => Promise<{ threads: number; messages: number; bytes: number }>;
   /** Daily totals and local-hour counts. The messages stay in SQLite. */
   statsFacts?: (timeZone: string) => Promise<StatsFacts>;
-  /** Warm the next threads (j/k). Same fetch as hydrateThread, no mark-read. */
-  prefetchThreads?: (ids: string[]) => Promise<void>;
+  /** Warm the next threads (visible rows, j/k, triage). Same fetch as hydrateThread, no mark-read. */
+  prefetchThreads?: (
+    ids: string[],
+    options?: { lane?: "visible" | "nudge"; enqueue?: boolean },
+  ) => Promise<void>;
   /** Message-ID header for a cached message: a cache read, or one metadata fetch when it was never stored. */
   messageRfcID?: (conversationID: string, messageID: string) => Promise<string | null>;
   unsubscribe?: (payload: UnsubscribePayload) => Promise<UnsubscribeResult>;

@@ -1,18 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createPrefetcher, createVisiblePrefetcher, nextPrefetchIDs, visiblePrefetchIDs } from "./prefetch.ts";
+import {
+  createPrefetcher,
+  createVisiblePrefetcher,
+  nextPrefetchIDs,
+  visiblePrefetchIDs,
+  visibleViewportIDs,
+  VISIBLE_PREFETCH_CAP,
+} from "./prefetch.ts";
 
 const ids = ["a", "b", "c", "d", "e"];
 
-test("j prefetches the two rows below, k the two above", () => {
-  assert.deepEqual(nextPrefetchIDs(ids, "b", "a"), ["c", "d"]);
-  assert.deepEqual(nextPrefetchIDs(ids, "d", "e"), ["c", "b"]);
+test("j prefetches the four rows below plus the row behind, k the four above plus behind", () => {
+  assert.deepEqual(nextPrefetchIDs(ids, "b", "a"), ["c", "d", "e", "a"]);
+  assert.deepEqual(nextPrefetchIDs(ids, "d", "e"), ["c", "b", "a", "e"]);
 });
 
 test("it stops at the ends of the list and with no known direction goes down", () => {
-  assert.deepEqual(nextPrefetchIDs(ids, "d", "c"), ["e"]);
-  assert.deepEqual(nextPrefetchIDs(ids, "a", "b"), []);
-  assert.deepEqual(nextPrefetchIDs(ids, "a", null), ["b", "c"]);
+  assert.deepEqual(nextPrefetchIDs(ids, "d", "c"), ["e", "c"]);
+  assert.deepEqual(nextPrefetchIDs(ids, "a", "b"), ["b"]);
+  assert.deepEqual(nextPrefetchIDs(ids, "a", null), ["b", "c", "d", "e"]);
   assert.deepEqual(nextPrefetchIDs(ids, "zzz", "a"), []);
 });
 
@@ -31,7 +38,7 @@ test("holding j fetches once, for the row you stop on", () => {
   p.schedule("c", "b");
   p.schedule("d", "c");
   for (const fire of timers) fire();
-  assert.deepEqual(fetched, [["e"]]);
+  assert.deepEqual(fetched, [["e", "c"]]);
 });
 
 test("hovering a row warms its body once after the pointer rests", async () => {
@@ -75,22 +82,53 @@ test("hovering a row warms its body once after the pointer rests", async () => {
   assert.deepEqual(fetched, [["b"]]);
 });
 
-test("visible prefetch keeps the first rows that still need a body, and caps the batch", () => {
-  const needs = new Set(["b", "c", "d", "e"]);
+test("visible prefetch keeps every viewport row that still needs a body", () => {
+  const needs = new Set(["b", "c", "d", "e", "f", "g", "h"]);
   assert.deepEqual(
     visiblePrefetchIDs(["a", "b", "b", "c", "d", "e"], (id) => needs.has(id), 2),
     ["b", "c"],
   );
   assert.deepEqual(visiblePrefetchIDs(["a"], () => false), []);
+  const viewport = ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"];
+  assert.deepEqual(
+    visiblePrefetchIDs(viewport, () => true),
+    viewport,
+  );
+  assert.ok(VISIBLE_PREFETCH_CAP > 6);
+});
+
+test("already-warmed rows do not starve later visible rows", () => {
+  const warm = new Set(["pin-a", "pin-b", "over-1", "over-2", "over-3", "over-4"]);
+  const ids = ["pin-a", "pin-b", "over-1", "over-2", "over-3", "over-4", "view-1", "view-2", "view-3"];
+  assert.deepEqual(
+    visiblePrefetchIDs(ids, (id) => !warm.has(id)),
+    ["view-1", "view-2", "view-3"],
+  );
+});
+
+test("visible viewport ids skip off-screen pinned and overscan rows", () => {
+  const pinned = ["pin-a", "pin-b"];
+  const rest = ["over-above", "v1", "v2", "v3", "over-below"];
+  assert.deepEqual(
+    visibleViewportIDs(pinned, rest, { start: 1, end: 4 }, false),
+    ["v1", "v2", "v3"],
+  );
+  assert.deepEqual(
+    visibleViewportIDs(pinned, rest, { start: 1, end: 4 }, true),
+    ["pin-a", "pin-b", "v1", "v2", "v3"],
+  );
+  assert.deepEqual(visibleViewportIDs(pinned, rest, { start: 0, end: 0 }, false), []);
 });
 
 test("a moving list fetches once, for the rows still on screen", () => {
   const timers: (() => void)[] = [];
   const fetched: string[][] = [];
+  const wanted: string[][] = [];
   const loaded = new Set<string>();
   const p = createVisiblePrefetcher({
     needs: (id) => !loaded.has(id),
     fetch: (batch) => fetched.push(batch),
+    want: (ids) => wanted.push([...ids]),
     cap: 2,
     setTimer: (fn) => timers.push(fn) - 1,
     clearTimer: (h) => {
@@ -101,5 +139,31 @@ test("a moving list fetches once, for the rows still on screen", () => {
   p.schedule(["c", "d", "e"]);
   loaded.add("c");
   for (const fire of timers) fire();
+  assert.deepEqual(wanted, [
+    ["a", "b", "c"],
+    ["c", "d", "e"],
+  ]);
   assert.deepEqual(fetched, [["d", "e"]]);
+});
+
+test("scrolling away cancels the pending fetch and tells main the new wanted set", () => {
+  const timers: (() => void)[] = [];
+  const fetched: string[][] = [];
+  const wanted: string[][] = [];
+  const p = createVisiblePrefetcher({
+    needs: () => true,
+    fetch: (batch) => fetched.push(batch),
+    want: (ids) => wanted.push([...ids]),
+    setTimer: (fn) => timers.push(fn) - 1,
+    clearTimer: (h) => {
+      timers[h as number] = () => undefined;
+    },
+  });
+  p.schedule(["a", "b"]);
+  p.schedule(["c", "d", "e", "f", "g", "h", "i"]);
+  for (const fire of timers) fire();
+  assert.deepEqual(fetched, [["c", "d", "e", "f", "g", "h", "i"]]);
+  p.schedule([]);
+  assert.deepEqual(fetched.at(-1), []);
+  assert.deepEqual(wanted.at(-1), []);
 });

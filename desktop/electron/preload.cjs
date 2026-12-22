@@ -96,7 +96,7 @@ contextBridge.exposeInMainWorld("z8l", {
   hydrateThread: (id) => ipcRenderer.invoke("z8l:hydrate-thread", id),
   statsFacts: (timeZone) => ipcRenderer.invoke("z8l:stats-facts", timeZone),
   mailUsage: () => ipcRenderer.invoke("z8l:mail-usage"),
-  prefetchThreads: (ids) => ipcRenderer.invoke("z8l:prefetch-threads", ids),
+  prefetchThreads: (ids, options) => ipcRenderer.invoke("z8l:prefetch-threads", ids, options),
   fetchAttachment: (payload) => ipcRenderer.invoke("z8l:fetch-attachment", payload),
   downloadFolder: () => ipcRenderer.invoke("z8l:download-folder"),
   chooseDownloadFolder: () => ipcRenderer.invoke("z8l:choose-download-folder"),

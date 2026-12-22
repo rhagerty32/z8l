@@ -32,6 +32,10 @@ import {
 import { parseProfile } from "./personProfile.js";
 import { smartCardFields } from "./smartCardParse.js";
 import {
+  BLANK_GMAIL_DRAFT_ERROR,
+  gmailDraftPayloadHasUserContent,
+} from "./draftUserContent.js";
+import {
   buildRfc822,
   exclusiveRecipientLanes,
   loadOutgoingAttachments,
@@ -935,6 +939,16 @@ class SyncWorker {
     const cc = uniquedEmails(input.cc ?? []);
     const bcc = uniquedEmails(input.bcc ?? []);
     const attachments = loadOutgoingAttachments(await this.bytesForOutgoing(input.attachments ?? []));
+    if (
+      !gmailDraftPayloadHasUserContent(
+        { text: input.text, html: input.html, attachments: input.attachments },
+        input.signatureTexts ?? [],
+      )
+    ) {
+      const existing = input.draftId?.trim();
+      if (existing) await this.deleteGmailDraft(existing);
+      throw new Error(BLANK_GMAIL_DRAFT_ERROR);
+    }
     const text = input.text?.trim() || " ";
     const html = input.html?.trim();
     const from = this.resolveFromEmail(input.fromEmail);

@@ -476,6 +476,8 @@ export type GmailDraftSave = {
   references?: string;
   attachments: SendMailAttachment[];
   fromEmail?: string;
+  /** Configured signature text. Blank-draft checks strip these strings. */
+  signatureTexts?: string[];
 };
 
 export type SendReactionPayload = {

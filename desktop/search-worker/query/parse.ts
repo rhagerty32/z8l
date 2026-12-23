@@ -3,6 +3,8 @@
  * `"exact phrase"` and `-exclude`. Identifiers (SPOT-2592, INV-10442, plates, email addresses) are
  * phrases automatically so their punctuation can't split them into loose words.
  */
+import { parseAroundQuery } from "../../src/mailSearchOps.ts";
+import type { PostFilters } from "../protocol.ts";
 
 export type FtsColumn = "subject" | "filename";
 
@@ -35,7 +37,7 @@ export type ParsedQuery = {
   terms: FtsTerm[];
   excludes: string[];
   filters: QueryFilters;
-  postFilters: { pinned?: boolean; snoozed?: boolean };
+  postFilters: PostFilters;
   /** Free words for the query embedding (no operators, phrases or identifiers). */
   freeText: string;
   semantic: boolean;
@@ -45,7 +47,9 @@ export type ParsedQuery = {
   impossible: boolean;
 };
 
-const IS_VALUES = ["unread", "read", "pinned"] as const;
+const IS_VALUES = ["unread", "read", "pinned", "starred", "important"] as const;
+const HAS_RENDERER = ["drive", "document", "spreadsheet", "presentation", "youtube", "userlabels", "nouserlabels"] as const;
+const CATEGORY_IDS = ["primary", "personal", "social", "promotions", "updates", "forums"] as const;
 const IN_VALUES = ["inbox", "sent", "drafts", "archive", "spam", "trash", "snoozed", "anywhere"] as const;
 const FILE_TYPES = ["pdf", "image", "doc", "sheet"] as const;
 const TYPE_ALIASES: Record<string, (typeof FILE_TYPES)[number]> = {
@@ -71,7 +75,7 @@ export function lexQuery(query: string): RawToken[] {
     }
     let op: string | undefined;
     const rest = query.slice(i);
-    const opMatch = /^(from|to|subject|label|has|is|in|type|filename):/i.exec(rest);
+    const opMatch = /^(from|to|subject|label|has|is|in|type|filename|list|category|deliveredto|rfc822msgid):/i.exec(rest);
     if (opMatch) {
       op = opMatch[1]!.toLowerCase();
       i += opMatch[0].length;
@@ -125,6 +129,11 @@ export function parseQuery(query: string): ParsedQuery {
     impossible: false,
   };
   const typing = query.length > 0 && !/\s$/.test(query);
+  if (parseAroundQuery(query)) {
+    result.postFilters.rendererMatch = true;
+    result.empty = false;
+    return result;
+  }
   let tokens = lexQuery(query);
   // An empty trailing operator ("from:") is ignored when other tokens remain, like mailMatches.
   const last = tokens[tokens.length - 1];
@@ -178,7 +187,8 @@ export function parseQuery(query: string): ParsedQuery {
     f.unread === null &&
     !f.anywhere &&
     !result.postFilters.pinned &&
-    !result.postFilters.snoozed;
+    !result.postFilters.snoozed &&
+    !result.postFilters.rendererMatch;
   return result;
 }
 
@@ -205,6 +215,11 @@ function applyOperator(result: ParsedQuery, op: string, rawValue: string, prefix
         f.hasAttachment = true;
         return;
       }
+      const gmailHas = uniquePrefix(HAS_RENDERER, value);
+      if (gmailHas) {
+        result.postFilters.rendererMatch = true;
+        return;
+      }
       const type = TYPE_ALIASES[value];
       if (type) {
         f.hasAttachment = true;
@@ -229,6 +244,7 @@ function applyOperator(result: ParsedQuery, op: string, rawValue: string, prefix
       if (id === "unread") f.unread = true;
       else if (id === "read") f.unread = false;
       else if (id === "pinned") result.postFilters.pinned = true;
+      else if (id === "starred" || id === "important") result.postFilters.rendererMatch = true;
       else result.impossible = true;
       return;
     }
@@ -238,6 +254,20 @@ function applyOperator(result: ParsedQuery, op: string, rawValue: string, prefix
       else if (id === "anywhere") f.anywhere = true;
       else if (id) f.mailbox.push(id);
       else result.impossible = true;
+      return;
+    }
+    case "list":
+    case "deliveredto":
+    case "rfc822msgid":
+      result.postFilters.rendererMatch = true;
+      return;
+    case "category": {
+      const id = uniquePrefix(CATEGORY_IDS, value);
+      if (!id) {
+        result.impossible = true;
+        return;
+      }
+      result.postFilters.rendererMatch = true;
       return;
     }
   }

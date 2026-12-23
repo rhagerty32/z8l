@@ -1,6 +1,6 @@
 import { b64urlEncode, b64urlJson, utf8 } from "./b64.ts";
 import { channelId } from "./channel.ts";
-import { mailAlert, newestMailNotice, refreshGoogleAccess, type GoogleOauth } from "./gmailNotice.ts";
+import { mailAlert, newestInboxNotice, newestMailNotice, refreshGoogleAccess, type GoogleOauth } from "./gmailNotice.ts";
 import type { FetchLike } from "./google.ts";
 
 /** How long a running app may stay quiet before a remote banner is allowed. The app checks in more often than this. */
@@ -177,15 +177,30 @@ export async function notifyInboxChange(options: {
       continue;
     }
     let payload: Record<string, unknown> | null = null;
+    let caughtUp = false;
     try {
       const access = await refreshGoogleAccess(options.fetch, options.google, device.refreshToken);
-      const notice = await newestMailNotice(options.fetch, access, device.historyId, device.skipLabels);
-      if (notice) payload = mailAlert(notice.sender, notice.subject, notice.threadId, notice.snippet);
+      try {
+        const notice = await newestMailNotice(options.fetch, access, device.historyId, device.skipLabels);
+        if (notice) payload = mailAlert(notice.sender, notice.subject, notice.threadId, notice.snippet);
+        caughtUp = true;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "could not read the new message";
+        options.log?.(`apple push skipped: ${message}`);
+        try {
+          const notice = await newestInboxNotice(options.fetch, access, device.skipLabels);
+          if (notice) payload = mailAlert(notice.sender, notice.subject, notice.threadId, notice.snippet);
+          caughtUp = true;
+        } catch (catchUpError) {
+          const detail = catchUpError instanceof Error ? catchUpError.message : "inbox catch-up failed";
+          options.log?.(`apple push catch-up skipped: ${detail}`);
+        }
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : "could not read the new message";
       options.log?.(`apple push skipped: ${message}`);
     }
-    await rememberHistory(options.fetch, options.store, device.token, options.historyId);
+    if (caughtUp) await rememberHistory(options.fetch, options.store, device.token, options.historyId);
     if (!payload) continue;
     const status = await sendApns(options.fetch, { token: device.token, jwt, bundleId: options.apns.bundleId, payload });
     if (status === 410 || status === 400) {

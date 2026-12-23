@@ -3,12 +3,28 @@ import { conversationTitle } from "./format.ts";
 import { rankedPeople } from "./recipientRank.ts";
 import type { Conversation, GmailLabel, Message, Person } from "./types";
 import { FILE_TYPES, FILE_TYPE_HINT, fileTypeFromValue, fileTypeOf } from "./fileSearch.ts";
+import {
+  CATEGORY_VALUES,
+  HAS_VALUES,
+  aroundMatch,
+  deliveredToMatches,
+  htmlHasDocument,
+  htmlHasDrive,
+  htmlHasPresentation,
+  htmlHasSpreadsheet,
+  htmlHasYoutube,
+  listIdMatches,
+  messageHtml,
+  normalizeCategory,
+  parseAroundQuery,
+  rfcMessageIdMatches,
+} from "./mailSearchOps.ts";
 
 const RECENT_KEY = "z8l.mailSearchRecent";
 
 export const MAIL_SEARCH_RECENT_LIMIT = 5;
 
-const OPERATORS = ["from", "to", "cc", "bcc", "subject", "label", "has", "is", "in", "type", "filename", "before", "after", "older_than", "newer_than", "larger", "smaller"] as const;
+const OPERATORS = ["from", "to", "cc", "bcc", "subject", "label", "has", "is", "in", "type", "filename", "before", "after", "older_than", "newer_than", "larger", "smaller", "list", "category", "deliveredto", "rfc822msgid"] as const;
 
 export type MailOperator = (typeof OPERATORS)[number];
 
@@ -42,7 +58,7 @@ const OPERATOR_HINT: Record<MailOperator, string> = {
   subject: "Words in the subject",
   label: "Label name",
   has: "attachment",
-  is: "unread, read, or pinned",
+  is: "unread, read, pinned, starred, or important",
   in: "Mailbox",
   type: "pdf, image, doc, or sheet",
   filename: "Words in a file name",
@@ -54,9 +70,13 @@ const OPERATOR_HINT: Record<MailOperator, string> = {
   newer_than: "Age, e.g. 7d",
   larger: "Size, e.g. 10M",
   smaller: "Size, e.g. 500K",
+  list: "Mailing list id",
+  category: "Inbox category",
+  deliveredto: "Delivered-To address",
+  rfc822msgid: "RFC Message-ID",
 };
 
-const IS_VALUES = ["unread", "read", "pinned", "starred"] as const;
+const IS_VALUES = ["unread", "read", "pinned", "starred", "important"] as const;
 const IN_VALUES = ["inbox", "sent", "drafts", "archive", "spam", "trash", "snoozed", "anywhere"] as const;
 
 export function readRecentSearches(): string[] {
@@ -152,12 +172,33 @@ export function mailOperatorSuggestions(
     }));
   }
   if (op === "filename") return [];
-  if (op === "has") return enumSuggestions(op, value, [{ id: "attachment", title: "attachment", subtitle: "Threads with a file" }]);
+  if (op === "has") return enumSuggestions(op, value, HAS_VALUES);
+  if (op === "category") {
+    return enumSuggestions(
+      op,
+      value,
+      CATEGORY_VALUES.map((item) => ({ id: item.id, title: item.id, subtitle: item.title })),
+    );
+  }
+  if (op === "list" || op === "deliveredto" || op === "rfc822msgid") return [];
   if (op === "is") {
     return enumSuggestions(
       op,
       value,
-      IS_VALUES.map((id) => ({ id, title: id, subtitle: id === "pinned" ? "Pinned threads" : id === "starred" ? "Starred threads" : id === "unread" ? "Unread threads" : "Read threads" })),
+      IS_VALUES.map((id) => ({
+        id,
+        title: id,
+        subtitle:
+          id === "pinned"
+            ? "Pinned threads"
+            : id === "starred"
+              ? "Starred threads"
+              : id === "important"
+                ? "Important threads"
+                : id === "unread"
+                  ? "Unread threads"
+                  : "Read threads",
+      })),
     );
   }
   if (op === "in") {
@@ -392,6 +433,11 @@ export function mailMatches(
       messages.some((message) => message.id.toLowerCase() === uuid);
     return hit ? { score: 10_000, titleIndexes: [] } : null;
   }
+  const around = parseAroundQuery(query);
+  if (around) {
+    const hay = `${conversation.subject} ${messages.map((message) => message.body).join(" ")}`;
+    return aroundMatch(hay, around.left, around.right, around.distance) ? { score: 36, titleIndexes: [] } : null;
+  }
   const tokens = tokensForMatch(query);
   if (tokens.length === 0) return null;
 
@@ -478,11 +524,15 @@ function operatorMatches(
     const names = (conversation.userLabelIDs ?? []).map((id) => scope.labels.find((label) => label.id === id)?.name ?? "");
     return names.some((name) => name.toLowerCase().includes(needle));
   }
-  if (op === "has") {
-    const attachment = "attachment".startsWith(needle) || needle === "file" || needle === "files" || "file".startsWith(needle);
-    if (!attachment) return false;
-    return messages.some((message) => message.attachments.length > 0);
+  if (op === "has") return hasMatch(conversation, messages, needle);
+  if (op === "list") return messages.some((message) => listIdMatches(message.listId, needle));
+  if (op === "category") {
+    const category = normalizeCategory(needle);
+    if (!category) return false;
+    return (conversation.inboxTab ?? "primary") === category;
   }
+  if (op === "deliveredto") return messages.some((message) => deliveredToMatches(message.deliveredTo, needle));
+  if (op === "rfc822msgid") return messages.some((message) => rfcMessageIdMatches(message.rfcMessageID, needle));
   if (op === "type") {
     const type = fileTypeFromValue(needle);
     return Boolean(type) && messages.some((message) => message.attachments.some((file) => fileTypeOf(file) === type));
@@ -506,12 +556,31 @@ function uniquePrefix(options: readonly string[], needle: string): string | null
   return hits.length === 1 ? hits[0] : null;
 }
 
+function hasMatch(conversation: Conversation, messages: Message[], needle: string): boolean {
+  const attachment =
+    "attachment".startsWith(needle) || needle === "file" || needle === "files" || "file".startsWith(needle);
+  if (attachment) return messages.some((message) => message.attachments.length > 0);
+  const id = uniquePrefix(
+    HAS_VALUES.map((item) => item.id),
+    needle,
+  );
+  if (id === "drive") return messages.some((message) => htmlHasDrive(messageHtml(message)));
+  if (id === "document") return messages.some((message) => htmlHasDocument(messageHtml(message)));
+  if (id === "spreadsheet") return messages.some((message) => htmlHasSpreadsheet(messageHtml(message)));
+  if (id === "presentation") return messages.some((message) => htmlHasPresentation(messageHtml(message)));
+  if (id === "youtube") return messages.some((message) => htmlHasYoutube(messageHtml(message)));
+  if (id === "userlabels") return (conversation.userLabelIDs ?? []).length > 0;
+  if (id === "nouserlabels") return (conversation.userLabelIDs ?? []).length === 0;
+  return false;
+}
+
 function isMatch(conversation: Conversation, needle: string): boolean {
   const id = uniquePrefix(IS_VALUES, needle);
   if (id === "unread") return conversation.unread;
   if (id === "read") return !conversation.unread;
   if (id === "pinned") return Boolean(conversation.pinnedAt);
   if (id === "starred") return Boolean(conversation.starred);
+  if (id === "important") return Boolean(conversation.important);
   return false;
 }
 

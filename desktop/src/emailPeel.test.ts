@@ -277,6 +277,33 @@ test("a marked sign-off still peels when the contact block was already removed",
   assert.doesNotMatch(peeled.visibleHtml, /Best,/);
 });
 
+test("a HubSpot sales email hides the signature card in the bubble", () => {
+  const html = [
+    "<div>Looking forward to helping you make the most of your SaaSworthy presence!</div>",
+    '<div class="hs_signature"><p>Best,</p><p>Ron Holmes</p><p>Managing Growth Partnerships at SaaSworthy</p>',
+    "<p>M: +1 (717) 400-6703</p><p>W: www.saasworthy.com</p></div>",
+    "<div>--<br>Is this email not relevant to you? Click here</div>",
+  ].join("");
+  const peeled = peelEmail(html, { senderName: "Ron Holmes", senderEmail: "ron.holmes@saasworthy.com" });
+  assert.match(peeled.visibleText, /SaaSworthy presence/);
+  assert.doesNotMatch(peeled.visibleText, /Ron Holmes/);
+  assert.doesNotMatch(peeled.visibleText, /400-6703/);
+  assert.match(peeled.signature, /Ron Holmes/);
+});
+
+test("splitHtmlQuote keeps the newest Zendesk comment and quotes the earlier comments", () => {
+  const html = [
+    '<div>View your ticket</div>',
+    '<table class="zd-liquid-comment"><tr><td><div class="zd-comment">Please refund the sales tax.</div>',
+    '<div class="signature">Best regards,<br>Gianina<br>Short Code Operations</div></td></tr></table>',
+    '<table class="zd-liquid-comment"><tr><td><div class="zd-comment">Thanks for following up.</div></td></tr></table>',
+  ].join("");
+  const split = splitHtmlQuote(html);
+  assert.match(split.visible, /Please refund the sales tax/);
+  assert.doesNotMatch(split.visible, /Thanks for following up/);
+  assert.match(split.quoted, /Thanks for following up/);
+});
+
 test("splitHtmlQuote keeps a leading Gmail spacer with the quoted block", () => {
   const html =
     "<div>Thanks, I will take a look.</div><br>" +
@@ -286,6 +313,235 @@ test("splitHtmlQuote keeps a leading Gmail spacer with the quoted block", () => 
   assert.equal(htmlToText(split.visible).trim(), "Thanks, I will take a look.");
   assert.match(split.quoted, /^<br>/i);
   assert.match(split.quoted, /wrote:/);
+});
+
+test("a Gmail snippet quote without wrote still splits", () => {
+  const peeled = peelEmail(
+    "Hi Ryan, Btw, here's how that played out for OMMA, £500K of pipeline in four months: https://www.fortegrowth.co/case-studies/case-study---omma Alper On Mon, Dec 14, 2026 at 8:53 AM Alper Yurder",
+    { senderName: "Alper Yurder", senderEmail: "alperyurder@fortegrowthhq.com" },
+  );
+  assert.match(peeled.visibleText, /pipeline in four months/);
+  assert.doesNotMatch(peeled.visibleText, /On Mon, Dec 14/);
+  assert.match(peeled.quotedText, /On Mon, Dec 14, 2026/);
+});
+
+test("HTML comment junk stays out of the bubble", () => {
+  const peeled = peelEmail("<div>--&gt;</div><div>Thank you for contacting us.</div><div>Best regards,</div><div>Apple Developer Program Support</div>", {
+    senderName: "Apple Support",
+    senderEmail: "no-reply@apple.com",
+  });
+  assert.match(peeled.visibleText, /Thank you for contacting us/);
+  assert.doesNotMatch(peeled.visibleText, /-->/);
+  assert.match(peeled.signature, /Apple Developer Program Support/);
+});
+
+test("a Zendesk ticket footer stays out of the bubble", () => {
+  const peeled = peelEmail(
+    "<p>Your request has been opened, for your reference, this is ticket # 30787590</p><div>This email is a service from Twilio. Delivered by Zendesk.</div><span>[0WWE27-90M5K]</span>",
+    { senderName: "Gianina Vicente (Twilio Support)", senderEmail: "support@twilio.zendesk.com" },
+  );
+  assert.match(peeled.visibleText, /ticket # 30787590/);
+  assert.doesNotMatch(peeled.visibleText, /Delivered by Zendesk/);
+  assert.doesNotMatch(peeled.visibleText, /0WWE27-90M5K/);
+});
+
+test("a repeated call to action does not cut the letter at the first copy", () => {
+  const html = [
+    "<div>Every Event Visualized</div>",
+    "<div>Compare live sessions and violations against a prior-period overlay.</div>",
+    "<div>Learn more ⟶</div>",
+    "<div>Open Gates on the Plate</div>",
+    "<div>Paid and permitted plates open the arm automatically.</div>",
+    "<div>Learn more ⟶</div>",
+    "<div>Empower your team</div>",
+    "<div>Book a call today ⟶</div>",
+    "<div>Spot Parking Inc., 6112 Park Ln, Salt Lake City, Utah 84118</div>",
+  ].join("");
+  const peeled = peelEmail(html, {
+    senderName: "Vicky Herron",
+    senderEmail: "sales@spotparking.com",
+    knownSignature: "Learn more ⟶\nEmpower your team\nBook a call today ⟶\nSpot Parking Inc., 6112 Park Ln, Salt Lake City, Utah 84118",
+  });
+  assert.match(peeled.visibleText, /Open Gates on the Plate/);
+  assert.match(peeled.visibleText, /Paid and permitted plates/);
+  assert.doesNotMatch(peeled.visibleText, /Empower your team/);
+  assert.match(peeled.signature, /Empower your team/);
+});
+
+test("a logo alt in the signature does not leave a broken image tag in the bubble", () => {
+  const html = [
+    "<div>Your next renewal date is January 1, 2027.</div>",
+    '<table><tr><td class="slack_logo_small_icon"><img height="45" src="https://a.slack-edge.com/logo.png" alt="slack logo"></td>',
+    "<td>Our Blog | Unsubscribe</td></tr></table>",
+    "<div>©2026 Slack Technologies, LLC</div>",
+  ].join("");
+  const peeled = peelEmail(html, {
+    senderName: "Slack",
+    senderEmail: "no-reply@slack.com",
+    knownSignature: "slack logo\nOur Blog | Unsubscribe\n©2026 Slack Technologies, LLC",
+  });
+  assert.match(peeled.visibleText, /renewal date is January 1, 2027/);
+  assert.doesNotMatch(peeled.visibleText, /slack logo/);
+  assert.doesNotMatch(peeled.visibleHtml, /slack logo/);
+  assert.doesNotMatch(peeled.visibleHtml, /<img\b/i);
+});
+
+test("a signature needle inside a style block does not cut the letter", () => {
+  const html = [
+    "<html><head><title>Your X Subscription receipt</title><style>",
+    "/* The SpaceXSI footer's rules, copied verbatim. */",
+    ".px-base { padding-left: 25px; }",
+    "</style></head><body>",
+    "<div>You're now on Premium.</div>",
+    "<div>You've moved from Ultra to Premium, as scheduled.</div>",
+    "<div>SpaceXSI</div>",
+    "<div>© 2026 SpaceX Super Intelligence LLC.</div>",
+    "<div>800 W Cesar Chavez St., Austin, TX 78701, USA.</div>",
+    "</body></html>",
+  ].join("");
+  const peeled = peelEmail(html, {
+    senderName: "X Subscription",
+    senderEmail: "noreply@x.ai",
+    knownSignature: "SpaceXSI\n© 2026 SpaceX Super Intelligence LLC\n800 W Cesar Chavez St., Austin, TX 78701, USA",
+  });
+  assert.match(peeled.visibleText, /You're now on Premium/);
+  assert.match(peeled.visibleText, /moved from Ultra to Premium/);
+  assert.doesNotMatch(peeled.visibleText, /padding-left/);
+  assert.doesNotMatch(peeled.visibleText, /SpaceXSI/);
+  assert.match(peeled.signature, /SpaceXSI/);
+});
+
+test("a postscript under the signature stays in the bubble", () => {
+  const html = [
+    "<div>If you like it, it's $89.</div>",
+    '<div>Just reply "yes."</div>',
+    "<div>Best wishes,</div>",
+    "<div>Adam Rosen</div>",
+    "<div>Co-founder</div>",
+    "<div>HomepageReel</div>",
+    "<div>PS - Every reply to this email puts a bowl of food in a shelter dog's dish.</div>",
+  ].join("");
+  const peeled = peelEmail(html, {
+    senderName: "Adam Rosen",
+    senderEmail: "adam.r@geteocbase.com",
+    knownSignature: "Best wishes,\nAdam Rosen\nCo-founder\nHomepageReel",
+  });
+  assert.match(peeled.visibleText, /Just reply "yes\."/);
+  assert.match(peeled.visibleText, /shelter dog/);
+  assert.match(peeled.visibleHtml, /shelter dog/);
+  assert.doesNotMatch(peeled.visibleText, /Adam Rosen/);
+});
+
+test("a saved signature does not hide a quoted reply line above the card", () => {
+  const html = [
+    '<div style="font-size:14px">',
+    "<div>Hi there Ryan,</div>",
+    "<div><br /></div>",
+    "<div>Final note: we are glad to make a lifelike presenter. If you like it, it's $89.</div>",
+    "<div><br /></div>",
+    '<div>Just reply "yes."</div>',
+    "<div><br /></div>",
+    "<div>Best wishes,</div>",
+    "<div><br /></div>",
+    "<div>Adam Rosen</div><div>Co-founder</div><div>HomepageReel</div>",
+    "<div><br /></div>",
+    "<div>PS - Every reply to this email puts a bowl of food in a shelter dog's dish.</div>",
+    "</div>",
+  ].join("");
+  const peeled = peelEmail(html, {
+    senderName: "Adam Rosen",
+    senderEmail: "adam.r@geteocbase.com",
+    knownSignature: "Best wishes,\n\nAdam Rosen\nCo-founder\nHomepageReel",
+  });
+  assert.match(peeled.visibleText, /it's \$89/);
+  assert.match(peeled.visibleText, /Just reply "yes\."/);
+  assert.match(peeled.visibleHtml, /Just reply/);
+  assert.doesNotMatch(peeled.visibleText, /Adam Rosen/);
+  assert.match(peeled.signature, /Adam Rosen/);
+});
+
+test("a copyright entity still cuts the Wells Fargo card", () => {
+  const html = [
+    "<div>With appreciation this holiday season.</div>",
+    "<div>At this special time of year, we simply want to say thank you.</div>",
+    "<div>&copy; 2026 Wells Fargo Bank, N.A. Member FDIC. PDS-5096736</div>",
+    "<div>Ryan C. Benson</div>",
+    "<div>Executive Director | Technology Commercial Banking Group</div>",
+    "<div>Wells Fargo | 299 South Main Street, 8th Floor | Salt Lake City, Utah 84111</div>",
+    "<div>801.698.7200 | ryan.benson@wellsfargo.com</div>",
+  ].join("");
+  const peeled = peelEmail(html, { senderName: "Benson, Ryan", senderEmail: "ryan.benson@wellsfargo.com" });
+  assert.match(peeled.visibleText, /holiday season/);
+  assert.doesNotMatch(peeled.visibleText, /Ryan C\. Benson/);
+  assert.doesNotMatch(peeled.visibleHtml, /Ryan C\. Benson/);
+  assert.doesNotMatch(peeled.visibleHtml, /801\.698\.7200/);
+});
+
+test("a company name that repeats under the footer does not keep the card", () => {
+  const html = [
+    "<div>Question of the Week</div>",
+    "<div>Can a nonexempt employee manage a small team?</div>",
+    "<div>Answer from Kyle, PHR</div>",
+    "<div>Mineral, Inc.</div>",
+    "<div>13301 Galleria Circle, Building B, Suite 200, Bee Cave, TX 78738</div>",
+    "<div>844.413.2468</div>",
+    "<div>This email is intended for informational purposes only and does not constitute legal advice.</div>",
+    "<div>Unsubscribe</div>",
+    "<div>Mineral, Inc. is now part of Mitratech Holdings, Inc.</div>",
+  ].join("");
+  const peeled = peelEmail(html, { senderName: "Mineral", senderEmail: "noreply@trustmineral.com" });
+  assert.match(peeled.visibleText, /nonexempt employee/);
+  assert.match(peeled.visibleHtml, /nonexempt employee/);
+  assert.doesNotMatch(peeled.visibleHtml, /Galleria Circle/);
+  assert.doesNotMatch(peeled.visibleHtml, /844\.413\.2468/);
+});
+
+test("a Stripe account footer stays out of the bubble", () => {
+  const html = [
+    "<div>Decide how to respond by January 17, 2027.</div>",
+    "<div>We're sorry you're facing this dispute, but we're here to help.</div>",
+    "<div>Thank you,</div>",
+    "<div>The Stripe team</div>",
+    "<div>This email relates to your Spot Parking Stripe account.</div>",
+    "<div>Account ID: acct_1Rjk3EK7Lss89Bwm</div>",
+    "<div>Stripe, 354 Oyster Point Blvd, South San Francisco, CA 94080</div>",
+  ].join("");
+  const peeled = peelEmail(html, { senderName: "Stripe", senderEmail: "notifications@stripe.com" });
+  assert.match(peeled.visibleText, /Decide how to respond/);
+  assert.doesNotMatch(peeled.visibleHtml, /Oyster Point/);
+  assert.doesNotMatch(peeled.visibleHtml, /acct_1Rjk3EK7Lss89Bwm/);
+});
+
+test("Outlook conditional comments keep the letter HTML", () => {
+  const html = [
+    "<!DOCTYPE html><html><head><title>Your X Subscription receipt</title></head><body>",
+    "<!--[if mso]>",
+    "<table><tr><td>",
+    "<![endif]-->",
+    "<div>You're now on Premium.</div>",
+    "<div>You've moved from Ultra to Premium, as scheduled.</div>",
+    "<!--[if mso]>",
+    "</td></tr></table>",
+    "<![endif]-->",
+    "<div>SpaceXSI</div>",
+    "<div>Download Cursor ·</div>",
+    "<div>Download Grok Bot ·</div>",
+    "<div>API Console ·</div>",
+    "<div>Docs</div>",
+    "<div>© 2026 SpaceX Super Intelligence LLC.</div>",
+    "<div>800 W Cesar Chavez St., Austin, TX 78701, USA.</div>",
+    "</body></html>",
+  ].join("\n");
+  const peeled = peelEmail(html, {
+    senderName: "X Subscription",
+    senderEmail: "noreply@x.ai",
+    knownSignature: "SpaceXSI Team\n© 2026 SpaceX Super Intelligence LLC\n800 W Cesar Chavez St., Austin, TX 78701, USA",
+  });
+  assert.match(peeled.visibleText, /You're now on Premium/);
+  assert.match(peeled.visibleHtml, /You're now on Premium/);
+  assert.match(peeled.visibleHtml, /<!\[endif\]-->/);
+  assert.doesNotMatch(peeled.visibleText, /SpaceXSI/);
+  assert.doesNotMatch(peeled.visibleHtml, /Cesar Chavez/);
 });
 
 test("peelEmail returns the remembered result for the same body and hints", () => {

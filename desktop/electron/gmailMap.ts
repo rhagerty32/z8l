@@ -217,6 +217,8 @@ function splitHtmlQuote(html: string): { visible: string; quoted: string } {
     const match = html.search(re);
     if (match >= 0 && (idx < 0 || match < idx)) idx = match;
   }
+  const zendesk = zendeskQuoteCut(html);
+  if (zendesk >= 0 && (idx < 0 || zendesk < idx)) idx = zendesk;
   const fromLabel = html.search(
     /<(?:b|strong)[^>]*>\s*(?:<span[^>]*>\s*)?From:\s*(?:<\/span>\s*)?<\/(?:b|strong)>/i,
   );
@@ -243,6 +245,14 @@ function splitHtmlQuote(html: string): { visible: string; quoted: string } {
     return { visible: html, quoted: "" };
   }
   return { visible, quoted: html.slice(start) };
+}
+
+function zendeskQuoteCut(html: string): number {
+  const re = /<table\b[^>]*\bclass\s*=\s*["'][^"']*zd-liquid-comment/gi;
+  const first = re.exec(html);
+  if (!first) return -1;
+  const second = re.exec(html);
+  return second ? second.index : -1;
 }
 
 /** Keep the leading `<br>` spacer with the quote, not with the visible reply. */
@@ -837,6 +847,8 @@ function mapThread(
     const ccEmails = cc.map((addr) => addr.email);
     if (fromEmail.includes("@")) participants.add(fromEmail);
     for (const email of recipients) participants.add(email);
+    const listId = headers["list-id"]?.trim();
+    const deliveredTo = headers["delivered-to"]?.trim();
     const nameFields: Partial<Message> = {
       ...(fromName ? { fromName } : {}),
       ...(fromShared ? { fromShared: true } : {}),
@@ -846,6 +858,8 @@ function mapThread(
       ...(ccEmails.length ? { ccEmails } : {}),
       ...(bccEmails.length ? { bccEmails } : {}),
       ...(singleInReplyTo(headers["in-reply-to"]) ? { rfcInReplyTo: singleInReplyTo(headers["in-reply-to"]) } : {}),
+      ...(listId ? { listId } : {}),
+      ...(deliveredTo ? { deliveredTo } : {}),
     };
     for (const label of labels) allLabels.add(label);
     if (labels.has("UNREAD")) unread = true;
@@ -987,6 +1001,7 @@ function mapThread(
       gmailThreadID: thread.id,
       userLabelIDs: userLabelIDs(allLabels),
       starred: allLabels.has("STARRED"),
+      important: allLabels.has("IMPORTANT"),
     },
     mapped,
   );

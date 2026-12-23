@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   addedMessageIDs,
+  mailWatchCatchUpMessageIDs,
+  mailWatchExpiryPlan,
+  mailWatchHistoryExpired,
   parseFrom,
   parseMailWatchPrefs,
   senderMuted,
@@ -54,6 +57,47 @@ test("muted senders and domains are skipped", () => {
   assert.equal(senderMuted("Ada@News.example", ["ada@news.example"]), true);
   assert.equal(senderMuted("a@news.example", ["@news.example"]), true);
   assert.equal(senderMuted("a@other.example", ["@news.example"]), false);
+});
+
+test("history 404 and 400 expire the quit-time cursor", () => {
+  assert.equal(mailWatchHistoryExpired({ isNotFound: true, status: 404 }), true);
+  assert.equal(mailWatchHistoryExpired({ status: 400 }), true);
+  assert.equal(mailWatchHistoryExpired({ status: 503 }), false);
+  assert.equal(mailWatchHistoryExpired(null), false);
+});
+
+test("history expiry catch-up posts banners when the watcher is allowed to, then reseeds", () => {
+  assert.deepEqual(mailWatchExpiryPlan({ catchUpListed: true, postBanners: true }), {
+    postCatchUpBanners: true,
+    reseed: true,
+  });
+  assert.deepEqual(mailWatchExpiryPlan({ catchUpListed: true, postBanners: false }), {
+    postCatchUpBanners: false,
+    reseed: true,
+  });
+});
+
+test("history expiry does not reseed when inbox catch-up cannot confirm", () => {
+  assert.deepEqual(mailWatchExpiryPlan({ catchUpListed: false, postBanners: true }), {
+    postCatchUpBanners: false,
+    reseed: false,
+  });
+});
+
+test("expiry catch-up keeps unread inbox mail and drops sent, spam, and hidden categories", () => {
+  assert.deepEqual(
+    mailWatchCatchUpMessageIDs(
+      [
+        { id: "m-new", labelIds: ["INBOX", "UNREAD"] },
+        { id: "m-sent", labelIds: ["SENT"] },
+        { id: "m-spam", labelIds: ["INBOX", "SPAM"] },
+        { id: "m-updates", labelIds: ["INBOX", "UNREAD", "CATEGORY_UPDATES"] },
+        { id: "m-new", labelIds: ["INBOX", "UNREAD"] },
+      ],
+      ["CATEGORY_UPDATES"],
+    ),
+    ["m-new"],
+  );
 });
 
 test("only a live z8l window counts as the app being open", () => {

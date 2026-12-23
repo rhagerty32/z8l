@@ -1,6 +1,7 @@
 import http from "node:http";
 import { timedFetch, OAUTH_FETCH_TIMEOUT_MS } from "./fetchTimeout.js";
 import { BrowserWindow, session, shell } from "electron";
+import { focusAppAfterAuth } from "./focusApp.js";
 import { googleConfig, googleMissingClientMessage } from "./config.js";
 import { buildAuthorizationURL, buildDriveFolderPickerURL } from "./oauthUrl.js";
 import { makePKCE, randomURLSafe } from "./pkce.js";
@@ -275,6 +276,7 @@ function waitForDrivePick(args: {
       const folderId = url.searchParams.get("picked_file_ids")?.split(",")[0]?.trim() ?? "";
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(error ? authDonePage("No folder chosen") : authDonePage("Folder chosen"));
+      focusAppAfterAuth();
       const current = pending;
       pending = null;
       if (!current) return;
@@ -360,6 +362,7 @@ function waitForCode(args: {
       const code = url.searchParams.get("code");
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(SUCCESS_HTML);
+      focusAppAfterAuth();
 
       if (error === "access_denied") {
         failPending(new GoogleAuthError("Sign-in was canceled."));

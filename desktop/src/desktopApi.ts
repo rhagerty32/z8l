@@ -206,7 +206,10 @@ export type WriteFailureOp =
   | "unspam"
   | "labels"
   | "star"
-  | "unstar";
+  | "unstar"
+  | "category"
+  | "important"
+  | "unimportant";
 
 /** A Gmail write failed after its optimistic change was shown; main already rolled it back. */
 export type WriteFailure = {
@@ -282,6 +285,7 @@ export type GmailDraftSave = {
   references?: string;
   attachments: SendMailAttachment[];
   signatureTexts?: string[];
+  fromEmail?: string;
 };
 
 export type SendMailResult = {
@@ -376,6 +380,7 @@ export type ReviewPreviewPayload = {
   html?: string;
   replyTo: string;
   attachments: SendMailAttachment[];
+  fromEmail?: string;
 };
 
 export type ReviewPreviewResult = {
@@ -644,6 +649,7 @@ export type FilterDraftWire = {
   star?: boolean;
   trash?: boolean;
   labelId?: string;
+  category?: "primary" | "social" | "promotions" | "updates" | "forums";
 };
 
 export type MailFilterDraftWire = {
@@ -664,6 +670,7 @@ export type MailFilterDraftWire = {
   neverSpam: boolean;
   trash: boolean;
   forward: string;
+  category: "primary" | "social" | "promotions" | "updates" | "forums" | "";
 };
 
 export type MailFilterPillWire = {
@@ -854,6 +861,8 @@ export type DesktopAPI = {
   deleteFilterRule?: (id: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   listMailFilters?: () => Promise<MailFilterListResult>;
   grantGmailSettings?: () => Promise<{ ok: true } | { ok: false; error: string }>;
+  /** Stored Google OAuth grants for the signed-in account. */
+  googleScopes?: () => Promise<string[]>;
   countMailFilterMatches?: (
     draft: MailFilterDraftWire,
   ) => Promise<{ ok: true; count: number } | { ok: false; needsScope: true } | { ok: false; error: string }>;
@@ -865,6 +874,17 @@ export type DesktopAPI = {
   deleteMailFilter?: (id: string) => Promise<MailFilterWriteResult>;
   openGmailForwardingSettings?: () => Promise<boolean>;
   blockSender?: (email: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+  /** Future mail from this sender lands in a Gmail inbox category. Existing mail is unchanged. */
+  categorizeSender?: (
+    email: string,
+    tab: "primary" | "social" | "promotions" | "updates" | "forums",
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  routeSender?: (
+    email: string,
+    route:
+      | { kind: "mailbox"; mailbox: "inbox" | "archive" | "spam" | "trash" }
+      | { kind: "category"; tab: "primary" | "social" | "promotions" | "updates" | "forums" },
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
   vacationSettings?: () => Promise<{ ok: true; value: VacationWire } | { ok: false; error: string }>;
   updateVacationSettings?: (settings: VacationWire) => Promise<{ ok: true } | { ok: false; error: string }>;
   sendAsIdentities?: () => Promise<SendAsWire[]>;
@@ -872,6 +892,13 @@ export type DesktopAPI = {
   pin: (id: string, pinned: boolean) => Promise<void>;
   /** Star/unstar, synced to Gmail's STARRED label. */
   setStarred?: (id: string, starred: boolean) => Promise<void>;
+  /** Move a thread to a Gmail inbox category. */
+  setInboxCategory?: (
+    id: string,
+    tab: "primary" | "social" | "promotions" | "updates" | "forums",
+  ) => Promise<void>;
+  /** Mark important/unimportant, synced to Gmail's IMPORTANT label. */
+  setImportant?: (id: string, important: boolean) => Promise<void>;
   /** Mirror snooze/mute as a z8l/* Gmail label. */
   syncThreadTag?: (id: string, tag: "snoozed" | "muted", on: boolean) => Promise<void>;
   /** Print a thread, or save it as .eml/PDF. Returns the saved path, or null. */

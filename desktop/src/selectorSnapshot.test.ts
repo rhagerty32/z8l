@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createSelectorReader, shallowEqual } from "./selectorSnapshot.ts";
+import { createSelectorReader, holdShellPickEqual, shallowEqual } from "./selectorSnapshot.ts";
 
 type S = { selectedID: string | null; search: string; messages: Record<string, number[]>; people: Record<string, string> };
 
@@ -61,4 +61,28 @@ test("a primitive selector only fires when the value changes", () => {
   assert.equal(reader.read(), "a");
   store.set({ selectedID: null });
   assert.equal(reader.read(), null);
+});
+
+test("mailbox picks stay put while Settings stays open", () => {
+  const held = { conversations: ["a"], selectedID: "a" };
+  const next = { conversations: ["b"], selectedID: "b" };
+  assert.equal(holdShellPickEqual(held, next, true), true);
+});
+
+test("opening Settings still updates a pick that tracks settingsOpen", () => {
+  const closed = { settingsOpen: false, conversations: ["a"] };
+  const open = { settingsOpen: true, conversations: ["a"] };
+  assert.equal(holdShellPickEqual(closed, open, true), false);
+});
+
+test("closing Settings applies the mailbox that arrived underneath", () => {
+  const held = { settingsOpen: true, conversations: ["a"], selectedID: "a" };
+  const next = { settingsOpen: false, conversations: ["b"], selectedID: "b" };
+  assert.equal(holdShellPickEqual(held, next, false), false);
+});
+
+test("sign-out still reaches the shell while Settings is open", () => {
+  const held = { settingsOpen: true, google: { email: "a@x" }, conversations: ["a"] };
+  const next = { settingsOpen: true, google: null, conversations: ["a"] };
+  assert.equal(holdShellPickEqual(held, next, true), false);
 });

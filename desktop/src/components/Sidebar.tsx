@@ -2,7 +2,7 @@ import { loadSpaces, spaceSource, spacesActions, useSpaces } from "../spaces/spa
 import { liveSpaces } from "../spaces/spaceCloud";
 import { matchSpace } from "../spaces/spaceMatch";
 import { SpaceThumbView } from "./spaces/spaceUi";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { EyeOff, Pencil, Plus, RefreshCw } from "lucide-react";
 import { createPortal } from "react-dom";
 import { accountAvatarPerson } from "../format";
@@ -16,6 +16,25 @@ import { FOLDERS, TABS, actions, dropHeldLocalLabel, draftCount, holdLocalLabel,
 import { foldedInboxTabs } from "../hiddenNotice";
 import { markReadSweeps } from "../markReadQuery";
 import { resolveTodoLabelId, sidebarUserLabels } from "../todo";
+import {
+  applyNestedLabelName,
+  insertDraggedSibling,
+  labelDropHit,
+  nextNameForLabelDrop,
+  orderLabelTree,
+  placeLabelInOrder,
+  renamedLabelPath,
+  siblingIdsForParent,
+  type LabelDropHit,
+  type LabelNestApi,
+} from "../labelNest";
+import {
+  buildLabelTree,
+  flattenLabelTree,
+  labelDisplayPath,
+  labelLeaf,
+  labelParentName,
+} from "../labelTree";
 import { bindSidebarDragHover } from "../sidebarDragHover";
 import { pushActionToast } from "../actionToast";
 import {
@@ -32,6 +51,7 @@ import { bulkMarkRead } from "../threadBulk";
 import type { GmailLabel, InboxTab, Mailbox, Nav } from "../types";
 import { indexPassSettled, localCapabilities, localIndexActivity, subscribeCapabilities, type IndexActivity } from "../localSearch/port";
 import { setSidebarSections } from "../sidebarSections";
+import { SEND_UNDO_MS, undoHairlineDelayMs } from "../sendMotion";
 import { snoozedCount } from "../snooze";
 import { syncFillPercent, syncFillTip, type SyncFillTipInput } from "../backfillPlan";
 import { defaultInboxNav, resolveNav } from "../inboxSort";
@@ -78,13 +98,28 @@ type ReorderSession = {
   startY: number;
   active: boolean;
   toIndex: number;
+  clientX: number;
+  clientY: number;
+  labelDrop: LabelDropHit | null;
 };
 
 type ReorderVisual = {
   id: string;
   group: ReorderGroup;
   toIndex: number;
+  labelDrop: LabelDropHit | null;
 };
+
+function labelNestApi(): LabelNestApi {
+  const store = actions() as ReturnType<typeof actions> & {
+    nestUserLabel?: (id: string, nextName: string) => Promise<void>;
+  };
+  return {
+    createUserLabel: (name) => store.createUserLabel(name),
+    renameUserLabel: (id, name) => store.renameUserLabel(id, name),
+    nestUserLabel: store.nestUserLabel,
+  };
+}
 
 function isInboxTab(id: string): id is InboxTab {
   return id === "primary" || id === "social" || id === "promotions" || id === "updates" || id === "forums";
@@ -408,6 +443,74 @@ function SidebarSync({ fill }: { fill: SyncFillTipInput }) {
   );
 }
 
+function SidebarSendQueue({
+  queued,
+  sending,
+  failed,
+  undoIDs,
+  undoUntil,
+}: {
+  queued: number;
+  sending: number;
+  failed: number;
+  undoIDs: readonly string[];
+  undoUntil: Record<string, number>;
+}) {
+  const soonestUndo = undoIDs.reduce((soonest, id) => {
+    const until = undoUntil[id] ?? 0;
+    if (until <= 0) return soonest;
+    return soonest === 0 ? until : Math.min(soonest, until);
+  }, 0);
+  const phase = failed > 0 ? "is-failed" : sending > 0 ? "is-sending" : "is-queued";
+  const label =
+    failed > 0
+      ? `${failed} send${failed === 1 ? "" : "s"} failed — draft restored`
+      : sending > 0
+        ? sending === 1
+          ? "Sending…"
+          : `Sending ${sending}…`
+        : queued === 1
+          ? "Queued"
+          : `Queued ${queued}`;
+  return (
+    <div className={`sidebar-send-queue ${phase}`} role="status" aria-label={label}>
+      {queued > 0 && soonestUndo > 0 ? (
+        <span className="sidebar-send-queue-track" aria-hidden>
+          <span
+            key={`${undoIDs.at(-1) ?? "undo"}:${soonestUndo}`}
+            className="sidebar-send-queue-hairline"
+            style={{
+              animationDuration: `${SEND_UNDO_MS}ms`,
+              animationDelay: `${undoHairlineDelayMs(soonestUndo)}ms`,
+            }}
+          />
+        </span>
+      ) : sending > 0 ? (
+        <span className="sidebar-send-queue-spin" aria-hidden />
+      ) : null}
+      {queued > 0 ? (
+        <span className="sidebar-send-queue-actions">
+          <button
+            type="button"
+            className="sidebar-send-queue-btn"
+            onClick={() => {
+              const id = undoIDs.at(-1);
+              if (id) actions().unsend(id);
+            }}
+          >
+            Unsend
+          </button>
+          <button type="button" className="sidebar-send-queue-btn" onClick={() => actions().flushSendQueue()}>
+            Send now
+          </button>
+        </span>
+      ) : (
+        <span className="sidebar-send-queue-label">{label}</span>
+      )}
+    </div>
+  );
+}
+
 const SIDEBAR_KEYS = [
   "account",
   "google",
@@ -424,6 +527,9 @@ const SIDEBAR_KEYS = [
   "labelCounts",
   "listFill",
   "sendQueue",
+  "queuedSendIDs",
+  "queuedSendUntil",
+  "undoSendIDs",
 ] as const;
 
 export const Sidebar = memo(function Sidebar() {
@@ -929,9 +1035,29 @@ export const Sidebar = memo(function Sidebar() {
     );
   };
 
+  const measureLabelDrop = (clientX: number, clientY: number): LabelDropHit => {
+    const nav = navRef.current;
+    if (!nav) return { kind: "root", targetId: null };
+    const hit = document.elementFromPoint(clientX, clientY);
+    const overRoot = Boolean(
+      hit?.closest("[data-sidebar-nav-group='labels']") && !hit.closest("[data-reorder-group='labels']"),
+    );
+    const rows = [...nav.querySelectorAll<HTMLElement>('[data-reorder-group="labels"]')].flatMap((row) => {
+      const id = row.dataset.reorderId;
+      if (!id) return [];
+      const rect = row.getBoundingClientRect();
+      return [{ id, top: rect.top, height: rect.height }];
+    });
+    return labelDropHit(rows, clientY, overRoot);
+  };
+
   const commitReorder = (session: ReorderSession) => {
     const nav = navRef.current;
     if (!nav) return;
+    if (session.group === "labels") {
+      commitLabelDrop(session);
+      return;
+    }
     const ids = [...nav.querySelectorAll<HTMLElement>(`[data-reorder-group="${session.group}"]`)]
       .map((row) => row.dataset.reorderId)
       .filter((id): id is string => Boolean(id));
@@ -948,6 +1074,56 @@ export const Sidebar = memo(function Sidebar() {
       return;
     }
     patchAppPrefs({ sidebarLabelOrder: moved });
+  };
+
+  const commitLabelDrop = (session: ReorderSession) => {
+    const labels = orderSidebarItems(
+      sidebarUserLabels(state.gmailLabels),
+      getAppPrefs().sidebarLabelOrder,
+      (label) => label.id,
+    );
+    const drag = labels.find((label) => label.id === session.id);
+    const hit = session.labelDrop ?? measureLabelDrop(session.clientX, session.clientY);
+    if (!drag) return;
+    const nextName = nextNameForLabelDrop(drag.name, hit, labels);
+    if (!nextName) return;
+
+    const destParent =
+      hit.kind === "root"
+        ? null
+        : hit.kind === "nest"
+          ? labels.find((label) => label.id === hit.targetId)?.name ?? null
+          : labelParentName(labels.find((label) => label.id === hit.targetId)?.name ?? "");
+    const parentChanged = nextName !== drag.name;
+    const destSiblings = siblingIdsForParent(
+      labels.map((label) => (label.id === drag.id ? { ...label, name: nextName } : label)),
+      destParent ?? null,
+    );
+    const siblingsWithDrag = destSiblings.includes(drag.id) ? destSiblings : [...destSiblings, drag.id];
+    const nextSiblingIds =
+      hit.kind === "sibling"
+        ? insertDraggedSibling(siblingsWithDrag, drag.id, hit.targetId, hit.edge)
+        : siblingsWithDrag;
+    const allIds = labels.map((label) => label.id);
+    patchAppPrefs({
+      sidebarLabelOrder: placeLabelInOrder(getAppPrefs().sidebarLabelOrder, allIds, drag.id, nextSiblingIds),
+    });
+
+    if (hit.kind === "nest") {
+      const collapsed = getAppPrefs().collapsedLabelIds.filter((id) => id !== hit.targetId);
+      if (collapsed.length !== getAppPrefs().collapsedLabelIds.length) {
+        patchAppPrefs({ collapsedLabelIds: collapsed });
+      }
+    }
+
+    if (!parentChanged) return;
+    void applyNestedLabelName(drag.id, nextName, labels, labelNestApi()).catch((error: unknown) => {
+      pushActionToast({
+        verb: error instanceof Error ? error.message : "Couldn’t move the label",
+        undoable: false,
+        tone: "error",
+      });
+    });
   };
 
   const holdSuppressedClick = () => {
@@ -967,23 +1143,43 @@ export const Sidebar = memo(function Sidebar() {
       startY: event.clientY,
       active: false,
       toIndex: 0,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      labelDrop: null,
     };
     reorderRef.current = session;
     let sawPointer = false;
 
-    const handleMove = (clientY: number, pointerId: number) => {
+    const handleMove = (clientX: number, clientY: number, pointerId: number) => {
       if (reorderRef.current !== session || pointerId !== session.pointerId) return;
       if (!session.active) {
         if (Math.abs(clientY - session.startY) < 5) return;
         session.active = true;
         window.getSelection()?.removeAllRanges();
       }
+      session.clientX = clientX;
+      session.clientY = clientY;
+      if (session.group === "labels") {
+        const labelDrop = measureLabelDrop(clientX, clientY);
+        session.labelDrop = labelDrop;
+        setReorder((prev) =>
+          prev &&
+          prev.id === session.id &&
+          prev.group === session.group &&
+          prev.labelDrop?.kind === labelDrop.kind &&
+          prev.labelDrop.targetId === labelDrop.targetId &&
+          (labelDrop.kind !== "sibling" || (prev.labelDrop.kind === "sibling" && prev.labelDrop.edge === labelDrop.edge))
+            ? prev
+            : { id: session.id, group: session.group, toIndex: 0, labelDrop },
+        );
+        return;
+      }
       const toIndex = measureDrop(session.group, clientY);
       session.toIndex = toIndex;
       setReorder((prev) =>
         prev && prev.id === session.id && prev.group === session.group && prev.toIndex === toIndex
           ? prev
-          : { id: session.id, group: session.group, toIndex },
+          : { id: session.id, group: session.group, toIndex, labelDrop: null },
       );
     };
 
@@ -1005,11 +1201,14 @@ export const Sidebar = memo(function Sidebar() {
       if (ev.pointerId !== session.pointerId) return;
       sawPointer = true;
       ev.preventDefault();
-      handleMove(ev.clientY, ev.pointerId);
+      handleMove(ev.clientX, ev.clientY, ev.pointerId);
     };
     const onPointerUp = (ev: PointerEvent) => {
       if (ev.pointerId !== session.pointerId) return;
       sawPointer = true;
+      session.clientX = ev.clientX;
+      session.clientY = ev.clientY;
+      if (session.group === "labels") session.labelDrop = measureLabelDrop(ev.clientX, ev.clientY);
       finish(ev.pointerId, true);
     };
     const onPointerCancel = (ev: PointerEvent) => {
@@ -1019,7 +1218,7 @@ export const Sidebar = memo(function Sidebar() {
     };
     const onMouseMove = (ev: MouseEvent) => {
       if (sawPointer) return;
-      handleMove(ev.clientY, session.pointerId);
+      handleMove(ev.clientX, ev.clientY, session.pointerId);
     };
     const onMouseUp = () => {
       if (sawPointer) return;
@@ -1181,7 +1380,16 @@ export const Sidebar = memo(function Sidebar() {
       action: { label: "Undo", run: () => set(true) },
     });
   };
-  const labelItems = orderSidebarItems(sidebarUserLabels(state.gmailLabels), prefs.sidebarLabelOrder, (label) => label.id);
+  const userLabels = sidebarUserLabels(state.gmailLabels);
+  const collapsedLabelIds = new Set(prefs.collapsedLabelIds);
+  const labelTree = orderLabelTree(buildLabelTree(userLabels), prefs.sidebarLabelOrder);
+  const labelRows = flattenLabelTree(labelTree, collapsedLabelIds);
+  const toggleCollapsedLabel = (id: string) => {
+    const current = getAppPrefs().collapsedLabelIds;
+    patchAppPrefs({
+      collapsedLabelIds: current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+    });
+  };
   const verticalLayout = useVerticalLayout();
   const [shortNav, setShortNav] = useState(false);
   useEffect(() => {
@@ -1314,7 +1522,14 @@ export const Sidebar = memo(function Sidebar() {
               </section>
               ) : null}
               {shown("group:labels") ? (
-              <section className="sidebar-nav-well" data-sidebar-nav-group="labels">
+              <section
+                className={
+                  reorder?.group === "labels" && reorder.labelDrop?.kind === "root"
+                    ? "sidebar-nav-well is-drop-root"
+                    : "sidebar-nav-well"
+                }
+                data-sidebar-nav-group="labels"
+              >
                 <GroupHeading
                   id="labels"
                   label="Labels"
@@ -1322,21 +1537,35 @@ export const Sidebar = memo(function Sidebar() {
                   interactive={interactive}
                   onToggle={() => toggleGroup("labels")}
                   action={{ label: "New label", onClick: addLabel }}
+                  dropRoot={reorder?.group === "labels" && reorder.labelDrop?.kind === "root"}
                 />
-                {collapsed.labels ? null : labelItems.length > 0 ? (
+                {collapsed.labels ? null : labelRows.length > 0 ? (
                   <SidebarMenu>
-                    {labelItems.map((label, index) => (
+                    {labelRows.map((row) => {
+                      const label = row.label;
+                      const drop = reorder?.group === "labels" ? reorder.labelDrop : null;
+                      const nestDrop = drop?.kind === "nest" && drop.targetId === label.id;
+                      const dropEdge =
+                        drop?.kind === "sibling" && drop.targetId === label.id ? drop.edge : null;
+                      return (
                       <NavRow
                         key={label.id}
                         stopId={`label:${label.id}`}
                         group="labels"
                         active={!state.spacesOpen && state.nav.kind === "label" && state.nav.id === label.id}
                         icon="tag"
-                        label={label.name}
+                        label={labelLeaf(label.name)}
+                        title={labelDisplayPath(label.name)}
                         count={unreadCount(state, { kind: "label", id: label.id })}
                         interactive={interactive}
                         onClick={() => actions().selectNav({ kind: "label", id: label.id })}
                         mark={<LabelTagIcon label={label} size={14} />}
+                        tree={{
+                          depth: row.depth,
+                          hasChildren: row.hasChildren,
+                          collapsed: collapsedLabelIds.has(label.id),
+                          onToggle: () => toggleCollapsedLabel(label.id),
+                        }}
                         rename={
                           renamingLabel?.id === label.id
                             ? {
@@ -1347,12 +1576,12 @@ export const Sidebar = memo(function Sidebar() {
                                     if (!id.startsWith("local-")) return;
                                     void actions().syncUserLabel(id).catch(() => {});
                                   };
-                                  if (next === label.name) {
+                                  const nextName = renamedLabelPath(label.name, next);
+                                  if (nextName === label.name) {
                                     publish();
                                     return;
                                   }
-                                  void actions()
-                                    .renameUserLabel(id, next)
+                                  void applyNestedLabelName(id, nextName, state.gmailLabels, labelNestApi())
                                     .then(publish)
                                     .catch((error: unknown) => {
                                       pushActionToast({
@@ -1383,8 +1612,8 @@ export const Sidebar = memo(function Sidebar() {
                           id: label.id,
                           group: "labels",
                           dragging: reorder?.group === "labels" && reorder.id === label.id,
-                          dropEdge:
-                            reorder?.group === "labels" ? sidebarDropEdge(index, labelItems.length, reorder.toIndex) : null,
+                          dropEdge,
+                          nestDrop,
                           onPointerDown: onReorderPointerDown,
                           consumeClick: () => {
                             if (!suppressNavClick.current) return false;
@@ -1393,7 +1622,8 @@ export const Sidebar = memo(function Sidebar() {
                           },
                         }}
                       />
-                    ))}
+                      );
+                    })}
                   </SidebarMenu>
                 ) : (
                   <EmptyState
@@ -1431,20 +1661,13 @@ export const Sidebar = memo(function Sidebar() {
             <SidebarSync fill={state.listFill} />
           ) : null}
           {state.sendQueue.queued + state.sendQueue.sending + state.sendQueue.failed > 0 ? (
-            <div className="sidebar-send-queue" role="status">
-              <span className="sidebar-send-queue-label">
-                {state.sendQueue.failed > 0
-                  ? `${state.sendQueue.failed} send${state.sendQueue.failed === 1 ? "" : "s"} failed — draft restored`
-                  : state.sendQueue.sending > 0
-                    ? `Sending ${state.sendQueue.sending}…`
-                    : `${state.sendQueue.queued} queued to send`}
-              </span>
-              {state.sendQueue.queued > 0 ? (
-                <button type="button" className="sidebar-send-queue-btn" onClick={() => actions().flushSendQueue()}>
-                  Send now
-                </button>
-              ) : null}
-            </div>
+            <SidebarSendQueue
+              queued={state.sendQueue.queued}
+              sending={state.sendQueue.sending}
+              failed={state.sendQueue.failed}
+              undoIDs={state.undoSendIDs}
+              undoUntil={state.queuedSendUntil}
+            />
           ) : null}
           <SidebarUpdateCard />
           <button
@@ -1666,7 +1889,8 @@ function nextLabelName(labels: { name: string }[]): string {
 
 function sidebarLabelName(nav: Nav, labels: { id: string; name: string }[]): string | undefined {
   if (nav.kind !== "label") return undefined;
-  return labels.find((label) => label.id === nav.id)?.name;
+  const name = labels.find((label) => label.id === nav.id)?.name;
+  return name ? labelDisplayPath(name) : undefined;
 }
 
 function AutoReadItems({
@@ -1711,6 +1935,7 @@ function GroupHeading({
   interactive,
   onToggle,
   action,
+  dropRoot = false,
 }: {
   id: string;
   label: string;
@@ -1718,6 +1943,7 @@ function GroupHeading({
   interactive: boolean;
   onToggle: () => void;
   action?: { label: string; onClick: () => void };
+  dropRoot?: boolean;
 }) {
   const toggle = (
     <button
@@ -1739,7 +1965,7 @@ function GroupHeading({
   );
   if (!action) return toggle;
   return (
-    <div className="sidebar-group-head">
+    <div className={dropRoot ? "sidebar-group-head is-drop-root" : "sidebar-group-head"}>
       {toggle}
       <button
         type="button"
@@ -1819,6 +2045,7 @@ function NavRow({
   active,
   icon,
   label,
+  title,
   count,
   countKind = "number",
   interactive,
@@ -1827,12 +2054,14 @@ function NavRow({
   trail,
   rename,
   reorder,
+  tree,
 }: {
   stopId: string;
   group: string;
   active: boolean;
   icon: Parameters<typeof Icon>[0]["name"];
   label: string;
+  title?: string;
   count: number;
   countKind?: "number" | "quiet";
   interactive: boolean;
@@ -1846,15 +2075,24 @@ function NavRow({
     group: ReorderGroup;
     dragging: boolean;
     dropEdge: "before" | "after" | null;
+    nestDrop?: boolean;
     onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>, id: string, group: ReorderGroup) => void;
     consumeClick: () => boolean;
+  };
+  tree?: {
+    depth: number;
+    hasChildren: boolean;
+    collapsed: boolean;
+    onToggle: () => void;
   };
 }) {
   const itemClass = [
     "sidebar-nav-item",
+    tree ? "is-label-tree" : "",
     reorder?.dragging ? "is-reorder-source" : "",
     reorder?.dropEdge === "before" ? "is-drop-before" : "",
     reorder?.dropEdge === "after" ? "is-drop-after" : "",
+    reorder?.nestDrop ? "is-drop-nest" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -1863,12 +2101,14 @@ function NavRow({
       className={itemClass}
       data-reorder-group={reorder?.group}
       data-reorder-id={reorder?.id}
+      style={tree ? ({ ["--label-depth" as string]: String(tree.depth) } as CSSProperties) : undefined}
     >
       <SidebarMenuButton
         render={rename ? <div /> : undefined}
         className="sidebar-nav-btn grid grid-cols-[1rem_minmax(0,1fr)_minmax(3ch,auto)] gap-x-2 overflow-visible px-2 py-0"
         isActive={active || Boolean(rename)}
         draggable={false}
+        title={title}
         onClick={() => {
           if (rename) return;
           if (reorder?.consumeClick()) return;
@@ -1885,6 +2125,19 @@ function NavRow({
         data-sidebar-label={label}
         tabIndex={rename ? -1 : interactive ? 0 : -1}
       >
+        {tree ? (
+          <span
+            className={tree.hasChildren ? "sidebar-label-chevron" : "sidebar-label-chevron is-leaf"}
+            aria-hidden={!tree.hasChildren}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (tree.hasChildren) tree.onToggle();
+            }}
+          >
+            {tree.hasChildren ? <Icon name={tree.collapsed ? "chevronRight" : "chevronDown"} size={10} /> : null}
+          </span>
+        ) : null}
         {mark ?? <Icon name={icon} />}
         {rename ? (
           <LabelRenameField name={label} onCommit={rename.onCommit} onCancel={rename.onCancel} />

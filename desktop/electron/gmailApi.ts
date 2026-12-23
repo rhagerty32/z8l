@@ -294,6 +294,7 @@ const METADATA_HEADERS = [
   "Bcc",
   "Reply-To",
   "List-Id",
+  "Delivered-To",
   "Subject",
   "Date",
   "Message-ID",
@@ -750,26 +751,16 @@ export class GmailAPIClient {
     });
   }
 
-  /** Every filter on the account. Pages until Gmail runs out, capped so a bad token cannot loop. */
+  /** Every filter on the account. Gmail returns the full list in one response. */
   async listFilters(): Promise<GmailSettingsFilter[]> {
-    const filters: GmailSettingsFilter[] = [];
-    let pageToken: string | undefined;
-    for (let page = 0; page < 20; page += 1) {
-      const items = new URLSearchParams();
-      items.set("fields", "filter(id,criteria,action),nextPageToken");
-      if (pageToken) items.set("pageToken", pageToken);
-      const body = await this.get<{ filter?: GmailSettingsFilter[]; nextPageToken?: string }>(
-        "users/me/settings/filters",
-        items,
-        gmailUnits("settings.filters.list"),
-      );
-      for (const filter of body.filter ?? []) {
-        if (filter.id) filters.push(filter);
-      }
-      pageToken = body.nextPageToken || undefined;
-      if (!pageToken) break;
-    }
-    return filters;
+    const items = new URLSearchParams();
+    items.set("fields", "filter(id,criteria,action)");
+    const body = await this.get<{ filter?: GmailSettingsFilter[] }>(
+      "users/me/settings/filters",
+      items,
+      gmailUnits("settings.filters.list"),
+    );
+    return (body.filter ?? []).filter((filter) => Boolean(filter.id));
   }
 
   /** New mail matching `query` arrives without the unread label. Does not change mail already here. */

@@ -31,13 +31,16 @@ import { decodeHtmlEntities } from "../htmlEntities.ts";
 import { HtmlPreviewModal, RawHtmlViewer } from "./lazyViews";
 import { editorPlainText } from "../editorSettings";
 import { allowReplyFieldFocus } from "../replyFocus";
-import { conversationTitle, dateSeparator, messageTime, personForEmail, sameClockMinute, scheduledSendLabel, snippet } from "../format";
+import { conversationTitle, dateSeparator, messageTime, personForEmail, sameClockMinute, snippet } from "../format";
+import { scheduledBubbleLabel } from "../sendFixes";
+import { scheduledSendForMessage } from "../scheduledSends";
 import { beginSplitDrag, consumeSplitDragClick, listCardRect, useSplitDrag } from "../threadSplitDrag";
 import { Icon } from "../icons";
 import { TodoToggle } from "./TodoToggle";
 import { stepPersonItem } from "../personPopoverNav";
 import { bubbleName, givenNameFrom, initialsFrom, isOwnMessage, selfEmailSet } from "../person";
 import { queuedIDForMessage, sentMessageRenderKey } from "../pendingSendOverlay";
+import { messageSendPhase, SEND_UNDO_MS, undoHairlineDelayMs } from "../sendMotion";
 import { getAppPrefs, previewBodyCap, useAppPrefs } from "../appPrefs";
 import { bodyLikelyOverflows } from "../bodyOverflow";
 import type { ModifiedSendFollowUp } from "../modifiedSend";
@@ -85,6 +88,7 @@ import {
   highlightHtmlRoot,
   highlightHtmlTerms,
   highlightPlain,
+  quotedText,
   type ThreadFindHit,
 } from "../threadFind";
 import { searchHighlightTerms, splitHighlight } from "../searchHighlight";
@@ -100,11 +104,13 @@ import {
   bubbleSenderLabel,
   digestContaining,
   digestMinCount,
+  presentThreadQuote,
   presentTimeline,
   splitSignature,
   type PresentedItem,
   type RunRole,
   type SenderDigestItem,
+  type ThreadQuoteStyle,
   type ThreadRunStyle,
 } from "../threadDisplay";
 import {
@@ -2441,6 +2447,7 @@ export function Thread({
         onScheduleLater={
           forwardPanel && !forwardChild ? undefined : (sendAt) => actions().scheduleReply(composerID, sendAt)
         }
+        scheduling={state.schedulingIDs.includes(composerID)}
         hubspotDraftId={forwardChild?.id ?? conversation.id}
         onDraftReply={
           noReplyThread || !draftedRepliesEnabled || (forwardPanel && !forwardChild)
@@ -2508,6 +2515,8 @@ export function Thread({
         )}
         onDiscard={() => actions().clearReplyDraft(composerID)}
         noticeKey={forwardChild?.id ?? conversation.id}
+        queueing={state.queueingSendKeys.includes(`reply:${composerID}`) || state.queueingSendKeys.includes(`schedule:${composerID}`)}
+        draftSaveKey={composerID}
       />
       )}
       </div>
@@ -2845,7 +2854,7 @@ function TimelineRow({
         person={personForEmail(state.people, item.message.from)}
         threadMessages={state.messages[item.message.conversationID] ?? []}
         outgoing={isOwnMessage(item.message, selfEmailSet(state.account))}
-        queued={Boolean(queuedIDForMessage(item.message.id, state.queuedSendIDs))}
+        queued={Boolean(queuedIDForMessage(item.message.id, state.undoSendIDs))}
         grouped={item.grouped}
         runRole={runRole}
         runStyle={runStyle}
@@ -2927,7 +2936,7 @@ function TimelineRow({
                     person={personForEmail(state.people, message.from)}
                     threadMessages={state.messages[message.conversationID] ?? []}
                     outgoing={isOwnMessage(message, selfEmailSet(state.account))}
-                    queued={Boolean(queuedIDForMessage(message.id, state.queuedSendIDs))}
+                    queued={Boolean(queuedIDForMessage(message.id, state.undoSendIDs))}
                     grouped={content.entry.grouped}
                     runRole={runRoleInSequence(
                       branchMessages,
@@ -3034,7 +3043,7 @@ function SenderDigest({
               person={person}
               threadMessages={item.messages}
               outgoing={isOwnMessage(message, selfEmailSet(state.account))}
-              queued={Boolean(queuedIDForMessage(message.id, state.queuedSendIDs))}
+              queued={Boolean(queuedIDForMessage(message.id, state.undoSendIDs))}
               grouped
               runRole={item.runRoles[index] ?? (index === 0 ? "first" : index === item.messages.length - 1 ? "last" : "middle")}
               runStyle={runStyle === "digest" ? "spine" : runStyle}
@@ -3272,6 +3281,14 @@ function Bubble({
       };
   const searchTerms = useSearchTerms();
   const [renaming, setRenaming] = useState(false);
+  const sendPhase = messageSendPhase(
+    message.id,
+    state.undoSendIDs,
+    state.sendingSendIDs,
+    state.justSentSendIDs,
+    queuedIDForMessage,
+  );
+  const undoUntil = state.queuedSendUntil[queuedIDForMessage(message.id, state.queuedSendIDs) ?? message.id] ?? 0;
   const [unsendShown, setUnsendShown] = useState(Boolean(queued));
   const [unsendLeaving, setUnsendLeaving] = useState(false);
   useEffect(() => {
@@ -3397,6 +3414,11 @@ function Bubble({
   const filling = useShowAfter(Boolean(message.isPartial));
   const showName = !grouped || Boolean(esign);
   const scheduled = Boolean(message.scheduledAt);
+  const scheduleRecord = scheduledSendForMessage(message.id);
+  const scheduleLabel = scheduledBubbleLabel({
+    scheduledAt: message.scheduledAt,
+    failure: scheduleRecord?.failure,
+  });
   const previousMessage = useMemo(() => {
     const index = threadMessages.findIndex((item) => item.id === message.id);
     return index > 0 ? threadMessages[index - 1] : undefined;
@@ -3558,7 +3580,9 @@ function Bubble({
     }
     const measure = () => {
       if (!root.isConnected) return;
-      const frame = root.querySelector<HTMLElement>(".message-clamp, .bubble-rich-mail");
+      const frame = richLayout
+        ? root.querySelector<HTMLElement>(".bubble-rich-mail")
+        : root.querySelector<HTMLElement>(".message-clamp");
       if (!frame) {
         setBodyOverflows(false);
         return;
@@ -3655,6 +3679,9 @@ function Bubble({
         "bubble-row",
         outgoing ? "is-out" : "is-in",
         scheduled ? "is-scheduled" : "",
+        sendPhase === "undo" ? "is-undo-send" : "",
+        sendPhase === "sending" ? "is-sending" : "",
+        sendPhase === "sent" ? "is-just-sent" : "",
         grouped && !esign ? "is-grouped" : "",
         compact ? "is-compact" : "",
         `is-run-${runStyle}`,
@@ -3709,7 +3736,7 @@ function Bubble({
         ) : null}
       </div>
       <div className="bubble-col">
-        {showName || showTime || unsendShown || scheduled || hasHiddenRepeats ? (
+        {showName || showTime || scheduled || hasHiddenRepeats ? (
           <div className="bubble-meta">
             {showName ? (
               renaming && !outgoing ? (
@@ -3752,21 +3779,11 @@ function Bubble({
               scheduled ? (
                 <time className="bubble-scheduled-time" dateTime={message.scheduledAt ?? message.sentAt}>
                   <Icon name="snooze" size={11} />
-                  {message.scheduledAt ? scheduledSendLabel(message.scheduledAt) : "Scheduled · not sent yet"}
+                  {scheduleLabel ?? "Scheduled · not sent yet"}
                 </time>
               ) : (
                 <time>{messageTime(message.sentAt)}</time>
               )
-            ) : null}
-            {unsendShown ? (
-              <button
-                type="button"
-                className={unsendLeaving ? "bubble-unsend is-leaving" : "bubble-unsend"}
-                disabled={unsendLeaving}
-                onClick={() => actions().unsend(queuedIDForMessage(message.id, state.queuedSendIDs) ?? message.id)}
-              >
-                Unsend
-              </button>
             ) : null}
             {scheduled && !queued ? (
               <button
@@ -3778,6 +3795,47 @@ function Bubble({
               </button>
             ) : null}
             <HiddenRepeatsButton message={message} />
+          </div>
+        ) : null}
+        {unsendShown || sendPhase === "sending" || sendPhase === "sent" ? (
+          <div
+            className={unsendLeaving ? "bubble-send-slot is-leaving" : "bubble-send-slot"}
+          >
+            {unsendShown ? (
+              <>
+                <span
+                  className={unsendLeaving ? "bubble-undo-track is-leaving" : "bubble-undo-track"}
+                  aria-hidden
+                >
+                  <span
+                    className="bubble-undo-hairline"
+                    style={{
+                      animationDuration: `${SEND_UNDO_MS}ms`,
+                      animationDelay: `${undoHairlineDelayMs(undoUntil)}ms`,
+                    }}
+                  />
+                </span>
+                <button
+                  type="button"
+                  className={unsendLeaving ? "bubble-unsend is-leaving" : "bubble-unsend"}
+                  disabled={unsendLeaving}
+                  onClick={() => actions().unsend(queuedIDForMessage(message.id, state.undoSendIDs) ?? message.id)}
+                >
+                  Unsend
+                </button>
+              </>
+            ) : null}
+            {sendPhase === "sending" ? (
+              <span className="bubble-send-status" role="status">
+                Sending
+              </span>
+            ) : null}
+            {sendPhase === "sent" ? (
+              <span className="bubble-send-status is-sent" role="status">
+                <Check size={11} strokeWidth={2.2} aria-hidden />
+                Sent
+              </span>
+            ) : null}
           </div>
         ) : null}
         {esign ? (
@@ -3859,6 +3917,7 @@ function Bubble({
               knownSignature={who.signatureText}
               exactSignature={Boolean(who.signatureLocked)}
               clamped={clamped}
+              richLayout={richLayout}
             />
           )}
           {richLayout && fullHtml ? (
@@ -3901,7 +3960,7 @@ function Bubble({
           ) : null}
           <AttachmentList message={shownFiles} />
           <HiddenInviteFileNote message={message} />
-          {quietTime ? (
+          {quietTime && !unsendShown && sendPhase !== "sending" && sendPhase !== "sent" ? (
             <time className="bubble-hover-time" dateTime={message.sentAt}>
               {messageTime(message.sentAt)}
             </time>
@@ -4091,6 +4150,7 @@ function MessageBody({
   knownSignature,
   exactSignature,
   clamped = false,
+  richLayout = false,
 }: {
   message: Message;
   findQuery: string;
@@ -4100,14 +4160,20 @@ function MessageBody({
   knownSignature?: string;
   exactSignature?: boolean;
   clamped?: boolean;
+  richLayout?: boolean;
 }) {
   const fade = clamped ? <div className="bubble-clamp-fade" /> : null;
   const searchTerms = useSearchTerms();
+  const prefs = useAppPrefs();
+  const wrapClass = richLayout ? "bubble-rich-mail" : "message-clamp";
+  const quote = (
+    <ThreadQuoteBlock quoted={quotedText(message)} style={prefs.threadQuoteStyle} />
+  );
   const bodyHints = { hideSignature, senderName, knownSignature, exactSignature };
   const safe = messageBubbleHtml(message, bodyHints);
   if (safe) {
     return (
-      <div className="message-clamp">
+      <div className={wrapClass}>
         <HtmlBody
           html={safe}
           findQuery={findQuery}
@@ -4117,6 +4183,7 @@ function MessageBody({
           senderName={senderName ?? message.from}
           sentAt={message.sentAt}
         />
+        {quote}
         {fade}
       </div>
     );
@@ -4137,13 +4204,41 @@ function MessageBody({
         current: false,
       }));
   return (
-    <div className="message-clamp">
+    <div className={wrapClass}>
       <div className="bubble-body is-plain">
         <p>
           <LinkedParts parts={parts} />
         </p>
       </div>
+      {quote}
       {fade}
+    </div>
+  );
+}
+
+function ThreadQuoteBlock({ quoted, style }: { quoted: string; style: ThreadQuoteStyle }) {
+  const shown = presentThreadQuote(quoted, style);
+  const [open, setOpen] = useState(false);
+  if (!shown.show) return null;
+  return (
+    <div className="quote-block">
+      <button
+        type="button"
+        className={shown.kind === "chips" ? "quote-chip" : "quote-toggle"}
+        data-z8l-quote-toggle=""
+        aria-expanded={open}
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen((value) => !value);
+        }}
+      >
+        {shown.label}
+      </button>
+      {open ? (
+        <div className="bubble-quote">
+          <p>{shown.quoted}</p>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -4716,7 +4811,7 @@ function ForwardMessages({
             person={personForEmail(state.people, message.from)}
             threadMessages={source}
             outgoing={isOwnMessage(message, selfEmailSet(state.account))}
-            queued={Boolean(queuedIDForMessage(message.id, state.queuedSendIDs))}
+            queued={Boolean(queuedIDForMessage(message.id, state.undoSendIDs))}
             grouped={false}
             runRole="solo"
             runStyle={runStyle}
@@ -4739,7 +4834,7 @@ function ForwardMessages({
           person={personForEmail(state.people, message.from)}
           threadMessages={notes}
           outgoing={isOwnMessage(message, selfEmailSet(state.account))}
-          queued={Boolean(queuedIDForMessage(message.id, state.queuedSendIDs))}
+            queued={Boolean(queuedIDForMessage(message.id, state.undoSendIDs))}
           grouped={false}
           runRole="solo"
           runStyle={runStyle}

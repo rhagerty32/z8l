@@ -120,3 +120,39 @@ export function appBundleFromExecutable(execPath: string): string | null {
   const at = execPath.indexOf(marker);
   return at > 0 ? execPath.slice(0, at + ".app".length) : null;
 }
+
+/** Gmail drops a history cursor after about a week, or answers 400 when the id is unusable. */
+export function mailWatchHistoryExpired(error: { isNotFound?: boolean; status?: number } | null | undefined): boolean {
+  if (!error) return false;
+  return error.isNotFound === true || error.status === 400 || error.status === 404;
+}
+
+/**
+ * After history expires, catch-up listing must succeed before the cursor may move.
+ * Banners still post when the watcher is allowed to show them.
+ */
+export function mailWatchExpiryPlan(input: {
+  catchUpListed: boolean;
+  postBanners: boolean;
+}): { postCatchUpBanners: boolean; reseed: boolean } {
+  if (!input.catchUpListed) return { postCatchUpBanners: false, reseed: false };
+  return { postCatchUpBanners: input.postBanners, reseed: true };
+}
+
+/** Recent inbox rows that can still become a quit-time banner after a history gap. */
+export function mailWatchCatchUpMessageIDs(
+  messages: readonly { id?: string; labelIds?: readonly string[] }[],
+  skipLabelIds: readonly string[] = [],
+): string[] {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const message of messages) {
+    const id = message.id?.trim();
+    if (!id || seen.has(id)) continue;
+    if (shouldSkipLabels(message.labelIds, skipLabelIds)) continue;
+    if (!(message.labelIds ?? []).includes("UNREAD")) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  return ids;
+}

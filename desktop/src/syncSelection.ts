@@ -26,7 +26,9 @@ export function selectedIdAfterSync(input: {
   readingClosed: boolean;
   stillPresent: boolean;
   listedPick: string | null;
+  /** Settings or another modal is open: keep the thread that was on screen. */
+  modalOpen?: boolean;
 }): string | null {
-  if (!input.readingClosed && input.openId && input.stillPresent) return input.openId;
+  if (input.openId && input.stillPresent && (input.modalOpen || !input.readingClosed)) return input.openId;
   return input.listedPick;
 }

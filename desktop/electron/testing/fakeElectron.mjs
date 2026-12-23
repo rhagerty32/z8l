@@ -11,10 +11,11 @@ const root = ${JSON.stringify(root)};
 const noop = new Proxy(function(){}, { get(t,k){ if(k==="then") return undefined; return noop; }, apply(){ return noop; }, construct(){ return noop; } });
 const events = [];
 globalThis.__z8lEvents = events;
-const fakeWin = { isDestroyed(){return false}, webContents: { isDestroyed(){return false}, mainFrame: { isDestroyed(){return false} }, send(channel, payload){ events.push({ t: Date.now(), channel, payload: JSON.parse(JSON.stringify(payload ?? null)) }); } } };
+const fakeWin = { isDestroyed(){return false}, isMinimized(){return false}, isFocused(){return false}, restore(){}, show(){}, focus(){}, webContents: { isDestroyed(){return false}, mainFrame: { isDestroyed(){return false} }, send(channel, payload){ events.push({ t: Date.now(), channel, payload: JSON.parse(JSON.stringify(payload ?? null)) }); } } };
 export const app = {
   getPath(n){ const p = path.join(root, "appdata", n); fs.mkdirSync(p,{recursive:true}); return p; },
   isPackaged:false, getName(){return "z8l"}, getVersion(){return "0.1.10"}, on(){}, once(){}, whenReady(){return Promise.resolve()},
+  show(){}, focus(){},
 };
 export const safeStorage = { isEncryptionAvailable(){return false}, encryptString(s){return Buffer.from(s)}, decryptString(b){return b.toString("utf8")} };
 export const BrowserWindow = { getAllWindows(){return [fakeWin]}, getFocusedWindow(){return null} };

@@ -7,11 +7,8 @@ function identityTitle(identity: SendAsWire): string {
   return identity.name ? `${identity.name} <${identity.email}>` : identity.email;
 }
 
-/** Send-as From picker. Hidden unless the account has more than one identity. */
-export function FromPicker() {
+export function useSendAsIdentities(): SendAsWire[] {
   const [identities, setIdentities] = useState<SendAsWire[]>([]);
-  const [value, setValue] = useState<string>(() => preferredFromEmail() ?? "");
-
   useEffect(() => {
     let live = true;
     void desktopAPI()
@@ -24,6 +21,13 @@ export function FromPicker() {
       live = false;
     };
   }, []);
+  return identities;
+}
+
+/** Send-as From picker. Hidden unless the account has more than one identity. */
+export function FromPicker() {
+  const identities = useSendAsIdentities();
+  const [value, setValue] = useState<string>(() => preferredFromEmail() ?? "");
 
   if (identities.length < 2) return null;
   const fallback = identities.find((i) => i.isDefault) ?? identities[0]!;

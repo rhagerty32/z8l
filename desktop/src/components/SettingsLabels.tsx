@@ -8,6 +8,14 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { colorsEqual, GMAIL_LABEL_PALETTE } from "../labelStorage";
+import {
+  applyNestedLabelName,
+  ensureMissingAncestors,
+  labelsForSettingsTree,
+  renamedLabelPath,
+  type LabelNestApi,
+} from "../labelNest";
+import { buildLabelTree, flattenLabelTree, labelDisplayPath, labelLeaf } from "../labelTree";
 import { settingsFindId } from "../settingsKeyboard";
 import { stepPersonItem } from "../personPopoverNav";
 import {
@@ -33,6 +41,17 @@ import { LabelTagIcon } from "./LabelTag";
 import { ShortcutKeys } from "./ShortcutHint";
 
 const COLOR_GRID_COLS = 8;
+
+function labelNestApi(): LabelNestApi {
+  const store = actions() as ReturnType<typeof actions> & {
+    nestUserLabel?: (id: string, nextName: string) => Promise<void>;
+  };
+  return {
+    createUserLabel: (name) => store.createUserLabel(name),
+    renameUserLabel: (id, name) => store.renameUserLabel(id, name),
+    nestUserLabel: store.nestUserLabel,
+  };
+}
 
 function labelForPreview(labels: GmailLabel[], preview: LabelPreview): GmailLabel | null {
   if (!labels.length || preview.mode === "off") return null;
@@ -102,10 +121,10 @@ export function SettingsLabels({ state }: { state: AppState }) {
   const swatchRefs = useRef(new Map<string, HTMLButtonElement>());
 
   const query = filter.trim().toLowerCase();
-  const visible = query
-    ? sidebarUserLabels(state.gmailLabels).filter((label) => label.name.toLowerCase().includes(query))
-    : sidebarUserLabels(state.gmailLabels);
-  const visibleIds = visible.map((label) => label.id);
+  const userLabels = sidebarUserLabels(state.gmailLabels);
+  const visible = labelsForSettingsTree(userLabels, query);
+  const visibleRows = flattenLabelTree(buildLabelTree(visible), new Set());
+  const visibleIds = visibleRows.map((row) => row.label.id);
 
   const stopRecording = () => {
     setRecordingID(null);
@@ -216,9 +235,10 @@ export function SettingsLabels({ state }: { state: AppState }) {
     if (!name || busy) return;
     setBusy(true);
     try {
+      await ensureMissingAncestors(name, state.gmailLabels, (ancestor) => actions().createUserLabel(ancestor));
       await actions().createUserLabel(name);
       setDraft("");
-      setNote(`Added “${name}”.`);
+      setNote(`Added “${labelDisplayPath(name)}”.`);
     } catch (error) {
       setNote(error instanceof Error ? error.message : String(error));
     } finally {
@@ -227,18 +247,19 @@ export function SettingsLabels({ state }: { state: AppState }) {
   };
 
   const saveRename = async (label: GmailLabel) => {
-    const name = editingName.trim();
-    if (!name) return;
+    const leaf = editingName.trim();
+    if (!leaf) return;
+    const name = renamedLabelPath(label.name, leaf);
     if (name === label.name) {
       setEditingID(null);
       return;
     }
     setBusy(true);
     try {
-      await actions().renameUserLabel(label.id, name);
+      await applyNestedLabelName(label.id, name, state.gmailLabels, labelNestApi());
       setEditingID(null);
       setEditingName("");
-      setNote(`Renamed to “${name}”.`);
+      setNote(`Renamed to “${labelDisplayPath(name)}”.`);
     } catch (error) {
       setNote(error instanceof Error ? error.message : String(error));
     } finally {
@@ -396,12 +417,14 @@ export function SettingsLabels({ state }: { state: AppState }) {
             />
           ) : (
               <ul className="label-settings-list">
-                {visible.map((label) => {
+                {visibleRows.map((row) => {
+                  const label = row.label;
                   const binding = state.labelHotkeys[label.id];
                   const listening = recordingID === label.id;
                   const selected = focusedId === label.id;
                   const rowClass = [
                     "label-settings-row",
+                    row.depth > 0 ? "is-nested" : "",
                     listening ? "is-listening" : "",
                     selected ? "is-selected" : "",
                   ]
@@ -413,6 +436,7 @@ export function SettingsLabels({ state }: { state: AppState }) {
                       key={label.id}
                       className={rowClass}
                       data-label-id={label.id}
+                      style={{ ["--label-depth" as string]: String(row.depth) }}
                       ref={(el) => {
                         if (el) rowRefs.current.set(label.id, el);
                         else rowRefs.current.delete(label.id);
@@ -508,7 +532,9 @@ export function SettingsLabels({ state }: { state: AppState }) {
                               />
                             ) : null}
                           </div>
-                          <span className="label-settings-name">{label.name}</span>
+                          <span className="label-settings-name" title={labelDisplayPath(label.name)}>
+                            {labelLeaf(label.name)}
+                          </span>
                           <button
                             className={listening ? "label-shortcut-chip is-listening" : "label-shortcut-chip"}
                             type="button"
@@ -550,7 +576,7 @@ export function SettingsLabels({ state }: { state: AppState }) {
                               setColorPickerID(null);
                               stopRecording();
                               setEditingID(label.id);
-                              setEditingName(label.name);
+                              setEditingName(labelLeaf(label.name));
                               setNote("");
                               setFocusedId(label.id);
                             }}

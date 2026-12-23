@@ -86,3 +86,37 @@ test("unknown operator values match nothing; a dangling operator is ignored when
   assert.equal(parseQuery("").empty, true);
   assert.equal(parseQuery("   ").empty, true);
 });
+
+test("list/category/deliveredto/rfc822msgid/has:drive/is:important/around are renderer post-filters, not impossible", () => {
+  for (const q of [
+    "list:foo",
+    "category:primary",
+    "category:personal",
+    "deliveredto:alias@example.com",
+    "rfc822msgid:abc123@mail.gmail.com",
+    "has:drive",
+    "has:document",
+    "has:spreadsheet",
+    "has:presentation",
+    "has:youtube",
+    "has:userlabels",
+    "has:nouserlabels",
+    "is:important",
+    "is:starred",
+    "holiday around 5 vacation",
+  ]) {
+    const parsed = parseQuery(q);
+    assert.equal(parsed.impossible, false, q);
+    assert.equal(parsed.empty, false, q);
+    assert.equal(parsed.postFilters.rendererMatch, true, q);
+  }
+  assert.equal(parseQuery("list:foo").empty, false);
+  assert.equal(parseQuery("has:attachment").filters.hasAttachment, true);
+  assert.equal(parseQuery("has:attachment").postFilters.rendererMatch, undefined);
+  assert.equal(parseQuery("has:pdf").filters.fileTypes[0], "pdf");
+  assert.equal(parseQuery("has:banana").impossible, true);
+  assert.equal(parseQuery("category:unknown").impossible, true);
+  const around = parseQuery("holiday around 5 vacation");
+  assert.equal(around.terms.length, 0);
+  assert.equal(around.semantic, false);
+});

@@ -287,7 +287,8 @@ test("mark-read filters list, create, and delete on settings/filters", async () 
   await client.createFilter("category:social");
   await client.deleteFilter("f 1");
   assert.equal(seen[0]!.url.pathname, "/gmail/v1/users/me/settings/filters");
-  assert.equal(seen[0]!.url.searchParams.get("fields"), "filter(id,criteria,action),nextPageToken");
+  assert.equal(seen[0]!.url.searchParams.get("fields"), "filter(id,criteria,action)");
+  assert.equal(seen[0]!.url.searchParams.get("pageToken"), null);
   assert.equal(seen[1]!.method, "POST");
   assert.deepEqual(JSON.parse(seen[1]!.body!), {
     criteria: { query: "category:social" },

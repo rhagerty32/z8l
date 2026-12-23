@@ -8,6 +8,7 @@ import { esignDocumentTitle, esignListLine, esignSenderName, parseEsignNotice } 
 import { getAppPrefs, isSenderMuted, isThreadMuted, requestDesktopNotifications } from "./appPrefs";
 import { foldedInboxTabs, inboxHoldsConversation, parkedInboxTabs, skipsHiddenCategory } from "./hiddenNotice";
 import { z8lBucketFor } from "./inboxSort";
+import { shouldBannerImportant } from "./inboxImportant";
 import { shouldShowLocalMailBanner } from "./mailNotificationPolicy";
 import type { Conversation, Message, Person } from "./types";
 
@@ -191,7 +192,7 @@ async function notifyNewMail(
       inboxHoldsConversation(conversation, folded) && (conversation.inboxTab || "primary") !== "primary";
     if (!inUnifiedInbox && getAppPrefs().inboxSortMode === "z8l") {
       const bucket = z8lBucketFor(conversation, input.messages[conversation.id] ?? []);
-      if (bucket !== "imbox") continue;
+      if (bucket !== "imbox" && !shouldBannerImportant(conversation)) continue;
     }
     const messages = input.messages[conversation.id] ?? [];
     const fresh = messages.filter((message) => {

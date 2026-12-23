@@ -1,9 +1,10 @@
+import { BUILTIN_BLANK_SIGNATURES } from "../electron/draftUserContent.ts";
 import { compileSignature } from "./signatureLibrary.ts";
 import { getLibrary } from "./signatureStore.ts";
 
 /** Plain and HTML forms of every saved signature, so emptiness checks can ignore them. */
 export function configuredSignatureTexts(): string[] {
-  const out: string[] = [];
+  const out: string[] = [...BUILTIN_BLANK_SIGNATURES];
   for (const sig of getLibrary().signatures) {
     const html = compileSignature(sig).trim();
     if (!html) continue;

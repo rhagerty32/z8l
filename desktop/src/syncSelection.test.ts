@@ -87,6 +87,29 @@ test("a removed thread follows the list", () => {
   );
 });
 
+test("an open Settings modal keeps the thread on screen", () => {
+  assert.equal(
+    selectedIdAfterSync({
+      openId: "reading",
+      readingClosed: false,
+      stillPresent: true,
+      listedPick: "other",
+      modalOpen: true,
+    }),
+    "reading",
+  );
+  assert.equal(
+    selectedIdAfterSync({
+      openId: "reading",
+      readingClosed: true,
+      stillPresent: true,
+      listedPick: "other",
+      modalOpen: true,
+    }),
+    "reading",
+  );
+});
+
 test("a finished send does not close Settings or navigate under a modal", () => {
   // Reply in the open thread, then open Settings during the queue window.
   assert.equal(

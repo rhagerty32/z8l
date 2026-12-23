@@ -6,6 +6,7 @@ import { validAccessToken } from "./oauth.js";
 import { randomURLSafe } from "./pkce.js";
 import { slackTokenStore, type SlackSession } from "./slackToken.js";
 import { authDonePage } from "./authPage.js";
+import { focusAppAfterAuth } from "./focusApp.js";
 
 export const SLACK_OAUTH_PORT = 53821;
 export const SLACK_OAUTH_PATH = "/slack/oauth";
@@ -116,6 +117,7 @@ function waitForCode(state: string): Promise<string> {
       const code = url.searchParams.get("code");
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(SUCCESS_HTML);
+      focusAppAfterAuth();
 
       if (error === "access_denied") {
         failPending(new SlackAuthError("Slack sign-in was canceled."));

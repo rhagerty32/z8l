@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Conversation } from "../types.ts";
+import type { Conversation, Message } from "../types.ts";
 import { indexPassSettled, localIndexActivity, type Hit } from "./port.ts";
 import { localFirstIds, mergeAfter } from "./remoteMerge.ts";
 import { stableMerge, toLocalMail } from "./toPaletteMail.ts";
@@ -91,4 +91,43 @@ test("the complete state waits until the pass is finished, not until the indexer
 
 test("localFirstIds is a no-op when the local index isn't connected (Gmail search unchanged)", async () => {
   assert.deepEqual(await localFirstIds("revenue share", () => [], () => false), []);
+});
+
+test("toLocalMail drops cached rendererMatch hits that fail mailMatches when the query is passed", () => {
+  const starred = convo("a", {
+    mailbox: "inbox",
+    inboxTab: "primary",
+    subject: "Q4 offsite",
+    participantEmails: [],
+    lastMessageAt: "2026-10-20T12:00:00.000Z",
+    unread: false,
+    localTitle: null,
+    pinnedAt: null,
+    starred: true,
+  });
+  const plain = convo("b", {
+    mailbox: "inbox",
+    inboxTab: "primary",
+    subject: "Q4 offsite",
+    participantEmails: [],
+    lastMessageAt: "2026-10-20T12:00:00.000Z",
+    unread: false,
+    localTitle: null,
+    pinnedAt: null,
+  });
+  const conversations = [starred, plain];
+  const hits = [hit("a"), hit("b"), hit("x")];
+  const messages: Record<string, Message[]> = { a: [], b: [] };
+  const kept = toLocalMail(conversations, hits, { rendererMatch: true }, () => false);
+  assert.deepEqual(kept.conversations.map((e) => e.conversation.id), ["a", "b"]);
+  assert.deepEqual(kept.uncached, ["g-x"]);
+  const filtered = toLocalMail(conversations, hits, { rendererMatch: true }, () => false, {
+    query: "is:starred",
+    messages,
+    people: {},
+    labels: [],
+    selfEmails: [],
+  });
+  assert.deepEqual(filtered.conversations.map((e) => e.conversation.id), ["a"]);
+  assert.deepEqual(filtered.uncached, ["g-x"]);
 });

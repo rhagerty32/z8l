@@ -16,6 +16,7 @@ import { applyColorTheme } from "./colorTheme";
 import { applyStoredLayoutVars, readSplitRatio } from "./threadSplit";
 import { COPY_SHORTCUT_TARGETS, type CopyShortcutTarget } from "./copyLinks";
 import { hiddenCategoryLabelIds, parkedInboxTabs } from "./hiddenNotice";
+import { sanitizeCollapsedLabelIds } from "./labelNest";
 import { sanitizeSidebarIdOrder, sanitizeSidebarItems, sanitizeSidebarMailboxOrder } from "./sidebarOrder";
 import type { InboxSortMode } from "./types";
 import {
@@ -119,6 +120,8 @@ export type AppPrefs = {
   sidebarMailboxOrder: string[];
   /** Label ids in sidebar order. Empty means alphabetical. */
   sidebarLabelOrder: string[];
+  /** Parent label ids whose children are collapsed in the sidebar tree. */
+  collapsedLabelIds: string[];
   /** Sidebar rows turned on or off by hand. Only differences from the built-in set are saved. */
   sidebarItems: Record<string, boolean>;
   /** The two hover buttons in a list row's left gutter. */
@@ -206,6 +209,7 @@ export const PREF_KEYS = {
   threadMiddleClick: "z8l.threadMiddleClick",
   sidebarMailboxOrder: "z8l.sidebarMailboxOrder",
   sidebarLabelOrder: "z8l.sidebarLabelOrder",
+  collapsedLabelIds: "z8l.collapsedLabelIds",
   sidebarItems: "z8l.sidebarItems",
   rowQuickActions: "z8l.rowQuickActions",
   layoutMode: "z8l.layoutMode",
@@ -322,6 +326,7 @@ const DEFAULTS: AppPrefs = {
   threadMiddleClick: "none",
   sidebarMailboxOrder: [],
   sidebarLabelOrder: [],
+  collapsedLabelIds: [],
   sidebarItems: {},
   rowQuickActions: DEFAULT_ROW_QUICK,
   layoutMode: "horizontal",
@@ -485,6 +490,7 @@ function loadPrefs(): AppPrefs {
     ),
     sidebarMailboxOrder: sanitizeSidebarMailboxOrder(readJSON(PREF_KEYS.sidebarMailboxOrder, [])),
     sidebarLabelOrder: sanitizeSidebarIdOrder(readJSON(PREF_KEYS.sidebarLabelOrder, [])),
+    collapsedLabelIds: sanitizeCollapsedLabelIds(readJSON(PREF_KEYS.collapsedLabelIds, [])),
     sidebarItems: sanitizeSidebarItems(readJSON(PREF_KEYS.sidebarItems, {})),
     rowQuickActions: sanitizeRowQuick(readJSON(PREF_KEYS.rowQuickActions, DEFAULT_ROW_QUICK)),
     layoutMode: readLayoutMode(readStoredString(PREF_KEYS.layoutMode)),
@@ -695,6 +701,7 @@ function commit(next: AppPrefs) {
     threadSplitRow: readSplitRatio(next.threadSplitRow),
     sidebarMailboxOrder: sanitizeSidebarMailboxOrder(next.sidebarMailboxOrder),
     sidebarLabelOrder: sanitizeSidebarIdOrder(next.sidebarLabelOrder),
+    collapsedLabelIds: sanitizeCollapsedLabelIds(next.collapsedLabelIds),
     sidebarItems: sanitizeSidebarItems(next.sidebarItems),
     rowQuickActions: sanitizeRowQuick(next.rowQuickActions),
     layoutMode: readLayoutMode(next.layoutMode),
@@ -741,6 +748,7 @@ function commit(next: AppPrefs) {
   persistString(PREF_KEYS.threadMiddleClick, next.threadMiddleClick);
   persistJSON(PREF_KEYS.sidebarMailboxOrder, next.sidebarMailboxOrder);
   persistJSON(PREF_KEYS.sidebarLabelOrder, next.sidebarLabelOrder);
+  persistJSON(PREF_KEYS.collapsedLabelIds, next.collapsedLabelIds);
   persistJSON(PREF_KEYS.sidebarItems, next.sidebarItems);
   persistJSON(PREF_KEYS.rowQuickActions, next.rowQuickActions);
   persistString(PREF_KEYS.layoutMode, searchLayoutReturn ?? next.layoutMode);

@@ -6,6 +6,9 @@
  * Keep this file free of Node and Electron imports so the renderer can share it.
  */
 
+import { categoryFilterAction, inboxTabFromCategoryLabel, isInboxTab } from "./categoryLabels.js";
+import type { InboxTab } from "./types.js";
+
 type GmailSettingsFilter = {
   id?: string;
   criteria?: Record<string, unknown>;
@@ -41,6 +44,8 @@ export type MailFilterDraft = {
   neverSpam: boolean;
   trash: boolean;
   forward: string;
+  /** Gmail inbox category to apply. Empty means leave the category alone. */
+  category: InboxTab | "";
 };
 
 export type MailFilterPill = {
@@ -108,6 +113,7 @@ export function emptyMailFilterDraft(): MailFilterDraft {
     neverSpam: false,
     trash: false,
     forward: "",
+    category: "",
   };
 }
 
@@ -184,6 +190,7 @@ export function parseMailFilterDraft(raw: unknown): MailFilterDraft {
     neverSpam: body.neverSpam === true,
     trash: body.trash === true,
     forward: clean(body.forward, 320).toLowerCase(),
+    category: isInboxTab(body.category) ? body.category : "",
   };
 }
 
@@ -208,7 +215,8 @@ export function draftHasAction(draft: MailFilterDraft): boolean {
       draft.star ||
       draft.neverSpam ||
       draft.trash ||
-      draft.forward,
+      draft.forward ||
+      draft.category,
   );
 }
 
@@ -221,6 +229,7 @@ export function validateMailFilterDraft(draft: MailFilterDraft): string | null {
     }
   }
   if (draft.forward && !draft.forward.includes("@")) return "Pick a verified forwarding address.";
+  if (draft.category && !isInboxTab(draft.category)) return "Pick a category.";
   if (!draftHasAction(draft)) return "Pick at least one action.";
   for (const id of [...draft.addLabelIds, ...draft.removeLabelIds]) {
     if (!isUserLabelId(id)) return "That label is not on Gmail yet.";
@@ -251,6 +260,15 @@ export function serializeMailFilter(draft: MailFilterDraft): GmailFilterRule | {
   if (draft.markRead) removeLabelIds.push("UNREAD");
   if (draft.neverSpam) removeLabelIds.push("SPAM");
   removeLabelIds.push(...draft.removeLabelIds);
+  if (draft.category) {
+    const category = categoryFilterAction(draft.category);
+    for (const id of category.addLabelIds) {
+      if (!addLabelIds.includes(id)) addLabelIds.push(id);
+    }
+    for (const id of category.removeLabelIds) {
+      if (!removeLabelIds.includes(id)) removeLabelIds.push(id);
+    }
+  }
   const action: Record<string, unknown> = {};
   if (addLabelIds.length) action.addLabelIds = addLabelIds;
   if (removeLabelIds.length) action.removeLabelIds = removeLabelIds;
@@ -288,6 +306,7 @@ export function deserializeMailFilter(
   draft.neverSpam = remove.includes("SPAM");
   draft.addLabelIds = add.filter((id) => !SYSTEM_LABELS.has(id));
   draft.removeLabelIds = remove.filter((id) => !SYSTEM_LABELS.has(id));
+  draft.category = add.map(inboxTabFromCategoryLabel).find((tab) => tab != null) ?? "";
   draft.forward = clean(action.forward, 320).toLowerCase();
   const addLabelNames = draft.addLabelIds.map((id) => labelName(id, labels));
   const removeLabelNames = draft.removeLabelIds.map((id) => labelName(id, labels));
@@ -325,6 +344,7 @@ export function mailFilterPills(draft: MailFilterDraft, labels: readonly LabelLo
   if (draft.star) pills.push({ kind: "action", text: "Star" });
   if (draft.neverSpam) pills.push({ kind: "action", text: "Never spam" });
   if (draft.trash) pills.push({ kind: "action", text: "Delete" });
+  if (draft.category) pills.push({ kind: "action", text: `Category: ${draft.category}` });
   if (draft.forward) pills.push({ kind: "forward", text: `Forward → ${draft.forward}` });
   return pills;
 }

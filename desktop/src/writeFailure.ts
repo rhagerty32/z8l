@@ -14,6 +14,9 @@ const COPY: Record<WriteFailureOp, string> = {
   star: "Couldn’t star",
   unstar: "Couldn’t unstar",
   unspam: "Couldn’t mark as not spam",
+  category: "Couldn’t change category",
+  important: "Couldn’t mark as important",
+  unimportant: "Couldn’t mark as not important",
 };
 
 /** The threads a failure covers: one, or every thread in a failed batch call. */

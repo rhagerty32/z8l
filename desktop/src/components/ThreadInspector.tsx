@@ -10,6 +10,7 @@ import { shownThreadMessages } from "../reactionRules";
 import { actions, conversationWaitingStatus, useDeferredAppPick, type AppState } from "../store";
 import { alignLabel, alignMute, bulkWaiting, idsTouching } from "../threadBulk";
 import { sidebarUserLabels } from "../todo";
+import { labelDisplayPath } from "../labelTree";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import { normalizeEmail } from "../teamAlignment";
 import type { Attachment, Message, Person } from "../types";
@@ -328,7 +329,7 @@ export const ThreadInspector = memo(function ThreadInspector({ open }: { open: b
                       </svg>
                     </span>
                     <span className="inspector-label-swatch" style={{ background: labelSwatch(label) }} />
-                    <span>{label.name}</span>
+                    <span title={labelDisplayPath(label.name)}>{labelDisplayPath(label.name)}</span>
                   </label>
                 );
               })}

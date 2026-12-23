@@ -12,6 +12,7 @@ import {
   OutboxRunner,
   backoffMs,
   classifyFailure,
+  intentLabels,
   memoryStorage,
   type ArchiveIntent,
   type EnqueueInput,
@@ -640,6 +641,34 @@ test("syncWorker routes archive through the outbox and guards every cache write"
   assert.match(source, /knownFromMessages/);
 });
 
+test("a pending mark-read forces message-level UNREAD off after a history refetch", () => {
+  const clock = new FakeClock();
+  const outbox = new LabelOutbox(memoryStorage(), clock);
+  outbox.enqueue(input(1, "read", { prev: { mailbox: "inbox", inboxTab: "primary", unread: true } }));
+  const stale = cacheOf(
+    [conversation(1, { unread: false })],
+    { c1: [message(1, "m1a", { unread: true }), message(1, "m1b", { unread: true, isDraft: true })] },
+  );
+  const out = outbox.reconcile(stale);
+  assert.equal(out.conversations[0]!.unread, false);
+  assert.equal(out.messages.c1![0]!.unread, false, "a stale Gmail UNREAD must not survive a pending read");
+  assert.equal(out.messages.c1![1]!.unread, false);
+});
+
+test("a pending mark-unread forces matching messages unread", () => {
+  const clock = new FakeClock();
+  const outbox = new LabelOutbox(memoryStorage(), clock);
+  outbox.enqueue(input(1, "unread", { prev: { mailbox: "inbox", inboxTab: "primary", unread: false } }));
+  const stale = cacheOf(
+    [conversation(1, { unread: false })],
+    { c1: [message(1, "m1a", { unread: false }), message(1, "m1b", { unread: false, fromSelf: true })] },
+  );
+  const out = outbox.reconcile(stale);
+  assert.equal(out.conversations[0]!.unread, true);
+  assert.equal(out.messages.c1![0]!.unread, true);
+  assert.equal(out.messages.c1![1]!.unread, false, "own sent mail stays read");
+});
+
 test("trash/spam/read/labels/star intents reconcile over stale reads and coexist per thread", () => {
   const clock = new FakeClock();
   const outbox = new LabelOutbox(memoryStorage(), clock);
@@ -662,6 +691,36 @@ test("trash/spam/read/labels/star intents reconcile over stale reads and coexist
   assert.equal(outbox.get("t1", "untrash")?.kind, "untrash");
   const restored = outbox.reconcile(cacheOf([conversation(1, { mailbox: "trash", inboxTab: null })]));
   assert.equal(restored.conversations[0]!.mailbox, "inbox");
+});
+
+test("a pending category intent keeps inboxTab on a stale Gmail read", () => {
+  const clock = new FakeClock();
+  const outbox = new LabelOutbox(memoryStorage(), clock);
+  outbox.enqueue(
+    input(1, "category", {
+      add: ["CATEGORY_SOCIAL"],
+      remove: ["CATEGORY_PERSONAL", "CATEGORY_PROMOTIONS", "CATEGORY_UPDATES", "CATEGORY_FORUMS"],
+      prev: { mailbox: "inbox", inboxTab: "primary" },
+    }),
+  );
+  assert.deepEqual(intentLabels(outbox.get("t1", "category")!), {
+    add: ["CATEGORY_SOCIAL"],
+    remove: ["CATEGORY_PERSONAL", "CATEGORY_PROMOTIONS", "CATEGORY_UPDATES", "CATEGORY_FORUMS"],
+  });
+  const stale = cacheOf([conversation(1, { inboxTab: "primary" })]);
+  assert.equal(outbox.reconcile(stale).conversations[0]!.inboxTab, "social");
+  outbox.enqueue(input(1, "star"));
+  assert.equal(outbox.size, 2, "category coexists with star");
+});
+
+test("pending important and unimportant intents override a stale IMPORTANT read", () => {
+  const clock = new FakeClock();
+  const outbox = new LabelOutbox(memoryStorage(), clock);
+  outbox.enqueue(input(1, "important", { prev: { mailbox: "inbox", inboxTab: "primary", important: false } }));
+  assert.equal(outbox.reconcile(cacheOf([conversation(1, { important: false })])).conversations[0]!.important, true);
+  outbox.enqueue(input(1, "unimportant", { prev: { mailbox: "inbox", inboxTab: "primary", important: true } }));
+  assert.equal(outbox.size, 1, "important and unimportant share a group");
+  assert.equal(outbox.reconcile(cacheOf([conversation(1, { important: true })])).conversations[0]!.important, false);
 });
 
 test("new intent kinds survive a storage round-trip; junk kinds are dropped", () => {

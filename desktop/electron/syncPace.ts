@@ -61,6 +61,19 @@ export function incrementalSyncWork(input: {
   };
 }
 
+/**
+ * After history.list 404s, a full resync is gated. When the gate refuses, catch-up and peek
+ * still have to run or the mailbox stays frozen until the next allowed full sync.
+ */
+export function historyExpiredRecovery(gateAcquired: boolean): {
+  fullResync: boolean;
+  catchUp: boolean;
+  peek: boolean;
+} {
+  if (gateAcquired) return { fullResync: true, catchUp: true, peek: false };
+  return { fullResync: false, catchUp: true, peek: true };
+}
+
 /** Newly arrived Inbox threads, newest first, so a click does not flash a skeleton. */
 export function newInboxPrefetchIDs(
   arrived: readonly { id: string; mailbox: string; lastMessageAt: string; forkParentID?: string }[],

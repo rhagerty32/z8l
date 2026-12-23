@@ -1053,6 +1053,7 @@ function registerIpc() {
   ipcMain.handle("z8l:delete-filter-rule", (_event, id: unknown) => syncWorker.deleteFilterRule(id));
   ipcMain.handle("z8l:list-mail-filters", () => syncWorker.listMailFilters());
   ipcMain.handle("z8l:grant-gmail-settings", () => syncWorker.grantGmailSettings());
+  ipcMain.handle("z8l:google-scopes", () => syncWorker.googleScopes());
   ipcMain.handle("z8l:count-mail-filter-matches", (_event, draft: unknown) => syncWorker.countMailFilterMatches(draft));
   ipcMain.handle("z8l:save-mail-filter", (_event, draft: unknown, editId: unknown, applyExisting: unknown) =>
     syncWorker.saveMailFilter(draft, editId, applyExisting),
@@ -1065,6 +1066,12 @@ function registerIpc() {
     ),
   );
   ipcMain.handle("z8l:block-sender", (_event, email: unknown) => syncWorker.blockSender(email));
+  ipcMain.handle("z8l:categorize-sender", (_event, email: unknown, tab: unknown) =>
+    syncWorker.categorizeSender(email, tab),
+  );
+  ipcMain.handle("z8l:route-sender", (_event, email: unknown, route: unknown) =>
+    syncWorker.routeSender(email, route),
+  );
   ipcMain.handle("z8l:vacation-settings", () => syncWorker.vacationSettings());
   ipcMain.handle("z8l:update-vacation-settings", (_event, settings: unknown) =>
     syncWorker.updateVacationSettings(settings),
@@ -1073,6 +1080,10 @@ function registerIpc() {
   ipcMain.handle("z8l:mark-unread", (_event, id: string) => syncWorker.markUnread(id));
   ipcMain.handle("z8l:pin", (_event, id: string, pinned: boolean) => syncWorker.pin(id, pinned));
   ipcMain.handle("z8l:set-starred", (_event, id: string, starred: boolean) => syncWorker.setStarred(id, starred === true));
+  ipcMain.handle("z8l:set-inbox-category", (_event, id: string, tab: unknown) => syncWorker.setInboxCategory(id, tab));
+  ipcMain.handle("z8l:set-important", (_event, id: string, important: boolean) =>
+    syncWorker.setImportant(id, important === true),
+  );
   ipcMain.handle("z8l:sync-thread-tag", (_event, id: string, tag: unknown, on: boolean) =>
     syncWorker.syncThreadTag(id, tag, on === true),
   );

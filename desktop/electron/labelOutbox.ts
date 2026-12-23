@@ -1,3 +1,4 @@
+import { inboxTabFromCategoryLabel } from "./categoryLabels.js";
 import { inboundMeta, isInboundMessage } from "./conversationFace.js";
 import type { Clock } from "./gmailQuota.js";
 import type { Conversation, InboxTab, Mailbox, MailCache, Message } from "./types.js";
@@ -28,11 +29,14 @@ export type IntentKind =
   | "unread"
   | "labels"
   | "star"
-  | "unstar";
+  | "unstar"
+  | "category"
+  | "important"
+  | "unimportant";
 
 export const INTENT_KINDS: readonly IntentKind[] = [
   "archive", "unarchive", "trash", "untrash", "spam", "unspam",
-  "read", "unread", "labels", "star", "unstar",
+  "read", "unread", "labels", "star", "unstar", "category", "important", "unimportant",
 ];
 
 /**
@@ -43,6 +47,8 @@ export function intentGroup(kind: IntentKind): string {
   if (kind === "read" || kind === "unread") return "read";
   if (kind === "labels") return "labels";
   if (kind === "star" || kind === "unstar") return "star";
+  if (kind === "category") return "category";
+  if (kind === "important" || kind === "unimportant") return "important";
   return "mailbox";
 }
 
@@ -61,7 +67,11 @@ export function intentLabels(intent: Pick<ArchiveIntent, "kind" | "add" | "remov
     case "unread": return { add: ["UNREAD"], remove: [] };
     case "star": return { add: ["STARRED"], remove: [] };
     case "unstar": return { add: [], remove: ["STARRED"] };
-    case "labels": return { add: intent.add ?? [], remove: intent.remove ?? [] };
+    case "important": return { add: ["IMPORTANT"], remove: [] };
+    case "unimportant": return { add: [], remove: ["IMPORTANT"] };
+    case "labels":
+    case "category":
+      return { add: intent.add ?? [], remove: intent.remove ?? [] };
     default: return { add: [], remove: [] };
   }
 }
@@ -92,6 +102,7 @@ export type ArchiveIntent = {
     unread?: boolean;
     userLabelIDs?: string[];
     starred?: boolean;
+    important?: boolean;
   };
   /** Gmail message ids we knew about. A new inbound message past these ends the override. */
   knownMessageIDs: string[];
@@ -416,6 +427,9 @@ export class LabelOutbox {
     if (byThread.size === 0) return cache;
     let changed = false;
     let released = false;
+    let messages = cache.messages;
+    let messagesChanged = false;
+    const selfEmail = cache.account?.email;
     const conversations = cache.conversations.map((conversation) => {
       const threadID = conversation.gmailThreadID;
       const intents = threadID ? byThread.get(threadID) : undefined;
@@ -428,17 +442,46 @@ export class LabelOutbox {
           continue;
         }
         next = overrideConversation(next, intent);
+        if (intent.kind === "read" || intent.kind === "unread") {
+          const list = messages[next.id];
+          if (list) {
+            const patched = applyReadIntent(list, intent.kind === "unread", selfEmail);
+            if (patched !== list) {
+              if (!messagesChanged) messages = { ...messages };
+              messages[next.id] = patched;
+              messagesChanged = true;
+            }
+          }
+        }
       }
       if (next !== conversation) changed = true;
       return next;
     });
     if (released) this.save();
-    return changed ? { ...cache, conversations } : cache;
+    if (!changed && !messagesChanged) return cache;
+    return {
+      ...cache,
+      conversations: changed ? conversations : cache.conversations,
+      messages: messagesChanged ? messages : cache.messages,
+    };
   }
 
   private save(): void {
     this.storage.save(this.all());
   }
+}
+
+function applyReadIntent(list: Message[], unread: boolean, selfEmail?: string): Message[] {
+  const self = selfEmail?.trim().toLowerCase() ?? "";
+  let changed = false;
+  const next = list.map((message) => {
+    const own = message.fromSelf === true || (self !== "" && message.from.trim().toLowerCase() === self);
+    const target = unread && !message.isDraft && !own;
+    if (Boolean(message.unread) === target) return message;
+    changed = true;
+    return { ...message, unread: target };
+  });
+  return changed ? next : list;
 }
 
 function overrideConversation(conversation: Conversation, intent: ArchiveIntent): Conversation {
@@ -468,6 +511,15 @@ function overrideConversation(conversation: Conversation, intent: ArchiveIntent)
       return conversation.starred ? conversation : { ...conversation, starred: true };
     case "unstar":
       return conversation.starred ? { ...conversation, starred: false } : conversation;
+    case "important":
+      return conversation.important ? conversation : { ...conversation, important: true };
+    case "unimportant":
+      return conversation.important ? { ...conversation, important: false } : conversation;
+    case "category": {
+      const tab = (intent.add ?? []).map(inboxTabFromCategoryLabel).find((value) => value !== null) ?? null;
+      if (!tab || conversation.inboxTab === tab) return conversation;
+      return { ...conversation, inboxTab: tab };
+    }
     case "labels": {
       const current = conversation.userLabelIDs ?? [];
       const next = [

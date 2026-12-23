@@ -22,8 +22,11 @@ import {
   type GmailDraftLink,
 } from "./gmailDraftLinks";
 import { clearReplyDraftText, replyDrafts, setReplyDraft } from "./replyDrafts";
+import { preferredFromEmail } from "./sendAs";
+import { threadingHeadersFromMessages } from "./sendFixes";
 import { showsMail } from "./signedOut";
 import { anchorMessageForReply, recipientsForSend } from "./replyRecipients";
+import { noteDraftSaveFailed, noteDraftSaveIdle, noteDraftSaved, noteDraftSaving } from "./draftSaveStatus";
 import { dropOpenDraftLocally, getState, subscribe } from "./store";
 import type { ComposeDraft, Message } from "./types";
 
@@ -272,7 +275,10 @@ async function push(key: string) {
   if (gmailDraftPaused(key)) return;
   const state = getState();
   const api = desktopAPI();
-  if (!api?.upsertGmailDraft || !showsMail(state) || state.uiPreview) return;
+  if (!api?.upsertGmailDraft || !showsMail(state) || state.uiPreview) {
+    noteDraftSaved(key);
+    return;
+  }
   running.add(key);
   const token = gmailDraftEpoch(key);
   try {
@@ -281,7 +287,11 @@ async function push(key: string) {
     else await pushReply(key, token);
   } catch (error) {
     console.warn("[z8l] gmail draft sync", error);
-    if (isBlankGmailDraftError(error)) return;
+    if (isBlankGmailDraftError(error)) {
+      noteDraftSaveIdle(key);
+      return;
+    }
+    noteDraftSaveFailed(key);
     if (!gmailDraftPaused(key) && gmailDraftEpoch(key) === token) {
       const retry = timers.get(key);
       if (retry) clearTimeout(retry);
@@ -354,6 +364,7 @@ async function pushReply(key: string, token: number) {
   });
   if (!saved) return;
   putGmailDraftLink(key, saved);
+  noteDraftSaved(key);
 }
 
 async function pushOpenCompose(token: number) {
@@ -416,6 +427,7 @@ async function saveComposeBody(key: string, token: number, compose: ComposeDraft
   });
   if (!saved) return;
   putGmailDraftLink(key, saved);
+  noteDraftSaved(key);
   if (key.startsWith("compose:") && key !== OPEN_COMPOSE) {
     noteComposeGmailDraft(key.slice("compose:".length), saved.draftId, saved.gmailMessageID);
   }
@@ -451,6 +463,7 @@ async function saveDraft(
     await discard(draftId);
     return null;
   }
+  noteDraftSaving(key);
   const result = await api.upsertGmailDraft({
     draftId,
     threadId: input.threadId,
@@ -465,9 +478,11 @@ async function saveDraft(
     references: input.references,
     attachments: input.attachments,
     signatureTexts: configuredSignatureTexts(),
+    fromEmail: preferredFromEmail(),
   });
   if (gmailDraftPaused(key) || gmailDraftEpoch(key) !== token) {
     await discard(result.draftId);
+    noteDraftSaveIdle(key);
     return null;
   }
   return { draftId: result.draftId, gmailMessageID: result.gmailMessageID, fingerprint: input.fingerprint };
@@ -523,9 +538,5 @@ function uniqueEmails(emails: string[]): string[] {
 }
 
 function threadingHeaders(messages: Message[]): { inReplyTo?: string; references?: string } {
-  const ids = messages.map((message) => message.rfcMessageID?.trim()).filter((id): id is string => Boolean(id));
-  const last = ids.at(-1);
-  if (!last) return {};
-  const angled = (id: string) => (id.startsWith("<") && id.endsWith(">") ? id : `<${id}>`);
-  return { inReplyTo: last, references: ids.slice(-12).map(angled).join(" ") };
+  return threadingHeadersFromMessages(messages);
 }

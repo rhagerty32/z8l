@@ -107,3 +107,12 @@ test("truncated TO and FROM keep a title with the full address", () => {
   assert.match(fromPicker, /title=\{tooltip\}/);
   assert.match(fromPicker, /className="composer-from-value"/);
 });
+
+test("Tab and blur commit a typed recipient", () => {
+  assert.match(recipientEditor, /registerRecipientCommit/);
+  assert.match(recipientEditor, /commitHighlighted\(\)/);
+  const tab = recipientEditor.slice(recipientEditor.indexOf('if (event.key === "Tab"'));
+  assert.match(tab, /query\.trim\(\)/);
+  const blur = recipientEditor.slice(recipientEditor.indexOf("onBlur={() => {"));
+  assert.match(blur, /commitHighlighted\(\)|commitRaw\(/);
+});

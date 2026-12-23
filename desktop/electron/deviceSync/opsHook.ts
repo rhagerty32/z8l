@@ -76,6 +76,9 @@ export function intentToOps(intent: ArchiveIntent): RecordedOp[] {
     }
     case "spam":
     case "unspam":
+    case "category":
+    case "important":
+    case "unimportant":
       return [];
   }
 }

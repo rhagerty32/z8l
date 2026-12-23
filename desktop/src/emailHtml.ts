@@ -3,7 +3,7 @@ import { remoteImagesAllowed } from "./remoteImages.ts";
 import { editorPlainText } from "./editorSettings.ts";
 import { isMentionLink, mentionAddress, MENTION_CLASS } from "./mentions.ts";
 import { isRichLayoutEmail, type RichLayoutHints } from "./emailLayout.ts";
-import { htmlToText, peelDisplayChrome, peelEmail, peelHtmlSignature, peelPlainSignature, type PeelHints } from "./emailPeel.ts";
+import { htmlToText, peelDisplayChrome, peelEmail, peelPlainSignature, type PeelHints } from "./emailPeel.ts";
 import type { Message } from "./types.ts";
 
 export { isRichLayoutEmail, type RichLayoutHints };
@@ -709,7 +709,7 @@ export type MessageBodyHints = {
   exactSignature?: boolean;
 };
 
-type BodySource = { id: string; body: string; htmlBody?: string; from: string };
+type BodySource = { id: string; body: string; htmlBody?: string; rawHtmlBody?: string; from: string };
 
 type MessageBodyEntry = { source: string; hintsKey: string; html: string; plain: string };
 
@@ -718,7 +718,7 @@ const messageBodyCache = new BoundedCache<string, MessageBodyEntry>(600);
 export const messageBodyCacheStats = messageBodyCache;
 
 function messageBodyEntry(message: BodySource, hints: MessageBodyHints): MessageBodyEntry {
-  const rawHtml = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
+  const rawHtml = message.rawHtmlBody?.trim() || message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
   const source = rawHtml || message.body;
   const hintsKey = `${hints.hideSignature ? 1 : 0}\u0001${hints.exactSignature ? 1 : 0}\u0001${hints.senderName ?? ""}\u0001${hints.knownSignature ?? ""}\u0001${message.from}\u0001${rawHtml ? "h" : "t"}`;
   return messageBodyCache.memo(
@@ -733,8 +733,7 @@ function messageBodyEntry(message: BodySource, hints: MessageBodyHints): Message
         peelSignature: hints.hideSignature,
       };
       if (rawHtml) {
-        const input = hints.hideSignature ? peelHtmlSignature(rawHtml, peelHints).visible : rawHtml;
-        const html = emailHtmlForBubble(input, peelHints);
+        const html = emailHtmlForBubble(rawHtml, peelHints);
         if (html) return { source, hintsKey, html, plain: "" };
       }
       const plain = peelEmail(looksLikeHtml(message.body) ? editorPlainText(message.body) : message.body, peelHints).visibleText.trim();
@@ -1509,13 +1508,24 @@ function safeHref(raw: string | null): string | null {
   if (!raw) return null;
   const href = raw.trim();
   if (!href) return null;
+  const lower = href.toLowerCase();
+  if (lower.startsWith("javascript:") || lower.startsWith("vbscript:") || lower.startsWith("data:")) return null;
   try {
     const url = new URL(href);
     if (url.protocol === "http:" || url.protocol === "https:" || url.protocol === "mailto:") return href;
+    return null;
   } catch {
+    if (href.startsWith("//")) {
+      try {
+        const url = new URL(`https:${href}`);
+        return url.protocol === "https:" ? href : null;
+      } catch {
+        return null;
+      }
+    }
+    if (isRelativeUrl(href)) return href;
     return null;
   }
-  return null;
 }
 
 function sanitizeRawTree(root: Element) {

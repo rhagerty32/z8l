@@ -7,23 +7,23 @@ import { PrefSwitch } from "./SettingsGeneral";
 /**
  * One-time telemetry disclosure. Shown after first sign-in and to existing
  * installs that update without having been asked; answering (either way)
- * stamps the consent version so it does not nag. Both categories start off
- * and stay off unless the user turns them on here or in Settings › General.
+ * stamps the consent version so it does not nag. The single switch starts off
+ * and stays off unless the user turns it on here. Settings › General can
+ * later split crash reports and usage statistics.
  */
 export function TelemetryConsentModal() {
   const prefs = useAppPrefs();
-  const [crash, setCrash] = useState(prefs.crashReportsEnabled);
-  const [usage, setUsage] = useState(prefs.usageStatsEnabled);
+  const [enabled, setEnabled] = useState(prefs.crashReportsEnabled && prefs.usageStatsEnabled);
   const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     dialogRef.current?.focus();
   }, []);
 
-  const answer = (crashReportsEnabled: boolean, usageStatsEnabled: boolean) => {
+  const answer = (on: boolean) => {
     patchAppPrefs({
-      crashReportsEnabled,
-      usageStatsEnabled,
+      crashReportsEnabled: on,
+      usageStatsEnabled: on,
       telemetryConsentVersion: TELEMETRY_CONSENT_VERSION,
     });
   };
@@ -41,54 +41,40 @@ export function TelemetryConsentModal() {
         <p className="telemetry-kicker">Privacy</p>
         <h2 id="telemetry-modal-title">Help make z8l less buggy?</h2>
         <p className="telemetry-lead">
-          z8l can send two kinds of anonymous diagnostics. Both are{" "}
-          <strong>off unless you turn them on</strong>, and you can change your mind anytime in
-          Settings › General.
+          z8l can send anonymous diagnostics. This is <strong>off unless you turn it on</strong>,
+          and you can change crash reports and usage statistics separately later in Settings ›
+          General.
         </p>
 
         <div className="telemetry-choice">
           <div>
-            <strong>Crash reports</strong>
+            <strong>Anonymous diagnostics</strong>
             <p>
-              After a crash: app version, macOS version, the error and stack trace, and the last
-              ~50 log lines. Addresses, subjects, and message content are scrubbed out before
-              anything is sent.
+              Crash reports and daily usage totals. No email addresses, subjects, or message
+              content. Nothing is sent while this is off.
             </p>
           </div>
-          <PrefSwitch label="Send crash reports" on={crash} onChange={setCrash} />
-        </div>
-
-        <div className="telemetry-choice">
-          <div>
-            <strong>Usage statistics</strong>
-            <p>
-              Daily totals only: launches, time in app, emails sent and received, error counts,
-              and per-plugin use counts. No addresses, subjects, content, thread IDs, recipients,
-              or search queries — and nothing is counted while this is off.
-            </p>
-          </div>
-          <PrefSwitch label="Share usage statistics" on={usage} onChange={setUsage} />
+          <PrefSwitch label="Share anonymous diagnostics" on={enabled} onChange={setEnabled} />
         </div>
 
         <p className="telemetry-note">
-          Both use one random anonymous install ID — not your email or Google account — and are
-          stored in Supabase, deleted after 90 days. Turning a category off later deletes its
-          queued data; turning both off deletes the install ID.{" "}
+          Reports use one random anonymous install ID — not your email or Google account — and
+          stay in Supabase for 90 days.{" "}
           <a href={PRIVACY_POLICY_URL} target="_blank" rel="noreferrer">
             Privacy policy
           </a>
         </p>
 
         <div className="telemetry-actions">
-          <button type="button" className="telemetry-btn" onClick={() => answer(false, false)}>
+          <button type="button" className="telemetry-btn" onClick={() => answer(false)}>
             No thanks
           </button>
           <button
             type="button"
             className="telemetry-btn is-primary"
-            onClick={() => answer(crash, usage)}
+            onClick={() => answer(enabled)}
           >
-            Save choices
+            Save
           </button>
         </div>
       </div>

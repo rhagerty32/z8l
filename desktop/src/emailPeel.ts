@@ -39,6 +39,12 @@ const INLINE_WROTE = new RegExp(
   "i",
 );
 
+/** Gmail snippets often drop "wrote:" and keep the attribution at the end. */
+const INLINE_WROTE_SNIPPET = new RegExp(
+  `\\bOn\\s+(?:${WEEKDAY}),?\\s+\\S[^\\n]{0,80}?\\d{4}[^\\n]{0,40}?\\d{1,2}:\\d{2}\\s*(?:AM|PM)\\s+[A-Z][^\\n]{0,60}$`,
+  "i",
+);
+
 const peelCache = new BoundedCache<string, { source: string; value: PeeledEmail }>(400);
 
 /** Peeling parses and scans the whole body, so a result is remembered per source and hints. Treat it as read-only. */
@@ -111,9 +117,8 @@ function peelEmailUncached(source: string, hints: PeelHints = {}): PeeledEmail {
           visibleHtml = "";
           visibleText = "";
         } else {
-          const cut = indexOfPlainText(signatureNeedle(peeled.signature), visibleHtml);
-          const cutOk = cut > 0 && htmlToText(visibleHtml.slice(0, cut)).trim().length >= MIN_VISIBLE;
-          if (cutOk) visibleHtml = visibleHtml.slice(0, cut);
+          const cut = cutHtmlSignature(visibleHtml, peeled.signature, peeled.body);
+          if (cut !== null) visibleHtml = cut;
           else keptPlain = true;
           visibleText = tidy(peeled.body);
         }
@@ -169,6 +174,7 @@ export function splitHtmlQuote(html: string): { visible: string; quoted: string 
   consider(html.search(/-----Original Message-----/i));
   consider(html.search(/Begin forwarded message:/i));
   consider(html.search(/[-–—_]{2,}.{0,20}forwarded message/i));
+  consider(zendeskQuoteCut(html));
 
   if (earliest < 0) return { visible: html, quoted: "" };
   const start = expandQuoteStart(html, tagStartBefore(html, earliest));
@@ -223,10 +229,8 @@ export function peelDisplayChrome(html: string, hints: PeelHints = {}): string {
   const peeled = peelPlainSignature(stripLegalAndBanners(htmlToText(visible)), hints);
   if (peeled.signature) {
     if (!peeled.body.trim()) return "";
-    const cut = indexOfPlainText(signatureNeedle(peeled.signature), visible);
-    if (cut > 0 && htmlToText(visible.slice(0, cut)).trim().length >= MIN_VISIBLE) {
-      visible = visible.slice(0, cut);
-    }
+    const cut = cutHtmlSignature(visible, peeled.signature, peeled.body);
+    if (cut !== null) visible = cut;
   }
   return stripTrailingLegalHtml(visible);
 }
@@ -238,7 +242,7 @@ export function stripLegalAndBanners(text: string): string {
   if (lead > 0) value = value.slice(lead);
   const legal = trailingLegalStart(value);
   if (legal > 0) value = value.slice(0, legal);
-  return value.trim();
+  return stripHtmlCommentJunk(value).trim();
 }
 
 export function htmlToText(html: string): string {
@@ -257,6 +261,14 @@ export function htmlToText(html: string): string {
 
 export function looksLikeHtml(value: string): boolean {
   return /<\/?[a-z][\s\S]*>/i.test(value);
+}
+
+function zendeskQuoteCut(html: string): number {
+  const re = /<table\b[^>]*\bclass\s*=\s*["'][^"']*zd-liquid-comment/gi;
+  const first = re.exec(html);
+  if (!first) return -1;
+  const second = re.exec(html);
+  return second ? second.index : -1;
 }
 
 const HTML_QUOTE_MARKERS = [
@@ -331,7 +343,16 @@ function trailingLegalStart(text: string): number {
   consider(text.search(/\bNOTE:\s*This (?:e-?mail|email|message)[\s\S]{0,900}?(confidential|attorney-client|privileged)/i));
   consider(text.search(/Electronic Communications Privacy Act[,\s]+18\s*U\.?S\.?C/i));
   consider(text.search(/(?:\n)\s*(?:CAUTION:\s*)?This e-?mail originated from outside/i));
+  consider(text.search(/(?:^|\n)\s*This email is a service from .+Delivered by Zendesk/i));
+  consider(text.search(/(?:^|\n)\s*\[[A-Z0-9-]{6,}\]\s*$/i));
   return cut;
+}
+
+function stripHtmlCommentJunk(text: string): string {
+  return text
+    .replace(/^(?:\s*-->\s*\n*)+/, "")
+    .replace(/[ \t]*-->[ \t]*$/gm, "")
+    .replace(/^\s*-->\s*$/gm, "");
 }
 
 function outlookFromHeaderCut(html: string): number {
@@ -461,7 +482,7 @@ export function formatFlatQuote(text: string): string {
 }
 
 function inlineWroteCut(text: string): { visible: string; quoted: string } | null {
-  const match = INLINE_WROTE.exec(text);
+  const match = INLINE_WROTE.exec(text) ?? INLINE_WROTE_SNIPPET.exec(text);
   if (!match || match.index <= 0) return null;
   const visible = text.slice(0, match.index).trim();
   if (!visible) return null;
@@ -481,9 +502,10 @@ function signatureNeedle(signature: string): string {
   for (const line of lines) {
     needle = needle ? `${needle} ${line}` : line;
     const compact = [...needle].filter((ch) => !/\s/.test(ch) && ch !== "\u00a0");
-    if (compact.length >= 6) return needle;
+    // A short company line can repeat under the legal footer. Keep enough of the card.
+    if (compact.length >= 24) return needle;
   }
-  return lines[0] ?? signature;
+  return needle || lines[0] || signature;
 }
 
 function firstDistinctLine(text: string): string | null {
@@ -495,13 +517,14 @@ function firstDistinctLine(text: string): string | null {
   return compact.length >= MIN_VISIBLE ? compact.slice(0, 80) : null;
 }
 
-function indexOfPlainText(needle: string, html: string): number {
+function indexOfPlainText(needle: string, html: string, options: { from?: number; last?: boolean } = {}): number {
   const want = [...needle.toLowerCase()].filter((ch) => !/\s/.test(ch) && ch !== "\u00a0");
   if (want.length < 4) return -1;
   let n = 0;
   let matchStart = -1;
+  let found = -1;
   let inTag = false;
-  let i = 0;
+  let i = Math.max(0, options.from ?? 0);
   const feed = (character: string, charStart: number): boolean => {
     if (!character || /\s/.test(character) || character === "\u00a0") return false;
     const lower = character.toLowerCase();
@@ -519,12 +542,27 @@ function indexOfPlainText(needle: string, html: string): number {
     n = 0;
     return false;
   };
+  const hit = (at: number): number | null => {
+    if (!options.last) return at;
+    found = at;
+    n = 0;
+    matchStart = -1;
+    return null;
+  };
   while (i < html.length) {
     if (!inTag && html[i] === "<") {
+      const skipped = skipNonVisibleMarkup(html, i);
+      if (skipped > i) {
+        i = skipped;
+        continue;
+      }
       const image = imageAltAt(html, i);
       if (image) {
         for (const character of image.alt) {
-          if (feed(character, i)) return matchStart;
+          if (feed(character, i)) {
+            const done = hit(matchStart);
+            if (done !== null) return done;
+          }
         }
         i = image.next;
         continue;
@@ -541,9 +579,67 @@ function indexOfPlainText(needle: string, html: string): number {
     const charStart = i;
     const decoded = nextDecodedCharacter(html, i);
     i = decoded.next;
-    if (decoded.character && feed(decoded.character, charStart)) return matchStart;
+    if (decoded.character && feed(decoded.character, charStart)) {
+      const done = hit(matchStart);
+      if (done !== null) return done;
+    }
+  }
+  return found;
+}
+
+/** Style, script, and comments are not letter text. A signature search must skip them. */
+function skipNonVisibleMarkup(html: string, index: number): number {
+  if (html.startsWith("<!--", index)) {
+    const end = html.indexOf("-->", index + 4);
+    return end < 0 ? html.length : end + 3;
+  }
+  const open = html.slice(index, index + 8).toLowerCase();
+  const close = open.startsWith("<style") ? "</style>" : open.startsWith("<script") ? "</script>" : "";
+  if (!close) return index;
+  const end = html.toLowerCase().indexOf(close, index);
+  return end < 0 ? html.length : end + close.length;
+}
+
+/** Cut the last signature block. Keep a postscript that sits under that block. */
+function cutHtmlSignature(html: string, signature: string, body: string): string | null {
+  const found = signatureCutIndex(html, signature);
+  if (found <= 0) return null;
+  const tag = tagStartBefore(html, found);
+  const start = tag < found && html.slice(tag, found).includes("<") && !html.slice(tag, found).includes(">") ? tag : found;
+  if (start <= 0) return null;
+  if (htmlToText(html.slice(0, start)).trim().length < MIN_VISIBLE) return null;
+  const signatureCompact = compactPlain(signature);
+  const bodyLines = body
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length >= MIN_VISIBLE);
+  for (let index = bodyLines.length - 1; index >= 0; index--) {
+    const line = bodyLines[index]!;
+    // A signature line that stayed in the body is not a postscript.
+    if (signatureCompact.includes(compactPlain(line))) continue;
+    const at = indexOfPlainText(line, html, { from: start + 1 });
+    if (at > start) {
+      const tail = tagStartBefore(html, at);
+      // A hit inside the signature tag is not a postscript.
+      if (tail <= start) continue;
+      return html.slice(0, start) + html.slice(tail);
+    }
+  }
+  return html.slice(0, start);
+}
+
+function signatureCutIndex(html: string, signature: string): number {
+  const primary = indexOfPlainText(signatureNeedle(signature), html, { last: true });
+  if (primary > 0) return primary;
+  for (const line of signature.split("\n").map((item) => item.trim()).filter(Boolean)) {
+    const at = indexOfPlainText(line, html, { last: true });
+    if (at > 0) return at;
   }
   return -1;
+}
+
+function compactPlain(value: string): string {
+  return [...value.toLowerCase()].filter((ch) => !/\s/.test(ch) && ch !== "\u00a0").join("");
 }
 
 /** A logo name is text for the signature search, even though it sits in an attribute. */
@@ -579,6 +675,7 @@ function decodedEntity(value: string): string | null {
     gt: ">",
     quot: '"',
     apos: "'",
+    copy: "\u00a9",
   };
   const lower = value.toLowerCase();
   if (named[lower]) return named[lower] ?? null;

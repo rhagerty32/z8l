@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { focusComposerOrigin } from "../composerCommands";
 import { focusComposerField } from "../composerFields";
-import { editorCanSend, editorHasContent } from "../editorSettings";
+import { editorHasContent } from "../editorSettings";
 import { actions, useAppState } from "../store";
 import { isUiPreviewEnv, recipientPreview } from "../uiPreview";
 import { useComposeFileDrop } from "../attachmentDrop";
 import { AttachDropOverlay } from "./AttachDropOverlay";
 import { Composer, scheduleHelpFor } from "./Composer";
 import { RecipientHeader, uniquedEmails, type AddressBook } from "./RecipientEditor";
+import { FromPicker, useSendAsIdentities } from "./FromPicker";
 
 /** Menus and prompts that already consume Escape. Compose stays open until they close. */
 const NESTED_OVERLAY =
@@ -68,6 +69,8 @@ function focusComposeEntry(hasRecipient: boolean) {
 export function ComposeNew() {
   const state = useAppState();
   const [expanded, setExpanded] = useState(true);
+  const [pendingTo, setPendingTo] = useState("");
+  const sendAs = useSendAsIdentities();
   const [beforeSolo, setBeforeSolo] = useState<AddressBook | null>(null);
   const people = useMemo(() => Object.values(state.people), [state.people]);
   const to = uniquedEmails(
@@ -75,7 +78,6 @@ export function ComposeNew() {
   );
   const cc = uniquedEmails(state.compose.cc ?? []);
   const bcc = uniquedEmails(state.compose.bcc ?? []);
-  const canSend = Boolean(to.length && editorCanSend(state.compose.body, state.compose.attachments?.length ?? 0));
   const canDiscard = Boolean(
     to.length ||
       cc.length ||
@@ -150,7 +152,13 @@ export function ComposeNew() {
               onExpandedChange={setExpanded}
               onChange={patchAddressing}
               demandExtraLanes
+              onPendingTo={setPendingTo}
             />
+            {sendAs.length >= 2 ? (
+              <div className="compose-from">
+                <FromPicker />
+              </div>
+            ) : null}
             <label className="compose-subject">
               <span>Subject</span>
               <input
@@ -170,16 +178,16 @@ export function ComposeNew() {
             value={state.compose.body}
             onChange={(body) => actions().patchCompose({ body })}
             onSend={(followUp) => {
-              if (canSend) actions().sendNew(followUp);
+              actions().sendNew(followUp);
             }}
             reviewKey="compose"
             accountId={state.account?.email}
             onSendReviewed={() => {
-              if (canSend) actions().sendReviewedNew();
+              actions().sendReviewedNew();
             }}
             scheduleHelp={scheduleHelpFor(state)}
             onScheduleLater={(sendAt) => {
-              if (canSend) actions().scheduleNew(sendAt);
+              actions().scheduleNew(sendAt);
             }}
             hubspotDraftId="new"
             addressing={{ to, cc, bcc }}
@@ -218,6 +226,10 @@ export function ComposeNew() {
             onDiscard={() => discardComposeKeepingFocus()}
             onMinimize={() => minimizeComposeKeepingFocus()}
             noticeKey="compose"
+            pendingTo={pendingTo}
+            scheduling={state.schedulingIDs.includes("new")}
+            queueing={state.queueingSendKeys.includes("new") || state.queueingSendKeys.includes("schedule:new")}
+            draftSaveKey="compose:open"
           />
         </div>
       </div>

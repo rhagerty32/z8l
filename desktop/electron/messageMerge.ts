@@ -100,7 +100,8 @@ function hasResolvedImage(html: string): boolean {
 }
 
 function hasUnresolvedCid(html: string): boolean {
-  return /\bcid:/i.test(html);
+  // A picture that is still a cid: source. "cid:" in alt text is a saved image.
+  return /\bsrc\s*=\s*["']?\s*cid:/i.test(html);
 }
 
 /**

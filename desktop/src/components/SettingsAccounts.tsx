@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Calendar, Check, CircleUser, Clock, Info, Layers, Sparkles } from "lucide-react";
+import { Calendar, Check, ChevronDown, CircleUser, Clock, Info, Layers, Sparkles } from "lucide-react";
 import { spacesActions, useSpaces } from "../spaces/spacesStore";
 import "./spaces/spaces.css";
 import { stepPersonItem } from "../personPopoverNav";
@@ -19,6 +19,12 @@ import { EmptyState } from "./EmptyState";
 import { SettingsBackfill } from "./SettingsBackfill";
 import { DownloadFolderSetting, LocalSearchSetting } from "./SettingsGeneral";
 import { SettingsMailbox } from "./SettingsMailbox";
+import {
+  ACCOUNT_PREVIEW_SCOPES,
+  accountPermissionRows,
+  accountPermissionSummary,
+  type AccountPermissionId,
+} from "../accountPermissions";
 
 type AccountAction = "connect" | "cancel" | "disconnect" | "resync";
 
@@ -247,9 +253,9 @@ function signedInLabel(state: AppState): string {
   return [name, "signed in with Google"].filter(Boolean).join(" · ");
 }
 
-function syncedLabel(state: AppState): string {
-  if (state.syncLabel) return `Read, send and sync mail · ${state.syncLabel.toLowerCase()}`;
-  return "Read, send and sync mail";
+function syncedLabel(state: AppState, filtersGranted: boolean): string {
+  const mail = state.syncLabel ? `Read, send and sync mail · ${state.syncLabel.toLowerCase()}` : "Read, send and sync mail";
+  return filtersGranted ? mail : `${mail} · filters need access`;
 }
 
 /**
@@ -275,6 +281,36 @@ function GoogleAccountCard({
     ? googleAccountPerson(state, google)
     : { name: "Preview account", email: "preview@z8l.local", initials: "PA", color: "green" as const };
   const email = google?.email ?? person.email;
+  const [scopes, setScopes] = useState<string[]>(preview ? [...ACCOUNT_PREVIEW_SCOPES] : []);
+  const [scopesTick, setScopesTick] = useState(0);
+  const permissions = accountPermissionRows(scopes);
+  const filtersGranted = permissions.find((row) => row.id === "filters")?.granted === true;
+  const reloadScopes = () => setScopesTick((tick) => tick + 1);
+
+  useEffect(() => {
+    if (preview) {
+      setScopes([...ACCOUNT_PREVIEW_SCOPES]);
+      return;
+    }
+    const read = desktopAPI()?.googleScopes;
+    if (!read) {
+      setScopes([]);
+      return;
+    }
+    let canceled = false;
+    void read().then(
+      (next) => {
+        if (!canceled) setScopes(next);
+      },
+      () => {
+        if (!canceled) setScopes([]);
+      },
+    );
+    return () => {
+      canceled = true;
+    };
+  }, [preview, email, scopesTick]);
+
   return (
     <>
       <div className="sp-acc-head">
@@ -317,7 +353,7 @@ function GoogleAccountCard({
                 {pushNote ? <p>{pushNote}</p> : null}
               </PermInfo>
             </span>
-            <span className="sp-t-hint sp-c2">{syncedLabel(state)}</span>
+            <span className="sp-t-hint sp-c2">{syncedLabel(state, preview || filtersGranted)}</span>
           </div>
           <span className="sp-acc-chip">
             <Check aria-hidden />
@@ -368,6 +404,11 @@ function GoogleAccountCard({
           )}
         </div>
         <DriveAccountRow />
+        <AccountPermissions
+          preview={preview}
+          rows={permissions}
+          onGranted={reloadScopes}
+        />
       </div>
       {calendar.error ? (
         <p className="status-callout is-danger" role="alert">
@@ -481,6 +522,103 @@ function DriveAccountRow() {
         </p>
       ) : null}
     </>
+  );
+}
+
+function AccountPermissions({
+  preview,
+  rows,
+  onGranted,
+}: {
+  preview: boolean;
+  rows: ReturnType<typeof accountPermissionRows>;
+  onGranted: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<AccountPermissionId | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const summary = accountPermissionSummary(rows);
+
+  const allow = async (id: AccountPermissionId) => {
+    if (preview || busy) return;
+    setBusy(id);
+    setError(null);
+    try {
+      if (id === "filters") {
+        const result = await desktopAPI()?.grantGmailSettings?.();
+        if (result && !result.ok) setError(result.error);
+        else onGranted();
+      } else if (id === "calendar") {
+        await spacesActions.grantCalendar();
+        onGranted();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Google did not grant that permission.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="sp-acc-perms-block" data-settings-find={settingsFindId("Permissions")}>
+      <div className="sp-acc-sep" />
+      <button
+        type="button"
+        className={open ? "sp-acc-perms-toggle is-open" : "sp-acc-perms-toggle"}
+        aria-expanded={open}
+        aria-controls="account-permissions"
+        onClick={() => {
+          setOpen((on) => {
+            if (!on) onGranted();
+            return !on;
+          });
+        }}
+      >
+        <span className="sp-acc-copy">
+          <span className="sp-t-settings-row">Permissions</span>
+          <span className="sp-t-hint sp-c2">{summary}</span>
+        </span>
+        <ChevronDown className="sp-acc-perms-chevron" aria-hidden />
+      </button>
+      <div id="account-permissions" className={open ? "sp-acc-perms is-open" : "sp-acc-perms"} aria-hidden={!open}>
+        <div className="sp-acc-perms-clip">
+          <ul className="sp-acc-perms-list">
+            {rows.map((row) => (
+              <li key={row.id} className="sp-acc-perm-row">
+                <div className="sp-acc-copy">
+                  <span className="sp-t-settings-row">{row.title}</span>
+                  <span className="sp-t-hint sp-c2">{row.detail}</span>
+                </div>
+                {row.granted ? (
+                  <span className="sp-acc-chip">
+                    <Check aria-hidden />
+                    <span className="sp-t-chip-meta">Granted</span>
+                  </span>
+                ) : row.id === "filters" || row.id === "calendar" ? (
+                  <button
+                    className="sp-btn is-primary"
+                    type="button"
+                    disabled={preview || busy !== null}
+                    onClick={() => void allow(row.id)}
+                  >
+                    {busy === row.id ? "Waiting on Google…" : "Allow"}
+                  </button>
+                ) : (
+                  <span className="sp-acc-chip is-off">
+                    <span className="sp-t-chip-meta">Not granted</span>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          {error ? (
+            <p className="status-callout is-danger" role="alert">
+              {error}
+            </p>
+          ) : null}
+        </div>
+      </div>
+    </div>
   );
 }
 

@@ -558,6 +558,55 @@ test("a plain forward with an empty visible body still parses from the quoted pa
   assert.doesNotMatch(notes[0]?.html ?? "", /Forwarded message/);
 });
 
+test("a relative http-path link stays a link, and javascript hrefs do not", () => {
+  const html = emailHtmlForBubble(
+    `<p>See <a href="/mail/u/0/#inbox/abc">the thread</a>, <a href="./notes.html">notes</a>, and <a href="javascript:alert(1)">bad</a>.</p>`,
+  );
+  assert.match(html, /href="\/mail\/u\/0\/#inbox\/abc"/);
+  assert.match(html, /href="\.\/notes\.html"/);
+  assert.doesNotMatch(html, /javascript:/i);
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const links = [...doc.querySelectorAll("a")];
+  assert.equal(links.some((link) => link.getAttribute("href") === "/mail/u/0/#inbox/abc"), true);
+  assert.equal(links.some((link) => (link.getAttribute("href") ?? "").toLowerCase().startsWith("javascript:")), false);
+});
+
+test("an Outlook receipt bubble keeps the letter and drops the brand footer", () => {
+  const html = [
+    "<!DOCTYPE html><html><head><title>Your X Subscription receipt</title></head><body>",
+    "<!--[if mso]>",
+    "<table><tr><td>",
+    "<![endif]-->",
+    "<div>You're now on Premium.</div>",
+    "<div>You've moved from Ultra to Premium, as scheduled.</div>",
+    "<div>Questions? Contact us at support@x.ai.</div>",
+    "<!--[if mso]>",
+    "</td></tr></table>",
+    "<![endif]-->",
+    "<div>SpaceXSI</div>",
+    "<div>Download Cursor ·</div>",
+    "<div>Download Grok Bot ·</div>",
+    "<div>API Console ·</div>",
+    "<div>Docs</div>",
+    "<div>© 2026 SpaceX Super Intelligence LLC.</div>",
+    "<div>800 W Cesar Chavez St., Austin, TX 78701, USA.</div>",
+    "</body></html>",
+  ].join("\n");
+  const bubble = messageBubbleHtml(
+    { id: "x-receipt-mso", from: "noreply@x.ai", body: "You're now on Premium.", htmlBody: html, rawHtmlBody: html },
+    {
+      hideSignature: true,
+      senderName: "X Subscription",
+      knownSignature: "SpaceXSI Team\n© 2026 SpaceX Super Intelligence LLC\n800 W Cesar Chavez St., Austin, TX 78701, USA",
+    },
+  );
+  assert.match(bubble, /You're now on Premium/);
+  assert.match(bubble, /moved from Ultra to Premium/);
+  assert.doesNotMatch(bubble, /SpaceXSI/);
+  assert.doesNotMatch(bubble, /Download Cursor/);
+  assert.doesNotMatch(bubble, /Cesar Chavez/);
+});
+
 test("plain shared text drops the signature and the extra outlook breaks", () => {
   const plain = messageBubblePlain(
     {

@@ -92,6 +92,29 @@ export function quoteMeta(quoted: string): { lines: number; peek: string } {
   return { lines: Math.max(lines.length, 1), peek };
 }
 
+export type ThreadQuotePresentation = {
+  show: boolean;
+  kind: ThreadQuoteStyle;
+  label: string;
+  peek: string;
+  lines: number;
+  quoted: string;
+};
+
+/** How quoted history appears on a bubble, from Settings › Quotes. */
+export function presentThreadQuote(quoted: string, style: ThreadQuoteStyle): ThreadQuotePresentation {
+  const trimmed = quoted.trim();
+  const meta = quoteMeta(trimmed);
+  if (!trimmed || meta.lines === 0 || style === "none") {
+    return { show: false, kind: style, label: "", peek: "", lines: 0, quoted: "" };
+  }
+  if (style === "peek") {
+    const label = meta.lines > 1 ? `${meta.peek} · ${meta.lines}` : meta.peek;
+    return { show: true, kind: "peek", label, peek: meta.peek, lines: meta.lines, quoted: trimmed };
+  }
+  return { show: true, kind: "chips", label: "Quoted", peek: meta.peek, lines: meta.lines, quoted: trimmed };
+}
+
 export function splitSignature(
   visible: string,
   stored?: string,

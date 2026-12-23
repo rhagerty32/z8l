@@ -149,6 +149,388 @@ test("Best Regards peels the card and the confidentiality notice", () => {
   assert.match(peeled.signature, /confidential/);
 });
 
+test("a HubSpot signature block peels even when an opt-out footer follows", () => {
+  const html = [
+    "<div>Looking forward to helping you make the most of your SaaSworthy presence!</div>",
+    '<div class="hs_signature"><div><p>Best,</p><p>Ron Holmes</p><p>Managing Growth Partnerships at SaaSworthy</p>',
+    "<p>M: +1 (717) 400-6703</p><p>W: www.saasworthy.com</p></div></div>",
+    "<div>--<br>Is this email not relevant to you? Click here</div>",
+  ].join("");
+  const peeled = peelHtmlSignature(html, { senderName: "Ron Holmes", senderEmail: "ron.holmes@saasworthy.com" });
+  assert.match(peeled.signature, /Ron Holmes/);
+  assert.match(peeled.signature, /400-6703/);
+  assert.doesNotMatch(peeled.visible, /Ron Holmes/);
+  assert.match(peeled.visible, /SaaSworthy presence/);
+});
+
+test("an Outreach signature block peels the contact card", () => {
+  const html = [
+    "<div>Would love to show you why we're the industry standard.</div>",
+    "<div>All the best,</div><div>Jack</div>",
+    '<div class="outreach-signature"><table class="signature-root"><tr><td>Jack Cooper</td></tr>',
+    "<tr><td>Account Executive</td></tr><tr><td>jack.cooper@carta.com</td></tr>",
+    "<tr><td>+1 650-900-3848</td></tr></table></div>",
+  ].join("");
+  const peeled = peelHtmlSignature(html, { senderName: "Jack Cooper", senderEmail: "jack.cooper@carta.com" });
+  assert.match(peeled.signature, /Jack Cooper/);
+  assert.match(peeled.signature, /650-900-3848/);
+  assert.doesNotMatch(peeled.visible, /Account Executive/);
+  assert.match(peeled.visible, /industry standard/);
+});
+
+test("a newsletter letter inside a layout table stays in the message", () => {
+  const html = [
+    "<div>Ocra Momentum Update</div>",
+    '<table role="presentation"><tr><td>Hi Ryan, What a year it’s been! We are incredibly proud of what the team accomplished in 2026.</td></tr>',
+    "<tr><td>Feel free to text me or reach out to <a href=\"mailto:ethan@getocra.com\">ethan@getocra.com</a>.</td></tr>",
+    "<tr><td>Thanks,<br>Ethan</td></tr></table>",
+  ].join("");
+  const peeled = peelHtmlSignature(html, { senderName: "The Ocra Team", senderEmail: "info@getocra.com" });
+  assert.equal(peeled.signature, "");
+  assert.match(peeled.visible, /What a year/);
+  assert.match(peeled.visible, /Thanks,/);
+});
+
+test("a webinar dial-in table stays in the message", () => {
+  const html = [
+    "<div>Thank you for registering for Get Started With HubSpot.</div>",
+    '<table><tr><td>Join via audio</td></tr>',
+    '<tr><td>US: <a href="tel:+16465588656,,92318052980#">+16465588656,,92318052980#</a> or <a href="tel:+16469313860,,92318052980#">+16469313860,,92318052980#</a></td></tr>',
+    "<tr><td>Or, dial:</td></tr>",
+    '<tr><td>US: +1 646 558 8656 or +1 646 931 3860 or +1 301 715 8592 or +1 305 224 1968</td></tr>',
+    '<tr><td>+1 312 626 6799 or +1 253 215 8782 or +1 346 248 7799 or +1 360 209 5623</td></tr>',
+    '<tr><td><a href="https://zoom.us/j/92318052980">zoom.us</a></td></tr></table>',
+  ].join("");
+  const peeled = peelHtmlSignature(html, { senderName: "HubSpot Academy Onboarding", senderEmail: "no-reply@zoom.us" });
+  assert.equal(peeled.signature, "");
+  assert.match(peeled.visible, /Join via audio/);
+  assert.match(peeled.visible, /646 558 8656/);
+});
+
+test("a contact table peels without swallowing the newsletter under it", () => {
+  const html = [
+    "<div>Our 2026 in numbers: 3.2 million parking events.</div>",
+    "<table><tr><td>Ian Dage</td></tr><tr><td>Director of Partnerships</td></tr>",
+    '<tr><td><a href="mailto:ian@wayleadr.com">ian@wayleadr.com</a></td></tr>',
+    '<tr><td><a href="tel:+19257658436">+1 925 765 8436</a></td></tr></table>',
+    "<div>Each month, we share insights from across the parking industry.</div>",
+  ].join("");
+  const peeled = peelHtmlSignature(html, { senderName: "Ian Dage", senderEmail: "ian@wayleadr.com" });
+  assert.match(peeled.signature, /925 765 8436/);
+  assert.doesNotMatch(peeled.visible, /925 765 8436/);
+  assert.match(peeled.visible, /share insights/);
+});
+
+test("a Wells Fargo card peels above the privacy footer", () => {
+  const text = [
+    "Wishing you a peaceful holiday season.",
+    "Ryan C. Benson",
+    "Executive Director | Technology Commercial Banking Group",
+    "Wells Fargo | 299 South Main Street, 8th Floor | Salt Lake City, Utah 84111",
+    "Phone: 801.698.7200 | Text: 801.657.8746 |",
+    "ryan.benson@wellsfargo.com",
+    "Commercial Banking for the Technology Industry – Wells Fargo Commercial Banking",
+    "This email may contain an advertisement or solicitation. If you no longer wish to receive emails of this type, please reply with unsubscribe.",
+    "MMB123456",
+    "For the categories of personal data that Wells Fargo may collect and how we use it, see the Wells Fargo California Consumer Privacy Act Notice at Collection at",
+    "https://www.wellsfargo.com/privacy-security/notice-of-data-collection/ .",
+    "See additional Wells Fargo privacy notices at",
+    "https://www.wellsfargo.com/privacy-security/.",
+    "CBPD123",
+  ].join("\n");
+  const peeled = peelPlainSignature(text, { senderName: "Benson, Ryan", senderEmail: "ryan.benson@wellsfargo.com" });
+  assert.match(peeled.body, /peaceful holiday season/);
+  assert.match(peeled.signature, /Ryan C. Benson/);
+  assert.match(peeled.signature, /801.698.7200/);
+  assert.doesNotMatch(peeled.body, /801.698.7200/);
+});
+
+test("a team sign-off peels when a postscript and an unsubscribe sit under it", () => {
+  const text = [
+    "Please verify your email address.",
+    "Need help? Reply directly to this email, and our team will reach out to you.",
+    "Best regards,",
+    "Team SaaSworthy",
+    "support@saasworthy.com",
+    "P.S. Stay tuned for updates about marketing campaigns.",
+    "-->",
+    "@2026 SaaSworthy.com",
+    "If you'd like to unsubscribe and stop receiving these emails click here.",
+  ].join("\n");
+  const peeled = peelPlainSignature(text, { senderName: "Team SaaSworthy", senderEmail: "listing@saasworthy.com" });
+  assert.match(peeled.body, /verify your email/);
+  assert.match(peeled.body, /P\.S\. Stay tuned/);
+  assert.match(peeled.body, /Need help\? Reply directly/);
+  assert.match(peeled.signature, /Team SaaSworthy/);
+  assert.doesNotMatch(peeled.signature, /P\.S\./);
+  assert.doesNotMatch(peeled.signature, /Need help/);
+});
+
+test("a team sign-off peels when a request warning sits under it", () => {
+  const text = [
+    "Please verify your email address.",
+    "Thanks!",
+    "The TrustRadius Team",
+    "If you did not make this request, please contact us by replying to this email.",
+  ].join("\n");
+  const peeled = peelPlainSignature(text, { senderName: "support", senderEmail: "support@trustradius.com" });
+  assert.match(peeled.body, /verify your email/);
+  assert.match(peeled.signature, /TrustRadius Team/);
+  assert.doesNotMatch(peeled.body, /TrustRadius Team/);
+});
+
+test("a Zendesk agent sign-off peels above the ticket footer", () => {
+  const text = [
+    "Please include the brand name in each message.",
+    "Best regards,",
+    "Ruben Castilla",
+    "Twilio Support",
+    "Did this solve your issue? You can set this ticket to solved by clicking the link below:",
+    "This ticket is solved",
+    "This email is a service from Twilio. Delivered by Zendesk.",
+  ].join("\n");
+  const peeled = peelPlainSignature(text, {
+    senderName: "Ruben Castilla (Twilio Support)",
+    senderEmail: "support@twilio.zendesk.com",
+  });
+  assert.match(peeled.body, /brand name/);
+  assert.match(peeled.signature, /Ruben Castilla/);
+  assert.doesNotMatch(peeled.body, /Ruben Castilla/);
+});
+
+test("a first name and a company peel without a closing", () => {
+  const peeled = peelPlainSignature("Want me to send over the case studies?\n\nEphraim\nDorsia Labs", {
+    senderName: "Ephraim Austin",
+    senderEmail: "ephraim.austin@dispatch.pipelineconversation.com",
+  });
+  assert.match(peeled.body, /case studies/);
+  assert.match(peeled.signature, /Ephraim/);
+  assert.match(peeled.signature, /Dorsia Labs/);
+  assert.doesNotMatch(peeled.body, /Dorsia Labs/);
+});
+
+test("a full name after the last sentence peels", () => {
+  const peeled = peelPlainSignature(
+    "Ryan, if we could bring you 5 parking operators at commercial properties who need parking management software, would you be interested? Michelle Moore",
+    { senderName: "Michelle Moore", senderEmail: "michelle.moore@fastpaymentforge.co" },
+  );
+  assert.match(peeled.body, /interested\?/);
+  assert.equal(peeled.signature, "Michelle Moore");
+  assert.doesNotMatch(peeled.body, /Michelle Moore/);
+});
+
+test("an inline closing and a first name peel", () => {
+  const peeled = peelPlainSignature('Just reply "yes." Best wishes, Adam', {
+    senderName: "Adam Rosen",
+    senderEmail: "adam.r@geteocbase.com",
+  });
+  assert.match(peeled.body, /reply "yes."/);
+  assert.match(peeled.signature, /Best wishes, Adam/);
+  assert.doesNotMatch(peeled.body, /Best wishes/);
+});
+
+test("a saved signature leaves a quoted reply line in the letter", () => {
+  const peeled = peelPlainSignature(
+    [
+      "Hi there Ryan,",
+      "",
+      "Final note: we are glad to make a lifelike presenter. If you like it, it's $89.",
+      "",
+      'Just reply "yes."',
+      "",
+      "Best wishes,",
+      "",
+      "Adam Rosen",
+      "Co-founder",
+      "HomepageReel",
+      "",
+      "PS - Every reply to this email puts a bowl of food in a shelter dog's dish.",
+    ].join("\n"),
+    {
+      senderName: "Adam Rosen",
+      senderEmail: "adam.r@geteocbase.com",
+      knownSignature: "Best wishes,\n\nAdam Rosen\nCo-founder\nHomepageReel",
+    },
+  );
+  assert.match(peeled.body, /it's \$89/);
+  assert.match(peeled.body, /Just reply "yes\."/);
+  assert.match(peeled.body, /shelter dog/);
+  assert.match(peeled.signature, /Best wishes/);
+  assert.match(peeled.signature, /Adam Rosen/);
+  assert.doesNotMatch(peeled.signature, /Just reply/);
+});
+
+test("a saved footer does not hide a different closing that the parser already knows", () => {
+  const peeled = peelPlainSignature(
+    [
+      "Please verify your email address.",
+      "",
+      "Best regards,",
+      "Team SaaSworthy",
+      "support@saasworthy.com",
+      "",
+      "P.S. Stay tuned for updates.",
+      "",
+      "@2026 SaaSworthy.com",
+      "If you'd like to unsubscribe and stop receiving these emails click here.",
+    ].join("\n"),
+    {
+      senderName: "Team SaaSworthy",
+      senderEmail: "listing@saasworthy.com",
+      knownSignature: "Warm regards,\n\nTeam SaaSworthy\n\nsupport@saasworthy.com\n\n@2026 SaaSworthy.com",
+    },
+  );
+  assert.match(peeled.body, /verify your email/);
+  assert.match(peeled.body, /Stay tuned/);
+  assert.match(peeled.signature, /Best regards/);
+  assert.match(peeled.signature, /Team SaaSworthy/);
+  assert.doesNotMatch(peeled.body, /Best regards/);
+  assert.doesNotMatch(peeled.body, /Team SaaSworthy/);
+});
+
+test("a saved department name does not pull a later support sentence into the signature", () => {
+  const peeled = peelPlainSignature(
+    [
+      "Hello Ryan,",
+      "My name is Disha with Developer Support.",
+      "We apologise for the delay in response.",
+      "Hope you are doing well!",
+      "We can't verify that you're associated with an Apple Developer Program membership.",
+      "Please have the applicant contact us.",
+      "Please have a program team member add you to the team or contact us.",
+      "Thank you so much for contacting Developer Support. If you have additional questions related to this request, simply reply to this email.",
+      "Have a great day!",
+      "Best Regards,",
+      "Disha",
+      "Developer Support",
+    ].join("\n"),
+    {
+      senderName: "Apple Support",
+      senderEmail: "devprograms@apple.com",
+      knownSignature:
+        "You can also check phone support availability at our website if you want to speak with Developer Support directly.\nBest regards,\nJenny\nDeveloper Support",
+    },
+  );
+  assert.match(peeled.body, /Thank you so much for contacting Developer Support/);
+  assert.match(peeled.body, /Have a great day/);
+  assert.match(peeled.signature, /Disha/);
+  assert.doesNotMatch(peeled.signature, /Thank you so much/);
+});
+
+test("a saved signature ignores letter sentences that were stored with the card", () => {
+  const peeled = peelPlainSignature(
+    [
+      "Welcome to Goodfirms.",
+      "List Your Software",
+      "Showcase your software to innovators and decision-makers looking for trusted solutions.",
+      "If you need help or want tips to get started, our Help Center is always available.",
+      "We're excited to have you with us and can't wait to see you grow on Goodfirms.",
+      "Best Regards,",
+      "The Goodfirms Team",
+      "Goodfirms 304 S. Jones Blvd, Las Vegas, NV 89107",
+    ].join("\n"),
+    {
+      senderName: "Goodfirms Team",
+      senderEmail: "hello@goodfirms.com",
+      knownSignature:
+        "If you need help or want tips to get started, our Help Center is always available.\nWe're excited to have you with us and can't wait to see you grow on Goodfirms.\nBest Regards,\nThe Goodfirms Team",
+    },
+  );
+  assert.match(peeled.body, /List Your Software/);
+  assert.match(peeled.body, /Help Center is always available/);
+  assert.match(peeled.body, /can't wait to see you grow/);
+  assert.match(peeled.signature, /The Goodfirms Team/);
+  assert.doesNotMatch(peeled.signature, /Help Center is always available/);
+});
+
+test("looking forward peels a name and a company", () => {
+  const peeled = peelPlainSignature(
+    "Just let me know if this could help.\n\nLooking forward,\n\nChloe Carter\nSlightEdge Advisory",
+    { senderName: "Chloe Carter", senderEmail: "chloe@slightedgeworkingcap.co" },
+  );
+  assert.match(peeled.body, /could help/);
+  assert.match(peeled.signature, /Looking forward/);
+  assert.match(peeled.signature, /Chloe Carter/);
+  assert.doesNotMatch(peeled.body, /Chloe Carter/);
+});
+
+test("cheers and a team name peel on one line", () => {
+  const peeled = peelPlainSignature(
+    "Should your team still need to register, simply reply to this message and we will provide the information.\n\nCheers, The Fintech Meetup Team",
+    { senderName: "Fintech Meetup", senderEmail: "hey@teamfintechmeetup.com" },
+  );
+  assert.match(peeled.body, /still need to register/);
+  assert.match(peeled.signature, /Fintech Meetup Team/);
+  assert.doesNotMatch(peeled.body, /Fintech Meetup Team/);
+});
+
+test("an inline cheers and a full name peel", () => {
+  const peeled = peelPlainSignature("Worth exploring this? Cheers, Michael Reynolds", {
+    senderName: "Michael Reynolds",
+    senderEmail: "michaelmreynolds@riverbendnetwork.com",
+  });
+  assert.match(peeled.body, /Worth exploring this\?/);
+  assert.match(peeled.signature, /Michael Reynolds/);
+  assert.doesNotMatch(peeled.body, /Michael Reynolds/);
+});
+
+test("kindly and a first name peel", () => {
+  const peeled = peelPlainSignature("Worth a quick 15min talk?\n\nKindly, Modestas", {
+    senderName: "Modestas Rutkauskas",
+    senderEmail: "modestas@gopushops.net",
+  });
+  assert.match(peeled.body, /15min talk/);
+  assert.match(peeled.signature, /Kindly, Modestas/);
+  assert.doesNotMatch(peeled.body, /Modestas/);
+});
+
+test("camelCase contact labels peel a Gmail card", () => {
+  const peeled = peelPlainSignature(
+    [
+      "Have a Merry Christmas!",
+      "Cooper Young, PECPCRO",
+      "Spot Parking",
+      "mobilePhone 5099346720",
+      "emailAddress cooper@spotparking.com",
+      "website spotparking.com",
+      "linkedin",
+    ].join("\n"),
+    { senderName: "Cooper Young", senderEmail: "cooper@spotparking.com" },
+  );
+  assert.match(peeled.body, /Merry Christmas/);
+  assert.match(peeled.signature, /5099346720/);
+  assert.doesNotMatch(peeled.body, /5099346720/);
+});
+
+test("a brand line and middot download rows peel with the copyright footer", () => {
+  const peeled = peelPlainSignature(
+    [
+      "Questions? Contact us at support@x.ai.",
+      "              ",
+      "                SpaceXSI ",
+      "              ",
+      "              ",
+      "                Download Cursor ·",
+      "                Download Grok Bot ·",
+      "                API Console ·",
+      "                Docs",
+      "              ",
+      "                © 2026 SpaceX Super Intelligence LLC. ",
+      "                800 W Cesar Chavez St., Austin, TX 78701, USA.",
+    ].join("\n"),
+    {
+      senderName: "X Subscription",
+      senderEmail: "noreply@x.ai",
+      knownSignature: "SpaceXSI Team\n© 2026 SpaceX Super Intelligence LLC\n800 W Cesar Chavez St., Austin, TX 78701, USA",
+    },
+  );
+  assert.match(peeled.body, /support@x\.ai/);
+  assert.doesNotMatch(peeled.body, /SpaceXSI/);
+  assert.doesNotMatch(peeled.body, /Download Cursor/);
+  assert.match(peeled.signature, /SpaceXSI/);
+  assert.match(peeled.signature, /Cesar Chavez/);
+});
+
 test("Acme Partners is a company, Suite 400 is an address, and both phones are kept", () => {
   const profile = parseProfile(
     ["Ella Steinhilber", "Acme Partners", "Suite 400", "Mobile: (617) 555-0100", "Office: (617) 555-0199"].join("\n"),

@@ -13,6 +13,8 @@ import {
   addedMessageIDs,
   appBundleFromExecutable,
   headerValue,
+  mailWatchExpiryPlan,
+  mailWatchHistoryExpired,
   parseFrom,
   parseMailWatchPrefs,
   parseMailWatchState,
@@ -240,23 +242,68 @@ async function pollOnce(postBanners: boolean): Promise<void> {
     }
     return;
   }
-  let delta: Awaited<ReturnType<GmailAPIClient["history"]>>;
+  let delta: Awaited<ReturnType<GmailAPIClient["history"]>> | null = null;
   try {
     delta = await client.history(start);
   } catch (error) {
-    if (error instanceof GmailAPIError && (error.isNotFound || error.status === 400)) {
-      const profile = await client.profile();
-      if (profile.historyId) {
-        state.historyByEmail[email] = profile.historyId;
-        writeState(state);
-      }
+    if (error instanceof GmailAPIError && mailWatchHistoryExpired(error)) {
+      await recoverExpiredHistory(client, email, prefs, state, postBanners);
       return;
     }
     throw error;
   }
+  const posted = await postAddedNotices(client, addedMessageIDs(delta.records), email, prefs, postBanners);
+  if (delta.historyId) {
+    state.historyByEmail[email] = delta.historyId;
+    writeState(state);
+  }
+  if (posted > 0) log(`posted ${posted}`);
+}
+
+async function recoverExpiredHistory(
+  client: GmailAPIClient,
+  email: string,
+  prefs: MailWatchPrefs,
+  state: MailWatchState,
+  postBanners: boolean,
+): Promise<void> {
+  let catchUpListed = false;
+  let messageIDs: string[] = [];
+  try {
+    const listed = await client.listMatchingMessages("in:inbox is:unread", MAIL_WATCH_MAX_BANNERS);
+    messageIDs = listed.messageIDs;
+    catchUpListed = true;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    log(`history expired; inbox catch-up failed: ${detail}`);
+  }
+  const plan = mailWatchExpiryPlan({ catchUpListed, postBanners });
+  if (plan.postCatchUpBanners) {
+    const posted = await postAddedNotices(client, messageIDs, email, prefs, true);
+    if (posted > 0) log(`posted ${posted} after history expired`);
+  } else if (catchUpListed) {
+    // APNs is covering banners; still copy a sign-in code if one arrived in the gap.
+    await postAddedNotices(client, messageIDs, email, prefs, false);
+  }
+  if (!plan.reseed) return;
+  const profile = await client.profile();
+  if (profile.historyId) {
+    state.historyByEmail[email] = profile.historyId;
+    writeState(state);
+    log("reseeded history cursor after catch-up");
+  }
+}
+
+async function postAddedNotices(
+  client: GmailAPIClient,
+  messageIDs: readonly string[],
+  email: string,
+  prefs: MailWatchPrefs,
+  postBanners: boolean,
+): Promise<number> {
   const mutedThreads = new Set(prefs.mutedThreadIDs);
   let posted = 0;
-  for (const messageID of addedMessageIDs(delta.records)) {
+  for (const messageID of messageIDs) {
     if (posted >= MAIL_WATCH_MAX_BANNERS) break;
     let message: Awaited<ReturnType<GmailAPIClient["messageNotice"]>>;
     try {
@@ -284,11 +331,7 @@ async function pollOnce(postBanners: boolean): Promise<void> {
     postBanner(from.name || from.email, subject, code ? otpCopiedBody(code) : snippet, threadRef);
     posted += 1;
   }
-  if (delta.historyId) {
-    state.historyByEmail[email] = delta.historyId;
-    writeState(state);
-  }
-  if (posted > 0) log(`posted ${posted}`);
+  return posted;
 }
 
 export function startMailWatch(): void {

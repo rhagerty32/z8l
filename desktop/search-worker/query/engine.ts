@@ -99,7 +99,9 @@ export class QueryEngine {
     const pause = options.yieldToLoop ?? (async () => {});
     const parsed = parseQuery(q);
     const postFilters: PostFilters | undefined =
-      parsed.postFilters.pinned || parsed.postFilters.snoozed ? parsed.postFilters : undefined;
+      parsed.postFilters.pinned || parsed.postFilters.snoozed || parsed.postFilters.rendererMatch
+        ? parsed.postFilters
+        : undefined;
     const tParse = performance.now();
     const ftsChunks = exactChunks(this.db, parsed, this.selfEmails, FTS_LIMIT);
     const tExact = performance.now();

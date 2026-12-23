@@ -1,5 +1,6 @@
-import { AppWindow, Bell, BellOff, Copy, FileCode, Hash, Pencil, RotateCcw } from "lucide-react";
+import { AppWindow, Bell, BellOff, Copy, FileCode, Hash, Pencil, RotateCcw, Star } from "lucide-react";
 import { isThreadMuted } from "../appPrefs";
+import { desktopAPI } from "../desktopApi";
 import { looksLikeHtml } from "../emailHtml";
 import { Icon } from "../icons";
 import { actions, conversationWaitingStatus, getState, type CountState } from "../store";
@@ -18,7 +19,7 @@ import {
   idsTouching,
 } from "../threadBulk";
 import { waitingDismissLabel } from "./WaitingDismissControl";
-import type { Conversation, Mailbox, Message } from "../types";
+import type { Conversation, InboxTab, Mailbox, Message } from "../types";
 import type { ThreadPickerKind } from "../threadPicker";
 import { MenuDivider, MenuItem, MenuSubmenu } from "./ContextMenu";
 import { PluginMenuItems } from "./PluginModals";
@@ -30,12 +31,21 @@ import { sortLabels } from "../labelStorage";
 import { LabelTagIcon } from "./LabelTag";
 import { SpaceMenuItems } from "./spaces/SpaceMenuItems";
 import { conversationHasTodo, resolveTodoLabelId, sidebarUserLabels } from "../todo";
+import { labelDisplayPath } from "../labelTree";
 
 const MOVE_FOLDERS: { id: Mailbox; label: string; icon: "primary" | "archive" | "spam" | "trash" }[] = [
   { id: "inbox", label: "Inbox", icon: "primary" },
   { id: "archive", label: "Archive", icon: "archive" },
   { id: "spam", label: "Spam", icon: "spam" },
   { id: "trash", label: "Trash", icon: "trash" },
+];
+
+const INBOX_CATEGORIES: { id: InboxTab; label: string }[] = [
+  { id: "primary", label: "Primary" },
+  { id: "social", label: "Social" },
+  { id: "promotions", label: "Promotions" },
+  { id: "updates", label: "Updates" },
+  { id: "forums", label: "Forums" },
 ];
 
 export function ConversationActionsMenu({
@@ -68,6 +78,7 @@ export function ConversationActionsMenu({
   const todoOn = conversationHasTodo(conversation, resolveTodoLabelId(getState().gmailLabels));
   const threadMessages = state.messages[conversation.id] ?? [];
   const htmlAvailable = threadMessages.some((message) => messageHasHtml(message));
+  const sender = threadSender(conversation, threadMessages, selfEmails(state));
 
   return (
     <>
@@ -123,6 +134,14 @@ export function ConversationActionsMenu({
         </MenuItem>
       )}
       <MenuItem
+        icon={<Star size={14} strokeWidth={1.75} />}
+        onClick={() =>
+          run(() => applyImportant(conversation.id, !conversation.important))
+        }
+      >
+        {conversation.important ? "Not important" : "Mark as important"}
+      </MenuItem>
+      <MenuItem
         icon={<Icon name={todoOn ? "todoCircleCheck" : "todoCircle"} size={14} />}
         hint={formatShortcut(getBinding("toggleTodo"))}
         onClick={() => run(() => bulkToggleTodo(idsTouching(conversation.id)))}
@@ -153,7 +172,7 @@ export function ConversationActionsMenu({
                 checked={on}
                 onClick={() => run(() => alignLabel(idsTouching(conversation.id), label.id, !on))}
               >
-                {label.name}
+                {labelDisplayPath(label.name)}
               </MenuItem>
             );
           })
@@ -162,19 +181,93 @@ export function ConversationActionsMenu({
       <MenuSubmenu label="Move" icon={<Icon name="folder" size={14} />}>
         {MOVE_FOLDERS.map((folder) => {
           const here = conversation.mailbox === folder.id;
+          const moveThis = () => {
+            if (here) return;
+            run(() => bulkMove(conversation.id, folder.id as "inbox" | "archive" | "spam" | "trash"));
+          };
+          if (!sender) {
+            return (
+              <MenuItem
+                key={folder.id}
+                icon={<Icon name={folder.icon} size={14} />}
+                checked={here}
+                className={here ? "is-unavailable" : undefined}
+                onClick={moveThis}
+              >
+                {folder.label}
+              </MenuItem>
+            );
+          }
           return (
-            <MenuItem
+            <MenuSubmenu
               key={folder.id}
+              label={folder.label}
               icon={<Icon name={folder.icon} size={14} />}
               checked={here}
-              className={here ? "is-unavailable" : undefined}
-              onClick={() => {
-                if (here) return;
-                run(() => bulkMove(conversation.id, folder.id));
-              }}
+              unavailable={here}
+              onActivate={moveThis}
             >
-              {folder.label}
-            </MenuItem>
+              <MenuItem
+                checked={here}
+                className={here ? "is-unavailable" : undefined}
+                onClick={moveThis}
+              >
+                This conversation
+              </MenuItem>
+              <MenuItem
+                onClick={() =>
+                  run(() =>
+                    applyRouteSender(sender, { kind: "mailbox", mailbox: folder.id as "inbox" | "archive" | "spam" | "trash" }, conversation.id),
+                  )
+                }
+              >
+                All mail from this sender
+              </MenuItem>
+            </MenuSubmenu>
+          );
+        })}
+        <MenuDivider />
+        {INBOX_CATEGORIES.map((tab) => {
+          const here = (conversation.inboxTab || "primary") === tab.id;
+          const moveThis = () => {
+            if (here) return;
+            run(() => applyInboxCategory(conversation.id, tab.id));
+          };
+          if (!sender) {
+            return (
+              <MenuItem
+                key={tab.id}
+                icon={<Icon name={tab.id} size={14} />}
+                checked={here}
+                className={here ? "is-unavailable" : undefined}
+                onClick={moveThis}
+              >
+                {tab.label}
+              </MenuItem>
+            );
+          }
+          return (
+            <MenuSubmenu
+              key={tab.id}
+              label={tab.label}
+              icon={<Icon name={tab.id} size={14} />}
+              checked={here}
+              unavailable={here}
+              onActivate={moveThis}
+            >
+              <MenuItem
+                checked={here}
+                className={here ? "is-unavailable" : undefined}
+                onClick={moveThis}
+              >
+                This conversation
+              </MenuItem>
+              <MenuItem
+                onClick={() => run(() => applyRouteSender(sender, { kind: "category", tab: tab.id }, conversation.id))}
+              >
+                All mail from this sender
+              </MenuItem>
+            </MenuSubmenu>
           );
         })}
       </MenuSubmenu>
@@ -271,4 +364,59 @@ function messageHasHtml(message: Message): boolean {
 
 function selfEmails(state: CountState): Set<string> {
   return selfEmailSet(state.account, state.google?.email);
+}
+
+function threadSender(
+  conversation: Conversation,
+  messages: Message[],
+  self: Set<string>,
+): string | null {
+  const inbound = [...messages].reverse().find((message) => !message.fromSelf && message.from.trim());
+  if (inbound?.from) return inbound.from;
+  if (conversation.lastFrom?.trim()) return conversation.lastFrom;
+  return conversation.participantEmails.find((email) => !self.has(email.trim().toLowerCase())) ?? null;
+}
+
+function storeAction(name: string): ((...args: unknown[]) => unknown) | null {
+  const fn = (actions() as Record<string, unknown>)[name];
+  return typeof fn === "function" ? (fn as (...args: unknown[]) => unknown) : null;
+}
+
+/** Store actions own optimistic UI. Until they exist, the worker patches the cache after the IPC write. */
+function applyInboxCategory(id: string, tab: InboxTab): void {
+  const store = storeAction("setInboxCategory");
+  if (store) {
+    void store(id, tab);
+    return;
+  }
+  void desktopAPI()?.setInboxCategory?.(id, tab);
+}
+
+function applyRouteSender(
+  email: string,
+  route:
+    | { kind: "mailbox"; mailbox: "inbox" | "archive" | "spam" | "trash" }
+    | { kind: "category"; tab: InboxTab },
+  conversationID: string,
+): void {
+  const store = storeAction("routeSender");
+  if (store) {
+    void store(email, route, conversationID);
+    return;
+  }
+  if (route.kind === "category") {
+    applyInboxCategory(conversationID, route.tab);
+    void desktopAPI()?.categorizeSender?.(email, route.tab);
+    return;
+  }
+  void desktopAPI()?.routeSender?.(email, route);
+}
+
+function applyImportant(id: string, important: boolean): void {
+  const store = storeAction("setImportant");
+  if (store) {
+    void store(id, important);
+    return;
+  }
+  void desktopAPI()?.setImportant?.(id, important);
 }

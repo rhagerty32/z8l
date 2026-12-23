@@ -28,7 +28,11 @@ import { ComposerColorMenus } from "./ComposerColorMenus";
 import { ComposerLinkMenu } from "./ComposerLinkMenu";
 import { ContextMenu, MenuItem } from "./ContextMenu";
 import { ReplyModeMenu } from "./ReplyModeMenu";
-import { FromPicker } from "./FromPicker";
+import { FromPicker, useSendAsIdentities } from "./FromPicker";
+import { composerHasToRecipient, composerSendBlockReason, attachmentsExceedGmailLimit } from "../sendFixes";
+import { commitPendingRecipients } from "../recipientCommit";
+import { draftSavePhase, subscribeDraftSave } from "../draftSaveStatus";
+import { SEND_HANDOFF_MS, SEND_QUEUE_SPIN_MS } from "../sendMotion";
 import { applyComposerLink, selectionLinkDraft } from "../composerLink";
 import { driveFileIdFromUrl, driveReaders } from "../driveDrop";
 import { givenNameFrom } from "../person";
@@ -331,9 +335,8 @@ function isEmptyHtml(html: string) {
   return !editorHasContent(html);
 }
 
-function hasRecipient(addressing: AddressBook | undefined) {
-  if (!addressing) return true;
-  return [...addressing.to, ...addressing.cc, ...addressing.bcc].some((email) => email.trim().length > 0);
+function hasRecipient(addressing: AddressBook | undefined, pendingTo = "") {
+  return composerHasToRecipient(addressing, pendingTo);
 }
 
 function insertHtmlInEditor(root: HTMLElement, html: string) {
@@ -481,6 +484,10 @@ export function Composer({
   onDiscard,
   onMinimize,
   noticeKey,
+  pendingTo: pendingToProp = "",
+  scheduling = false,
+  queueing = false,
+  draftSaveKey,
 }: {
   placeholder: string;
   value: string;
@@ -533,6 +540,12 @@ export function Composer({
   onDiscard?: () => void;
   onMinimize?: () => void;
   noticeKey?: string;
+  pendingTo?: string;
+  scheduling?: boolean;
+  /** True while the send is being written to the durable queue. */
+  queueing?: boolean;
+  /** Draft-sync key for the Saving / Saved caption. */
+  draftSaveKey?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const pointerFocus = useRef(false);
@@ -648,6 +661,17 @@ export function Composer({
     () => (noticeKey ? composerSendFailed(noticeKey) : false),
     () => false,
   );
+  const draftPhase = useSyncExternalStore(
+    subscribeDraftSave,
+    () => (draftSaveKey ? draftSavePhase(draftSaveKey) : "idle"),
+    () => "idle" as const,
+  );
+  const [queueSpin, setQueueSpin] = useState(false);
+  const [handoffHtml, setHandoffHtml] = useState<string | null>(null);
+  const [draftLanded, setDraftLanded] = useState(false);
+  const handoffSource = useRef<string | null>(null);
+  const wasDrafting = useRef(isDraftingReply);
+  const wasQueueing = useRef(queueing);
   const [markdownPasteOpen, setMarkdownPasteOpen] = useState(false);
   const [sizedImage, setSizedImage] = useState<HTMLImageElement | null>(null);
   const imageResize = useRef(false);
@@ -1717,9 +1741,57 @@ export function Composer({
   }, [reviewKey, accountId]);
 
   const dictationText = dictation.listening ? dictation.transcript.text.trim() : "";
-  const sendReady =
-    (sendWithoutBody || editorCanSend(value, pendingAttachments.length) || Boolean(dictationText)) &&
-    hasRecipient(addressing);
+  const sendAs = useSendAsIdentities();
+  const [pendingToLocal, setPendingToLocal] = useState(pendingToProp);
+  const pendingTo = pendingToProp || pendingToLocal;
+  const hasBody =
+    sendWithoutBody || editorCanSend(value, pendingAttachments.length) || Boolean(dictationText);
+  const oversized = attachmentsExceedGmailLimit(pendingAttachments);
+  const sendBlock = composerSendBlockReason({
+    hasTo: hasRecipient(addressing, pendingTo),
+    hasBody,
+    oversized,
+  });
+  const sendReady = !sendBlock && !scheduling && !queueing;
+  const sendTitle = queueing ? "Queueing…" : scheduling ? "Scheduling…" : (sendBlock ?? (reviewOn ? "Send with review" : "Send"));
+
+  useEffect(() => {
+    if (!queueing && !scheduling) {
+      setQueueSpin(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setQueueSpin(true), SEND_QUEUE_SPIN_MS);
+    return () => window.clearTimeout(timer);
+  }, [queueing, scheduling]);
+
+  useEffect(() => {
+    const started = queueing && !wasQueueing.current;
+    wasQueueing.current = queueing;
+    if (started) return;
+    if (queueing) return;
+    const source = handoffSource.current;
+    if (!source) return;
+    const emptied = !value || value === "<br>" || value === "<div><br></div>";
+    if (!emptied) {
+      handoffSource.current = null;
+      return;
+    }
+    handoffSource.current = null;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    setHandoffHtml(source);
+    const timer = window.setTimeout(() => setHandoffHtml(null), SEND_HANDOFF_MS);
+    return () => window.clearTimeout(timer);
+  }, [queueing, value]);
+
+  useEffect(() => {
+    const finished = wasDrafting.current && !isDraftingReply;
+    wasDrafting.current = isDraftingReply;
+    if (!finished) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    setDraftLanded(true);
+    const timer = window.setTimeout(() => setDraftLanded(false), SEND_HANDOFF_MS);
+    return () => window.clearTimeout(timer);
+  }, [isDraftingReply]);
 
   const followUpRef = useRef<ModifiedSendFollowUp | undefined>(undefined);
 
@@ -1733,6 +1805,7 @@ export function Composer({
     if (!sendReady) return;
     dictation.stop();
     collapseExpanded();
+    handoffSource.current = value;
     const followUp = followUpRef.current;
     followUpRef.current = undefined;
     if (followUp) onSend(followUp);
@@ -1743,8 +1816,24 @@ export function Composer({
   const trySend = (followUp?: ModifiedSendFollowUp) => {
     followUpRef.current = followUp;
     if (noticeKey) clearComposerSendFailure(noticeKey);
-    if (!sendReady) {
+    commitPendingRecipients();
+    setPendingToLocal("");
+    const readyNow =
+      !scheduling &&
+      !queueing &&
+      !composerSendBlockReason({
+        hasTo: hasRecipient(addressing, pendingTo),
+        hasBody,
+        oversized,
+      });
+    if (!readyNow) {
       followUpRef.current = undefined;
+      if (!hasRecipient(addressing, pendingTo)) {
+        wrapRef.current?.querySelector<HTMLElement>("[data-recipient-key='to']")?.focus();
+        document.querySelector<HTMLElement>(".compose-new [data-recipient-key='to']")?.focus();
+      } else if (!hasBody) {
+        ref.current?.focus();
+      }
       return;
     }
     if (
@@ -1832,8 +1921,9 @@ export function Composer({
     const account = accountIdRef.current;
     const send = onSendReviewedRef.current;
     if (!key || !account || !send) return;
+    commitPendingRecipients();
     const bodyReady = sendWithoutBody || editorCanSend(value, pendingAttachments.length);
-    if (!bodyReady || !hasRecipient(addressing)) return;
+    if (!bodyReady || !hasRecipient(addressing, pendingTo) || oversized || scheduling) return;
     const current = composerReview(key, account);
     if (!reviewReady(account, current)) return;
     if (!current.enabled) setComposerReview(key, account, { enabled: true });
@@ -1961,6 +2051,11 @@ export function Composer({
         expanded && dock === "reply" ? "is-expanded" : "",
         addressMotion === "forward" ? "is-address-forward" : "",
         addressMotion === "back" ? "is-address-back" : "",
+        queueing || scheduling ? "is-queueing" : "",
+        handoffHtml ? "is-handoff" : "",
+        draftLanded ? "is-draft-landed" : "",
+        isDraftingReply ? "is-drafting" : "",
+        suggestionPending ? "is-suggesting" : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -2070,8 +2165,9 @@ export function Composer({
               expanded={addressingExpanded}
               onExpandedChange={setAddressingExpanded}
               onChange={onAddressingChange}
+              onPendingTo={setPendingToLocal}
             />
-            {onReplyModeChange || dock === "reply" ? (
+            {onReplyModeChange || dock === "reply" || (dock === "new" && sendAs.length >= 2) ? (
               <div className="composer-address-actions">
                 <FromPicker />
                 {onReplyModeChange ? (
@@ -2362,10 +2458,21 @@ export function Composer({
               )
             : null}
           {suggestionPlaceholder ? (
-            <span className="composer-ai-ph" key={suggestionPlaceholder} aria-hidden>
+            <span
+              className={suggestionPending && !suggestionHtml ? "composer-ai-ph is-pending" : "composer-ai-ph"}
+              key={suggestionPlaceholder}
+              aria-hidden
+            >
               <span className="composer-ai-ph-blur">{suggestionPlaceholder}</span>
               <span className="composer-ai-ph-sharp">{suggestionPlaceholder}</span>
             </span>
+          ) : null}
+          {handoffHtml ? (
+            <div
+              className="composer-send-handoff"
+              aria-hidden
+              dangerouslySetInnerHTML={{ __html: handoffHtml }}
+            />
           ) : null}
           <div
             ref={ref}
@@ -3030,12 +3137,13 @@ export function Composer({
                   ) : null}
                   {onDraftReply ? (
                     <button
-                      className="composer-tool"
+                      className={isDraftingReply ? "composer-tool is-drafting" : "composer-tool"}
                       type="button"
                       data-composer-tool=""
                       title={draftReplyHelp}
                       aria-label={draftReplyHelp || "Draft a reply"}
                       disabled={isDraftingReply || !draftReplyEnabled}
+                      aria-busy={isDraftingReply || undefined}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={onDraftReply}
                     >
@@ -3236,6 +3344,11 @@ export function Composer({
               </div>
               {reviewKey && accountId ? (
                 <div className="composer-review-actions">
+                  {draftPhase !== "idle" ? (
+                    <span className={`composer-draft-save is-${draftPhase}`} role="status">
+                      {draftPhase === "saving" ? "Saving" : draftPhase === "saved" ? "Saved" : "Couldn’t save"}
+                    </span>
+                  ) : null}
                   <ReviewMenu
                     accountId={accountId}
                     reviewKey={reviewKey}
@@ -3250,20 +3363,27 @@ export function Composer({
                   <div className="composer-send-split">
                     <button
                       type="button"
-                      className="composer-send"
+                      className={queueing || scheduling ? "composer-send is-queueing" : "composer-send"}
                       data-shortcut="send"
-                      aria-label={reviewOn ? "Send with review" : "Send"}
-                      title={reviewOn ? "Send with review" : "Send"}
+                      aria-label={sendTitle}
+                      title={sendTitle}
                       disabled={!sendReady}
+                      aria-busy={queueing || scheduling || undefined}
+                      onMouseDown={() => commitPendingRecipients()}
                       onClick={() => trySend()}
                     >
-                      <Send size={15} strokeWidth={1.75} aria-hidden />
+                      {queueSpin ? (
+                        <span className="composer-send-spin" aria-hidden />
+                      ) : (
+                        <Send size={15} strokeWidth={1.75} aria-hidden />
+                      )}
                     </button>
                     {onScheduleLater ? (
                       <SendLaterMenu
                         disabled={!sendReady}
                         unavailable={scheduleHelp}
                         onSchedule={(sendAt) => {
+                          commitPendingRecipients();
                           collapseExpanded();
                           onScheduleLater(sendAt);
                         }}

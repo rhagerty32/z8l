@@ -33,6 +33,7 @@ import { getShowTrafficLights, setShowTrafficLights } from "../chrome";
 import { currentVerticalOn, toggleVerticalFromShortcut, useVerticalLayout } from "../verticalSession";
 import { dispatchInspectorCommand, requestInspectorFocus } from "../inspectorFocus";
 import { conversationTitle, relativeListTime } from "../format";
+import { labelDisplayPath } from "../labelTree";
 import { selfEmailSet } from "../person";
 import { HubSpotIcon, Icon } from "../icons";
 import { requestOpenConversationActions, requestOpenLabel, requestOpenMove, requestOpenRemind, requestThreadCommand } from "../conversationActions";
@@ -134,7 +135,56 @@ import {
   type AppState,
   type SettingsSection,
 } from "../store";
+import { desktopAPI } from "../desktopApi";
 import type { Conversation, InboxTab } from "../types";
+
+const PALETTE_CATEGORIES: { id: InboxTab; label: string }[] = [
+  { id: "primary", label: "Primary" },
+  { id: "social", label: "Social" },
+  { id: "promotions", label: "Promotions" },
+  { id: "updates", label: "Updates" },
+  { id: "forums", label: "Forums" },
+];
+
+function paletteStoreAction(name: string): ((...args: unknown[]) => unknown) | null {
+  const fn = (actions() as Record<string, unknown>)[name];
+  return typeof fn === "function" ? (fn as (...args: unknown[]) => unknown) : null;
+}
+
+function applyInboxCategory(id: string, tab: InboxTab): void {
+  const store = paletteStoreAction("setInboxCategory");
+  if (store) {
+    void store(id, tab);
+    return;
+  }
+  void desktopAPI()?.setInboxCategory?.(id, tab);
+}
+
+function applyRouteSender(email: string, tab: InboxTab, conversationID: string): void {
+  const store = paletteStoreAction("routeSender");
+  if (store) {
+    void store(email, { kind: "category", tab }, conversationID);
+    return;
+  }
+  applyInboxCategory(conversationID, tab);
+  void desktopAPI()?.categorizeSender?.(email, tab);
+}
+
+function applyImportant(id: string, important: boolean): void {
+  const store = paletteStoreAction("setImportant");
+  if (store) {
+    void store(id, important);
+    return;
+  }
+  void desktopAPI()?.setImportant?.(id, important);
+}
+
+function paletteSender(conversation: Conversation, messages: { from: string; fromSelf?: boolean }[]): string | null {
+  const inbound = [...messages].reverse().find((message) => !message.fromSelf && message.from.trim());
+  if (inbound?.from) return inbound.from;
+  if (conversation.lastFrom?.trim()) return conversation.lastFrom;
+  return conversation.participantEmails[0] ?? null;
+}
 
 type PaletteGroup = "searches" | "recent" | "filters" | "context" | "navigate" | "inspector" | "compose" | "view" | "settings" | "thread" | "labels" | "mail" | "files";
 
@@ -519,8 +569,17 @@ function CommandPaletteView({
   const local = useLocalSearch(query);
   const localHits = local.finalHits ?? local.exactHits;
   const localMail = useMemo(
-    () => (local.ready ? toLocalMail(state.conversations, localHits ?? [], local.postFilters, isSnoozed) : null),
-    [local.ready, localHits, local.postFilters, state.conversations],
+    () =>
+      local.ready
+        ? toLocalMail(state.conversations, localHits ?? [], local.postFilters, isSnoozed, {
+            query,
+            messages: state.messages,
+            people: state.people,
+            labels: state.gmailLabels,
+            selfEmails: [...selfEmailSet(state.account, state.google?.email)],
+          })
+        : null,
+    [local.ready, localHits, local.postFilters, query, state.conversations, state.messages, state.people, state.gmailLabels, state.account, state.google],
   );
   useCacheUncached(localMail?.uncached ?? []);
   const peopleDirectory = useMemo(
@@ -1557,6 +1616,36 @@ function threadPaletteCommands(state: AppState, multiIds: string[], active: Acti
       run: () => actions().toggleStar(id),
     },
     {
+      id: "important-thread",
+      title: selected.important ? "Not important" : "Mark as important",
+      subtitle: "Syncs to Gmail's important label",
+      icon: <Star size={14} strokeWidth={1.75} />,
+      home: true,
+      group: "context",
+      run: () => applyImportant(id, !selected.important),
+    },
+    ...PALETTE_CATEGORIES.filter((tab) => (selected.inboxTab || "primary") !== tab.id).map((tab) => ({
+      id: `category-${tab.id}`,
+      title: `Move to ${tab.label}`,
+      subtitle: "Change this thread's Gmail inbox category",
+      icon: <Icon name={tab.id} size={14} />,
+      group: "context" as const,
+      run: () => applyInboxCategory(id, tab.id),
+    })),
+    ...(paletteSender(selected, state.messages[id] ?? [])
+      ? PALETTE_CATEGORIES.map((tab) => ({
+          id: `categorize-sender-${tab.id}`,
+          title: `All mail from this sender to ${tab.label}`,
+          subtitle: "Move this conversation and route future mail from this sender",
+          icon: <Icon name={tab.id} size={14} />,
+          group: "context" as const,
+          run: () => {
+            const sender = paletteSender(selected, state.messages[id] ?? []);
+            if (sender) applyRouteSender(sender, tab.id, id);
+          },
+        }))
+      : []),
+    {
       id: "block-sender",
       title: "Block sender",
       subtitle: "Delete future mail from this sender (Gmail filter)",
@@ -1691,7 +1780,7 @@ function threadPaletteCommands(state: AppState, multiIds: string[], active: Acti
     const hotkey = state.labelHotkeys[label.id];
     commands.push({
       id: `apply-label-${label.id}`,
-      title: `Label ${label.name}`,
+      title: `Label ${labelDisplayPath(label.name)}`,
       subtitle: on ? "Remove this label from the thread" : "Add this label to the thread",
       keys: hotkey?.key ? hotkey : undefined,
       icon: <Icon name="tag" size={14} />,

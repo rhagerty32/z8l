@@ -77,7 +77,7 @@ export async function newestMailNotice(
     encodeURIComponent(startHistoryId) +
     "&historyTypes=messageAdded&maxResults=20";
   const history = await fetch(historyURL, { headers: auth });
-  if (history.status === 404) return null;
+  if (history.status === 404) throw new Error("gmail history expired (404)");
   if (!history.ok) throw new Error(`gmail history failed (${history.status})`);
   const listed = (await history.json()) as {
     history?: Array<{ messagesAdded?: Array<{ message?: { id?: string; labelIds?: string[] } }> }>;
@@ -111,4 +111,47 @@ export async function newestMailNotice(
   if (!from) return null;
   const snippet = typeof body.snippet === "string" ? body.snippet.replace(/\s+/g, " ").trim() : "";
   return { sender: senderName(from), subject: headerValue(headers, "Subject") || "New message", threadId, snippet };
+}
+
+/**
+ * Newest inbox message, used when history.list 404s and the gap cannot be replayed.
+ * Throws when the list or a message read fails, so the caller can keep the old cursor.
+ */
+export async function newestInboxNotice(
+  fetch: FetchLike,
+  accessToken: string,
+  skipLabels: readonly string[] = [],
+): Promise<MailNotice | null> {
+  const skip = new Set(skipLabels);
+  const auth = { authorization: `Bearer ${accessToken}` };
+  const list = await fetch(
+    "https://gmail.googleapis.com/gmail/v1/users/me/messages?labelIds=INBOX&maxResults=8",
+    { headers: auth },
+  );
+  if (!list.ok) throw new Error(`gmail inbox list failed (${list.status})`);
+  const listed = (await list.json()) as { messages?: Array<{ id?: string }> };
+  for (const item of listed.messages ?? []) {
+    const id = item.id;
+    if (typeof id !== "string" || !id) continue;
+    const message = await fetch(
+      `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`,
+      { headers: auth },
+    );
+    if (!message.ok) throw new Error(`gmail message failed (${message.status})`);
+    const body = (await message.json()) as {
+      threadId?: string;
+      snippet?: string;
+      payload?: { headers?: Array<{ name?: string; value?: string }> };
+      labelIds?: string[];
+    };
+    if (skippedLabel(body.labelIds, skip)) continue;
+    const threadId = typeof body.threadId === "string" ? body.threadId.trim() : "";
+    if (!threadId) continue;
+    const headers = body.payload?.headers ?? [];
+    const from = headerValue(headers, "From");
+    if (!from) continue;
+    const snippet = typeof body.snippet === "string" ? body.snippet.replace(/\s+/g, " ").trim() : "";
+    return { sender: senderName(from), subject: headerValue(headers, "Subject") || "New message", threadId, snippet };
+  }
+  return null;
 }

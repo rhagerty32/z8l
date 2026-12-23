@@ -26,7 +26,7 @@ export type Hit = {
 };
 
 /** z8l-local state the index does not hold. The renderer filters these against its own cache. */
-export type PostFilters = { pinned?: boolean; snoozed?: boolean };
+export type PostFilters = { pinned?: boolean; snoozed?: boolean; rendererMatch?: boolean };
 
 export type ResultsMsg = {
   type: "results";

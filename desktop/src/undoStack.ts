@@ -8,6 +8,8 @@ export type UndoEntry = {
   /** Keep the undo step, but do not show a toast. */
   silent?: boolean;
   count?: number;
+  /** Toast lifetime. Send undo uses the undo-send window. */
+  ttlMs?: number;
   undo: () => void;
   redo: () => void;
 };

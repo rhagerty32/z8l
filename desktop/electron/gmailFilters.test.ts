@@ -107,6 +107,30 @@ test("deserialize restores the form, label names, and list copy", () => {
   );
 });
 
+test("serialize and deserialize keep a Gmail inbox category action", () => {
+  const draft = parseMailFilterDraft({
+    from: "alerts@example.com",
+    category: "updates",
+  });
+  const rule = serializeMailFilter(draft);
+  assert.deepEqual(rule, {
+    criteria: { from: "alerts@example.com" },
+    action: {
+      addLabelIds: ["CATEGORY_UPDATES"],
+      removeLabelIds: ["CATEGORY_PERSONAL", "CATEGORY_SOCIAL", "CATEGORY_PROMOTIONS", "CATEGORY_FORUMS"],
+    },
+  });
+  const view = deserializeMailFilter(
+    { id: "f-cat", criteria: { from: "alerts@example.com" }, action: "error" in rule ? {} : rule.action },
+    labels,
+  );
+  assert.equal(view.category, "updates");
+  assert.deepEqual(
+    view.pills.map((pill) => pill.text),
+    ["Category: updates"],
+  );
+});
+
 test("serialize rejects a filter with no criteria or no action", () => {
   assert.ok("error" in serializeMailFilter(emptyMailFilterDraft()));
   assert.ok("error" in serializeMailFilter({ ...emptyMailFilterDraft(), from: "a@b.co" }));

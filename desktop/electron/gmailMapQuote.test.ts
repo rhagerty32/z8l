@@ -55,6 +55,22 @@ test("clipMime splits a short reply from the generated quote", () => {
   assert.match(clipped.quoted ?? "", /lot plan/);
 });
 
+test("clipMime splits earlier Zendesk comments out of the bubble", () => {
+  const html = [
+    '<table class="zd-liquid-comment"><tr><td>Please refund the sales tax.</td></tr>',
+    '<tr><td><div class="signature">Best regards,<br>Gianina<br>Short Code Operations</div></td></tr></table>',
+    '<table class="zd-liquid-comment"><tr><td>Thanks for following up on the refund.</td></tr></table>',
+  ].join("");
+  const clipped = clipMime(
+    { mimeType: "text/html", body: { size: html.length, data: b64(html) } },
+    { senderName: "Gianina Vicente (Twilio Support)", senderEmail: "support@twilio.zendesk.com" },
+  );
+  assert.match(clipped.body, /Please refund the sales tax/);
+  assert.doesNotMatch(clipped.body, /Thanks for following up/);
+  assert.match(clipped.quoted ?? "", /Thanks for following up/);
+  assert.match(clipped.signatureBody ?? "", /Gianina/);
+});
+
 test("clipMime splits the plain-text quote part when HTML is absent", () => {
   const clipped = clipMime({
     mimeType: "text/plain",

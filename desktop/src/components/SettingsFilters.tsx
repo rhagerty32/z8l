@@ -13,9 +13,17 @@ import { desktopAPI } from "../desktopApi";
 import { settingsFindId } from "../settingsKeyboard";
 import type { AppState } from "../store";
 import { sidebarUserLabels } from "../todo";
-import type { GmailLabel } from "../types";
+import type { GmailLabel, InboxTab } from "../types";
 import { EmptyState } from "./EmptyState";
 import { ToggleRow } from "./SettingsGeneral";
+
+const FILTER_CATEGORIES: { id: InboxTab; label: string }[] = [
+  { id: "primary", label: "Primary" },
+  { id: "social", label: "Social" },
+  { id: "promotions", label: "Promotions" },
+  { id: "updates", label: "Updates" },
+  { id: "forums", label: "Forums" },
+];
 
 const PREVIEW_LABELS: GmailLabel[] = [
   { id: "Label_1", name: "Receipts", type: "user" },
@@ -76,6 +84,7 @@ function draftFromView(view: MailFilterView): MailFilterDraft {
     neverSpam: view.neverSpam,
     trash: view.trash,
     forward: view.forward,
+    category: view.category,
   };
 }
 
@@ -547,6 +556,22 @@ function FilterEditor({
               emptyAction="Select labels to remove..."
               onChange={(removeLabelIds) => patch({ removeLabelIds })}
             />
+            <label>
+              Send to category
+              <select
+                className="settings-text-input"
+                aria-label="Send to category"
+                value={draft.category}
+                onChange={(event) => patch({ category: event.target.value as MailFilterDraft["category"] })}
+              >
+                <option value="">No category</option>
+                {FILTER_CATEGORIES.map((tab) => (
+                  <option key={tab.id} value={tab.id}>
+                    {tab.label}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
           <div className="mail-filter-grid mail-filter-toggles">
             <ToggleRow label="Skip the inbox (Archive)" on={draft.skipInbox} onChange={(on) => patch({ skipInbox: on })} />

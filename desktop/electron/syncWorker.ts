@@ -106,6 +106,7 @@ import { createGmailPush } from "./gmailPushRuntime.js";
 import {
   decidePoll,
   fallbackPollMs,
+  historyExpiredRecovery,
   incrementalSyncWork,
   newInboxPrefetchIDs,
   type PollReason,
@@ -115,7 +116,8 @@ import { ResyncGate } from "./resyncGate.js";
 import { HydrateFlights } from "./hydrateFlights.js";
 import { WriteEchoes } from "./historyEchoes.js";
 import { LabelBatcher, type BatchEntry } from "./labelBatcher.js";
-import { buildFilterRule, describeFilter, isBlockFilter, type FilterDraft } from "./filterRules.js";
+import { buildFilterRule, describeFilter, isBlockFilter, isSenderRoute, isSenderRouteFilter, senderRouteFilterAction, type FilterDraft } from "./filterRules.js";
+import { categoryModifyDelta, isInboxTab } from "./categoryLabels.js";
 import {
   applyLabelIds,
   deserializeMailFilter,
@@ -316,7 +318,7 @@ const MARK_READ_QUERY =
   /^is:unread(?: (?:category:(?:primary|social|promotions|updates|forums)|in:(?:inbox|sent|drafts|spam|trash)|-in:(?:inbox|spam|trash|drafts)|label:Label_[A-Za-z0-9_-]{1,80}))+$/;
 
 const COUNT_LABEL =
-  /^(?:INBOX|SENT|DRAFT|SPAM|TRASH|UNREAD|CATEGORY_(?:PERSONAL|SOCIAL|PROMOTIONS|UPDATES|FORUMS)|Label_[A-Za-z0-9_-]{1,80})$/;
+  /^(?:INBOX|SENT|DRAFT|SPAM|TRASH|UNREAD|IMPORTANT|CATEGORY_(?:PERSONAL|SOCIAL|PROMOTIONS|UPDATES|FORUMS)|Label_[A-Za-z0-9_-]{1,80})$/;
 
 function isMarkReadQuery(query: string): boolean {
   return query.length <= 160 && MARK_READ_QUERY.test(query);
@@ -1074,11 +1076,14 @@ class SyncWorker {
   private async discardSentDraft(draftId: string | undefined): Promise<void> {
     const id = draftId?.trim();
     if (!id || this.uiPreview) return;
-    try {
-      await this.withSendClient((client) => client.deleteDraft(id));
-    } catch (error) {
-      if (error instanceof GmailAPIError && error.isNotFound) return;
-      console.log("[z8l] gmail draft delete:", messageOf(error));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await this.withSendClient((client) => client.deleteDraft(id));
+        return;
+      } catch (error) {
+        if (error instanceof GmailAPIError && error.isNotFound) return;
+        if (attempt === 1) console.log("[z8l] gmail draft delete:", messageOf(error));
+      }
     }
   }
 
@@ -1148,9 +1153,10 @@ class SyncWorker {
     const attachments = loadOutgoingAttachments(await this.bytesForOutgoing(payload.attachments ?? []));
     const text = payload.text.trim() || " ";
     const html = payload.html?.trim();
+    const from = this.resolveFromEmail(payload.fromEmail);
     const rfc822 = buildRfc822({
-      fromName: account.displayName,
-      fromEmail: account.email,
+      fromName: from.name,
+      fromEmail: from.email,
       to,
       cc,
       bcc,
@@ -1217,13 +1223,15 @@ class SyncWorker {
     html?: string;
     replyTo: string;
     attachments: { filename: string; mimeType?: string; dataURL?: string; fileURL?: string }[];
+    fromEmail?: string;
   }): Promise<{ messageId: string; threadId: string }> {
     const account = this.cache.account;
     if (!account) throw new Error("Not signed in to Gmail.");
     const attachments = loadOutgoingAttachments(payload.attachments ?? []);
+    const from = this.resolveFromEmail(payload.fromEmail);
     const rfc822 = buildRfc822({
-      fromName: account.displayName,
-      fromEmail: account.email,
+      fromName: from.name,
+      fromEmail: from.email,
       to: uniquedEmails(payload.to),
       cc: [],
       bcc: [],
@@ -1255,9 +1263,10 @@ class SyncWorker {
     if (!account) throw new Error("Not signed in to Gmail.");
     const attachments = loadOutgoingAttachments(await this.bytesForOutgoing(payload.attachments ?? []));
     const lanes = exclusiveRecipientLanes(payload.to, payload.cc, payload.bcc);
+    const from = this.resolveFromEmail(payload.fromEmail);
     const rfc822 = buildRfc822({
-      fromName: account.displayName,
-      fromEmail: account.email,
+      fromName: from.name,
+      fromEmail: from.email,
       to: lanes.to,
       cc: lanes.cc,
       bcc: lanes.bcc,
@@ -2456,6 +2465,10 @@ class SyncWorker {
       if ((intent.kind === "star" || intent.kind === "unstar") && intent.prev.starred !== undefined) {
         patch.starred = intent.prev.starred;
       }
+      if (intent.kind === "category") patch.inboxTab = intent.prev.inboxTab;
+      if ((intent.kind === "important" || intent.kind === "unimportant") && intent.prev.important !== undefined) {
+        patch.important = intent.prev.important;
+      }
       if (Object.keys(patch).length > 0) {
         const from = countSnap(current);
         this.cache = patchConversation(this.cache, intent.conversationID, patch);
@@ -2875,6 +2888,11 @@ class SyncWorker {
     }
   }
 
+  /** Stored Google grants for Settings › Account. Empty when nobody is signed in. */
+  googleScopes(): string[] {
+    return tokenStore.load()?.scopes ?? [];
+  }
+
   async countMailFilterMatches(draft: unknown): Promise<
     | { ok: true; count: number }
     | { ok: false; needsScope: true }
@@ -3020,6 +3038,37 @@ class SyncWorker {
       return { ok: false, error: "Enter a sender email to block." };
     }
     const result = await this.withSettingsClient((client) => client.blockSender(email));
+    return result.ok ? { ok: true } : result;
+  }
+
+  /**
+   * Future mail from this address lands in `tab`. Replaces any existing
+   * category filter for that from-address. Does not recategorize mail already here.
+   */
+  async categorizeSender(email: unknown, tab: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!isInboxTab(tab)) return { ok: false, error: "Pick a category." };
+    return this.routeSender(email, { kind: "category", tab });
+  }
+
+  /**
+   * Future mail from this address lands in a mailbox or category.
+   * Replaces any existing from-only route filter for that sender.
+   * Does not rewrite mail that is already here.
+   */
+  async routeSender(email: unknown, route: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (typeof email !== "string" || !email.includes("@")) {
+      return { ok: false, error: "Enter a sender email to route." };
+    }
+    if (!isSenderRoute(route)) return { ok: false, error: "Pick a destination." };
+    const from = email.trim().toLowerCase();
+    const result = await this.withSettingsClient(async (client) => {
+      const filters = await client.listFilters();
+      for (const filter of filters) {
+        if (!filter.id || !isSenderRouteFilter(filter, from)) continue;
+        await client.deleteFilter(filter.id);
+      }
+      await client.createFilterRule({ criteria: { from }, action: senderRouteFilterAction(route) });
+    });
     return result.ok ? { ok: true } : result;
   }
 
@@ -3274,6 +3323,44 @@ class SyncWorker {
     this.push();
     if (starred) await this.modify("star", conversationID, ["STARRED"], [], undoFields);
     else await this.modify("unstar", conversationID, [], ["STARRED"], undoFields);
+  }
+
+  /** Move a thread to a Gmail inbox category (durable intent + batcher). */
+  async setInboxCategory(conversationID: string, tab: unknown): Promise<void> {
+    if (!isInboxTab(tab)) return;
+    const conversation = this.cache.conversations.find((c) => c.id === conversationID);
+    if (!conversation) return;
+    if (conversation.inboxTab === tab) return;
+    const delta = categoryModifyDelta(tab);
+    const prevMailbox = { mailbox: conversation.mailbox, inboxTab: conversation.inboxTab };
+    const undoFields = this.undoConversationPatch(conversationID, ["inboxTab"]);
+    const undoCount = this.countChange(conversation, { ...countSnap(conversation), inboxTab: tab });
+    this.cache = patchConversation(this.cache, conversationID, { inboxTab: tab });
+    this.persist();
+    this.push();
+    await this.modify(
+      "category",
+      conversationID,
+      delta.add,
+      delta.remove,
+      () => {
+        undoFields();
+        undoCount();
+      },
+      prevMailbox,
+    );
+  }
+
+  /** Important/unimportant syncs to Gmail's IMPORTANT label (durable intent + batcher). */
+  async setImportant(conversationID: string, important: boolean): Promise<void> {
+    const conversation = this.cache.conversations.find((c) => c.id === conversationID);
+    if (!conversation) return;
+    const undoFields = this.undoConversationPatch(conversationID, ["important"]);
+    this.cache = patchConversation(this.cache, conversationID, { important });
+    this.persist();
+    this.push();
+    if (important) await this.modify("important", conversationID, ["IMPORTANT"], [], undoFields);
+    else await this.modify("unimportant", conversationID, [], ["IMPORTANT"], undoFields);
   }
 
   async pin(conversationID: string, pinned: boolean): Promise<void> {
@@ -3581,15 +3668,19 @@ class SyncWorker {
       } catch (error) {
         if (error instanceof GmailSyncError && error.kind === "historyExpired") {
           if (error.threadIDs.length > 0) this.rememberPending(error.threadIDs);
-          if (!this.resyncGate.tryAcquire()) {
-            console.log(`[z8l] history expired for ${email}; next full resync in ${Math.round(this.resyncGate.retryInMs() / 1000)}s`);
-          } else {
+          const recovery = historyExpiredRecovery(this.resyncGate.tryAcquire());
+          if (recovery.fullResync) {
             console.log(`[z8l] history expired for ${email}, full sync`);
             const overlap = this.knownThreadIDs();
             await this.runFullSync(email, token, userVisible);
-            await this.runCatchUp(email, token, true, overlap);
+            if (recovery.catchUp) await this.runCatchUp(email, token, true, overlap);
             await this.drainPending(email, token);
             didFull = true;
+          } else {
+            console.log(`[z8l] history expired for ${email}; next full resync in ${Math.round(this.resyncGate.retryInMs() / 1000)}s`);
+            if (recovery.catchUp) await this.runCatchUp(email, token, true, this.knownThreadIDs());
+            if (recovery.peek) await this.runPeekNew(email, token, true);
+            await this.drainPending(email, token);
           }
         } else {
           throw error;
@@ -3937,9 +4028,9 @@ class SyncWorker {
     if (arrived) console.log(`[z8l] drafts ${email}: ${result.mail.conversations.length} new`);
   }
 
-  private async runPeekNew(email: string, token: string): Promise<void> {
+  private async runPeekNew(email: string, token: string, force = false): Promise<void> {
     const peekEvery = this.gmailPush?.active ? PEEK_EVERY_WITH_PUSH_MS : PEEK_EVERY_MS;
-    if (Date.now() - this.peekedAt < peekEvery) return;
+    if (!force && Date.now() - this.peekedAt < peekEvery) return;
     this.peekedAt = Date.now();
     const known = new Set(
       this.cache.conversations.map((c) => c.gmailThreadID).filter((id): id is string => Boolean(id)),
@@ -3982,6 +4073,7 @@ class SyncWorker {
         unread: conversation.unread,
         userLabelIDs: conversation.userLabelIDs ?? [],
         starred: conversation.starred ?? false,
+        important: conversation.important ?? false,
         ...prevOverride,
       },
       ...knownFromMessages(this.messagesOf(conversationID), conversation.lastMessageAt),
@@ -4014,6 +4106,8 @@ class SyncWorker {
     if (kind === "unread") prev.unread = false;
     if (kind === "star") prev.starred = false;
     if (kind === "unstar") prev.starred = true;
+    if (kind === "important") prev.important = false;
+    if (kind === "unimportant") prev.important = true;
     if (kind === "labels") {
       const current = conversation.userLabelIDs ?? [];
       prev.userLabelIDs = [
@@ -4043,6 +4137,9 @@ class SyncWorker {
       : op === "labels" ? "labels"
       : op === "star" ? "star"
       : op === "unstar" ? "unstar"
+      : op === "category" ? "category"
+      : op === "important" ? "important"
+      : op === "unimportant" ? "unimportant"
       : null;
     // prev must be the state before the optimistic patch; callers patch first,
     // so derive prev from the delta for read/star/labels where it is exact.

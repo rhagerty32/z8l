@@ -20,6 +20,7 @@ import { isUiPreviewEnv, recipientPreview, type RecipientPreview } from "../uiPr
 import { Avatar } from "./Avatar";
 import { restoreContextMenuFocus } from "./ContextMenu";
 import { pushActionToast } from "../actionToast";
+import { registerRecipientCommit } from "../recipientCommit";
 
 
 export type RecipientLane = "to" | "cc" | "bcc";
@@ -167,6 +168,7 @@ export function RecipientHeader({
   onExpandedChange,
   onChange,
   demandExtraLanes = false,
+  onPendingTo,
 }: {
   to: string[];
   cc: string[];
@@ -177,6 +179,7 @@ export function RecipientHeader({
   onChange: (next: AddressBook) => void;
   /** New message: Cc and Bcc stay hidden until their button on the To line is clicked. */
   demandExtraLanes?: boolean;
+  onPendingTo?: (query: string) => void;
 }) {
   const [draggingEmail, setDraggingEmail] = useState<string | null>(null);
   const [hoverLane, setHoverLane] = useState<RecipientLane | null>(null);
@@ -435,6 +438,7 @@ export function RecipientHeader({
           onChipPointerDown={beginChipPointer}
           onReceive={(email) => dropOnLane(email, "to")}
           onChange={(emails) => onChange({ ...book, to: emails })}
+          onQueryChange={onPendingTo}
         />
         {demandExtraLanes && (!showCc || !showBcc) ? (
           <div className="recipient-reveals">
@@ -511,6 +515,7 @@ export function RecipientEditor({
   onChipPointerDown,
   onReceive,
   onChange,
+  onQueryChange,
 }: {
   lane: RecipientLane;
   label: string;
@@ -523,6 +528,7 @@ export function RecipientEditor({
   onChipPointerDown: (email: string, event: ReactPointerEvent) => void;
   onReceive: (email: string) => void;
   onChange: (emails: string[]) => void;
+  onQueryChange?: (query: string) => void;
 }) {
   const previewSeed = useRef(isUiPreviewEnv() ? recipientPreview() : RECIPIENT_PREVIEW_OFF).current;
   const seedTypeahead = previewSeed.mode === "typeahead" && previewSeed.lane === lane;
@@ -618,6 +624,7 @@ export function RecipientEditor({
     if (!blocked.has(email)) onChange([...emails, email]);
     const closeMenu = () => {
       setQuery("");
+      onQueryChange?.("");
       setHighlight(0);
       setListOpen(false);
       setFocused(true);
@@ -649,6 +656,7 @@ export function RecipientEditor({
     }
     if (trimmed.includes("@") && !blocked.has(q)) onChange([...emails, q]);
     setQuery("");
+    onQueryChange?.("");
     setHighlight(0);
     setListOpen(false);
   };
@@ -657,6 +665,17 @@ export function RecipientEditor({
     if (matches[highlight]) commitPerson(matches[highlight]);
     else commitRaw(query);
   };
+  const queryRef = useRef(query);
+  queryRef.current = query;
+  const commitHighlightedRef = useRef(commitHighlighted);
+  commitHighlightedRef.current = commitHighlighted;
+
+  useEffect(() => {
+    return registerRecipientCommit(() => {
+      if (!queryRef.current.trim()) return;
+      commitHighlightedRef.current();
+    });
+  }, []);
 
   const acceptDrop = (event: DragEvent) => {
     event.preventDefault();
@@ -812,8 +831,10 @@ export function RecipientEditor({
                 const last = parts.pop() ?? "";
                 for (const part of parts) commitRaw(part);
                 setQuery(last);
+                onQueryChange?.(last);
               } else {
                 setQuery(next);
+                onQueryChange?.(next);
               }
               setListOpen(true);
               setHighlight(0);
@@ -830,6 +851,7 @@ export function RecipientEditor({
                 if (active instanceof Element && active.closest(".recipient-typeahead, .mention-menu, .slash-menu")) {
                   return;
                 }
+                if (queryRef.current.trim()) commitHighlightedRef.current();
                 setFocused(false);
                 setListOpen(false);
               }, 0);
@@ -852,6 +874,7 @@ export function RecipientEditor({
                   commitPerson(ghostPerson);
                   return;
                 }
+                if (query.trim()) commitHighlighted();
                 if (focusComposerField(event.currentTarget, event.shiftKey ? -1 : 1)) {
                   event.preventDefault();
                   return;

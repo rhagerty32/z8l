@@ -34,6 +34,14 @@ test("the in-thread frame re-measures when fonts load and when its document resi
   assert.match(viewer, /new Observer\(onContent\)/);
 });
 
+test("a rich mail bubble clamps bubble-rich-mail, and overflow measures that same box", () => {
+  const thread = readFileSync(new URL("./components/Thread.tsx", import.meta.url), "utf8");
+  assert.match(thread, /richLayout \? "bubble-rich-mail" : "message-clamp"/);
+  assert.match(thread, /richLayout\s*\?\s*root\.querySelector<HTMLElement>\("\.bubble-rich-mail"\)/);
+  assert.match(thread, /presentThreadQuote/);
+  assert.match(thread, /threadQuoteStyle/);
+});
+
 test("a collapsed HTML card is tall enough for a newsletter's headline, and matches the CSS", () => {
   for (const length of ["small", "medium", "large"] as const) {
     const cap = richPreviewBodyCap(length)!;

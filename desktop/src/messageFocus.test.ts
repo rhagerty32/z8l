@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { collapseAllDirection, messageActionTarget, stepMessageIndex } from "./messageFocus.ts";
+
+test("keyboard quote toggle looks for the bubble attribute the HTML actually uses", () => {
+  const src = readFileSync(new URL("./messageFocus.ts", import.meta.url), "utf8");
+  assert.match(src, /QUOTE_TOGGLE = "\[data-z8l-quote-toggle\]"/);
+  assert.doesNotMatch(src, /QUOTE_TOGGLE = "\[data-quote-toggle\]"/);
+});
 
 test("message focus starts at the top for next and the bottom for previous", () => {
   assert.equal(stepMessageIndex(0, -1, 1), -1);

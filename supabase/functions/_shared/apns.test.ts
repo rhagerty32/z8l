@@ -201,6 +201,157 @@ test("a quiet Mac is told the sender and subject, and a dead token is removed", 
   await deleteDevice(fetch, { supabaseUrl: "https://abc.supabase.co", serviceKey: "s" }, TOKEN);
 });
 
+function historyPatches(calls: Array<{ method: string; url: string; body: string }>): string[] {
+  return calls
+    .filter((call) => call.method === "PATCH" && call.url.includes("/rest/v1/apns_devices?") && call.body.includes("history_id"))
+    .map((call) => call.body);
+}
+
+test("history 404 does not advance the device cursor when inbox catch-up cannot confirm", async () => {
+  const creds = await credentials();
+  const calls: Array<{ method: string; url: string; body: string }> = [];
+  const fetch: (url: string, init?: RequestInit) => Promise<Response> = async (url, init) => {
+    const method = init?.method ?? "GET";
+    const body = String(init?.body ?? "");
+    calls.push({ method, url, body });
+    if (url.includes("/rest/v1/apns_devices?")) {
+      if (method === "GET") {
+        return new Response(JSON.stringify([{ token: TOKEN, refresh_token: "refresh", history_id: "10" }]), { status: 200 });
+      }
+      return new Response(null, { status: 204 });
+    }
+    if (url.includes("oauth2.googleapis.com/token")) return new Response(JSON.stringify({ access_token: "access" }), { status: 200 });
+    if (url.includes("/history?")) return new Response(null, { status: 404 });
+    if (url.includes("/messages?")) return new Response(null, { status: 500 });
+    return new Response(null, { status: 500 });
+  };
+  await notifyInboxChange({
+    fetch,
+    email: "a@b.co",
+    historyId: "99",
+    nowMs: NOW,
+    hmacSecret: "hmac-secret-for-tests",
+    store: { supabaseUrl: "https://abc.supabase.co", serviceKey: "service" },
+    apns: creds,
+    google: { clientId: "client", clientSecret: "secret" },
+  });
+  assert.deepEqual(historyPatches(calls), [], "a 404 gap must leave the old history cursor");
+  assert.equal(calls.some((call) => call.url.startsWith("https://api.push.apple.com/3/device/")), false);
+});
+
+test("history 404 catch-up banners the newest inbox message then advances the cursor", async () => {
+  const creds = await credentials();
+  const calls: Array<{ method: string; url: string; body: string }> = [];
+  const fetch: (url: string, init?: RequestInit) => Promise<Response> = async (url, init) => {
+    const method = init?.method ?? "GET";
+    const body = String(init?.body ?? "");
+    calls.push({ method, url, body });
+    if (url.includes("/rest/v1/apns_devices?")) {
+      if (method === "GET") {
+        return new Response(JSON.stringify([{ token: TOKEN, refresh_token: "refresh", history_id: "10" }]), { status: 200 });
+      }
+      return new Response(null, { status: 204 });
+    }
+    if (url.includes("oauth2.googleapis.com/token")) return new Response(JSON.stringify({ access_token: "access" }), { status: 200 });
+    if (url.includes("/history?")) return new Response(null, { status: 404 });
+    if (url.includes("/messages?") && url.includes("labelIds=INBOX")) {
+      return new Response(JSON.stringify({ messages: [{ id: "m-new", threadId: "t-new" }] }), { status: 200 });
+    }
+    if (url.includes("/messages/m-new")) {
+      return new Response(JSON.stringify({
+        threadId: "t-new",
+        labelIds: ["INBOX", "UNREAD"],
+        snippet: "See you at noon",
+        payload: { headers: [{ name: "From", value: "Ada Lovelace <ada@example.com>" }, { name: "Subject", value: "Lunch" }] },
+      }), { status: 200 });
+    }
+    if (url.includes("api.push.apple.com")) return new Response(null, { status: 200 });
+    return new Response(null, { status: 500 });
+  };
+  await notifyInboxChange({
+    fetch,
+    email: "a@b.co",
+    historyId: "99",
+    nowMs: NOW,
+    hmacSecret: "hmac-secret-for-tests",
+    store: { supabaseUrl: "https://abc.supabase.co", serviceKey: "service" },
+    apns: creds,
+    google: { clientId: "client", clientSecret: "secret" },
+  });
+  const pushed = calls.find((call) => call.url.startsWith("https://api.push.apple.com/3/device/"));
+  assert.ok(pushed, "catch-up must banner the newest inbox message after history expired");
+  const alert = JSON.parse(pushed.body) as { aps: { alert: { title: string; body: string } }; threadId: string };
+  assert.equal(alert.aps.alert.title, "Ada Lovelace");
+  assert.equal(alert.aps.alert.body, "Lunch");
+  assert.equal(alert.threadId, "t-new");
+  assert.deepEqual(historyPatches(calls), [JSON.stringify({ history_id: "99" })]);
+});
+
+test("history 404 with an empty inbox catch-up advances the cursor", async () => {
+  const creds = await credentials();
+  const calls: Array<{ method: string; url: string; body: string }> = [];
+  const fetch: (url: string, init?: RequestInit) => Promise<Response> = async (url, init) => {
+    const method = init?.method ?? "GET";
+    const body = String(init?.body ?? "");
+    calls.push({ method, url, body });
+    if (url.includes("/rest/v1/apns_devices?")) {
+      if (method === "GET") {
+        return new Response(JSON.stringify([{ token: TOKEN, refresh_token: "refresh", history_id: "10" }]), { status: 200 });
+      }
+      return new Response(null, { status: 204 });
+    }
+    if (url.includes("oauth2.googleapis.com/token")) return new Response(JSON.stringify({ access_token: "access" }), { status: 200 });
+    if (url.includes("/history?")) return new Response(null, { status: 404 });
+    if (url.includes("/messages?") && url.includes("labelIds=INBOX")) {
+      return new Response(JSON.stringify({ messages: [] }), { status: 200 });
+    }
+    return new Response(null, { status: 500 });
+  };
+  await notifyInboxChange({
+    fetch,
+    email: "a@b.co",
+    historyId: "99",
+    nowMs: NOW,
+    hmacSecret: "hmac-secret-for-tests",
+    store: { supabaseUrl: "https://abc.supabase.co", serviceKey: "service" },
+    apns: creds,
+    google: { clientId: "client", clientSecret: "secret" },
+  });
+  assert.ok(calls.some((call) => call.url.includes("/messages?") && call.url.includes("labelIds=INBOX")), "catch-up must list the inbox");
+  assert.deepEqual(historyPatches(calls), [JSON.stringify({ history_id: "99" })]);
+  assert.equal(calls.some((call) => call.url.startsWith("https://api.push.apple.com/3/device/")), false);
+});
+
+test("a failed notice lookup does not advance the device history cursor", async () => {
+  const creds = await credentials();
+  const calls: Array<{ method: string; url: string; body: string }> = [];
+  const fetch: (url: string, init?: RequestInit) => Promise<Response> = async (url, init) => {
+    const method = init?.method ?? "GET";
+    const body = String(init?.body ?? "");
+    calls.push({ method, url, body });
+    if (url.includes("/rest/v1/apns_devices?")) {
+      if (method === "GET") {
+        return new Response(JSON.stringify([{ token: TOKEN, refresh_token: "refresh", history_id: "10" }]), { status: 200 });
+      }
+      return new Response(null, { status: 204 });
+    }
+    if (url.includes("oauth2.googleapis.com/token")) return new Response(JSON.stringify({ access_token: "access" }), { status: 200 });
+    if (url.includes("/history?")) return new Response(null, { status: 503 });
+    return new Response(null, { status: 500 });
+  };
+  await notifyInboxChange({
+    fetch,
+    email: "a@b.co",
+    historyId: "99",
+    nowMs: NOW,
+    hmacSecret: "hmac-secret-for-tests",
+    store: { supabaseUrl: "https://abc.supabase.co", serviceKey: "service" },
+    apns: creds,
+    google: { clientId: "client", clientSecret: "secret" },
+  });
+  assert.deepEqual(historyPatches(calls), [], "a failed lookup must not skip the gap");
+});
+
 test("a hidden Updates label does not become an Apple banner", async () => {
   const fetch = async (input: string) => {
     const url = String(input);

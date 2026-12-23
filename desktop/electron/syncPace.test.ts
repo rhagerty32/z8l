@@ -6,6 +6,7 @@ import {
   FALLBACK_POLL_BACKGROUND_MS,
   FALLBACK_POLL_FOCUSED_MS,
   FOCUS_POLL_DEBOUNCE_MS,
+  historyExpiredRecovery,
   incrementalSyncWork,
   newInboxPrefetchIDs,
 } from "./syncPace.js";
@@ -117,6 +118,11 @@ test("an unfinished catch-up continues without restarting the full walk", () => 
   });
   assert.equal(work.continueCatchUp, true);
   assert.equal(work.restartCatchUp, false);
+});
+
+test("a refused full resync after history expired still catch-up and peek", () => {
+  assert.deepEqual(historyExpiredRecovery(true), { fullResync: true, catchUp: true, peek: false });
+  assert.deepEqual(historyExpiredRecovery(false), { fullResync: false, catchUp: true, peek: true });
 });
 
 test("newly arrived Inbox threads prefetch before older background warming", () => {

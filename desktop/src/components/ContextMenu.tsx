@@ -81,11 +81,28 @@ function snapshotBox(rect: DOMRect): MenuBox {
 
 let submenuGrace: SubmenuGrace | null = null;
 let submenuGraceTimer: number | null = null;
-const openSubmenus = new Set<() => void>();
+const openSubmenus = new Map<() => void, HTMLElement | null>();
 
-function closeOtherSubmenus(keep: () => void) {
-  for (const close of [...openSubmenus]) {
-    if (close !== keep) close();
+function ancestorSubmenuTriggers(from: HTMLElement | null): Set<HTMLElement> {
+  const ancestors = new Set<HTMLElement>();
+  let node: HTMLElement | null = from;
+  while (node) {
+    const menu = node.closest<HTMLElement>("[data-z8l-menu]");
+    if (!menu) break;
+    const parentTrigger = layers.find((entry) => entry.root === menu)?.trigger ?? null;
+    if (!parentTrigger) break;
+    ancestors.add(parentTrigger);
+    node = parentTrigger;
+  }
+  return ancestors;
+}
+
+function closeOtherSubmenus(keep: () => void, trigger: HTMLElement | null) {
+  const ancestors = ancestorSubmenuTriggers(trigger);
+  for (const [close, otherTrigger] of [...openSubmenus.entries()]) {
+    if (close === keep) continue;
+    if (otherTrigger && ancestors.has(otherTrigger)) continue;
+    close();
   }
 }
 
@@ -422,7 +439,7 @@ function onMenuKey(event: KeyboardEvent) {
     if (!current) return;
     event.preventDefault();
     event.stopPropagation();
-    if (current.getAttribute("aria-haspopup") === "menu") {
+    if (current.getAttribute("aria-haspopup") === "menu" && current.dataset.menuActivate !== "click") {
       openSubmenu(current);
       return;
     }
@@ -757,11 +774,18 @@ export function MenuSubmenu({
   icon,
   hint,
   children,
+  onActivate,
+  checked,
+  unavailable,
 }: {
   label: string;
   icon?: ReactNode;
   hint?: ReactNode;
   children: ReactNode;
+  /** When set, a click on the row runs this action. Hover and the caret still open the submenu. */
+  onActivate?: () => void;
+  checked?: boolean;
+  unavailable?: boolean;
 }) {
   const id = useId();
   const nav = useContext(MenuActiveContext);
@@ -815,8 +839,8 @@ export function MenuSubmenu({
       const parent = trigger.closest<HTMLElement>("[data-z8l-menu]");
       layers.find((entry) => entry.root === parent)?.setActiveId(itemId(trigger));
     }
-    closeOtherSubmenus(closeSelf);
-    openSubmenus.add(closeSelf);
+    closeOtherSubmenus(closeSelf, trigger);
+    openSubmenus.set(closeSelf, trigger);
     setOpen(true);
   }, [closeSelf]);
 
@@ -878,7 +902,7 @@ export function MenuSubmenu({
       clearSubmenuGrace(triggerRef.current);
       return;
     }
-    openSubmenus.add(closeSelf);
+    openSubmenus.set(closeSelf, triggerRef.current);
     return () => {
       openSubmenus.delete(closeSelf);
       clearSubmenuGrace(triggerRef.current);
@@ -943,20 +967,50 @@ export function MenuSubmenu({
       <button
         ref={triggerRef}
         type="button"
-        className={["menu-sub-trigger", active ? "is-active" : ""].filter(Boolean).join(" ")}
+        className={
+          ["menu-sub-trigger", active ? "is-active" : "", checked ? "is-checked" : "", unavailable ? "is-unavailable" : ""]
+            .filter(Boolean)
+            .join(" ")
+        }
         role="menuitem"
         data-menu-item=""
         data-menu-id={id}
         data-submenu-label={label}
+        data-menu-activate={onActivate ? "click" : undefined}
         tabIndex={nav ? (active ? 0 : -1) : undefined}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={openSub}
+        aria-checked={checked || undefined}
+        onClick={(event) => {
+          if (!onActivate) {
+            openSub();
+            return;
+          }
+          const caret = (event.target as HTMLElement | null)?.closest?.(".menu-caret");
+          if (caret) {
+            openSub();
+            return;
+          }
+          if (unavailable) return;
+          onActivate();
+        }}
       >
         {icon ? <span className="menu-icon">{icon}</span> : null}
         <span className="menu-label">{label}</span>
         {hint != null && hint !== "" ? <span className="menu-hint">{hint}</span> : null}
-        <span className="menu-caret">
+        {checked ? (
+          <span className="menu-check">
+            <Check size={13} strokeWidth={2.25} aria-hidden />
+          </span>
+        ) : null}
+        <span
+          className="menu-caret"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            openSub();
+          }}
+        >
           <Icon name="chevronRight" size={12} />
         </span>
       </button>

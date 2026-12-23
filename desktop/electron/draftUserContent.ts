@@ -5,6 +5,15 @@
 
 export const BLANK_GMAIL_DRAFT_ERROR = "Refusing to save a blank Gmail draft.";
 
+/** Built-in iPhone signature. The Mac library may be empty, so emptiness checks always ignore these forms. */
+export const BUILTIN_BLANK_SIGNATURES = [
+  "Sent from z8l on iPhone",
+  "— Sent from z8l on iPhone",
+  "—\nSent from z8l on iPhone",
+  "- Sent from z8l on iPhone",
+  "– Sent from z8l on iPhone",
+] as const;
+
 const SIGNATURE_OPEN =
   /<(div|span|table|section|p)\b[^>]*(?:\bid\s*=\s*["']?z8l-signature\b|class\s*=\s*["'][^"']*\b(?:gmail_signature|moz-signature|apple-mail-signature)\b|data-smartmail\s*=\s*["']gmail_signature["'])[^>]*>/i;
 
@@ -100,7 +109,7 @@ function htmlToPlain(html: string): string {
 
 function remainingUserText(plain: string, signatures: readonly string[]): string {
   let text = normalize(plain);
-  const needles = [...signatures]
+  const needles = [...signatures, ...BUILTIN_BLANK_SIGNATURES]
     .map((item) => normalize(htmlToPlain(item)))
     .filter(Boolean)
     .sort((a, b) => b.length - a.length);

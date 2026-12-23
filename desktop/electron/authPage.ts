@@ -18,7 +18,13 @@ export function authDonePage(title: string): string {
     --accent-soft: rgba(141, 190, 159, 0.18);
     --line: rgba(221, 224, 218, 0.12);
     --glow: rgba(141, 190, 159, 0.2);
-    --shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    --shadow:
+      inset 0 1px 0 rgb(244 242 237 / 0.06),
+      0 1px 1px rgb(0 0 0 / 0.32),
+      0 2px 4px rgb(0 0 0 / 0.26),
+      0 8px 16px rgb(0 0 0 / 0.24),
+      0 16px 32px rgb(0 0 0 / 0.22),
+      0 32px 64px rgb(0 0 0 / 0.20);
   }
   @media (prefers-color-scheme: light) {
     :root {
@@ -31,7 +37,13 @@ export function authDonePage(title: string): string {
       --accent: #3d7a59;
       --line: rgba(31, 33, 36, 0.1);
       --glow: rgba(61, 122, 89, 0.16);
-      --shadow: 0 18px 40px rgba(0, 0, 0, 0.08);
+      --shadow:
+        inset 0 1px 0 rgb(255 255 255 / 0.72),
+        0 1px 1px hsl(40 12% 18% / 0.06),
+        0 2px 4px hsl(40 12% 18% / 0.06),
+        0 8px 16px hsl(40 12% 18% / 0.07),
+        0 16px 32px hsl(40 12% 18% / 0.08),
+        0 32px 64px hsl(40 12% 18% / 0.08);
     }
   }
   * { box-sizing: border-box; }
@@ -103,8 +115,21 @@ export function authDonePage(title: string): string {
   </div>
   <p class="brand">z8l</p>
   <h1>${escapeHtml(title)}</h1>
-  <p class="lead">You can close this tab and return to z8l.</p>
+  <p class="lead" id="lead">Returning to z8l…</p>
 </main>
+<script>
+  (function () {
+    var lead = document.getElementById("lead");
+    function tryClose() {
+      try { window.close(); } catch (err) {}
+    }
+    tryClose();
+    setTimeout(tryClose, 80);
+    setTimeout(function () {
+      if (!window.closed && lead) lead.textContent = "You can close this tab and return to z8l.";
+    }, 250);
+  })();
+</script>
 </body>
 </html>`;
 }

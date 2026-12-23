@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const css = readFileSync(join(here, "index.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+function bodiesFor(selector: string): string {
+  const out: string[] = [];
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  for (const m of css.matchAll(re)) {
+    const selectors = m[1]!.split(",").map((s) => s.trim().replace(/\s+/g, " "));
+    if (selectors.includes(selector)) out.push(m[2]!);
+  }
+  return out.join(";");
+}
+
+test("send and draft motion uses transform and opacity, not layout", () => {
+  assert.match(bodiesFor(".composer-send:active:not(:disabled)"), /transform:\s*scale\(0\.97\)/);
+  assert.match(bodiesFor(".composer-send-spin"), /animation:\s*composer-send-spin/);
+  assert.match(bodiesFor(".bubble-undo-hairline"), /transform:\s*scaleX\(1\)/);
+  assert.match(bodiesFor(".bubble-undo-hairline"), /animation:\s*bubble-undo-hairline/);
+  const hairline = css.slice(css.indexOf("@keyframes bubble-undo-hairline"), css.indexOf("@keyframes bubble-undo-hairline") + 120);
+  assert.match(hairline, /transform:\s*scaleX\(0\)/);
+  assert.doesNotMatch(hairline, /(?:width|height|margin|padding):/);
+  assert.match(bodiesFor(".composer-send-handoff"), /animation:\s*composer-send-handoff/);
+  assert.match(css, /@keyframes composer-send-handoff[\s\S]*?transform:\s*translateY\(8px\)/);
+  assert.match(css, /@keyframes bubble-undo-hairline[\s\S]*?transform:\s*scaleX\(0\)/);
+});
+
+test("reduced motion drops send travel and keeps the status captions", () => {
+  const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce) {\n  .composer-send"));
+  assert.match(reduced, /\.composer-send-spin/);
+  assert.match(reduced, /animation:\s*none/);
+  assert.match(reduced, /\.composer-send-handoff \{\s*display:\s*none/);
+});
+
+test("composer send queue and draft save captions exist in markup", () => {
+  const composer = readFileSync(join(here, "components/Composer.tsx"), "utf8");
+  const thread = readFileSync(join(here, "components/Thread.tsx"), "utf8");
+  assert.match(composer, /composer-draft-save/);
+  const saveAt = composer.indexOf("composer-draft-save");
+  const reviewAt = composer.indexOf("<ReviewMenu");
+  assert.ok(saveAt > 0 && reviewAt > saveAt, "draft save caption sits left of the review button");
+  assert.match(composer, /composer-send-spin/);
+  assert.match(composer, /composer-send-handoff/);
+  assert.match(thread, /bubble-undo-hairline/);
+  assert.match(thread, /bubble-send-slot/);
+  assert.match(thread, /Sending/);
+  assert.match(thread, /justSentSendIDs/);
+  assert.doesNotMatch(thread, /showName \|\| showTime \|\| unsendShown/);
+  const sidebar = readFileSync(join(here, "components/Sidebar.tsx"), "utf8");
+  assert.match(sidebar, /sidebar-send-queue-hairline/);
+  assert.match(sidebar, /Sending…/);
+  assert.match(sidebar, /aria-label=\{label\}/);
+});
+
+test("send status overlays the bubble and does not enter the header flow", () => {
+  const slot = bodiesFor(".bubble-send-slot");
+  assert.match(slot, /position:\s*absolute/);
+  assert.match(slot, /left:\s*100%/);
+  assert.match(bodiesFor(".bubble-meta"), /flex-wrap:\s*nowrap/);
+});
+
+test("sidebar send queue uses text actions, not filled pills", () => {
+  const btn = bodiesFor(".sidebar-send-queue-btn");
+  assert.match(btn, /background:\s*transparent/);
+  assert.doesNotMatch(btn, /background:\s*var\(--action\)/);
+  assert.match(bodiesFor(".sidebar-send-queue"), /background:\s*none/);
+  assert.match(bodiesFor(".sidebar-send-queue-hairline"), /animation:\s*bubble-undo-hairline/);
+});

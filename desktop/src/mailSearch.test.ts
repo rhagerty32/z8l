@@ -281,3 +281,68 @@ test("cc/bcc, size, and is:starred", () => {
   assert.ok(mailMatches({ ...conversation, starred: true }, messages, scope, "is:starred"));
   assert.equal(mailMatches(conversation, messages, scope, "is:starred"), null);
 });
+
+test("list, category, deliveredto, rfc822msgid, has:drive and is:important tokenize and match", () => {
+  const input = { people: [], labels: [], self: null };
+  assert.deepEqual(tokenizeMailQuery("list:clients category:social deliveredto:alias rfc822msgid:abc"), [
+    { kind: "op", op: "list", value: "clients" },
+    { kind: "op", op: "category", value: "social" },
+    { kind: "op", op: "deliveredto", value: "alias" },
+    { kind: "op", op: "rfc822msgid", value: "abc" },
+  ]);
+  assert.deepEqual(mailOperatorSuggestions("li", input).map((item) => item.insert), ["list:"]);
+  assert.deepEqual(mailOperatorSuggestions("cat", input).map((item) => item.insert), ["category:"]);
+  assert.deepEqual(mailOperatorSuggestions("deliv", input).map((item) => item.insert), ["deliveredto:"]);
+  assert.deepEqual(mailOperatorSuggestions("rfc", input).map((item) => item.insert), ["rfc822msgid:"]);
+  assert.deepEqual(mailOperatorSuggestions("list:", input), []);
+  assert.deepEqual(mailOperatorSuggestions("deliveredto:", input), []);
+  assert.deepEqual(mailOperatorSuggestions("rfc822msgid:", input), []);
+  assert.equal(mailOperatorSuggestions("has:", input).some((item) => item.insert === "has:drive "), true);
+  assert.equal(mailOperatorSuggestions("has:you", input)[0]?.insert, "has:youtube ");
+  assert.equal(mailOperatorSuggestions("category:", input).some((item) => item.insert === "category:promotions "), true);
+  assert.equal(mailOperatorSuggestions("category:p", input).some((item) => item.insert === "category:primary "), true);
+  assert.equal(mailOperatorSuggestions("is:", input).some((item) => item.insert === "is:important "), true);
+  assert.equal(mailOperatorSuggestions("is:", input).some((item) => item.insert === "is:starred "), true);
+
+  const listed: Message[] = [
+    {
+      ...messages[0]!,
+      listId: "Clients <clients.example.com>",
+      deliveredTo: "alias@example.com",
+      rfcMessageID: "<abc123@mail.gmail.com>",
+      htmlBody: '<a href="https://drive.google.com/file/d/1">file</a> https://docs.google.com/document/d/2 https://youtu.be/xyz',
+    },
+  ];
+  assert.ok(mailMatches(conversation, listed, scope, "list:clients.example.com"));
+  assert.equal(mailMatches(conversation, listed, scope, "list:other.example.com"), null);
+  assert.ok(mailMatches(conversation, listed, scope, "category:primary"));
+  assert.ok(mailMatches(conversation, listed, scope, "category:personal"));
+  assert.equal(mailMatches({ ...conversation, inboxTab: "social" }, listed, scope, "category:primary"), null);
+  assert.ok(mailMatches({ ...conversation, inboxTab: "social" }, listed, scope, "category:social"));
+  assert.ok(mailMatches(conversation, listed, scope, "deliveredto:alias@example.com"));
+  assert.equal(mailMatches(conversation, listed, scope, "deliveredto:other@example.com"), null);
+  assert.ok(mailMatches(conversation, listed, scope, "rfc822msgid:abc123@mail.gmail.com"));
+  assert.ok(mailMatches(conversation, listed, scope, "rfc822msgid:<abc123@mail.gmail.com>"));
+  assert.equal(mailMatches(conversation, listed, scope, "rfc822msgid:other@mail.gmail.com"), null);
+  assert.ok(mailMatches(conversation, listed, scope, "has:drive"));
+  assert.ok(mailMatches(conversation, listed, scope, "has:document"));
+  assert.ok(mailMatches(conversation, listed, scope, "has:youtube"));
+  assert.equal(mailMatches(conversation, listed, scope, "has:spreadsheet"), null);
+  assert.equal(mailMatches(conversation, listed, scope, "has:unknown"), null);
+  assert.ok(mailMatches(conversation, listed, scope, "has:userlabels"));
+  assert.equal(mailMatches(conversation, listed, scope, "has:nouserlabels"), null);
+  assert.ok(mailMatches({ ...conversation, userLabelIDs: [] }, listed, scope, "has:nouserlabels"));
+  assert.ok(mailMatches({ ...conversation, important: true }, listed, scope, "is:important"));
+  assert.equal(mailMatches(conversation, listed, scope, "is:important"), null);
+});
+
+test("around N matches words within distance on subject and body", () => {
+  const aroundMessages: Message[] = [{ ...messages[0]!, body: "please holiday vacation soon" }];
+  assert.ok(mailMatches(conversation, aroundMessages, scope, "holiday around 5 vacation"));
+  assert.ok(mailMatches({ ...conversation, subject: "holiday plans" }, [{ ...messages[0]!, body: "vacation next week" }], scope, "holiday around 5 vacation"));
+  assert.equal(
+    mailMatches(conversation, [{ ...messages[0]!, body: "holiday one two three four vacation" }], scope, "holiday around 3 vacation"),
+    null,
+  );
+  assert.ok(mailMatches(conversation, [{ ...messages[0]!, body: "the happy holiday is near the new year party" }], scope, '"happy holiday" around 5 "new year"'));
+});

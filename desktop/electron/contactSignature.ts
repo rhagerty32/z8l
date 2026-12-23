@@ -45,6 +45,20 @@ export function ownSignatureOf(
   return cutAtQuote(message.signatureBody ?? "");
 }
 
+function reclipHtmlMessage(message: Message, hints: PeelHints): Message | null {
+  const raw = message.rawHtmlBody?.trim();
+  if (!raw) return null;
+  const clipped = clipMime({ mimeType: "text/html", body: { data: Buffer.from(raw, "utf8").toString("base64url") } }, hints);
+  return {
+    ...message,
+    body: clipped.body || message.body,
+    htmlBody: clipped.htmlBody ?? message.htmlBody,
+    rawHtmlBody: clipped.rawHtml ?? raw,
+    quotedBody: clipped.quoted,
+    signatureBody: clipped.signatureBody,
+  };
+}
+
 const QUOTE_LINE = /^(On .{8,240}wrote:|-----Original Message-----|Begin forwarded message:|From:\s.+)$/i;
 
 export function cutAtQuote(signature: string): string {
@@ -102,20 +116,25 @@ export function healContactSignatures(cache: MailCache): { cache: MailCache; cha
       if (message.isPartial) return message;
       fullSenders.add(sender);
       const known = cache.people[sender];
-      const own = ownSignatureOf(message, {
+      const hints = {
         senderEmail: sender,
         senderName: message.fromName || known?.name,
         knownSignature: known?.signatureText,
-      });
+      };
+      const clipped = reclipHtmlMessage(message, { senderEmail: sender, senderName: message.fromName });
+      const own = (clipped?.signatureBody ?? ownSignatureOf(clipped ?? message, hints)).trim();
       if (own) {
         const list = ownBySender.get(sender) ?? [];
         list.push(own);
         ownBySender.set(sender, list);
       }
       const stored = (message.signatureBody ?? "").trim();
-      if (stored === own) return message;
+      const htmlSame = !clipped || (clipped.htmlBody ?? "") === (message.htmlBody ?? "");
+      const bodySame = !clipped || (clipped.body ?? "") === (message.body ?? "");
+      const quoteSame = !clipped || (clipped.quotedBody ?? "") === (message.quotedBody ?? "");
+      if (stored === own && htmlSame && bodySame && quoteSame) return message;
       listChanged = true;
-      const next = { ...message };
+      const next = { ...(clipped ?? message) };
       if (own) next.signatureBody = own;
       else delete next.signatureBody;
       return next;

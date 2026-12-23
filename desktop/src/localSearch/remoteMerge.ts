@@ -3,7 +3,7 @@
  */
 import type { Conversation } from "../types.ts";
 import { cacheUncachedThreads, localSearchReady, queryLocalOnce } from "./port.ts";
-import { toLocalMail } from "./toPaletteMail.ts";
+import { toLocalMail, type RendererMatchInput } from "./toPaletteMail.ts";
 
 export function mergeAfter(first: string[], second: string[]): string[] {
   const seen = new Set(first);
@@ -21,11 +21,18 @@ export async function localFirstIds(
   query: string,
   conversations: () => Conversation[],
   isSnoozed: (conversationId: string) => boolean,
+  rendererMatch?: Omit<RendererMatchInput, "query">,
 ): Promise<string[]> {
   if (!localSearchReady()) return [];
   const result = await queryLocalOnce(query, { stage: "final", limit: 200, timeoutMs: 1_500 });
   if (!result) return [];
-  const mail = toLocalMail(conversations(), result.hits, result.postFilters, isSnoozed);
+  const mail = toLocalMail(
+    conversations(),
+    result.hits,
+    result.postFilters,
+    isSnoozed,
+    rendererMatch ? { query, ...rendererMatch } : undefined,
+  );
   cacheUncachedThreads(mail.uncached);
   // Uncached hits keep their place: the list shows them as soon as their metadata arrives.
   const keep = new Set(mail.conversations.map((entry) => entry.conversation.id));

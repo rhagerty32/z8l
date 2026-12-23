@@ -106,6 +106,16 @@ test("main-process guard rejects a signature-only Gmail draft during bulk or bac
   assert.equal(isBlankGmailDraftError(new Error("network")), false);
 });
 
+test("the built-in iPhone signature is blank even when no Mac signatures are passed", () => {
+  assert.equal(draftHasUserContent("— Sent from z8l on iPhone"), false);
+  assert.equal(draftHasUserContent("—\nSent from z8l on iPhone"), false);
+  assert.equal(draftHasUserContent("Sent from z8l on iPhone"), false);
+  assert.equal(draftHasUserContent("<div>— Sent from z8l on iPhone</div>"), false);
+  assert.equal(replyDraftShouldSync("— Sent from z8l on iPhone", 0), false);
+  assert.equal(gmailDraftPayloadHasUserContent({ text: "— Sent from z8l on iPhone", attachments: [] }), false);
+  assert.equal(draftHasUserContent("<p>On it</p><div>— Sent from z8l on iPhone</div>"), true);
+});
+
 test("a user-typed subject without a body does not count as Gmail draft content", () => {
   assert.equal(
     composeDraftShouldSync({ to: "", subject: "Notes for later", body: "", attachments: [] }, SIGNATURES),

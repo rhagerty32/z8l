@@ -3,7 +3,8 @@
  * (plan §6.1, §6.4). Applies the z8l-only post-filters (is:pinned, in:snoozed) and collects hits
  * whose thread the renderer hasn't cached yet.
  */
-import type { Conversation } from "../types.ts";
+import { mailMatches, type MailSearchScope } from "../mailSearch.ts";
+import type { Conversation, GmailLabel, Message, Person } from "../types.ts";
 import type { Hit, PostFilters } from "./port.ts";
 
 const byIdCache = new WeakMap<Conversation[], Map<string, Conversation>>();
@@ -24,23 +25,44 @@ export type LocalMail = {
   uncached: string[];
 };
 
+/** Cache the renderer needs to run `mailMatches` for operators FTS cannot evaluate. */
+export type RendererMatchInput = {
+  query: string;
+  messages: Record<string, Message[]>;
+  people: Record<string, Person>;
+  labels: GmailLabel[];
+  selfEmails: string[];
+};
+
 export function toLocalMail(
   conversations: Conversation[],
   hits: Hit[],
   postFilters: PostFilters | undefined,
   isSnoozed: (conversationId: string) => boolean,
+  rendererMatch?: RendererMatchInput,
 ): LocalMail {
   const byId = conversationsById(conversations);
   const out: LocalMail = { conversations: [], uncached: [] };
+  const canMatch = Boolean(postFilters?.rendererMatch && rendererMatch?.query);
   for (const hit of hits) {
     const conversation = byId.get(hit.conversationId);
     if (!conversation) {
       // Pinned and snoozed are local state; an uncached thread can't be either.
+      // rendererMatch hits stay uncached so the caller can fetch them, then filter.
       if (!postFilters?.pinned && !postFilters?.snoozed) out.uncached.push(hit.gmailThreadId);
       continue;
     }
     if (postFilters?.pinned && !conversation.pinnedAt) continue;
     if (postFilters?.snoozed && !isSnoozed(conversation.id)) continue;
+    if (canMatch && rendererMatch) {
+      const scope: MailSearchScope = {
+        people: rendererMatch.people,
+        labels: rendererMatch.labels,
+        selfEmails: rendererMatch.selfEmails,
+        snoozed: isSnoozed(conversation.id),
+      };
+      if (!mailMatches(conversation, rendererMatch.messages[conversation.id] ?? [], scope, rendererMatch.query)) continue;
+    }
     out.conversations.push({ conversation, hit });
   }
   return out;

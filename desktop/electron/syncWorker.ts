@@ -116,6 +116,17 @@ import { HydrateFlights } from "./hydrateFlights.js";
 import { WriteEchoes } from "./historyEchoes.js";
 import { LabelBatcher, type BatchEntry } from "./labelBatcher.js";
 import { buildFilterRule, describeFilter, isBlockFilter, type FilterDraft } from "./filterRules.js";
+import {
+  applyLabelIds,
+  deserializeMailFilter,
+  isGmailSettingsScopeError,
+  mailFilterSearchQuery,
+  parseMailFilterDraft,
+  replaceGmailFilter,
+  serializeMailFilter,
+  verifiedForwardingAddresses,
+  type MailFilterView,
+} from "./gmailFilters.js";
 import { attachmentOverLimit, attachmentTooLargeMessage, MAX_ATTACHMENT_BYTES } from "./attachmentLimit.js";
 import { LabelOutbox, OutboxRunner, intentLabels, knownFromMessages, type ArchiveIntent, type IntentKind } from "./labelOutbox.js";
 import { notifyIntentEnqueued } from "./deviceSync/opsHook.js";
@@ -2821,6 +2832,186 @@ class SyncWorker {
     if (typeof id !== "string" || !id.trim()) return { ok: false, error: "Missing filter." };
     const result = await this.withSettingsClient((client) => client.deleteFilter(id.trim()));
     return result.ok ? { ok: true } : result;
+  }
+
+  /** Filters & forwarding for Settings. Missing scope is a reconnect prompt, not a raw 403. */
+  async listMailFilters(): Promise<
+    | { ok: true; filters: MailFilterView[]; forwarding: string[] }
+    | { ok: false; needsScope: true }
+    | { ok: false; error: string }
+  > {
+    const ready = await this.settingsClientIfGranted();
+    if (!ready.ok) return ready;
+    try {
+      const [filters, forwarding] = await Promise.all([
+        ready.client.listFilters(),
+        ready.client.listForwardingAddresses(),
+      ]);
+      const labels = this.cache.gmailLabels.map((label) => ({ id: label.id, name: label.name }));
+      return {
+        ok: true,
+        filters: filters.filter((filter) => filter.id).map((filter) => deserializeMailFilter(filter, labels)),
+        forwarding: verifiedForwardingAddresses(
+          forwarding.map((row) => ({
+            email: row.forwardingEmail ?? "",
+            verificationStatus: row.verificationStatus ?? "",
+          })),
+        ),
+      };
+    } catch (error) {
+      if (isGmailSettingsScopeError(error)) return { ok: false, needsScope: true };
+      console.log("[z8l] list mail filters:", messageOf(error));
+      return { ok: false, error: friendlyFilterError(error) };
+    }
+  }
+
+  async grantGmailSettings(): Promise<{ ok: true } | { ok: false; error: string }> {
+    try {
+      await grantScopes([GMAIL_SETTINGS_SCOPE]);
+      return { ok: true };
+    } catch (error) {
+      console.log("[z8l] grant gmail settings:", messageOf(error));
+      return { ok: false, error: friendlyFilterError(error) };
+    }
+  }
+
+  async countMailFilterMatches(draft: unknown): Promise<
+    | { ok: true; count: number }
+    | { ok: false; needsScope: true }
+    | { ok: false; error: string }
+  > {
+    const parsed = parseMailFilterDraft(draft);
+    const query = mailFilterSearchQuery(parsed);
+    if (!query) return { ok: true, count: 0 };
+    const ready = await this.settingsClientIfGranted();
+    if (!ready.ok) return "needsScope" in ready ? ready : { ok: true, count: 0 };
+    try {
+      const page = await ready.client.listMatchingMessages(query, 500);
+      return { ok: true, count: page.threadIDs.length };
+    } catch (error) {
+      if (isGmailSettingsScopeError(error)) return { ok: false, needsScope: true };
+      console.log("[z8l] count filter matches:", messageOf(error));
+      return { ok: false, error: "Couldn’t count matching threads." };
+    }
+  }
+
+  async saveMailFilter(
+    draft: unknown,
+    editId?: unknown,
+    applyExisting?: unknown,
+  ): Promise<
+    | { ok: true; warning?: string }
+    | { ok: false; needsScope: true }
+    | { ok: false; error: string }
+  > {
+    const parsed = parseMailFilterDraft(draft);
+    const rule = serializeMailFilter(parsed);
+    if ("error" in rule) return { ok: false, error: rule.error };
+    const ready = await this.settingsClientIfGranted();
+    if (!ready.ok) return ready;
+    try {
+      if (parsed.forward) {
+        const forwarding = verifiedForwardingAddresses(
+          (await ready.client.listForwardingAddresses()).map((row) => ({
+            email: row.forwardingEmail ?? "",
+            verificationStatus: row.verificationStatus ?? "",
+          })),
+        );
+        if (!forwarding.includes(parsed.forward)) {
+          return { ok: false, error: "Gmail requires verifying that forwarding address first." };
+        }
+      }
+      const id = typeof editId === "string" ? editId.trim() : "";
+      if (id) {
+        const replaced = await replaceGmailFilter({
+          create: () => ready.client.createFilterRule(rule),
+          deleteOld: () => ready.client.deleteFilter(id),
+        });
+        if (!replaced.ok) return { ok: false, error: replaced.error };
+        const applyWarning = applyExisting === true ? await this.tryApplyMailFilter(ready.client, parsed) : undefined;
+        if (!replaced.deletedOld) {
+          return {
+            ok: true,
+            warning: applyWarning ?? "Saved the new filter, but Gmail could not remove the old one.",
+          };
+        }
+        return applyWarning ? { ok: true, warning: applyWarning } : { ok: true };
+      }
+      await ready.client.createFilterRule(rule);
+      const applyWarning = applyExisting === true ? await this.tryApplyMailFilter(ready.client, parsed) : undefined;
+      return applyWarning ? { ok: true, warning: applyWarning } : { ok: true };
+    } catch (error) {
+      if (isGmailSettingsScopeError(error)) return { ok: false, needsScope: true };
+      console.log("[z8l] save mail filter:", messageOf(error));
+      return { ok: false, error: friendlyFilterError(error) };
+    }
+  }
+
+  async deleteMailFilter(id: unknown): Promise<
+    | { ok: true }
+    | { ok: false; needsScope: true }
+    | { ok: false; error: string }
+  > {
+    if (typeof id !== "string" || !id.trim()) return { ok: false, error: "Missing filter." };
+    const ready = await this.settingsClientIfGranted();
+    if (!ready.ok) return ready;
+    try {
+      await ready.client.deleteFilter(id.trim());
+      return { ok: true };
+    } catch (error) {
+      if (isGmailSettingsScopeError(error)) return { ok: false, needsScope: true };
+      console.log("[z8l] delete mail filter:", messageOf(error));
+      return { ok: false, error: friendlyFilterError(error) };
+    }
+  }
+
+  private async settingsClientIfGranted(): Promise<
+    | { ok: true; client: GmailAPIClient }
+    | { ok: false; needsScope: true }
+    | { ok: false; error: string }
+  > {
+    const session = tokenStore.load();
+    if (!session) return { ok: false, error: "Sign in with Google to manage filters." };
+    if (!session.scopes.includes(GMAIL_SETTINGS_SCOPE)) return { ok: false, needsScope: true };
+    try {
+      const token = await validAccessToken();
+      return { ok: true, client: new GmailAPIClient(token, { priority: Priority.interactive }) };
+    } catch (error) {
+      console.log("[z8l] gmail settings token:", messageOf(error));
+      return { ok: false, error: friendlyFilterError(error) };
+    }
+  }
+
+  private async tryApplyMailFilter(
+    client: GmailAPIClient,
+    draft: ReturnType<typeof parseMailFilterDraft>,
+  ): Promise<string | undefined> {
+    try {
+      await this.applyMailFilterToMatches(client, draft);
+      return undefined;
+    } catch (error) {
+      console.log("[z8l] apply mail filter:", messageOf(error));
+      return "Saved the filter, but matching conversations were not updated.";
+    }
+  }
+
+  private async applyMailFilterToMatches(
+    client: GmailAPIClient,
+    draft: ReturnType<typeof parseMailFilterDraft>,
+  ): Promise<void> {
+    const labels = applyLabelIds(draft);
+    if (labels.addLabelIds.length === 0 && labels.removeLabelIds.length === 0) return;
+    const query = mailFilterSearchQuery(draft);
+    if (!query) return;
+    const page = await client.listMatchingMessages(query, 2000);
+    if (page.threadIDs.length) this.echoes.note(page.threadIDs, labels.addLabelIds, labels.removeLabelIds);
+    for (let index = 0; index < page.messageIDs.length; index += 1000) {
+      await client.batchModifyMessages(
+        page.messageIDs.slice(index, index + 1000),
+        labels.addLabelIds,
+        labels.removeLabelIds,
+      );
+    }
   }
 
   /** True Block sender: Gmail filter that deletes their future mail. */

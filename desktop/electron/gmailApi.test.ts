@@ -297,6 +297,51 @@ test("mark-read filters list, create, and delete on settings/filters", async () 
   assert.equal(seen[2]!.url.pathname, "/gmail/v1/users/me/settings/filters/f%201");
 });
 
+test("forwardingAddresses.list reads users/me/settings/forwardingAddresses", async () => {
+  const seen: URL[] = [];
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async (input) => {
+      seen.push(new URL(String(input)));
+      return new Response(
+        JSON.stringify({
+          forwardingAddresses: [
+            { forwardingEmail: "receipts@acme.co", verificationStatus: "accepted" },
+            { forwardingEmail: "pending@acme.co", verificationStatus: "pending" },
+          ],
+        }),
+        { status: 200 },
+      );
+    },
+  });
+  const rows = await client.listForwardingAddresses();
+  assert.equal(seen[0]!.pathname, "/gmail/v1/users/me/settings/forwardingAddresses");
+  assert.equal(rows[0]?.forwardingEmail, "receipts@acme.co");
+  assert.equal(rows[1]?.verificationStatus, "pending");
+});
+
+test("a settings 403 with ACCESS_TOKEN_SCOPE_INSUFFICIENT keeps that reason", async () => {
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 403,
+            message: "Request had insufficient authentication scopes.",
+            status: "PERMISSION_DENIED",
+            details: [{ reason: "ACCESS_TOKEN_SCOPE_INSUFFICIENT" }],
+          },
+        }),
+        { status: 403 },
+      ),
+  });
+  await assert.rejects(() => client.listFilters(), (error: unknown) => {
+    assert.ok(error instanceof GmailAPIError);
+    assert.equal(error.status, 403);
+    assert.equal(error.reason, "ACCESS_TOKEN_SCOPE_INSUFFICIENT");
+    return true;
+  });
+});
+
 test("queryNeedsSpamTrash is true for in:trash, in:spam, and in:anywhere", () => {
   assert.equal(queryNeedsSpamTrash("in:trash hello"), true);
   assert.equal(queryNeedsSpamTrash("in:spam"), true);

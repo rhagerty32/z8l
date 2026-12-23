@@ -555,6 +555,7 @@ export type SettingsPreviewSection =
   | "theme"
   | "shortcuts"
   | "labels"
+  | "filters"
   | "integrations"
   | "review"
   | "sidebar"
@@ -581,6 +582,7 @@ const SETTINGS_PREVIEW_SECTIONS: SettingsPreviewSection[] = [
   "theme",
   "shortcuts",
   "labels",
+  "filters",
   "integrations",
   "review",
   "sidebar",

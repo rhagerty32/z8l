@@ -2527,6 +2527,7 @@ function paletteCommands(
     { id: "sidebar", title: "Sidebar" },
     { id: "shortcuts", title: "Keyboard shortcuts" },
     { id: "labels", title: "Labels" },
+    { id: "filters", title: "Filters & forwarding" },
     { id: "review", title: "Review Window" },
     { id: "integrations", title: "Plugins" },
     { id: "devices", title: "Devices" },

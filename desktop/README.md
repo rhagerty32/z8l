@@ -86,14 +86,15 @@ Create a **Desktop** OAuth client in Google Cloud Console. Do not use iOS or Web
 3. Add the same scopes as the Mac app:
    - `openid`, `email`, `profile`
    - `https://www.googleapis.com/auth/gmail.modify`
+   - `https://www.googleapis.com/auth/gmail.settings.basic`
    - `https://www.googleapis.com/auth/contacts.readonly`
    - `https://www.googleapis.com/auth/contacts.other.readonly`
 
    Sign-in asks for exactly these, for every user. Gmail push uses the same `gmail.modify` scope; it does not ask for Pub/Sub.
 
-   The first time you turn on **Mark new mail read**, z8l asks for one more scope so it can create a Gmail filter: `https://www.googleapis.com/auth/gmail.settings.basic`. Add that on the consent screen too. Sign-in itself does not ask for it.
+   `gmail.settings.basic` lets z8l read and write Gmail filters and list verified forwarding addresses. Accounts that signed in before this scope was added can reconnect from **Settings → Filters & forwarding**.
 
-   These are the narrowest scopes that cover every feature. `gmail.modify` is the smallest Gmail scope that can archive, label, trash, draft, and send; the two contacts scopes feed name and photo lookup; `profile` is the account name and picture.
+   These are the narrowest scopes that cover every feature. `gmail.modify` is the smallest Gmail scope that can archive, label, trash, draft, and send; `gmail.settings.basic` covers filters and forwarding; the two contacts scopes feed name and photo lookup; `profile` is the account name and picture.
 4. **APIs & Services → Credentials → Create credentials → OAuth client ID**
    - Application type: **Desktop app** (not iOS, not Web)
 5. Copy `desktop/.env.example` to `desktop/.env` and paste the client ID:

@@ -87,6 +87,8 @@ function shouldIgnoreEscape(target: EventTarget | null, root: HTMLElement | null
   if (document.querySelector(".label-color-picker")) return true;
   if (document.querySelector(".color-dial")) return true;
   if (root?.querySelector(".label-delete-dialog")) return true;
+  if (root?.querySelector(".filter-delete-dialog")) return true;
+  if (root?.querySelector(".settings-filters.is-editing")) return true;
   if (root?.querySelector(".settings-slash.is-editing")) return true;
   if (root?.querySelector(".settings-signature.is-armed")) return true;
   if (root?.querySelector(".settings-general.is-editing")) return true;
@@ -102,6 +104,7 @@ function shouldDeferSettingsTab(root: HTMLElement | null): boolean {
   if (isRecordingShortcut()) return true;
   if (document.querySelector(".label-color-picker")) return true;
   if (root?.querySelector(".label-delete-dialog")) return true;
+  if (root?.querySelector(".filter-delete-dialog")) return true;
   return false;
 }
 

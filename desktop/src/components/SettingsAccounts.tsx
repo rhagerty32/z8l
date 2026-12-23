@@ -227,7 +227,7 @@ export function SettingsAccounts({ state }: { state: AppState }) {
             ) : null}
         </section>
         {google && !preview ? <SettingsBackfill state={state} /> : null}
-        {google && !preview ? <SettingsMailbox state={state} /> : null}
+        {google && !preview ? <SettingsMailbox /> : null}
         <LocalSearchSetting />
         <DownloadFolderSetting />
       </div>

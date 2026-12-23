@@ -235,6 +235,7 @@ export type SettingsSection =
   | "theme"
   | "shortcuts"
   | "labels"
+  | "filters"
   | "integrations"
   | "review"
   | "sidebar"
@@ -260,6 +261,7 @@ const SETTINGS_SECTIONS = new Set<string>([
   "theme",
   "shortcuts",
   "labels",
+  "filters",
   "integrations",
   "review",
   "sidebar",

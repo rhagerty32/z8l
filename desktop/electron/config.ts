@@ -32,7 +32,7 @@ export function bundledAppIcon(name: string): string {
   ]);
 }
 
-/** Creating a filter (mark new mail read) needs this. Asked the first time, not on every sign-in. */
+/** Filters, forwarding addresses, and mark-new-mail-read. Sign-in asks for this with the other Gmail scopes. */
 export const GMAIL_SETTINGS_SCOPE = "https://www.googleapis.com/auth/gmail.settings.basic";
 
 const GMAIL_SCOPES = [
@@ -40,6 +40,7 @@ const GMAIL_SCOPES = [
   "email",
   "profile",
   "https://www.googleapis.com/auth/gmail.modify",
+  GMAIL_SETTINGS_SCOPE,
   "https://www.googleapis.com/auth/contacts.readonly",
   "https://www.googleapis.com/auth/contacts.other.readonly",
   // Calendar invites: the day view around an invite and Yes / Maybe / No (calendarApi.CALENDAR_EVENTS_SCOPE).

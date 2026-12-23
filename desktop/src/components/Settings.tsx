@@ -4,6 +4,7 @@ import { SettingsAccounts } from "./SettingsAccounts";
 import { SettingsGeneral } from "./SettingsGeneral";
 import { SettingsCompose } from "./SettingsCompose";
 import { SettingsIntegrations } from "./SettingsIntegrations";
+import { SettingsFilters } from "./SettingsFilters";
 import { SettingsLabels } from "./SettingsLabels";
 import { SettingsShortcuts } from "./SettingsShortcuts";
 import { SettingsSidebarPages } from "./SettingsSidebarPages";
@@ -31,6 +32,7 @@ export function Settings({ state }: { state: AppState }) {
       {state.settingsSection === "reading" ? <SettingsReading state={state} /> : null}
       {state.settingsSection === "shortcuts" ? <SettingsShortcuts /> : null}
       {state.settingsSection === "labels" ? <SettingsLabels state={state} /> : null}
+      {state.settingsSection === "filters" ? <SettingsFilters state={state} /> : null}
       {state.settingsSection === "integrations" ? <SettingsIntegrations /> : null}
       {state.settingsSection === "devices" ? (
         <Suspense

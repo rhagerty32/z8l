@@ -92,6 +92,7 @@ export type SettingsFindSection =
   | "theme"
   | "shortcuts"
   | "labels"
+  | "filters"
   | "integrations"
   | "review"
   | "sidebar"
@@ -147,6 +148,9 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "shortcuts", label: "What Copy writes", keywords: "copy thread link clipboard target" },
   { section: "sidebar", label: "Fold hidden categories into Inbox", keywords: "unified inbox fold hidden category categories primary promotions updates social forums" },
   { section: "labels", label: "Your labels", keywords: "tags color hotkey sidebar show hide" },
+  { section: "filters", label: "Filters & forwarding", keywords: "filters forwarding rules auto-forward archive spam" },
+  { section: "filters", label: "Verified forwarding addresses", keywords: "forwarding verify gmail settings" },
+  { section: "filters", label: "New filter", keywords: "filters rules archive spam auto-forward" },
   { section: "review", label: "Reviewer groups", keywords: "members reviewers" },
   { section: "review", label: "Default delay", keywords: "15 min 1 hr 3 hr until approved" },
   { section: "review", label: "Notify me on Send early votes", keywords: "vote notification" },
@@ -159,7 +163,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "integrations", label: "TickTick", keywords: "integrations ticktick todo task token" },
   { section: "stats", label: "Stats for nerds", keywords: "heatmap recipients hours volume emails per day activity" },
   { section: "accounts", label: "Google", keywords: "sign in sign out mailbox sync" },
-  { section: "accounts", label: "Filters", keywords: "filter rule block sender skip inbox mark read label delete automation" },
+  { section: "filters", label: "Filters", keywords: "filter rule block sender skip inbox mark read label delete automation forwarding" },
   { section: "accounts", label: "Vacation responder", keywords: "vacation auto reply out of office responder away" },
   { section: "accounts", label: "Local search", keywords: "search local hybrid semantic gmail index" },
   { section: "accounts", label: "Downloads", keywords: "download folder attachments save" },

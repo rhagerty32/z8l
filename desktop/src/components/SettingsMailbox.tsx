@@ -1,29 +1,18 @@
 import { useEffect, useState } from "react";
-import { desktopAPI, type FilterDraftWire, type VacationWire } from "../desktopApi";
+import { desktopAPI, type VacationWire } from "../desktopApi";
 import { settingsFindId } from "../settingsKeyboard";
-import type { AppState } from "../store";
-import { sidebarUserLabels } from "../todo";
+import { actions } from "../store";
 import { ToggleRow } from "./SettingsGeneral";
 
-/** Gmail filters + vacation responder, in Account settings. Gmail is the store; z8l is a form over it. */
+/** Vacation responder stays in Account settings. Filters live in Filters & forwarding. */
 
-type FilterRow = { id: string; description: string; block: boolean };
-
-export function SettingsMailbox({ state }: { state: AppState }) {
-  const [filters, setFilters] = useState<FilterRow[]>([]);
+export function SettingsMailbox() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [draft, setDraft] = useState<FilterDraftWire>({});
   const [vacation, setVacation] = useState<VacationWire | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
 
-  const reload = async () => {
-    const api = desktopAPI();
-    if (api?.listFilterRules) setFilters(await api.listFilterRules().catch(() => []));
-  };
-
   useEffect(() => {
-    void reload();
     const api = desktopAPI();
     void api?.vacationSettings?.().then((result) => {
       if (result.ok) setVacation(result.value);
@@ -37,10 +26,7 @@ export function SettingsMailbox({ state }: { state: AppState }) {
     try {
       const result = await fn();
       if (!result.ok) setError(result.error);
-      else {
-        setSaved(note);
-        await reload();
-      }
+      else setSaved(note);
     } catch (err) {
       setError(err instanceof Error ? err.message : "That didn't work.");
     } finally {
@@ -48,93 +34,18 @@ export function SettingsMailbox({ state }: { state: AppState }) {
     }
   };
 
-  const labels = sidebarUserLabels(state.gmailLabels).filter((label) => label.id.startsWith("Label_"));
-
   return (
     <>
-      <section className="account-settings-well" data-settings-find={settingsFindId("Filters")}>
+      <section className="account-settings-well">
         <div className="account-settings-section-head">
           <h3 className="account-settings-kicker">Filters</h3>
           <p className="account-settings-note">
-            Gmail filters run on new mail as it arrives, in every client. Blocking a sender is a
-            filter that deletes their mail.
+            Gmail filters and forwarding now live in{" "}
+            <button type="button" className="settings-cross-link" onClick={() => actions().selectSettingsSection("filters")}>
+              Filters & forwarding
+            </button>
+            .
           </p>
-        </div>
-        {filters.length > 0 ? (
-          <ul className="general-list">
-            {filters.map((filter) => (
-              <li key={filter.id}>
-                <span className="general-list-title">{filter.description}</span>
-                <button
-                  className="ghost-chip"
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(
-                      () => desktopAPI()!.deleteFilterRule!(filter.id),
-                      "Filter deleted.",
-                    )
-                  }
-                >
-                  Delete
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="account-settings-note">No filters yet, or Gmail settings access hasn't been granted.</p>
-        )}
-        <div className="pref-control-stack mailbox-form">
-          <input
-            className="settings-text-input"
-            aria-label="Filter from"
-            placeholder="From (email or domain)"
-            value={draft.from ?? ""}
-            onChange={(e) => setDraft({ ...draft, from: e.target.value })}
-          />
-          <input
-            className="settings-text-input"
-            aria-label="Filter subject"
-            placeholder="Subject contains"
-            value={draft.subject ?? ""}
-            onChange={(e) => setDraft({ ...draft, subject: e.target.value })}
-          />
-          <input
-            className="settings-text-input"
-            aria-label="Filter search terms"
-            placeholder="Search terms (Gmail syntax)"
-            value={draft.query ?? ""}
-            onChange={(e) => setDraft({ ...draft, query: e.target.value })}
-          />
-          <ToggleRow label="Skip inbox (archive)" on={Boolean(draft.skipInbox)} onChange={(on) => setDraft({ ...draft, skipInbox: on })} />
-          <ToggleRow label="Mark as read" on={Boolean(draft.markRead)} onChange={(on) => setDraft({ ...draft, markRead: on })} />
-          <ToggleRow label="Star it" on={Boolean(draft.star)} onChange={(on) => setDraft({ ...draft, star: on })} />
-          <ToggleRow label="Delete it" on={Boolean(draft.trash)} onChange={(on) => setDraft({ ...draft, trash: on })} />
-          <select
-            className="settings-text-input mailbox-select"
-            aria-label="Apply label"
-            value={draft.labelId ?? ""}
-            onChange={(e) => setDraft({ ...draft, labelId: e.target.value || undefined })}
-          >
-            <option value="">No label</option>
-            {labels.map((label) => (
-              <option key={label.id} value={label.id}>
-                Label: {label.name}
-              </option>
-            ))}
-          </select>
-          <button
-            className="primary-chip mailbox-submit"
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              void run(() => desktopAPI()!.createFilterRule!(draft), "Filter created.").then(() =>
-                setDraft({}),
-              )
-            }
-          >
-            Create filter
-          </button>
         </div>
       </section>
 

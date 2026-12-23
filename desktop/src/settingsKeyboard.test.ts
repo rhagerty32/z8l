@@ -55,6 +55,8 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsFindsMatching("integrations").length > 0, true);
   assert.equal(settingsFindsMatching("recovery")[0]?.label, "Sync plugin keys");
   assert.equal(settingsFindsMatching("recovery")[0]?.section, "integrations");
+  assert.equal(settingsFindsMatching("forwarding")[0]?.section, "filters");
+  assert.equal(settingsFindsMatching("auto-forward")[0]?.section, "filters");
 });
 
 test("a settings target id opens that row, and an old id follows the rename", () => {

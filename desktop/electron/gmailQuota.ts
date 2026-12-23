@@ -42,6 +42,7 @@ const FLAT_UNITS: Record<string, number> = {
   "settings.filters.create": 5,
   "settings.filters.delete": 5,
   "settings.filters.list": 1,
+  "settings.forwardingAddresses.list": 1,
   "settings.sendAs.list": 1,
   "settings.getVacation": 1,
   "settings.updateVacation": 5,

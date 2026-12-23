@@ -646,6 +646,49 @@ export type FilterDraftWire = {
   labelId?: string;
 };
 
+export type MailFilterDraftWire = {
+  from: string;
+  to: string;
+  subject: string;
+  includes: string;
+  excludes: string;
+  hasAttachment: boolean;
+  sizeComparison: "larger" | "smaller" | "";
+  sizeValue: string;
+  sizeUnit: "bytes" | "kb" | "mb";
+  addLabelIds: string[];
+  removeLabelIds: string[];
+  skipInbox: boolean;
+  markRead: boolean;
+  star: boolean;
+  neverSpam: boolean;
+  trash: boolean;
+  forward: string;
+};
+
+export type MailFilterPillWire = {
+  kind: "label" | "remove" | "action" | "forward";
+  text: string;
+};
+
+export type MailFilterViewWire = MailFilterDraftWire & {
+  id: string;
+  criteriaLine: string;
+  pills: MailFilterPillWire[];
+  addLabelNames: string[];
+  removeLabelNames: string[];
+};
+
+export type MailFilterListResult =
+  | { ok: true; filters: MailFilterViewWire[]; forwarding: string[] }
+  | { ok: false; needsScope: true }
+  | { ok: false; error: string };
+
+export type MailFilterWriteResult =
+  | { ok: true; warning?: string }
+  | { ok: false; needsScope: true }
+  | { ok: false; error: string };
+
 export type VacationWire = {
   enableAutoReply: boolean;
   responseSubject: string;
@@ -809,6 +852,18 @@ export type DesktopAPI = {
   listFilterRules?: () => Promise<{ id: string; description: string; block: boolean }[]>;
   createFilterRule?: (draft: FilterDraftWire) => Promise<{ ok: true } | { ok: false; error: string }>;
   deleteFilterRule?: (id: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+  listMailFilters?: () => Promise<MailFilterListResult>;
+  grantGmailSettings?: () => Promise<{ ok: true } | { ok: false; error: string }>;
+  countMailFilterMatches?: (
+    draft: MailFilterDraftWire,
+  ) => Promise<{ ok: true; count: number } | { ok: false; needsScope: true } | { ok: false; error: string }>;
+  saveMailFilter?: (
+    draft: MailFilterDraftWire,
+    editId?: string,
+    applyExisting?: boolean,
+  ) => Promise<MailFilterWriteResult>;
+  deleteMailFilter?: (id: string) => Promise<MailFilterWriteResult>;
+  openGmailForwardingSettings?: () => Promise<boolean>;
   blockSender?: (email: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   vacationSettings?: () => Promise<{ ok: true; value: VacationWire } | { ok: false; error: string }>;
   updateVacationSettings?: (settings: VacationWire) => Promise<{ ok: true } | { ok: false; error: string }>;

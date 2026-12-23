@@ -1051,6 +1051,19 @@ function registerIpc() {
   ipcMain.handle("z8l:list-filter-rules", () => syncWorker.listFilterRules());
   ipcMain.handle("z8l:create-filter-rule", (_event, draft: unknown) => syncWorker.createFilterRule(draft));
   ipcMain.handle("z8l:delete-filter-rule", (_event, id: unknown) => syncWorker.deleteFilterRule(id));
+  ipcMain.handle("z8l:list-mail-filters", () => syncWorker.listMailFilters());
+  ipcMain.handle("z8l:grant-gmail-settings", () => syncWorker.grantGmailSettings());
+  ipcMain.handle("z8l:count-mail-filter-matches", (_event, draft: unknown) => syncWorker.countMailFilterMatches(draft));
+  ipcMain.handle("z8l:save-mail-filter", (_event, draft: unknown, editId: unknown, applyExisting: unknown) =>
+    syncWorker.saveMailFilter(draft, editId, applyExisting),
+  );
+  ipcMain.handle("z8l:delete-mail-filter", (_event, id: unknown) => syncWorker.deleteMailFilter(id));
+  ipcMain.handle("z8l:open-gmail-forwarding-settings", () =>
+    shell.openExternal("https://mail.google.com/mail/u/0/#settings/fwdandpop").then(
+      () => true,
+      () => false,
+    ),
+  );
   ipcMain.handle("z8l:block-sender", (_event, email: unknown) => syncWorker.blockSender(email));
   ipcMain.handle("z8l:vacation-settings", () => syncWorker.vacationSettings());
   ipcMain.handle("z8l:update-vacation-settings", (_event, settings: unknown) =>

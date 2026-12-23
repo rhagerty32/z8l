@@ -9,6 +9,7 @@ test("sign-in asks for gmail, not pubsub", () => {
   const scopes = googleConfig.scopes;
   assert.ok(!scopes.some((scope) => scope.includes("pubsub")));
   assert.ok(scopes.includes("https://www.googleapis.com/auth/gmail.modify"));
+  assert.ok(scopes.includes("https://www.googleapis.com/auth/gmail.settings.basic"));
   const url = new URL(buildAuthorizationURL({ ...base, scopes }));
   assert.ok(!url.searchParams.get("scope")!.includes("pubsub"));
 });

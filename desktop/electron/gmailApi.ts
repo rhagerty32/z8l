@@ -29,6 +29,11 @@ export type GmailFilterRule = {
   action: Record<string, unknown>;
 };
 
+export type GmailForwardingAddress = {
+  forwardingEmail?: string;
+  verificationStatus?: string;
+};
+
 export type SendAsIdentity = {
   email: string;
   name: string;
@@ -789,6 +794,18 @@ export class GmailAPIClient {
     );
   }
 
+  /** Forwarding addresses on the account, including ones that are still pending. */
+  async listForwardingAddresses(): Promise<GmailForwardingAddress[]> {
+    const items = new URLSearchParams();
+    items.set("fields", "forwardingAddresses(forwardingEmail,verificationStatus)");
+    const body = await this.get<{ forwardingAddresses?: GmailForwardingAddress[] }>(
+      "users/me/settings/forwardingAddresses",
+      items,
+      gmailUnits("settings.forwardingAddresses.list"),
+    );
+    return body.forwardingAddresses ?? [];
+  }
+
   /**
    * True Block sender, the way Gmail web does it: a filter from that address
    * that skips the inbox and deletes. Existing mail is untouched.
@@ -1137,6 +1154,7 @@ type GoogleErrorEnvelope = {
     message?: string;
     status?: string;
     errors?: { reason?: string; message?: string }[];
+    details?: { reason?: string }[];
   };
 };
 
@@ -1147,8 +1165,12 @@ function parseGoogleError(text: string, status: number): { message: string; reas
     const envelope = JSON.parse(text) as GoogleErrorEnvelope;
     if (envelope.error?.message) message = envelope.error.message;
     reason = envelope.error?.errors?.find((entry) => entry.reason)?.reason;
+    if (!reason) reason = envelope.error?.details?.find((entry) => entry.reason)?.reason;
     if (!reason && envelope.error?.status === "RESOURCE_EXHAUSTED") {
       reason = "rateLimitExceeded";
+    }
+    if (!reason && envelope.error?.status === "PERMISSION_DENIED") {
+      reason = "insufficientPermissions";
     }
   } catch {
     /* keep text */

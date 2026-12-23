@@ -1,4 +1,4 @@
-import { BookOpen, ChartColumn, CircleUser, Keyboard, List, PanelLeft, PenLine, Plug, SlidersHorizontal, Smartphone, SunMoon, Tag, Users } from "lucide-react";
+import { BookOpen, ChartColumn, CircleUser, Funnel, Keyboard, List, PanelLeft, PenLine, Plug, SlidersHorizontal, Smartphone, SunMoon, Tag, Users } from "lucide-react";
 import { settingsFindId, settingsFindsMatching, settingsQueryMatches, type SettingsFind } from "../settingsKeyboard";
 import { actions, type AppState, type SettingsSection } from "../store";
 
@@ -11,6 +11,7 @@ export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: 
   { id: "sidebar", label: "Sidebar", keywords: "pages tabs hide show feed paper trail unread waiting sent drafts spam trash labels reorder unified inbox fold hidden categories promotions updates social forums", icon: PanelLeft },
   { id: "shortcuts", label: "Keyboard shortcuts", keywords: "keyboard rebind chords keys copy writes", icon: Keyboard },
   { id: "labels", label: "Labels", keywords: "tags color hotkey sidebar show hide", icon: Tag },
+  { id: "filters", label: "Filters & forwarding", keywords: "filters forwarding rules auto-forward archive spam", icon: Funnel },
   { id: "review", label: "Review Window", keywords: "reviewers delay quiet hours", icon: Users },
   { id: "integrations", label: "Plugins", keywords: "integrations slack hubspot grok Muse linear issue ticktick todo", icon: Plug },
   { id: "devices", label: "Devices", keywords: "phone sync pair pairing qr iphone mobile transfer wifi lan unpair", icon: Smartphone },

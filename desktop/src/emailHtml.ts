@@ -2,7 +2,7 @@ import { BoundedCache } from "./boundedCache.ts";
 import { remoteImagesAllowed } from "./remoteImages.ts";
 import { editorPlainText } from "./editorSettings.ts";
 import { isMentionLink, mentionAddress, MENTION_CLASS } from "./mentions.ts";
-import { isRichLayoutEmail, type RichLayoutHints } from "./emailLayout.ts";
+import { isRichLayoutEmail, marketingHitCount, type RichLayoutHints } from "./emailLayout.ts";
 import { htmlToText, peelDisplayChrome, peelEmail, peelPlainSignature, type PeelHints } from "./emailPeel.ts";
 import type { Message } from "./types.ts";
 
@@ -129,15 +129,25 @@ export function looksLikeHtml(value: string): boolean {
   return /<[a-z][\s\S]*>/i.test(value);
 }
 
-/** Designed posters stay cards. A mail that peels to text sits in a normal bubble. */
+/**
+ * Designed posters stay cards. A mail that peels to a data table sits in a
+ * normal bubble. Transactional templates (login notices, receipts) keep the
+ * card even when the only image was a header logo the bubble would drop.
+ */
 export function messageUsesRichPreview(message: Message, subject?: string): boolean {
   const html = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
   if (!html) return false;
-  if (!isRichLayoutEmail(html, { subject, plainBody: message.body, from: message.from })) return false;
+  const hints = { subject, plainBody: message.body, from: message.from };
+  if (!isRichLayoutEmail(html, hints)) return false;
   const peeled = messageBubbleHtml(message);
   if (!peeled.trim()) return false;
+  if (/<img[\s>/]/i.test(peeled)) return true;
   // A data table stays in the note. It does not put the note on a card.
-  return /<img[\s>/]/i.test(peeled);
+  if (/z8l-grid/.test(peeled)) return false;
+  // Marketing letters peel to text. Designed notifications keep the card.
+  const haystack = `${subject ?? ""}\n${hints.plainBody ?? ""}\n${htmlToText(html)}`;
+  if (marketingHitCount(haystack) >= 1) return false;
+  return true;
 }
 
 /** Strip Gmail/Outlook layout so a message can sit in a chat bubble. */

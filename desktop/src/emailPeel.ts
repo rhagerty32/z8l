@@ -250,13 +250,29 @@ export function htmlToText(html: string): string {
   value = value.length > 200_000 ? value.slice(0, 200_000) : value;
   value = value.replace(/<script[\s\S]*?<\/script>/gi, "");
   value = value.replace(/<style[\s\S]*?<\/style>/gi, "");
+  value = value.replace(/<!--[\s\S]*?-->/g, " ");
+  // Angle-bracket emails (`<ada@example.com>`) are not tags.
+  const hasMarkup = /<\/?[a-z][a-z0-9]*(?:\s|\/|>)/i.test(value);
+  const holes: string[] = [];
+  value = value.replace(/<(pre|textarea)\b[\s\S]*?<\/\1>/gi, (block) => {
+    holes.push(block);
+    return `\u0000PRE${holes.length - 1}\u0000`;
+  });
+  // Word/Outlook wrap inside inline tags. Those source newlines are spaces, not paragraphs.
+  // Plain text (forwards, pasted bodies) must keep its own line breaks.
+  if (hasMarkup) value = value.replace(/[\r\n]+/g, " ");
+  value = value.replace(/\u0000PRE(\d+)\u0000/g, (_, index) => holes[Number(index)] ?? "");
   value = value.replace(/<br\s*\/?>/gi, "\n");
   value = value.replace(/<\/p>/gi, "\n");
   value = value.replace(/<\/div>/gi, "\n");
+  value = value.replace(/<\/h[1-6]>/gi, "\n");
+  value = value.replace(/<\/t[dh]>/gi, "\n");
   value = value.replace(/<\/tr>/gi, "\n");
   value = value.replace(/<\/li>/gi, "\n");
   value = value.replace(/<[^>]+>/g, "");
-  return decodeHtmlEntities(value).replace(/\u00a0/g, " ");
+  return decodeHtmlEntities(value)
+    .replace(/\u00a0/g, " ")
+    .replace(/[^\S\n]+/g, " ");
 }
 
 export function looksLikeHtml(value: string): boolean {

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { desktopAPI } from "./desktopApi";
+import { setPosthogCapturing } from "./lib/posthog";
 import { isValidEmail, normalizeEmail } from "./teamAlignment";
 import {
   THREAD_DENSITIES,
@@ -158,6 +159,8 @@ export type AppPrefs = {
   crashReportsEnabled: boolean;
   /** Opt-in aggregate usage statistics. Off unless the user turns it on. */
   usageStatsEnabled: boolean;
+  /** Opt-in PostHog analytics, errors, performance, and sampled replay. Off unless the user turns it on. */
+  posthogEnabled: boolean;
   /** Telemetry disclosure version the user last answered. 0 = never asked. */
   telemetryConsentVersion: number;
 };
@@ -228,6 +231,7 @@ export const PREF_KEYS = {
   composerDuringPreview: "z8l.composerDuringPreview",
   crashReportsEnabled: "z8l.crashReportsEnabled",
   usageStatsEnabled: "z8l.usageStatsEnabled",
+  posthogEnabled: "z8l.posthogEnabled",
   telemetryConsentVersion: "z8l.telemetryConsentVersion",
 } as const;
 
@@ -345,11 +349,12 @@ const DEFAULTS: AppPrefs = {
   composerDuringPreview: true,
   crashReportsEnabled: false,
   usageStatsEnabled: false,
+  posthogEnabled: false,
   telemetryConsentVersion: 0,
 };
 
 const listeners = new Set<() => void>();
-let publishedTelemetry: { crash: boolean; usage: boolean } | null = null;
+let publishedTelemetry: { crash: boolean; usage: boolean; posthog: boolean } | null = null;
 let prefs: AppPrefs = loadPrefs();
 publishMailWatchPrefs(prefs);
 publishTelemetryPrefs(prefs);
@@ -509,6 +514,7 @@ function loadPrefs(): AppPrefs {
     composerDuringPreview: readBool(PREF_KEYS.composerDuringPreview, DEFAULTS.composerDuringPreview),
     crashReportsEnabled: readBool(PREF_KEYS.crashReportsEnabled, DEFAULTS.crashReportsEnabled),
     usageStatsEnabled: readBool(PREF_KEYS.usageStatsEnabled, DEFAULTS.usageStatsEnabled),
+    posthogEnabled: readBool(PREF_KEYS.posthogEnabled, DEFAULTS.posthogEnabled),
     telemetryConsentVersion: readConsentVersion(),
   };
 }
@@ -767,6 +773,7 @@ function commit(next: AppPrefs) {
   persistBool(PREF_KEYS.composerDuringPreview, next.composerDuringPreview);
   persistBool(PREF_KEYS.crashReportsEnabled, next.crashReportsEnabled);
   persistBool(PREF_KEYS.usageStatsEnabled, next.usageStatsEnabled);
+  persistBool(PREF_KEYS.posthogEnabled, next.posthogEnabled);
   persistNumber(PREF_KEYS.telemetryConsentVersion, next.telemetryConsentVersion);
   applyListChrome(next);
   publishMailWatchPrefs(next);
@@ -788,9 +795,18 @@ function publishMailWatchPrefs(next: AppPrefs) {
 function publishTelemetryPrefs(next: AppPrefs) {
   const crash = next.crashReportsEnabled;
   const usage = next.usageStatsEnabled;
-  if (publishedTelemetry?.crash === crash && publishedTelemetry?.usage === usage) return;
-  publishedTelemetry = { crash, usage };
+  const posthog = next.posthogEnabled;
+  if (
+    publishedTelemetry?.crash === crash &&
+    publishedTelemetry?.usage === usage &&
+    publishedTelemetry?.posthog === posthog
+  ) {
+    return;
+  }
+  const posthogChanged = publishedTelemetry != null && publishedTelemetry.posthog !== posthog;
+  publishedTelemetry = { crash, usage, posthog };
   if (typeof window === "undefined") return;
+  if (posthogChanged) void setPosthogCapturing(posthog);
   const api = desktopAPI();
   if (!api) return;
   // Main's handler is a no-op for unchanged toggles, so the first publish

@@ -13,6 +13,7 @@ import {
   useIntegrations,
 } from "../integrations";
 import { eventMatchesShortcut, formatShortcutLabel, getBinding } from "../shortcuts";
+import { capturePluginUsed } from "../lib/posthog";
 import { actions } from "../store";
 import type { Conversation } from "../types";
 import { openPluginModal, pluginModalSnapshot, subscribePluginModal } from "../pluginModal";
@@ -252,6 +253,7 @@ export function GrokBotSendModal({
         return;
       }
       clearGrokAuthRejection();
+      capturePluginUsed("grok");
       finish();
     } finally {
       sending.current = false;

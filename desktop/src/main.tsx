@@ -24,6 +24,7 @@ import { installUnclaimedOsFileDrop } from "./attachmentDrop";
 import { installOsFileDragGuard } from "./localFileDrop";
 import { installProfile } from "./profile";
 import { installGridPinch } from "./gridPinch";
+import { schedulePosthogInit } from "./lib/posthog";
 
 initScrollFade();
 installOsFileDragGuard();
@@ -45,6 +46,8 @@ createRoot(document.getElementById("root")!).render(
     </TooltipProvider>
   </ErrorBoundary>,
 );
+
+schedulePosthogInit();
 
 // Settings, Slack, HubSpot and the viewers are separate chunks. Fetch them once the first
 // screen has painted so their first open is instant without costing startup time.

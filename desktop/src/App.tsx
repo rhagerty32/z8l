@@ -65,6 +65,7 @@ import { PluginModalsHost } from "./components/PluginModals";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { TelemetryConsentModal } from "./components/TelemetryConsentModal";
 import { shouldShowTelemetryConsent } from "./telemetryConsent";
+import { captureScreenViewed } from "./lib/posthog";
 import { closeRenameDialog, getRenameDialog } from "./renameDialog";
 import { ThreadActionPicker } from "./components/ThreadActionPicker";
 import { ConversationList } from "./components/ConversationList";
@@ -179,7 +180,7 @@ function readingPaneArrow(event: KeyboardEvent): boolean {
   return focusMessageByDelta(event.key === "ArrowDown" ? 1 : -1);
 }
 
-const APP_KEYS = ["account", "uiPreview", "settingsOpen", "spacesOpen", "contactPageEmail", "conversations", "composing", "selectedID", "electron", "google", "accountUnread", "labelCounts"] as const;
+const APP_KEYS = ["account", "uiPreview", "settingsOpen", "spacesOpen", "contactPageEmail", "conversations", "composing", "selectedID", "electron", "google", "accountUnread", "labelCounts", "search"] as const;
 
 export function App() {
   const state = useAppPick(APP_KEYS);
@@ -210,6 +211,23 @@ export function App() {
   const popped = popThreadQuery();
 
   useEffect(() => installViewHistory(), []);
+
+  const screenName = state.settingsOpen
+    ? "settings"
+    : state.composing
+      ? "composer"
+      : paletteOpen || state.search
+        ? "search"
+        : state.spacesOpen
+          ? "spaces"
+          : state.contactPageEmail
+            ? "contact"
+            : state.selectedID
+              ? "thread"
+              : "inbox";
+  useEffect(() => {
+    captureScreenViewed(screenName);
+  }, [screenName]);
 
   useEffect(() => installThreadTrail(runHistory), []);
 

@@ -3,6 +3,7 @@ import { useAppPrefs } from "./appPrefs";
 import { appleIntelligenceFeatureEnabled } from "./appleIntelligencePrefs";
 import { desktopAPI, type DictationModelStatus, type DictationUiEvent } from "./desktopApi";
 import { DICTATION_LEVEL_COUNT, noteDictationLevel, startDictationMic } from "./dictationAudio";
+import { captureDictationUsed } from "./lib/posthog";
 
 const IDLE_TITLE = "Dictate";
 
@@ -237,6 +238,9 @@ export function useComposerDictation(options: {
         setTitle(result?.help || "Dictation is not available.");
         return;
       }
+      void api.dictationModelStatus?.().then((status) => {
+        captureDictationUsed(status?.engine ?? "apple");
+      }).catch(() => captureDictationUsed("apple"));
       try {
         const stopMic = await startDictationMic((samples) => {
           if (token !== generation.current) return;

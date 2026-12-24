@@ -13,6 +13,7 @@ import {
 } from "../integrations";
 import { eventMatchesShortcut, formatShortcutLabel, getBinding } from "../shortcuts";
 import { actions } from "../store";
+import { capturePluginUsed } from "../lib/posthog";
 import type { Conversation } from "../types";
 import { openPluginModal, pluginModalSnapshot, subscribePluginModal } from "../pluginModal";
 function MuseSentMark() {
@@ -180,6 +181,7 @@ export function MuseSendModal({
         return;
       }
       clearMuseAuthRejection();
+      capturePluginUsed("muse");
       finish();
     } finally {
       sending.current = false;

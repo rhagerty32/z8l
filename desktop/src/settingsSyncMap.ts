@@ -58,6 +58,7 @@ export const DEVICE_LOCAL_MAC_KEYS = [
   "z8l.composerDuringPreview",
   "z8l.crashReportsEnabled",
   "z8l.usageStatsEnabled",
+  "z8l.posthogEnabled",
   "z8l.telemetryConsentVersion",
   "z8l.backfill",
   "z8l.mailSearchRecent",

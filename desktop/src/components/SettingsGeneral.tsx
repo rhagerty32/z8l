@@ -403,6 +403,18 @@ export function SettingsGeneral({ state }: { state: AppState }) {
           }
         />
 
+        <GeneralSection
+          kicker="Analytics & crash diagnostics"
+          note="Off unless you turn it on. When on, z8l sends anonymous product events, performance timings, and scrubbed crash details. A masked session recording starts for 10% of sessions, or immediately after an error. Email addresses, subjects, message content, and raw thread URLs never leave this Mac. Nothing is sent while this is off."
+          extra={
+            <PrefSwitch
+              label="Share analytics and crash diagnostics"
+              on={prefs.posthogEnabled}
+              onChange={(on) => patchAppPrefs({ posthogEnabled: on })}
+            />
+          }
+        />
+
         <SettingsGroupHead title="Mailboxes" />
 
         <GeneralSection

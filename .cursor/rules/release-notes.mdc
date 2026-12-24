@@ -1,0 +1,22 @@
+---
+description: GitHub Releases on rhagerty32/z8l need user-facing notes — z8l.email/releases publishes them to end users
+alwaysApply: true
+---
+
+# User-facing GitHub Release notes
+
+`z8l.email/releases` auto-syncs directly from GitHub Releases on `rhagerty32/z8l`. Every release note is published directly to end users.
+
+When you create or edit a GitHub Release, write notes for people who use z8l.
+
+Every GitHub Release must include a short user-facing title and a 1-sentence plain-language summary, followed by structured sections that use only the headings that apply: `## New`, `## Improved`, and `## Fixed`.
+
+Each bullet uses a bold lead-in phrase, then a concise, descriptive end-user explanation of what changed and why it helps.
+
+Example:
+
+```
+- **Flag parsing issue.** Right-click any message bubble to report one that displayed wrong.
+```
+
+Use plain language for end users. **Do not** include backend vendor or infra names (for example Supabase, Cloudflare, PostgREST, pg_cron, Deno, Worker, APNs, Vercel, SQLite), internal file paths, function or table names, PR or ticket numbers, or git commit hashes.

@@ -531,6 +531,39 @@ test("a brand line and middot download rows peel with the copyright footer", () 
   assert.match(peeled.signature, /Cesar Chavez/);
 });
 
+test("a sentence that mentions someone else's email is not a signature card", () => {
+  const peeled = peelPlainSignature(
+    [
+      "Alex,",
+      "Please look for that from my jlee@example.com email.",
+      "Thank you,",
+      "Jordan",
+      "Example Arbitration Administrator",
+    ].join("\n"),
+    {
+      senderName: "Jordan B",
+      senderEmail: "jordan@example-arb.com",
+      knownSignature: "Thank you,\nJordan Bagdon\nExample Arbitration Administrator",
+    },
+  );
+  assert.match(peeled.body, /from my jlee@example\.com email/);
+  assert.doesNotMatch(peeled.signature, /jlee@example\.com/);
+  assert.match(peeled.signature, /Thank you/);
+  assert.match(peeled.signature, /Jordan/);
+
+  const wrapped = peelPlainSignature(
+    [
+      "Please look for that from my",
+      "jlee@example.com email.",
+      "Thank you,",
+      "Jordan",
+    ].join("\n"),
+    { senderName: "Jordan B", senderEmail: "jordan@example-arb.com" },
+  );
+  assert.match(wrapped.body, /from my jlee@example\.com email/);
+  assert.doesNotMatch(wrapped.signature, /jlee@example\.com/);
+});
+
 test("Acme Partners is a company, Suite 400 is an address, and both phones are kept", () => {
   const profile = parseProfile(
     ["Ella Steinhilber", "Acme Partners", "Suite 400", "Mobile: (617) 555-0100", "Office: (617) 555-0199"].join("\n"),

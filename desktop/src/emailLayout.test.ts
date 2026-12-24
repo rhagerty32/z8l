@@ -69,3 +69,26 @@ test("a reply that only quotes a poster stays a chat bubble", () => {
   `;
   assert.equal(isRichLayoutEmail(html, { subject: "Re: credit usage", from: "ryan@hagerty.com" }), false);
 });
+
+test("an MJML login notice is a designed HTML email", () => {
+  const html = `
+    <div class="mj-column-per-100 outlook-group-fix" style="width:100%">
+      <table role="presentation" width="100%">
+        <tr><td>
+          <table role="presentation"><tr><td>
+            <img alt="ExampleCo" src="https://cdn.example.test/logo-light.png" width="63" height="24">
+          </td></tr></table>
+        </td></tr>
+        <tr><td>
+          <h1>We've noticed a new login</h1>
+          <p>Hi Alex Rivera,</p>
+          <p>We're notifying you of a new login to your Example Account.</p>
+        </td></tr>
+      </table>
+    </div>
+  `;
+  assert.equal(
+    isRichLayoutEmail(html, { subject: "New login to your Example Account", from: "noreply@example.test" }),
+    true,
+  );
+});

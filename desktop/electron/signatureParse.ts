@@ -1046,6 +1046,15 @@ function reflowSignatureLines(lines: string[]): string[] {
       out[out.length - 1] = `${prior} ${line}`.trim();
       continue;
     }
+    // Word wraps a mailto so "from my" and "name@x.com email." land on two lines.
+    if (
+      prior &&
+      !/[.!?:"']$/.test(prior) &&
+      /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i.test(line)
+    ) {
+      out[out.length - 1] = `${prior} ${line}`.trim();
+      continue;
+    }
     out.push(line);
   }
   return out;
@@ -1173,6 +1182,8 @@ function isWebsite(line: string): boolean {
 
 function isEmailLine(line: string, senderEmail: string): boolean {
   if (line.split(/\s+/).length > 6) return false;
+  // "from my name@x.com email." is a sentence, not a contact card.
+  if (looksLikeSentence(line) || looksLikeProse(line)) return false;
   const match = line.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
   if (!match) return false;
   return match[0].toLowerCase() === senderEmail.toLowerCase() || line.split(/\s+/).length <= 4;
@@ -1385,9 +1396,12 @@ function messageBeforeTable(html: string): string {
 }
 
 function htmlToPlain(html: string): string {
-  const value = promoteAltText(html)
+  let value = promoteAltText(html)
     .replace(/<script[\s\S]*?<\/script>/gi, "")
     .replace(/<style[\s\S]*?<\/style>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, " ");
+  value = value.replace(/[\r\n]+/g, " ");
+  value = value
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/p>/gi, "\n")
     .replace(/<\/div>/gi, "\n")
@@ -1395,7 +1409,9 @@ function htmlToPlain(html: string): string {
     .replace(/<\/tr>/gi, "\n")
     .replace(/<\/li>/gi, "\n")
     .replace(/<[^>]+>/g, "");
-  return decodeBasic(value).replace(/\u00a0/g, " ");
+  return decodeBasic(value)
+    .replace(/\u00a0/g, " ")
+    .replace(/[^\S\n]+/g, " ");
 }
 
 function decodeBasic(value: string): string {

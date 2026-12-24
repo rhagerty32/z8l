@@ -244,7 +244,7 @@ test("a data table stays a grid inside the message, and a layout table does not"
       <tr><td>1045. Tradewind Resorts</td><td>5%</td><td>—</td></tr>
       <tr><td>1046. DoubleTree New Bern</td><td>10%</td><td>—</td></tr>
     </table>
-    <table><tr><td>Thanks!</td></tr></table>
+    <table><tr><td>See the rates above.</td></tr></table>
   `);
   const doc = new DOMParser().parseFromString(html, "text/html");
   const grid = doc.querySelector("table.z8l-grid");
@@ -255,7 +255,7 @@ test("a data table stays a grid inside the message, and a layout table does not"
   assert.equal(grid?.querySelector("tr")?.className, "z8l-grid-head");
   assert.match(grid?.textContent ?? "", /Tradewind Resorts/);
   assert.equal(doc.querySelectorAll("table").length, 1);
-  assert.match(html, /Thanks!/);
+  assert.match(html, /See the rates above/);
 });
 
 test("a stripe layout table stays text, and the dispute fields stay a grid", () => {
@@ -605,6 +605,70 @@ test("an Outlook receipt bubble keeps the letter and drops the brand footer", ()
   assert.doesNotMatch(bubble, /SpaceXSI/);
   assert.doesNotMatch(bubble, /Download Cursor/);
   assert.doesNotMatch(bubble, /Cesar Chavez/);
+});
+
+test("an MJML login notice stays a rich HTML card even after the logo peels away", () => {
+  const html = `
+    <!--[if mso]><o:PixelsPerInch>96</o:PixelsPerInch><![endif]-->
+    <div style="display:none;max-height:0;overflow:hidden;">Your Example Account has been accessed from a new IP address</div>
+    <div class="mj-column-per-100 outlook-group-fix" style="max-width:600px">
+      <table align="center" role="presentation" style="width:100%">
+        <tr><td>
+          <table role="presentation"><tr><td>
+            <img alt="ExampleCo" src="https://cdn.example.test/logo-light.png" width="63" height="24">
+          </td></tr></table>
+        </td></tr>
+        <tr><td>
+          <h1>We've noticed a new login</h1>
+          <p>Hi Alex Rivera,</p>
+          <p>We're notifying you by email of a new login to your Example Account.</p>
+          <p><strong>IP address:</strong> 203.0.113.50</p>
+          <p>If you notice any suspicious activity, please <a href="https://accounts.example.test/change-password">change your password</a>.</p>
+        </td></tr>
+        <tr><td>ExampleCo Team</td></tr>
+      </table>
+    </div>
+  `;
+  const message = {
+    id: "login-notice",
+    from: "noreply@example.test",
+    body: "We've noticed a new login",
+    htmlBody: html,
+  } as Message;
+  assert.equal(isRichLayoutEmail(html, { subject: "New login to your Example Account", from: message.from }), true);
+  assert.equal(messageUsesRichPreview(message, "New login to your Example Account"), true);
+  assert.match(messageBubbleHtml(message), /We've noticed a new login/);
+  assert.match(messageBubbleHtml(message), /change your password/);
+});
+
+test("a usage table stays a grid, including the data row under a support footer", () => {
+  const html = [
+    "<p>This is an automated notification for account: EXAMPLECO.</p>",
+    "<p>The following wireless sim(s) has surpassed the preset current billing month threshold:</p>",
+    '<table cellspacing="0" cellpadding="0" style="border-collapse:collapse">',
+    '<tr style="background-color:#f2f2f2">',
+    "<th>SIM Number</th><th>Data Plan</th><th>Data Usage (MB)</th><th>Monthly Threshold (MB)</th>",
+    "</tr>",
+    "<tr>",
+    "<td>89148000000000000000</td><td>Example Plan 4 - Carrier GB</td><td>8250.02</td><td>8000.00</td>",
+    "</tr>",
+    "</table>",
+    "<p>Example Wireless Technical Support<br>800-555-0100 (Option 3)</p>",
+  ].join("");
+  const bubble = emailHtmlForBubble(html, {
+    senderName: "Example Wireless Alert",
+    senderEmail: "alert@example-wireless.com",
+    knownSignature: "Example Wireless Technical Support\n800-555-0100 (Option 3)",
+    peelSignature: true,
+  });
+  const doc = new DOMParser().parseFromString(bubble, "text/html");
+  const grid = doc.querySelector("table.z8l-grid");
+  assert.ok(grid);
+  assert.equal(grid?.querySelectorAll("tr").length, 2);
+  assert.match(grid?.textContent ?? "", /SIM Number/);
+  assert.match(grid?.textContent ?? "", /89148000000000000000/);
+  assert.match(grid?.textContent ?? "", /8250\.02/);
+  assert.doesNotMatch(bubble, /800-555-0100/);
 });
 
 test("plain shared text drops the signature and the extra outlook breaks", () => {

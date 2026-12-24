@@ -149,6 +149,8 @@ function detectRichLayout(html: string, hints?: RichLayoutHints): boolean {
   const logoHero = hasLogoHero(images);
   // A designed poster is real HTML even when the from-address looks like a person.
   if (isPosterLayout(root, images)) return true;
+  // MJML / Outlook-framework templates are documents, not chat bubbles.
+  if (isMjmlTemplate(source, presentationTables, nestedDepth)) return true;
 
   const fullText = (root.textContent ?? "").replace(/\s+/g, " ").trim();
   const text = stripQuotedHistory(fullText);
@@ -284,6 +286,13 @@ function countBgcolors(root: Element): number {
     if (bg && !/transparent|inherit|none/i.test(bg)) n += 1;
   }
   return n;
+}
+
+/** MJML columns plus a presentation table — a designed notification, not a reply. */
+function isMjmlTemplate(source: string, presentationTables: number, nestedDepth: number): boolean {
+  if (presentationTables < 1) return false;
+  if (!/\bmj-column-[\w-]+|outlook-group-fix/i.test(source)) return false;
+  return nestedDepth >= 2 || presentationTables >= 2;
 }
 
 /** Logo plus hero, or a stack of tracked images. A presentation table alone is layout, not a poster. */

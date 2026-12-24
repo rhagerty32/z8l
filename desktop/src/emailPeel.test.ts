@@ -552,3 +552,39 @@ test("peelEmail returns the remembered result for the same body and hints", () =
   assert.notEqual(peelEmail(body, { ...hints, peelSignature: false }), first);
   assert.notEqual(peelEmail(`${body} `, hints), first);
 });
+
+test("htmlToText keeps a wrapped mailto sentence on one line and splits table cells", () => {
+  const sentence = htmlToText(
+    `<p>Please look for that from my <a href="mailto:jlee@example.com">\njlee@example.com</a> email.</p>`,
+  );
+  assert.match(sentence, /from my jlee@example\.com email/);
+  assert.doesNotMatch(sentence, /from my\s*\n/);
+
+  const cells = htmlToText(
+    "<table><tr><th>SIM Number</th><th>Data Plan</th></tr><tr><td>89148000000000000000</td><td>Example Plan</td></tr></table>",
+  );
+  assert.match(cells, /SIM Number\s*\n\s*Data Plan/);
+  assert.match(cells, /89148000000000000000\s*\n\s*Example Plan/);
+  assert.doesNotMatch(htmlToText("<!--[if mso]><o:PixelsPerInch>96</o:PixelsPerInch><![endif]-->Hi"), /96/);
+});
+
+test("an email address inside a sentence is not peeled as a signature", () => {
+  const html = [
+    '<p class="MsoNormal">Alex,</p>',
+    '<p class="MsoNormal">Please look for that from my <a href="mailto:jlee@example.com">',
+    "jlee@example.com</a> email.</p>",
+    '<p class="MsoNormal">Thank you,</p>',
+    '<p class="MsoNormal">Jordan</p>',
+    '<p class="MsoNormal">Example Arbitration Administrator</p>',
+  ].join("");
+  const peeled = peelEmail(html, {
+    senderName: "Jordan B",
+    senderEmail: "jordan@example-arb.com",
+    knownSignature: "Thank you,\n\n\nJordan Bagdon\n\nExample Arbitration Administrator",
+  });
+  assert.match(peeled.visibleText, /from my jlee@example\.com email/);
+  assert.match(peeled.visibleHtml, /jlee@example\.com/);
+  assert.doesNotMatch(peeled.signature, /jlee@example\.com/);
+  assert.match(peeled.signature, /Thank you/);
+  assert.match(peeled.signature, /Jordan/);
+});

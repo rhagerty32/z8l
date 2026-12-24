@@ -6,7 +6,7 @@ import { GmailSync, GmailSyncError } from "./gmailSync.js";
 import { WriteEchoes } from "./historyEchoes.js";
 import { LabelBatcher, type BatchExecutor } from "./labelBatcher.js";
 import type { GmailHistoryRecord } from "./gmailApi.js";
-import { DEFAULT_LIMITS, GmailLimiter, gmailUnits, Priority } from "./gmailQuota.js";
+import { DEFAULT_LIMITS, GMAIL_MINUTE_UNITS, GmailLimiter, gmailUnits, Priority } from "./gmailQuota.js";
 import { FakeClock, jsonResponse } from "./testSupport.js";
 
 /**
@@ -15,7 +15,7 @@ import { FakeClock, jsonResponse } from "./testSupport.js";
  * table, Z8L_QUOTA_JSON=/path to save it.
  */
 
-const PER_MINUTE_LIMIT = 6000;
+const PER_MINUTE_LIMIT = GMAIL_MINUTE_UNITS;
 const rows: Record<string, unknown>[] = [];
 
 function mockThread(id: string, label = "INBOX") {
@@ -107,7 +107,7 @@ function record(name: string, h: ReturnType<typeof setup>, startedAt: number, ex
   // The budget holds in every scenario: well under Gmail's 6,000 units/user/minute.
   assert.ok(h.limiter.peakUnitsPerSecond() <= DEFAULT_LIMITS.burst + DEFAULT_LIMITS.ratePerSec, `${name} 1s peak`);
   assert.ok(h.limiter.peakUnitsPerMinute() <= DEFAULT_LIMITS.burst + DEFAULT_LIMITS.ratePerSec * 60, `${name} 1m peak`);
-  assert.ok(h.limiter.peakUnitsPerMinute() < PER_MINUTE_LIMIT * 0.75, `${name} stays under 75% of the minute limit`);
+  assert.ok(h.limiter.peakUnitsPerMinute() < PER_MINUTE_LIMIT, `${name} stays under Gmail's 6,000 units/min`);
   return row;
 }
 

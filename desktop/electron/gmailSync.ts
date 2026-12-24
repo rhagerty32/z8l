@@ -127,7 +127,11 @@ export const GmailSync = {
     if (threadIDs.length === 0) {
       return { conversations: [], messages: {}, people: [] };
     }
-    const client = new GmailAPIClient(accessToken, { priority });
+    const client = new GmailAPIClient(accessToken, {
+      priority: options.priorityRef?.current ?? priority,
+      quotaKey: options.quotaKey,
+      priorityRef: options.priorityRef,
+    });
     let threads: GmailThread[];
     let failedThreadIDs: string[] = [];
     try {
@@ -628,6 +632,10 @@ export type HydrateOptions = {
   onBody?: (mail: SyncedMail) => Promise<void> | void;
   /** Full fetches only: return the words and HTML, and do not fetch inline images. */
   skipInlineImages?: boolean;
+  /** Limiter job key so a click can join and promote this hydrate. */
+  quotaKey?: string;
+  /** Live priority; a join/promote updates this before the Gmail call is queued. */
+  priorityRef?: { current: PriorityValue };
 };
 
 function threadsNeedCid(threads: GmailThread[]): boolean {

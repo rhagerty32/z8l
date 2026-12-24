@@ -24,7 +24,7 @@ test("prefetch skips threads that are already warm before they consume a slot", 
 });
 
 test("three hydrates run at once and a later visible batch drops stale queued ids", async () => {
-  assert.equal(PREFETCH_CONCURRENCY, 3);
+  assert.equal(PREFETCH_CONCURRENCY, 5);
   const gates = new Map<string, ReturnType<typeof deferred>>();
   const started: string[] = [];
   const finished: string[] = [];

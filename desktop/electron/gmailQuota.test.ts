@@ -5,9 +5,11 @@ import {
   backoffDelayMs,
   batchUnits,
   DEFAULT_LIMITS,
+  GMAIL_MINUTE_UNITS,
   gmailCallLabel,
   gmailUnits,
   GmailLimiter,
+  INTERACTIVE_RESERVE_UNITS,
   isIdempotentGmailRequest,
   MAX_ATTEMPTS,
   Priority,
@@ -67,10 +69,20 @@ test("a batch costs the sum of its parts", () => {
   );
 });
 
-test("default budget stays under Gmail's 6,000 units per user per minute", () => {
+test("default budget uses Gmail's 6,000 units/min with burst for overlapping full-thread prefetches", () => {
+  const full = gmailUnits("threads.get", "full");
   const worstMinute = DEFAULT_LIMITS.ratePerSec * 60 + DEFAULT_LIMITS.burst;
-  assert.ok(worstMinute <= 6000 * 0.75, `worst minute ${worstMinute}`);
-  assert.ok(DEFAULT_LIMITS.burst >= gmailUnits("threads.get", "full"));
+  assert.ok(worstMinute <= GMAIL_MINUTE_UNITS, `worst minute ${worstMinute}`);
+  assert.ok(worstMinute >= 5_000, "sustained rate should not leave ~30% of the minute unused");
+  assert.ok(DEFAULT_LIMITS.ratePerSec >= 85 && DEFAULT_LIMITS.ratePerSec <= 90);
+  assert.ok(DEFAULT_LIMITS.burst >= 720 && DEFAULT_LIMITS.burst <= 960);
+  assert.ok(INTERACTIVE_RESERVE_UNITS >= 240 && INTERACTIVE_RESERVE_UNITS <= 360);
+  assert.ok(
+    DEFAULT_LIMITS.burst >= INTERACTIVE_RESERVE_UNITS + 3 * full,
+    "burst fits three overlapping 120-unit prefetches plus the interactive reserve",
+  );
+  assert.ok(DEFAULT_LIMITS.maxConcurrent >= 6);
+  assert.ok(DEFAULT_LIMITS.burst >= full);
   assert.ok(DEFAULT_LIMITS.burst >= gmailUnits("messages.send"));
 });
 
@@ -99,23 +111,36 @@ test("limiter never exceeds the burst plus sustained rate in any second or minut
   assert.equal(limiter.totalUnits(), 12_000);
   assert.ok(limiter.peakUnitsPerSecond() <= DEFAULT_LIMITS.burst + DEFAULT_LIMITS.ratePerSec, `1s peak ${limiter.peakUnitsPerSecond()}`);
   assert.ok(limiter.peakUnitsPerMinute() <= DEFAULT_LIMITS.burst + DEFAULT_LIMITS.ratePerSec * 60, `1m peak ${limiter.peakUnitsPerMinute()}`);
-  assert.ok(limiter.peakUnitsPerMinute() < 6000 * 0.75);
-  // 12,000 units at 70/s with a 140 head start: about 169 seconds.
-  assert.ok(elapsed >= 160_000 && elapsed <= 180_000, `elapsed ${elapsed}`);
+  assert.ok(limiter.peakUnitsPerMinute() < GMAIL_MINUTE_UNITS, `1m peak ${limiter.peakUnitsPerMinute()}`);
+  // Background dump spends down to the reserve floor, then refills at ratePerSec.
+  const dump = Math.max(0, DEFAULT_LIMITS.burst - INTERACTIVE_RESERVE_UNITS);
+  const expectedMs = ((12_000 - dump) / DEFAULT_LIMITS.ratePerSec) * 1000;
+  assert.ok(elapsed >= expectedMs * 0.85 && elapsed <= expectedMs * 1.25, `elapsed ${elapsed}, expected ~${Math.round(expectedMs)}`);
 });
 
 test("a send jumps ahead of queued background work", async () => {
   const clock = new FakeClock();
-  const limiter = new GmailLimiter({ clock });
-  const order = await drain(clock, limiter, [
-    { cost: 140, priority: Priority.background },
-    { cost: 40, priority: Priority.background },
-    { cost: 40, priority: Priority.background },
-    { cost: 100, priority: Priority.send },
-    { cost: 10, priority: Priority.interactive },
-  ]);
-  // Job 0 takes the burst, then send, then interactive, then the rest in order.
-  assert.deepEqual(order, [0, 3, 4, 1, 2]);
+  const limiter = new GmailLimiter({ clock, maxConcurrent: 1, ratePerSec: 1000, burst: 1000, interactiveReserve: 0 });
+  const order: string[] = [];
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const first = limiter.run(10, async () => {
+    order.push("bg-run");
+    await held;
+  }, Priority.background);
+  await tick();
+  const queued = limiter.run(10, async () => {
+    order.push("bg-queued");
+  }, Priority.background);
+  const send = limiter.run(10, async () => {
+    order.push("send");
+  }, Priority.send);
+  await tick();
+  release();
+  await clock.settle(Promise.all([first, queued, send]));
+  assert.deepEqual(order, ["bg-run", "send", "bg-queued"]);
 });
 
 test("a call bigger than the burst waits for a full bucket, then borrows", async () => {
@@ -168,14 +193,78 @@ test("opening a thread during a sync burst starts at once: background keeps budg
   const clock = new FakeClock();
   const limiter = new GmailLimiter({ clock });
   const t0 = clock.now();
-  // A sync burst of metadata reads (40 units each) queued first.
-  const sync = Array.from({ length: 12 }, () => limiter.run(40, async () => undefined, Priority.background));
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  // Hold the background slots with full-thread prefetches so the bucket sits on the reserve floor.
+  const sync = Array.from({ length: 5 }, (_, i) =>
+    limiter.run(120, () => held, Priority.background, `prefetch ${i}`),
+  );
   await tick();
   let openedAt = -1;
   const open = limiter.run(120, async () => void (openedAt = clock.now()), Priority.interactive);
+  await tick();
+  assert.equal(openedAt - t0, 0, `open waited ${openedAt - t0}ms`);
+  release();
   await clock.settle(Promise.all([open, ...sync]));
-  // Without the reserve the burst drained the bucket and the open waited ~1.7s for 120 units.
-  assert.ok(openedAt - t0 <= 400, `open waited ${openedAt - t0}ms`);
+});
+
+test("three 120-unit background full-thread prefetches overlap and a click still starts immediately", async () => {
+  const clock = new FakeClock();
+  const limiter = new GmailLimiter({ clock });
+  const t0 = clock.now();
+  const started: number[] = [];
+  const prefetches = Array.from({ length: 3 }, () =>
+    limiter.run(
+      120,
+      async () => {
+        started.push(clock.now());
+        await clock.sleep(1_000);
+      },
+      Priority.background,
+    ),
+  );
+  let clickAt = -1;
+  const click = limiter.run(120, async () => void (clickAt = clock.now()), Priority.interactive);
+  await clock.settle(Promise.all([...prefetches, click]));
+  assert.equal(started.length, 3);
+  assert.ok(
+    started.every((at) => at === t0),
+    `background full gets must overlap at t0, got ${started}`,
+  );
+  assert.equal(clickAt, t0, "interactive click must not wait behind background prefetches");
+  assert.ok(limiter.peakUnitsPerMinute() < GMAIL_MINUTE_UNITS);
+  assert.ok(limiter.peakUnitsPerMinute() <= DEFAULT_LIMITS.burst + DEFAULT_LIMITS.ratePerSec * 60);
+});
+
+test("promote raises a queued background hydrate onto the interactive slot", async () => {
+  const clock = new FakeClock();
+  const limiter = new GmailLimiter({ clock });
+  const t0 = clock.now();
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const occupying = Array.from({ length: 5 }, (_, i) =>
+    limiter.run(120, () => held, Priority.background, `bg ${i}`, `bg-${i}`),
+  );
+  await tick();
+  let warmAt = -1;
+  const warm = limiter.run(
+    120,
+    async () => void (warmAt = clock.now()),
+    Priority.background,
+    "Fetching a full thread",
+    "t-open",
+  );
+  await tick();
+  assert.equal(warmAt, -1, "sixth background full get waits for a slot and the reserve floor");
+  limiter.promote("t-open", Priority.interactive);
+  await tick();
+  assert.equal(warmAt - t0, 0, `promoted job waited ${warmAt - t0}ms`);
+  release();
+  await clock.settle(Promise.all([...occupying, warm]));
 });
 
 test("pauseFor holds every queued call and restarts the bucket empty", async () => {
@@ -188,7 +277,8 @@ test("pauseFor holds every queued call and restarts the bucket empty", async () 
   await clock.settle(Promise.all(jobs));
   assert.ok(starts[0]! - t0 >= 10_000, "nothing runs during the pause");
   // After the pause the bucket is empty, so the first call waits for tokens too.
-  assert.ok(starts[2]! - starts[0]! >= 1000);
+  const refillMs = (80 / DEFAULT_LIMITS.ratePerSec) * 1000;
+  assert.ok(starts[2]! - starts[0]! >= refillMs * 0.9, `later calls ${starts[2]! - starts[0]!}ms apart`);
 });
 
 test("backoff doubles from 1s with under 1s of jitter, caps at 32s, and Retry-After is a floor", () => {

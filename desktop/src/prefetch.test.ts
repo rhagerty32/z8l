@@ -7,6 +7,7 @@ import {
   visiblePrefetchIDs,
   visibleViewportIDs,
   VISIBLE_PREFETCH_CAP,
+  VISIBLE_PREFETCH_DELAY_MS,
 } from "./prefetch.ts";
 
 const ids = ["a", "b", "c", "d", "e"];
@@ -193,6 +194,31 @@ test("a moving list fetches once, for the rows still on screen", () => {
     ["c", "d", "e"],
   ]);
   assert.deepEqual(fetched, [["d", "e"]]);
+});
+
+test("visible dwell is short enough to beat a pause and cancels on scroll", () => {
+  assert.ok(VISIBLE_PREFETCH_DELAY_MS >= 150 && VISIBLE_PREFETCH_DELAY_MS <= 250);
+  const delays: number[] = [];
+  const timers: (() => void)[] = [];
+  const fetched: string[][] = [];
+  const p = createVisiblePrefetcher({
+    needs: () => true,
+    fetch: (batch) => fetched.push(batch),
+    setTimer: (fn, ms) => {
+      delays.push(ms);
+      timers.push(fn);
+      return timers.length - 1;
+    },
+    clearTimer: (h) => {
+      timers[h as number] = () => undefined;
+    },
+  });
+  p.schedule(["a", "b"]);
+  assert.equal(delays[0], VISIBLE_PREFETCH_DELAY_MS);
+  p.schedule(["c"]);
+  assert.equal(fetched.length, 0, "a fling replaces the dwell instead of fetching");
+  for (const fire of timers) fire();
+  assert.deepEqual(fetched, [["c"]]);
 });
 
 test("scrolling away cancels the pending fetch and tells main the new wanted set", () => {

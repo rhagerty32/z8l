@@ -10,23 +10,33 @@ function deferred() {
   return { promise, resolve };
 }
 
-test("a click on a thread being warmed in the background starts its own fetch", async () => {
+test("a click on a thread being warmed in the background joins and promotes that fetch", async () => {
   const flights = new HydrateFlights();
   const background = deferred();
   let starts = 0;
-  const bg = flights.run("t1", Priority.background, async () => {
-    starts += 1;
-    await background.promise;
-  });
+  let promoted: number | undefined;
+  const bg = flights.run(
+    "t1",
+    Priority.background,
+    async () => {
+      starts += 1;
+      await background.promise;
+    },
+    (priority) => {
+      promoted = priority;
+    },
+  );
   let clickDone = false;
   const click = flights.run("t1", Priority.interactive, async () => {
     starts += 1;
   });
-  await click.then(() => (clickDone = true));
-  assert.equal(starts, 2, "the interactive fetch did not wait behind the background one");
-  assert.equal(clickDone, true);
+  assert.equal(click, bg, "the click must join the in-flight background hydrate");
+  assert.equal(promoted, Priority.interactive);
   background.resolve();
+  await click.then(() => (clickDone = true));
   await bg;
+  assert.equal(starts, 1, "Gmail sees one threads.get, not a duplicate");
+  assert.equal(clickDone, true);
   assert.equal(flights.has("t1"), false);
 });
 

@@ -1,23 +1,36 @@
+import type { PriorityValue } from "./gmailQuota.js";
 import type { Conversation, Message } from "./types.js";
 
 /**
- * One full-body fetch per thread, but never a slow one in front of the user.
+ * One full-body fetch per thread.
  *
- * Before this, a thread already being warmed in the background (j/k prefetch, newest-mail
- * warm) made a click on that thread a no-op: the click's interactive fetch was dropped and
- * the bubble waited for the background fetch to clear the sync queue. Now a caller joins a
- * flight only when that flight runs at the same or a higher priority. A more urgent caller
- * starts its own flight right away.
+ * A click on a thread already being warmed in the background joins that flight
+ * and promotes the queued limiter job to interactive, so Gmail sees one
+ * 120-unit `threads.get` instead of two. A more urgent caller that finds no
+ * in-flight fetch starts its own.
  */
 export class HydrateFlights {
-  private flights = new Map<string, { priority: number; promise: Promise<void> }[]>();
+  private flights = new Map<
+    string,
+    { priority: PriorityValue; promise: Promise<void>; onPromote?: (priority: PriorityValue) => void }[]
+  >();
 
-  run(key: string, priority: number, start: () => Promise<void>): Promise<void> {
+  run(
+    key: string,
+    priority: PriorityValue,
+    start: () => Promise<void>,
+    onPromote?: (priority: PriorityValue) => void,
+  ): Promise<void> {
     const list = this.flights.get(key) ?? [];
-    // Lower number runs first, so "at least as urgent" is <=.
-    const joinable = list.find((flight) => flight.priority <= priority);
-    if (joinable) return joinable.promise;
-    const entry = { priority, promise: Promise.resolve() };
+    const existing = list[0];
+    if (existing) {
+      if (priority < existing.priority) {
+        existing.priority = priority;
+        existing.onPromote?.(priority);
+      }
+      return existing.promise;
+    }
+    const entry = { priority, promise: Promise.resolve(), onPromote };
     entry.promise = (async () => {
       try {
         await start();
@@ -28,7 +41,7 @@ export class HydrateFlights {
         else this.flights.delete(key);
       }
     })();
-    this.flights.set(key, [...list, entry]);
+    this.flights.set(key, [entry]);
     return entry.promise;
   }
 

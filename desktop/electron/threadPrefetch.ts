@@ -7,7 +7,7 @@
  * hydrates run to completion; only queued work is dropped.
  */
 
-export const PREFETCH_CONCURRENCY = 3;
+export const PREFETCH_CONCURRENCY = 5;
 
 export type PrefetchLane = "visible" | "nudge";
 

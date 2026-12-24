@@ -211,6 +211,7 @@ import { blocksThreadPane, threadNeedsWarm } from "./threadWarm";
 import {
   ingestThreadBodies,
   messagesForOpenThread,
+  protectThreadBodies,
   rememberThreadBody,
   threadBodyCached,
   threadBodyReady,
@@ -2837,6 +2838,7 @@ export function warmThreadNow(id: string) {
 
 /** Warm the threads currently on screen. The open row is left to the click. */
 export function warmVisibleThreads(ids: readonly string[]) {
+  protectThreadBodies(ids);
   visiblePrefetcher.schedule(ids);
 }
 

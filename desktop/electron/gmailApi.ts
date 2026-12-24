@@ -319,6 +319,10 @@ export type GmailClientOptions = {
   limiter?: GmailLimiter;
   /** `Priority.send` > `Priority.interactive` > `Priority.background`. */
   priority?: PriorityValue;
+  /** Joins a queued limiter job so a click can promote a background hydrate. */
+  quotaKey?: string;
+  /** Live priority; a join/promote updates this before `limiter.run` reads it. */
+  priorityRef?: { current: PriorityValue };
   fetchImpl?: typeof fetch;
   random?: () => number;
 };
@@ -342,6 +346,8 @@ type RequestSpec = {
 export class GmailAPIClient {
   private readonly limiter: GmailLimiter;
   private readonly priority: PriorityValue;
+  private readonly quotaKey?: string;
+  private readonly priorityRef?: { current: PriorityValue };
   private readonly fetchImpl: typeof fetch;
   private readonly random: () => number;
 
@@ -351,6 +357,8 @@ export class GmailAPIClient {
   ) {
     this.limiter = options.limiter ?? limiterFor(options.userKey ?? "me");
     this.priority = options.priority ?? Priority.background;
+    this.quotaKey = options.quotaKey;
+    this.priorityRef = options.priorityRef;
     this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
     this.random = options.random ?? Math.random;
   }
@@ -1062,8 +1070,9 @@ export class GmailAPIClient {
         response = await this.limiter.run(
           spec.cost,
           () => fetchWithTimeout(this.fetchImpl, url, { method: spec.method, headers, body }, gmailTimeoutMs(spec.method, spec.path), "Gmail"),
-          this.priority,
+          this.priorityRef?.current ?? this.priority,
           gmailCallLabel(spec.path, spec.query?.get("format") ?? null),
+          this.quotaKey,
         );
       } catch (error) {
         if (idempotent && attempt < MAX_ATTEMPTS - 1) {

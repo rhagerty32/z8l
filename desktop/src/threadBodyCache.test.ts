@@ -6,6 +6,7 @@ import {
   ingestThreadBodies,
   messagesForOpenThread,
   peekThreadBody,
+  protectThreadBodies,
   rememberThreadBody,
   THREAD_BODY_CACHE_MAX,
   threadBodyCached,
@@ -56,15 +57,29 @@ test("a prefetched body survives prune and opens without waiting on IPC", () => 
   assert.equal(opened?.[0]?.body, "hello");
 });
 
-test("a later snippet delta drops the cached full body so it can be warmed again", () => {
+test("a later snippet delta keeps the cached full body", () => {
   rememberThreadBody("t", [message("m")]);
   ingestThreadBodies({ t: [message("m", true)] });
+  assert.equal(threadBodyCached("t"), true);
+  assert.equal(messagesForOpenThread(undefined, "t")?.[0]?.body, "hello");
+});
+
+test("a newer message or a changed count invalidates the cached full body", () => {
+  rememberThreadBody("t", [message("m")]);
+  ingestThreadBodies({ t: [message("m2", true)] });
   assert.equal(threadBodyCached("t"), false);
-  assert.equal(messagesForOpenThread(undefined, "t"), undefined);
+
+  rememberThreadBody("t", [message("m")]);
+  ingestThreadBodies({ t: [message("m"), message("m2", true)] });
+  assert.equal(threadBodyCached("t"), false);
+
+  rememberThreadBody("t", [{ ...message("m"), sentAt: "2026-01-01T00:00:00Z" }]);
+  ingestThreadBodies({ t: [{ ...message("m", true), sentAt: "2026-01-02T00:00:00Z" }] });
+  assert.equal(threadBodyCached("t"), false);
 });
 
 test("the LRU keeps the newest prefetched bodies within the memory bound", () => {
-  assert.ok(THREAD_BODY_CACHE_MAX >= 24);
+  assert.ok(THREAD_BODY_CACHE_MAX >= 48);
   const oldestFirst = Array.from({ length: THREAD_BODY_CACHE_MAX + 5 }, (_, i) => `t${i}`);
   const messages = Object.fromEntries(oldestFirst.map((id) => [id, [message(id)]]));
   ingestThreadBodies(messages, oldestFirst);
@@ -73,4 +88,19 @@ test("the LRU keeps the newest prefetched bodies within the memory bound", () =>
   assert.equal(threadBodyCached(`t${THREAD_BODY_CACHE_MAX + 4}`), true);
   assert.equal(threadBodyCached("t5"), true);
   assert.equal(peekThreadBody("t5")?.[0]?.id, "t5");
+});
+
+test("newest-inbox warming does not evict currently visible viewport threads", () => {
+  const visible = ["view-a", "view-b", "view-c"];
+  for (const id of visible) rememberThreadBody(id, [message(id)]);
+  protectThreadBodies(visible);
+  const newest = Array.from({ length: THREAD_BODY_CACHE_MAX }, (_, i) => `new-${i}`);
+  ingestThreadBodies(
+    Object.fromEntries(newest.map((id) => [id, [message(id)]])),
+    newest,
+  );
+  assert.equal(threadBodyCached("view-a"), true);
+  assert.equal(threadBodyCached("view-b"), true);
+  assert.equal(threadBodyCached("view-c"), true);
+  assert.equal(threadBodyCached("new-0"), false);
 });

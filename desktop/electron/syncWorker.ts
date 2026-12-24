@@ -13,6 +13,7 @@ import {
   GmailAPIError,
   isGmailQuotaError,
   isGmailQuotaWaitMessage,
+  limiterFor,
   MAX_BATCH_MODIFY_IDS,
 } from "./gmailApi.js";
 import { keepHydratedRead, keepLocalMailbox, shouldKeepLocalMailbox } from "./keepHydratedRead.js";
@@ -1371,8 +1372,13 @@ class SyncWorker {
     } catch (error) {
       console.log("[z8l] invite open check failed:", messageOf(error));
     }
-    const existing = this.messagesOf(conversationID);
-    this.push();
+    const interactive = priority < Priority.background;
+    // Background prefetch must not load snippet lists into the heap or push them
+    // to the renderer (that would wipe a cached full body). A click still adopts.
+    const existing = interactive
+      ? this.messagesOf(conversationID)
+      : (this.cache.messages[conversationID] ?? this.readThreadQuiet(conversationID));
+    if (interactive) this.push();
     const unresolvedCid = existing.some(
       (m) => htmlHasUnresolvedCid(m.htmlBody) || htmlHasUnresolvedCid(m.rawHtmlBody),
     );
@@ -1385,23 +1391,31 @@ class SyncWorker {
       return;
     }
     if (this.inQuotaBackoff()) return;
-    // The text is already here and only images are still coming: wait on that fetch, do not start another.
-    const running = textReady ? this.hydrating.any(conversationID) : undefined;
-    if (running) return running;
-    return this.hydrating.run(conversationID, priority, () => this.fetchFullThread(conversationID, email, threadID, priority));
+    const priorityRef = { current: priority };
+    return this.hydrating.run(
+      conversationID,
+      priority,
+      () => this.fetchFullThread(conversationID, email, threadID, priorityRef),
+      (next) => {
+        priorityRef.current = next;
+        limiterFor("me").promote(conversationID, next);
+      },
+    );
   }
 
   private async fetchFullThread(
     conversationID: string,
     email: string,
     threadID: string,
-    priority: PriorityValue,
+    priorityRef: { current: PriorityValue },
   ): Promise<void> {
     try {
       const token = await validAccessToken();
-      const mail = await GmailSync.hydrate(email, token, [threadID], "full", priority, {
+      const mail = await GmailSync.hydrate(email, token, [threadID], "full", priorityRef.current, {
         // Text first, inline images second: the bubble does not wait on image round trips.
         onBody: (body) => this.applyHydrated(conversationID, body),
+        quotaKey: conversationID,
+        priorityRef,
       });
       this.applyHydrated(conversationID, mail);
     } catch (error) {
@@ -1505,7 +1519,12 @@ class SyncWorker {
     if (!this.live) return Promise.resolve({ added: 0, exhausted: true, settled: true });
     const query = olderQuery(request);
     if (!query) return Promise.resolve({ added: 0, exhausted: true, settled: true });
-    return this.startOlder(query, Priority.interactive);
+    // The first screen of a newly opened list is interactive so rows paint. A
+    // near-bottom continuation yields to visible body prefetch so scrolling
+    // the list does not starve 120-unit hydrates of quota and slots.
+    const length = this.cache.listPrefixes?.[query.key]?.length ?? 0;
+    const priority = length < FIRST_LIST_ROWS ? Priority.interactive : Priority.background;
+    return this.startOlder(query, priority);
   }
 
   /**
@@ -2160,7 +2179,7 @@ class SyncWorker {
     if (!this.live) return false;
     const conversation = this.cache.conversations.find((item) => item.id === conversationID);
     if (!conversation || conversation.forkParentID || !conversation.gmailThreadID) return false;
-    const existing = this.messagesOf(conversationID);
+    const existing = this.cache.messages[conversationID] ?? this.readThreadQuiet(conversationID);
     const textReady = existing.length > 0 && !existing.some(snippetBlocksPane);
     if (!textReady) return true;
     const unresolvedCid = existing.some(

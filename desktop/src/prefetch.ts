@@ -130,7 +130,7 @@ export function createHoverPrefetcher(options: {
 export const VISIBLE_PREFETCH_CAP = 40;
 
 /** Dwell before warming rows that stayed in the viewport. Fast scrolling fetches nothing. */
-export const VISIBLE_PREFETCH_DELAY_MS = 1200;
+export const VISIBLE_PREFETCH_DELAY_MS = 200;
 
 /**
  * Rows actually in the sidebar viewport: pinned only when that grid is on screen, then the

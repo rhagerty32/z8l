@@ -9,9 +9,9 @@
  * Limits (developers.google.com/workspace/gmail/api/reference/quota, 2026):
  *   per user per project: 6,000 units / minute  (= 100 units / second average)
  *   per project:          1,200,000 units / minute
- * We run at 70 units/s sustained (4,200 / minute, 70% of the user limit) with
- * a 140 unit burst, so the worst minute is ~4,340 units (72%). One full-format
- * threads.get (120) and one send (100) each fit inside the burst.
+ * We run at 85 units/s sustained (5,100 / minute) with an 840-unit burst, so
+ * the worst 60-second window is 5,940 units — under Gmail's cap, with room for
+ * several overlapping 120-unit threads.get(full) prefetches plus a click/send.
  */
 
 export type QuotaFormat = "full" | "metadata" | "minimal" | "raw";
@@ -120,22 +120,27 @@ export const realClock: Clock = {
 };
 
 export const DEFAULT_LIMITS = {
-  /** Sustained units per second. 70 = 4,200 / minute, 70% of Gmail's 6,000 / minute per-user limit. */
-  ratePerSec: 70,
-  /** Burst capacity in units (2 seconds of tokens). */
-  burst: 140,
-  /** Requests in flight at once. */
-  maxConcurrent: 4,
+  /**
+   * Sustained units per second. 85 = 5,100 / minute, ~85% of Gmail's 6,000 / minute
+   * per-user limit. Worst minute is this plus `burst` (5,940), still under the cap.
+   */
+  ratePerSec: 85,
+  /**
+   * Burst capacity in units. 840 fits five concurrent 120-unit full-thread prefetches
+   * while leaving the 240-unit interactive reserve on the floor.
+   */
+  burst: 840,
+  /** Requests in flight at once. One slot is reserved for interactive/send. */
+  maxConcurrent: 6,
 };
 
 /**
- * Headroom background calls leave for the user. Sync, polling and prefetch only start when the
- * bucket would still hold this much afterwards (capped at the burst), and never take the last
- * concurrency slot. Sustained background throughput is unchanged (the bucket refills at the same
- * rate); what changes is that opening a thread finds budget and a free slot waiting instead of
- * queuing behind a sync burst. 0 turns the reserve (budget and slot) off.
+ * Headroom background calls leave for the user. A background call starts only when
+ * charging it would still leave this many tokens (capped so the call can fit in the
+ * burst), and never takes the last concurrency slot. Interactive and send spend down
+ * to 0, so a click or send never waits behind prefetch. 0 turns the reserve off.
  */
-export const INTERACTIVE_RESERVE_UNITS = 120;
+export const INTERACTIVE_RESERVE_UNITS = 240;
 
 export type LimiterOptions = Partial<typeof DEFAULT_LIMITS> & { clock?: Clock; interactiveReserve?: number };
 
@@ -143,6 +148,7 @@ type Waiter = {
   cost: number;
   priority: number;
   seq: number;
+  key?: string;
   start: () => void;
 };
 
@@ -183,8 +189,34 @@ export class GmailLimiter {
     this.lastRefill = this.clock.now();
   }
 
+  /**
+   * Raise queued (not yet started) jobs matching `key` to `priority` if they
+   * were waiting at a lower urgency. A click joining a background hydrate uses
+   * this so the same 120-unit `threads.get` can spend the interactive reserve
+   * and slot instead of launching a second fetch.
+   */
+  promote(key: string, priority: number): void {
+    if (!key) return;
+    let changed = false;
+    for (const waiter of this.waiters) {
+      if (waiter.key === key && waiter.priority > priority) {
+        waiter.priority = priority;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    this.arrivalWake?.();
+    void this.pump();
+  }
+
   /** Wait for budget, run `fn`, release the concurrency slot when it settles. */
-  run<T>(cost: number, fn: () => Promise<T>, priority: number = Priority.background, label = "Calling Gmail"): Promise<T> {
+  run<T>(
+    cost: number,
+    fn: () => Promise<T>,
+    priority: number = Priority.background,
+    label = "Calling Gmail",
+    key?: string,
+  ): Promise<T> {
     const job: TrackedJob = { id: ++this.jobSeq, label, units: cost, state: "wait" };
     this.jobs.push(job);
     return new Promise<T>((resolve, reject) => {
@@ -192,6 +224,7 @@ export class GmailLimiter {
         cost,
         priority,
         seq: this.seq++,
+        key,
         start: () => {
           job.state = "run";
           let result: Promise<T>;
@@ -286,6 +319,20 @@ export class GmailLimiter {
     this.usage = [];
   }
 
+  /**
+   * Tokens that must be on hand before `waiter` may start. Background calls
+   * require leftover ≥ the interactive reserve after charging (capped so a
+   * large call can still start from a full bucket). Interactive and send
+   * need only their own cost and may drain the bucket to 0.
+   */
+  private tokensNeeded(waiter: Waiter): number {
+    const leftover =
+      waiter.priority >= Priority.background && this.interactiveReserve > 0
+        ? Math.min(this.interactiveReserve, Math.max(0, this.burst - waiter.cost))
+        : 0;
+    return Math.min(waiter.cost + leftover, this.burst);
+  }
+
   private peak(windowMs: number, sinceMs: number): number {
     const events = this.usage.filter((event) => event.at >= sinceMs);
     let best = 0;
@@ -343,8 +390,7 @@ export class GmailLimiter {
           continue;
         }
         // A call bigger than the burst is allowed once the bucket is full; it borrows against future tokens.
-        const reserve = background ? this.interactiveReserve : 0;
-        const need = Math.min(head.cost + reserve, this.burst);
+        const need = this.tokensNeeded(head);
         if (this.tokens < need) {
           const ms = Math.max(1, Math.ceil(((need - this.tokens) / this.ratePerSec) * 1000));
           if (background) await this.napUntilArrival(ms);

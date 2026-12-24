@@ -1,4 +1,4 @@
-import { Check, Info, Monitor, Moon, Pencil, Share, Sparkles, Sun, Upload } from "lucide-react";
+import { Check, Monitor, Moon, Pencil, Share, Sparkles, Sun, Upload } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -26,6 +26,7 @@ import {
 import { actions } from "../store";
 import { currentVerticalOn } from "../verticalSession";
 import { settingsFindId } from "../settingsKeyboard";
+import { InfoTip } from "./InfoTip";
 import { SettingsGroupHead } from "./SettingsGeneral";
 import {
   COLOR_PRESETS,
@@ -152,14 +153,10 @@ export function SettingsTheme() {
       <header className="settings-header">
         <div>
           <h2>Appearance</h2>
-          <p>Color mode, layout, and window chrome on this device. An open thread lives in Reading. Inbox rows live in Thread list.</p>
         </div>
       </header>
       <div className="settings-body settings-theme-body">
-        <AppearanceWell
-          kicker="Color mode"
-          note="Light, dark, or follow this computer. Sidebar theme still lives in the presets below."
-        >
+        <AppearanceWell kicker="Color mode">
           <div className="color-mode-picker" role="radiogroup" aria-label="Color mode" data-theme-group="color-mode">
             {OPTIONS.map((option) => {
               const Icon = option.icon;
@@ -186,10 +183,7 @@ export function SettingsTheme() {
           </div>
         </AppearanceWell>
 
-        <AppearanceWell
-          kicker="Color theme"
-          note="Presets or your own tokens. Colors follow the mode above."
-        >
+        <AppearanceWell kicker="Color theme" info="Colors follow Color mode.">
           <ColorThemeStudio onImportingChange={setImporting} onTokenEditing={onTokenEditing} />
         </AppearanceWell>
 
@@ -197,7 +191,7 @@ export function SettingsTheme() {
 
         <AppearanceWell
           kicker="Window traffic lights"
-          note="Show close, minimize, and zoom in the sidebar. Off hides all window buttons."
+          info="Show close, minimize, zoom. Off hides all three."
           extra={<PrefSwitch label="Window traffic lights" on={trafficLights} onChange={setShowTrafficLights} />}
         />
 
@@ -207,14 +201,14 @@ export function SettingsTheme() {
 
         <AppearanceWell
           kicker="Composer glass"
-          note="How solid the reply sheet is. 80% is the built-in look. Lower shows more of the thread through the blur."
+          info="Reply-sheet solidity. 80% default; lower shows more thread through blur."
         >
           <GlassOpacitySlider value={prefs.glassOpacity} />
         </AppearanceWell>
 
         <AppearanceWell
           kicker="Composer during preview"
-          note="Keep the composer and summary visible while previewing an attachment, so you can draft without closing it. Off dims it under the preview and centers the preview in the full window."
+          note="Keep composer and summary visible over attachment previews."
           extra={
             <PrefSwitch
               label="Composer during preview"
@@ -229,15 +223,15 @@ export function SettingsTheme() {
   );
 }
 
-const LAYOUT_MODE_OPTIONS: { id: LayoutMode; label: string; note: string; tag?: string }[] = [
-  { id: "horizontal", label: "Horizontal", note: "List beside the thread." },
-  { id: "vertical", label: "Vertical", note: "List above the thread." },
-  { id: "single", label: "Single pane", note: "List, then thread, at full width.", tag: "New" },
+const LAYOUT_MODE_OPTIONS: { id: LayoutMode; label: string; tag?: string }[] = [
+  { id: "horizontal", label: "Horizontal" },
+  { id: "vertical", label: "Vertical" },
+  { id: "single", label: "Single pane", tag: "New" },
 ];
 
 const AUTO_SWITCH_OPTIONS: { id: LayoutTrigger; label: string; note: string }[] = [
   { id: "display", label: "Auto", note: "Follows the display this window is on." },
-  { id: "width", label: "Window width", note: "On while the window is narrow enough." },
+  { id: "width", label: "Window width", note: "Vertical when window is narrow." },
   { id: "manual", label: "Shortcut", note: "Stays until you switch it." },
 ];
 
@@ -247,10 +241,7 @@ function LayoutWell() {
   const chord = formatShortcut(bindings.toggleVerticalLayout);
   const switchPaused = autoSwitchPaused(prefs.layoutMode);
   return (
-    <AppearanceWell
-      kicker="Layout"
-      note="Horizontal keeps the list beside the thread. Vertical stacks the sidebar and list above the thread. Single pane shows the list or the thread, one at a time, at full width."
-    >
+    <AppearanceWell kicker="Layout">
       <div className="layout-mode-picker" role="radiogroup" aria-label="Layout mode" data-theme-group="layout-mode">
         {LAYOUT_MODE_OPTIONS.map((option) => {
           const active = prefs.layoutMode === option.id;
@@ -275,7 +266,6 @@ function LayoutWell() {
                   <span className="layout-mode-label-spacer" aria-hidden />
                   {active ? <Check size={12} strokeWidth={2.4} aria-hidden /> : null}
                 </span>
-                <span className="layout-mode-note">{option.note}</span>
               </span>
             </button>
           );
@@ -284,15 +274,11 @@ function LayoutWell() {
       {prefs.layoutMode === "single" ? (
         <div className="layout-single-help">
           <div className="layout-single-help-head">
-            <Info size={14} strokeWidth={2} aria-hidden />
-            <h4>How Single pane works</h4>
+            <h4>
+              How Single pane works
+              <InfoTip text="Enter opens full-width; Esc/← returns to same place; J/K steps between threads." />
+            </h4>
           </div>
-          <LayoutHelpLine keys={["Enter"]} text="Opening a thread replaces the list at full width, with a 720 px reading column." />
-          <LayoutHelpLine
-            keys={["Esc"]}
-            text="← Back or Esc returns to the list at the same scroll position and focus row."
-          />
-          <LayoutHelpLine keys={["J", "K"]} text="Step to the next or previous thread without going back to the list." />
         </div>
       ) : null}
       <div
@@ -301,20 +287,18 @@ function LayoutWell() {
       >
         <div className="layout-auto-switch-row">
           <div className="layout-auto-switch-copy">
-            <h4 className="layout-auto-switch-kicker">Switch to Vertical</h4>
-            <p className="layout-auto-switch-note">
-              {switchPaused
-                ? "Paused while Single pane is on. Auto, Window width and Shortcut only flip Horizontal ↔ Vertical."
-                : "When Horizontal is on, choose how the app switches to Vertical."}
-            </p>
+            <h4 className="layout-auto-switch-kicker">
+              Switch to Vertical
+              <InfoTip
+                text={`Paused in Single pane; only flips Horizontal ↔ Vertical.${
+                  !switchPaused && prefs.layoutTrigger === "manual" && chord
+                    ? ` Press ${chord} to switch; rebind in Shortcuts.`
+                    : ""
+                }`}
+              />
+            </h4>
             {switchPaused ? null : prefs.layoutTrigger === "width" ? (
               <BreakpointSlider value={prefs.layoutWidthBreakpoint} />
-            ) : null}
-            {switchPaused ? null : prefs.layoutTrigger === "manual" ? (
-              <p className="layout-shortcut-note">
-                {chord ? <>Press {chord} to switch. </> : null}
-                Change the keys in Shortcuts. The View menu shows a check while vertical layout is on.
-              </p>
             ) : null}
           </div>
           <div
@@ -331,6 +315,7 @@ function LayoutWell() {
                   type="button"
                   role="radio"
                   aria-checked={active}
+                  title={option.note}
                   disabled={switchPaused}
                   data-theme-item=""
                   className={active ? "is-active" : undefined}
@@ -417,9 +402,12 @@ function BreakpointSlider({ value }: { value: number }) {
   const max = VERTICAL_LAYOUT.breakpointMax;
   const fill = ((value - min) / (max - min)) * 100;
   return (
-    <label className="layout-breakpoint">
+    <div className="layout-breakpoint">
       <span className="layout-breakpoint-head">
-        <span>Vertical below</span>
+        <span>
+          Vertical below
+          <InfoTip text="Switch to Vertical below this width." />
+        </span>
         <strong>{value.toLocaleString()} px</strong>
       </span>
       <input
@@ -429,6 +417,7 @@ function BreakpointSlider({ value }: { value: number }) {
         step={10}
         value={value}
         style={{ "--breakpoint-fill": `${fill}%` } as CSSProperties}
+        aria-label="Vertical below"
         aria-valuetext={`${value} pixels`}
         onChange={(event) => patchAppPrefs({ layoutWidthBreakpoint: Number(event.target.value) })}
       />
@@ -436,21 +425,6 @@ function BreakpointSlider({ value }: { value: number }) {
         <span>{min.toLocaleString()}</span>
         <span>{max.toLocaleString()}</span>
       </span>
-    </label>
-  );
-}
-
-function LayoutHelpLine({ keys, text }: { keys: string[]; text: string }) {
-  return (
-    <div className="layout-single-help-line">
-      <span className="layout-single-help-keys">
-        {keys.map((key) => (
-          <span key={key} className="shortcut-keycap layout-single-help-key">
-            {key}
-          </span>
-        ))}
-      </span>
-      <p>{text}</p>
     </div>
   );
 }
@@ -494,24 +468,44 @@ function LayoutModeDiagram({ mode }: { mode: LayoutMode }) {
 function AppearanceWell({
   kicker,
   note,
+  info,
   extra,
   wide,
   children,
 }: {
   kicker: string;
   note?: ReactNode;
+  /** Tooltip-only explanation, shown behind an ⓘ next to the kicker. */
+  info?: string;
   extra?: ReactNode;
   wide?: boolean;
   children?: ReactNode;
 }) {
+  const switchExtra =
+    extra && typeof extra === "object" && "type" in extra && extra.type === PrefSwitch
+      ? (extra.props as { on: boolean; onChange: (on: boolean) => void })
+      : null;
   return (
     <section
       className={wide ? "appearance-settings-well is-wide" : "appearance-settings-well"}
       data-settings-find={settingsFindId(kicker)}
     >
-      <div className={extra ? "appearance-settings-section-head is-split" : "appearance-settings-section-head"}>
+      <div
+        className={`${extra ? "appearance-settings-section-head is-split" : "appearance-settings-section-head"}${switchExtra ? " settings-switch-row" : ""}`}
+        onClick={
+          switchExtra
+            ? (event) => {
+                if ((event.target as HTMLElement).closest("button, input, select, textarea, a")) return;
+                switchExtra.onChange(!switchExtra.on);
+              }
+            : undefined
+        }
+      >
         <div>
-          <h3 className="appearance-settings-kicker">{kicker}</h3>
+          <h3 className="appearance-settings-kicker">
+            {kicker}
+            {info ? <InfoTip text={info} /> : null}
+          </h3>
           {note ? <p className="appearance-settings-note">{note}</p> : null}
         </div>
         {extra}
@@ -639,11 +633,11 @@ function ColorThemeStudio({
                 role="option"
                 aria-selected={active}
                 data-theme-item=""
+                title={preset.purpose}
                 onClick={() => setColorPreset(preset.id)}
               >
                 <span className="theme-preset-copy">
                   <strong>{preset.name}</strong>
-                  <em>{preset.purpose}</em>
                 </span>
                 <span className="theme-orb" aria-hidden style={{ boxShadow: themeOrbEdge(scheme) }}>
                   <span className="theme-orb-fill" style={themeOrbFill(swatches, scheme)} />
@@ -655,14 +649,17 @@ function ColorThemeStudio({
       ) : (
         <>
           <div className="appearance-settings-section-head">
-            <h4 className="appearance-settings-kicker is-sub">Theme colors</h4>
-            <p className="appearance-settings-note">These follow Color Mode. Edit the light set in Light, the dark set in Dark.</p>
+            <h4 className="appearance-settings-kicker is-sub">
+              Theme colors
+              <InfoTip text="Edit light colors in Light mode, dark colors in Dark mode." />
+            </h4>
           </div>
           <div className="theme-color-actions">
             <button className="ghost-chip" type="button" onClick={() => void share()}>
               <Share size={13} strokeWidth={1.75} aria-hidden />
               Share
             </button>
+            <InfoTip text="Copy theme colors to clipboard." />
             <button
               ref={importButtonRef}
               className="ghost-chip"
@@ -673,6 +670,7 @@ function ColorThemeStudio({
               <Upload size={13} strokeWidth={1.75} aria-hidden />
               Import
             </button>
+            <InfoTip text="Paste four hex colors." />
             <button
               className="ghost-chip"
               type="button"
@@ -684,6 +682,7 @@ function ColorThemeStudio({
               <Sparkles size={13} strokeWidth={1.75} aria-hidden />
               Surprise me
             </button>
+            <InfoTip text="Random colors." />
             {shareNote ? <span className="theme-color-note">{shareNote}</span> : null}
           </div>
           {importOpen ? (
@@ -704,6 +703,7 @@ function ColorThemeStudio({
               <button className="settings-save" type="button" onClick={applyImport}>
                 Apply
               </button>
+              <InfoTip text="Four comma-separated hex colors." />
               {importError ? <span className="theme-color-note is-error">{importError}</span> : null}
             </div>
           ) : null}
@@ -720,13 +720,19 @@ function ColorThemeStudio({
               />
             ))}
           </div>
-          <div className="pref-section-head theme-gradient-head">
+          <div
+            className="pref-section-head theme-gradient-head settings-switch-row"
+            onClick={(event) => {
+              if ((event.target as HTMLElement).closest("button, input, select, textarea, a")) return;
+              setWindowGradient(!colorTheme.windowGradient);
+            }}
+          >
             <div className="appearance-settings-section-head">
               <strong className="appearance-gradient-label">
                 Window gradient
                 <i className="theme-gradient-swatch" aria-hidden />
+                <InfoTip text="Blend navigation and selected-item colors in window chrome." />
               </strong>
-              <span className="appearance-settings-note">Blend System navigation and Selected items in the window chrome.</span>
             </div>
             <PrefSwitch
               label="Window gradient"
@@ -832,7 +838,7 @@ function ColorField({
     <div className="theme-color-item">
       <span className="theme-color-label">
         {label}
-        <em>{detail}</em>
+        {detail ? <InfoTip text={detail} /> : null}
       </span>
       <div className="theme-color-field" data-color-dial-anchor="">
         <button
@@ -1170,11 +1176,13 @@ function AppIconPicker() {
   }, [api]);
 
   const note = info.persists
-    ? "System follows your Mac’s icon style. Light, Dark, and Clear show in the Dock and Finder, even when z8l is closed."
-    : "System follows your Mac’s icon style, even when z8l is closed. Change it in System Settings › Appearance.";
+    ? "System follows your Mac. Others show in Dock/Finder, even when closed."
+    : `System follows your Mac, even when closed. Change it in System Settings › Appearance.${
+        appIcon !== "system" ? " While open only; closed, macOS shows System." : ""
+      }`;
 
   return (
-    <AppearanceWell kicker="App icon" note={note}>
+    <AppearanceWell kicker="App icon" info={note}>
       <div className="app-icon-picker" role="radiogroup" aria-label="App icon" data-theme-group="app-icon">
         {APP_ICONS.map((option) => {
           const active = appIcon === option.id;
@@ -1186,11 +1194,6 @@ function AppIconPicker() {
               type="button"
               role="radio"
               aria-checked={active}
-              title={
-                option.id === "system"
-                  ? "Match your Mac’s icon style"
-                  : `Use the ${option.label.toLowerCase()} icon in the Dock`
-              }
               data-theme-item=""
               onClick={() => {
                 pickedRef.current = true;
@@ -1204,11 +1207,6 @@ function AppIconPicker() {
           );
         })}
       </div>
-      {!info.persists && appIcon !== "system" ? (
-        <p className="app-icon-closed-note">
-          Light, Dark, and Clear show in the Dock while z8l is open. When it’s closed, macOS shows the System icon.
-        </p>
-      ) : null}
     </AppearanceWell>
   );
 }

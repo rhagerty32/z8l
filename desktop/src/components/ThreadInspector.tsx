@@ -13,6 +13,8 @@ import { sidebarUserLabels } from "../todo";
 import { labelDisplayPath } from "../labelTree";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import { normalizeEmail } from "../teamAlignment";
+import { withAccountPhoto } from "../format";
+import { selfEmailSet } from "../person";
 import type { Attachment, Message, Person } from "../types";
 import { personPreview, personPreviewOpener } from "../uiPreview";
 import { useAttachmentHashes } from "../attachmentHashStore";
@@ -531,10 +533,14 @@ function InspectorFileRow({
   );
 }
 
-function personFor(state: Pick<AppState, "people">, email: string): Person {
+function personFor(state: Pick<AppState, "people" | "account" | "google">, email: string): Person {
   const key = normalizeEmail(email);
   const found = state.people[key] ?? state.people[email];
-  if (found) return found;
+  if (found) {
+    return selfEmailSet(state.account, state.google?.email).has(key)
+      ? withAccountPhoto(found, state.account, state.google, state.people)
+      : found;
+  }
   return {
     name: email,
     email,

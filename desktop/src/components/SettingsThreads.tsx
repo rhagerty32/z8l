@@ -24,7 +24,7 @@ export function SettingsReading({ state }: { state: AppState }) {
       <div className="settings-body settings-general-body">
         <GeneralSection
           kicker="Sender icons"
-          note="When someone has no photo, their site icon is the picture. On, that icon fills the circle. Off, it sits in the middle."
+          info="With no photo, the site icon fills the circle instead of sitting in the middle."
           extra={
             <PrefSwitch
               label="Sender icons: fill circle"
@@ -36,7 +36,6 @@ export function SettingsReading({ state }: { state: AppState }) {
 
         <GeneralSection
           kicker="Collapse repeated messages"
-          note="Collapse a long run of messages from the same sender."
           extra={
             <PrefSwitch
               label="Collapse repeated messages from one sender"
@@ -48,7 +47,7 @@ export function SettingsReading({ state }: { state: AppState }) {
 
         <GeneralSection
           kicker="Width"
-          note="Max width of the thread and the composer."
+          info="Applies to the thread and the composer."
           extra={
             <ChoiceSegment
               label="Thread width"
@@ -61,7 +60,6 @@ export function SettingsReading({ state }: { state: AppState }) {
 
         <GeneralSection
           kicker="Quotes"
-          note="How a quoted reply shows inside a bubble."
           extra={
             <ChoiceSegment
               label="Quotes"
@@ -74,7 +72,7 @@ export function SettingsReading({ state }: { state: AppState }) {
 
         <GeneralSection
           kicker="Collapse long messages after"
-          note="Long messages collapse. Click a collapsed message to open the full thing."
+          info="Click a collapsed message to expand it."
           extra={
             <ChoiceSegment
               label="Collapse long messages after"

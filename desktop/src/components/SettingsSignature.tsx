@@ -10,7 +10,6 @@ import {
   Ellipsis,
   GripVertical,
   Image as ImageIcon,
-  Info,
   LayoutTemplate,
   Link as LinkIcon,
   Mail,
@@ -61,7 +60,6 @@ import {
   uniqueName,
   usageLabel,
   usageOf,
-  usageSentence,
   type SigBlock,
   type SigBlockType,
   type Signature,
@@ -75,7 +73,8 @@ import type { Person, PersonColor } from "../types";
 import { signaturePreviewAccounts } from "../uiPreview";
 import { Avatar } from "./Avatar";
 import { ContextMenu, MenuDivider, MenuItem } from "./ContextMenu";
-import { PrefSwitch } from "./SettingsGeneral";
+import { InfoTip } from "./InfoTip";
+import { PrefSwitch, handleSwitchRowClick } from "./SettingsGeneral";
 
 type SigAccount = { email: string; displayName: string; person: Person; details: SigPerson };
 
@@ -194,7 +193,6 @@ export function SettingsSignature({ state }: { state: AppState }) {
           key={editing.id}
           sig={editing}
           lib={lib}
-          accounts={accounts}
           startHtml={startHtml}
           onBack={() => {
             setEditingId(null);
@@ -210,7 +208,6 @@ export function SettingsSignature({ state }: { state: AppState }) {
           <header className="settings-header sg-header">
             <div>
               <h2>Signature</h2>
-              <p>Added to the end of messages you write.</p>
             </div>
           </header>
           <div className="settings-body sg-body" data-settings-find={settingsFindId("Signature")}>
@@ -311,10 +308,13 @@ function IconButton({ label, children, ...rest }: { label: string; children: Rea
   );
 }
 
-function SectionHead({ title, aside, action }: { title: string; aside?: ReactNode; action?: ReactNode }) {
+function SectionHead({ title, aside, action, info }: { title: string; aside?: ReactNode; action?: ReactNode; info?: string }) {
   return (
     <div className="sg-section-head">
-      <h3>{title}</h3>
+      <h3>
+        {title}
+        {info ? <InfoTip text={info} /> : null}
+      </h3>
       {aside ? <span className="sg-section-aside">{aside}</span> : null}
       {action}
     </div>
@@ -404,7 +404,6 @@ function TemplatePreview({ template, person }: { template: SigTemplate; person: 
 }
 
 function FirstRun({ person, onStart }: { person: SigPerson; onStart: (kind: "blank" | "fill" | SigTemplate | "paste") => void }) {
-  const who = [person.name, person.email].filter(Boolean);
   return (
     <>
       <section className="sg-card sg-first">
@@ -412,9 +411,6 @@ function FirstRun({ person, onStart }: { person: SigPerson; onStart: (kind: "bla
           <PenLine size={16} strokeWidth={1.75} />
         </span>
         <h3>Add your first signature</h3>
-        <p className="sg-first-copy">
-          z8l puts it at the end of new messages and replies. You can keep several and choose one per account later.
-        </p>
         <div className="sg-first-actions">
           <SgButton variant="primary" icon={<UserPen {...ICON} />} onClick={() => onStart("fill")}>
             Fill from my account
@@ -423,11 +419,6 @@ function FirstRun({ person, onStart }: { person: SigPerson; onStart: (kind: "bla
             Start blank
           </SgButton>
         </div>
-        <p className="sg-first-note">
-          {who.length
-            ? `Uses ${who.join(" and ")} from your Google account. Change anything after.`
-            : "Sign in to fill it from your Google account, or start blank."}
-        </p>
       </section>
       <SectionHead title="Or start from a template" />
       <div className="sg-templates">
@@ -436,7 +427,6 @@ function FirstRun({ person, onStart }: { person: SigPerson; onStart: (kind: "bla
             <TemplatePreview template={template} person={person} />
             <span className="sg-template-meta">
               <strong>{TEMPLATE_META[template].title}</strong>
-              <span>{TEMPLATE_META[template].detail}</span>
             </span>
           </button>
         ))}
@@ -473,7 +463,7 @@ function Overview({
   ];
   const rows: { key: string; email: string | null; title: string; detail: string; person: Person | null }[] = accounts.length
     ? accounts.map((a) => ({ key: a.email, email: a.email, title: a.email, detail: a.displayName, person: a.person }))
-    : [{ key: "any", email: null, title: "Any account", detail: "Used once you sign in", person: null }];
+    : [{ key: "any", email: null, title: "Any account", detail: "", person: null }];
 
   return (
     <>
@@ -503,7 +493,10 @@ function Overview({
         <>
           <SectionHead title="Add it to" aside={account ?? undefined} />
           <div className="sg-card sg-switches">
-            <label className="sg-switch-row">
+            <label
+              className="sg-switch-row settings-switch-row"
+              onClick={(event) => handleSwitchRowClick(event, pick.newMessages === only.id, (on) => setLibrary((prev) => setAssignment(prev, account, { newMessages: on ? only.id : null })))}
+            >
               <span>New messages</span>
               <PrefSwitch
                 label="New messages"
@@ -511,7 +504,10 @@ function Overview({
                 onChange={(on) => setLibrary((prev) => setAssignment(prev, account, { newMessages: on ? only.id : null }))}
               />
             </label>
-            <label className="sg-switch-row">
+            <label
+              className="sg-switch-row settings-switch-row"
+              onClick={(event) => handleSwitchRowClick(event, pick.replies === only.id, (on) => setLibrary((prev) => setAssignment(prev, account, { replies: on ? only.id : null })))}
+            >
               <span>Replies and forwards</span>
               <PrefSwitch
                 label="Replies and forwards"
@@ -523,7 +519,7 @@ function Overview({
         </>
       ) : (
         <>
-          <SectionHead title="Use by account" aside="Pick None to send without one" />
+          <SectionHead title="Use by account" />
           <div className="sg-card sg-table" role="table">
             <div className="sg-table-head" role="row">
               <span role="columnheader">Account</span>
@@ -538,7 +534,7 @@ function Overview({
                     {row.person ? <Avatar person={row.person} size={20} /> : <span className="sg-account-any" aria-hidden />}
                     <span className="sg-account-copy">
                       <strong>{row.title}</strong>
-                      <span>{row.detail}</span>
+                      {row.detail ? <span>{row.detail}</span> : null}
                     </span>
                   </span>
                   <span role="cell">
@@ -566,10 +562,13 @@ function Overview({
 
       <SectionHead title="Options" />
       <div className="sg-card sg-switches">
-        <label className="sg-switch-row is-tall">
+        <label
+          className="sg-switch-row is-tall settings-switch-row"
+          onClick={(event) => handleSwitchRowClick(event, lib.aboveQuote, (on) => setLibrary((prev) => ({ ...prev, aboveQuote: on })))}
+        >
           <span className="sg-switch-copy">
             <span>Put the signature above quoted text</span>
-            <span className="sg-switch-detail">In replies and forwards, the signature sits right under what you wrote.</span>
+            <span className="sg-switch-detail">Right under what you wrote, above the quote.</span>
           </span>
           <PrefSwitch
             label="Put the signature above quoted text"
@@ -588,7 +587,6 @@ function Overview({
 function SignatureEditor({
   sig,
   lib,
-  accounts,
   startHtml,
   onBack,
   onBlockOpen,
@@ -597,7 +595,6 @@ function SignatureEditor({
 }: {
   sig: Signature;
   lib: SignatureLibrary;
-  accounts: SigAccount[];
   startHtml: string | null;
   onBack: () => void;
   onBlockOpen: (open: boolean) => void;
@@ -617,7 +614,6 @@ function SignatureEditor({
   const sigRef = useRef(sig);
   sigRef.current = sig;
   const htmlMode = htmlDraft !== null;
-  const usage = usageOf(lib, sig.id, accounts.map((a) => a.email));
 
   const update = (fn: (s: Signature) => Signature) => {
     setLibrary((prev) => ({ ...prev, signatures: prev.signatures.map((s) => (s.id === sig.id ? fn(s) : s)) }));
@@ -750,7 +746,6 @@ function SignatureEditor({
               </button>
             </h2>
           )}
-          <p>{usageSentence(usage)}</p>
         </div>
         <div className="sg-editor-actions">
           {htmlMode ? (
@@ -784,6 +779,7 @@ function SignatureEditor({
           <section className={["sg-preview-section", openId || htmlMode ? "is-pinned" : "", stuck ? "is-stuck" : ""].filter(Boolean).join(" ")}>
             <SectionHead
               title="Preview"
+              info={htmlMode ? undefined : "Click a line to edit it."}
               action={
                 <div className="sg-toggle" role="radiogroup" aria-label="Preview as">
                   <button type="button" role="radio" aria-checked={!reply} className={!reply ? "is-on" : ""} onClick={() => setReply(false)}>
@@ -803,12 +799,6 @@ function SignatureEditor({
               onPick={htmlMode ? undefined : (id) => openBlock(id === openId ? null : id)}
             />
           </section>
-          {!openId ? (
-            <p className="sg-preview-note">
-              {htmlMode ? "Updates as you type." : "Click a line to edit it. Highlights only show here, never in the sent email."}
-            </p>
-          ) : null}
-
           {htmlMode ? (
             <HtmlEditor
               value={htmlDraft ?? ""}
@@ -1207,7 +1197,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 function ToggleLine({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
   return (
-    <label className="sg-toggle-line">
+    <label className="sg-toggle-line settings-switch-row" onClick={(event) => handleSwitchRowClick(event, on, onChange)}>
       <PrefSwitch label={label} on={on} onChange={onChange} />
       <span>{label}</span>
     </label>
@@ -1312,7 +1302,7 @@ function InlineBlockEditor({
       );
       break;
     case "divider":
-      fields = <p className="sg-inline-hint">A short line in your accent color. Change the accent under Style.</p>;
+      fields = null;
       break;
     case "image":
       fields = (
@@ -1326,7 +1316,7 @@ function InlineBlockEditor({
                 Use initials instead
               </SgButton>
             ) : (
-              <span className="sg-inline-hint">Until you pick one, it shows your initials in the accent color.</span>
+              <InfoTip text="Shows your initials until you pick one." />
             )}
             <input
               ref={fileRef}
@@ -1416,7 +1406,7 @@ function Swatch({ label, value, onChange }: { label: string; value: string; onCh
 function StyleGroup({ sig, update }: { sig: Signature; update: (fn: (s: Signature) => Signature) => void }) {
   return (
     <section className="sg-style">
-      <SectionHead title="Style" aside="Applies to the whole signature" />
+      <SectionHead title="Style" />
       <div className="sg-card sg-style-grid">
         <Field label="Font">
           <SelectMenu<SignatureFont>
@@ -1483,6 +1473,7 @@ function HtmlEditor({
     <section className="sg-html">
       <SectionHead
         title="HTML"
+        info="Back to visual rebuilds blocks from this code; unmapped parts stay as one Custom HTML block."
         action={
           <span className="sg-html-actions">
             <SgButton icon={<Clipboard {...ICON} />} onClick={onPaste}>
@@ -1527,13 +1518,6 @@ function HtmlEditor({
           />
         </div>
       </div>
-      <p className="sg-notice">
-        <Info size={14} strokeWidth={1.75} aria-hidden />
-        <span>
-          Blocks are paused while you edit HTML. Back to visual rebuilds them from this code. Anything z8l can’t map stays as one “Custom HTML” block you can
-          still move or delete.
-        </span>
-      </p>
     </section>
   );
 }

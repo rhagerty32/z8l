@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { createPortal } from "react-dom";
 import linearIcon from "../assets/linear.svg";
 import { desktopAPI, type LinearIssueHit, type LinearTeamHit } from "../desktopApi";
-import { capturePluginUsed } from "../lib/posthog";
 import { friendlyLinearError, linearDraftTitle, nextLinearIndex } from "../linearKeys";
 import {
   applyLinearIssueTeamUpdate,
@@ -208,7 +207,6 @@ export function LinearPopover({
       const file = threadFile();
       const result = await desktopAPI()?.linearAttach?.({ issueId: issue.id, ...file });
       if (!result) throw new Error("Linear needs the Electron app.");
-      capturePluginUsed("linear");
       finishAttach(result.identifier, result.already);
     } catch (err) {
       setPhase("idle");
@@ -248,7 +246,6 @@ export function LinearPopover({
         ...file,
       });
       if (!result) throw new Error("Linear needs the Electron app.");
-      capturePluginUsed("linear");
       const issue = linearIssueFromLink(result) ?? {
         id: result.id ?? "",
         identifier: result.identifier,

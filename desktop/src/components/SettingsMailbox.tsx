@@ -40,11 +40,9 @@ export function SettingsMailbox() {
         <div className="account-settings-section-head">
           <h3 className="account-settings-kicker">Filters</h3>
           <p className="account-settings-note">
-            Gmail filters and forwarding now live in{" "}
             <button type="button" className="settings-cross-link" onClick={() => actions().selectSettingsSection("filters")}>
-              Filters & forwarding
+              Filters & forwarding →
             </button>
-            .
           </p>
         </div>
       </section>
@@ -52,7 +50,6 @@ export function SettingsMailbox() {
       <section className="account-settings-well" data-settings-find={settingsFindId("Vacation responder")}>
         <div className="account-settings-section-head">
           <h3 className="account-settings-kicker">Vacation responder</h3>
-          <p className="account-settings-note">Gmail auto-replies while this is on.</p>
         </div>
         {vacation ? (
           <div className="pref-control-stack mailbox-form">

@@ -23,7 +23,7 @@ import {
   prepareQuitWithStagedUpdate,
 } from "./appUpdate.js";
 import { closeShouldHide, markQuitting } from "./quitState.js";
-import { googleConfig, relayConfig } from "./config.js";
+import { googleConfig, posthogConfig, relayConfig } from "./config.js";
 import { allowedSupportUrl, githubStarOffer, starRepository } from "./githubStar.js";
 import { registerDriveIpc } from "./driveIpc.js";
 import { realClock } from "./gmailQuota.js";
@@ -173,11 +173,13 @@ import {
   captureCrash,
   flushCrashQueue,
   setTelemetryEnabled,
+  telemetryEnvironment,
   type CrashCaptureInput,
   type CrashReportingDeps,
 } from "./crashReporting.js";
 import { crashFingerprint } from "./crashScrub.js";
-import { clearUsageCounters, countUsage, flushUsageStats, type UsageStatsDeps } from "./usageStats.js";
+import { createPosthogBatcher, purgePosthogQueue, sanitizeAnalyticsEvent, type PosthogBatcher, type PosthogDeps } from "./posthog.js";
+import { clearUsageCounters, countUsage, flushUsageStats, USAGE_PLUGINS, type UsageStatsDeps } from "./usageStats.js";
 import {
   capturePlacement,
   launchFrame,
@@ -504,6 +506,7 @@ function crashDeps(): CrashReportingDeps {
     osVersion: telemetryOsVersion(),
     arch: process.arch,
     platform: "macos",
+    environment: telemetryEnvironment(app.isPackaged),
     homeDir: os.homedir(),
     logFile: crashLogFile,
   };
@@ -517,7 +520,57 @@ function usageDeps(): UsageStatsDeps {
     appVersion: app.getVersion(),
     osVersion: telemetryOsVersion(),
     platform: "macos",
+    environment: telemetryEnvironment(app.isPackaged),
   };
+}
+
+function posthogDeps(): PosthogDeps {
+  return {
+    config: () => posthogConfig.get(),
+    telemetryDir: path.join(userDataDir(), "crash-reports"),
+    appVersion: app.getVersion(),
+    osVersion: telemetryOsVersion(),
+    environment: telemetryEnvironment(app.isPackaged),
+  };
+}
+
+/**
+ * PostHog analytics seam: one batcher (flush 10s / 20 events to /batch/),
+ * allowlist sanitization in posthog.ts shared with renderer IPC. Consent +
+ * config gated inside the batcher; inert when opted out.
+ */
+type AnalyticsProps = Record<string, string | number | boolean>;
+
+let analyticsBatcher: PosthogBatcher | null = null;
+let analyticsDisposed = false;
+
+function captureAnalytics(event: string, props: AnalyticsProps = {}): void {
+  if (analyticsDisposed || mailWatchProcess) return;
+  analyticsBatcher ??= createPosthogBatcher(posthogDeps());
+  analyticsBatcher.capture(event, props);
+}
+
+/** Flush queued events, capped so quitting never hangs on analytics. */
+async function flushAnalytics(timeoutMs = 1_500): Promise<void> {
+  analyticsDisposed = true;
+  if (!analyticsBatcher) return;
+  await Promise.race([
+    analyticsBatcher.dispose().catch(() => false),
+    new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+  ]);
+}
+
+
+let sessionStartedAt: number | null = null;
+let sessionEndedSent = false;
+
+/** session_ended with the foreground session length. Once, at quit. */
+function endAnalyticsSession(): void {
+  if (sessionStartedAt == null || sessionEndedSent) return;
+  sessionEndedSent = true;
+  captureAnalytics("session_ended", {
+    duration_s: Math.max(0, Math.round((Date.now() - sessionStartedAt) / 1000)),
+  });
 }
 
 /** A native minidump is noted in the report, never uploaded. */
@@ -534,9 +587,12 @@ function nativeMinidumpNote(): { present: boolean; at: string | null } {
 
 const recentErrorFingerprints = new Map<string, number>();
 
-/** Usage "errors" counter, deduped so a crash loop counts once per 10 minutes. */
-function noteErrorForUsage(input: CrashCaptureInput): void {
-  if (mailWatchProcess) return; // watcher shares userData; main app owns counters
+/**
+ * Usage "errors" counter, deduped so a crash loop counts once per 10 minutes.
+ * Returns true only when this error was counted (not a deduped repeat).
+ */
+function noteErrorForUsage(input: CrashCaptureInput): boolean {
+  if (mailWatchProcess) return false; // watcher shares userData; main app owns counters
   try {
     const error = input.error instanceof Error ? input.error : null;
     const fingerprint = crashFingerprint({
@@ -546,21 +602,24 @@ function noteErrorForUsage(input: CrashCaptureInput): void {
       stack: input.stack ?? error?.stack ?? null,
     });
     const now = Date.now();
-    if (now - (recentErrorFingerprints.get(fingerprint) ?? 0) < 10 * 60_000) return;
+    if (now - (recentErrorFingerprints.get(fingerprint) ?? 0) < 10 * 60_000) return false;
     recentErrorFingerprints.set(fingerprint, now);
     for (const [key, at] of recentErrorFingerprints) {
       if (now - at > 10 * 60_000) recentErrorFingerprints.delete(key);
     }
     countUsage(usageDeps(), "errors");
+    return true;
   } catch {
     /* statistics must never break the app */
+    return false;
   }
 }
 
 /** Capture one crash (scrubbed, queued, uploaded opportunistically). Never throws. */
 function reportCrash(input: CrashCaptureInput): void {
   try {
-    noteErrorForUsage(input);
+    // Same fingerprint dedupe as the usage counter; error type only, no message.
+    if (noteErrorForUsage(input)) captureAnalytics("error_occurred", { error_type: input.errorType });
     const payload = captureCrash(crashDeps(), {
       ...input,
       nativeMinidump: input.nativeMinidump ?? nativeMinidumpNote(),
@@ -576,7 +635,13 @@ async function countedPlugin<T>(plugin: string, run: () => Promise<T>): Promise<
   const result = await run();
   const ok =
     result == null || typeof result !== "object" || !("ok" in result) || (result as { ok: unknown }).ok !== false;
-  if (ok) countUsage(usageDeps(), { plugin });
+  if (ok) {
+    countUsage(usageDeps(), { plugin });
+    // Same plugin allowlist as usageStats; unknown names never leave the app.
+    if ((USAGE_PLUGINS as readonly string[]).includes(plugin)) {
+      captureAnalytics("feature_used", { plugin });
+    }
+  }
   return result;
 }
 
@@ -590,9 +655,19 @@ let telemetryStarted = false;
 function startTelemetry(): void {
   if (telemetryStarted) return;
   telemetryStarted = true;
-  syncWorker.onReceivedMail = (count) => countUsage(usageDeps(), "emails_received", count);
-  syncWorker.onEmailSent = () => countUsage(usageDeps(), "emails_sent");
+  // Counts only — never senders, subjects, or bodies.
+  syncWorker.onReceivedMail = (count) => {
+    countUsage(usageDeps(), "emails_received", count);
+    if (count > 0) captureAnalytics("email_received", { count: Math.floor(count) });
+  };
+  syncWorker.onEmailSent = () => {
+    countUsage(usageDeps(), "emails_sent");
+    captureAnalytics("email_sent", { count: 1 });
+  };
   countUsage(usageDeps(), "launches");
+  sessionStartedAt = Date.now();
+  captureAnalytics("app_launched", { startup_ms: Math.round(process.uptime() * 1000) });
+  captureAnalytics("session_started");
   const flushAll = () => {
     void flushCrashQueue(crashDeps());
     // Include today's partial batch so stats land within the hour, not
@@ -603,8 +678,18 @@ function startTelemetry(): void {
   launchTimer.unref?.();
   const hourly = setInterval(flushAll, 60 * 60_000);
   hourly.unref?.();
+  let focusedMinutes = 0;
   const minute = setInterval(() => {
-    if (BrowserWindow.getFocusedWindow()) countUsage(usageDeps(), "session_minutes");
+    if (!BrowserWindow.getFocusedWindow()) return;
+    countUsage(usageDeps(), "session_minutes");
+    // Heartbeat every 5 focused minutes: long-lived desktop sessions stay
+    // visible in DAU/session math instead of one launch event per day.
+    focusedMinutes += 1;
+    if (focusedMinutes % 5 === 0 && sessionStartedAt != null) {
+      captureAnalytics("session_heartbeat", {
+        duration_s: Math.max(0, Math.round((Date.now() - sessionStartedAt) / 1000)),
+      });
+    }
   }, 60_000);
   minute.unref?.();
 }
@@ -850,6 +935,8 @@ function isSharedAttachmentDrag(value: unknown): boolean {
 }
 
 let deviceSync: DeviceSyncService | null = null;
+/** Peer ids from the last status; null until the first status seeds the baseline. */
+let knownDeviceSyncPeers: Set<string> | null = null;
 
 /** Mac side of phone sync: pairing, LAN snapshot, op-log. See electron/deviceSync/. */
 function deviceSyncService(): DeviceSyncService {
@@ -887,7 +974,22 @@ function deviceSyncService(): DeviceSyncService {
       },
       onRendererOps: (ops) => broadcastToWindows("z8l:device-sync-ops", ops),
     }),
-    onStatus: (status) => broadcastToWindows("z8l:device-sync-status", status),
+    onStatus: (status) => {
+      broadcastToWindows("z8l:device-sync-status", status);
+      // A peer id that was not in the previous status means a phone just
+      // paired (the first status only seeds the baseline, so phones paired
+      // in earlier sessions do not re-fire). Peer count only, no names/ids.
+      try {
+        const ids = status.peers.map((peer) => peer.deviceId);
+        const known = knownDeviceSyncPeers;
+        if (known && ids.some((id) => !known.has(id))) {
+          captureAnalytics("device_sync_paired", { peer_count: ids.length });
+        }
+        knownDeviceSyncPeers = new Set(ids);
+      } catch {
+        /* analytics must never break device sync */
+      }
+    },
   });
   return deviceSync;
 }
@@ -1167,17 +1269,27 @@ function registerIpc() {
   ipcMain.handle("z8l:draft-status", () => draftStatus());
   ipcMain.handle("z8l:draft-reply", (_event, prompt: string) => generateDraftReply(prompt));
   ipcMain.handle("z8l:dictation-status", () => dictationStatus());
-  ipcMain.handle("z8l:dictation-start", (event) => {
+  ipcMain.handle("z8l:dictation-start", async (event, engine: unknown) => {
     const sender = event.sender;
-    return startDictation((payload) => {
+    // Bring z8l forward so the native microphone prompt is not suppressed
+    // behind another app.
+    BrowserWindow.fromWebContents(sender)?.focus();
+    app.focus({ steal: true });
+    const result = await startDictation(engine === "apple" ? "apple" : "enhanced", (payload) => {
       if (!sender.isDestroyed()) sender.send("z8l:dictation", payload);
     });
+    if (!result.ok && result.openMicrophoneSettings && process.platform === "darwin") {
+      await shell.openExternal(
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+      );
+    }
+    return result;
   });
   ipcMain.handle("z8l:dictation-stop", () => {
     stopDictation();
   });
   ipcMain.on("z8l:dictation-audio", (_event, payload: unknown) => writeDictationPcm(payload));
-  ipcMain.handle("z8l:dictation-model-status", () => dictationModelStatus());
+  ipcMain.handle("z8l:dictation-model-status", (_event, engine: unknown) => dictationModelStatus(engine === "apple" ? "apple" : "enhanced"));
   ipcMain.handle("z8l:dictation-model-download", () => downloadDictationModel());
   ipcMain.handle("z8l:dictation-model-cancel", () => cancelDictationModelDownload());
   ipcMain.handle("z8l:dictation-model-remove", () => removeDictationModel());
@@ -1376,7 +1488,12 @@ function registerIpc() {
   ipcMain.handle("z8l:set-usage-stats-enabled", (_event, on: unknown) => {
     setTelemetryEnabled(crashDeps(), "usage", on === true);
     if (on === true) void flushUsageStats(usageDeps());
-    else clearUsageCounters(userDataDir());
+    else {
+      clearUsageCounters(userDataDir());
+      // Opt-out purge: queued + persisted analytics are dropped, not held.
+      analyticsBatcher?.purge();
+      purgePosthogQueue(path.join(userDataDir(), "crash-reports"));
+    }
   });
   ipcMain.on("z8l:renderer-error", (_event, payload: unknown) => {
     const raw = (payload ?? {}) as { name?: unknown; message?: unknown; stack?: unknown; source?: unknown };
@@ -1530,8 +1647,28 @@ function registerIpc() {
   registerDriveIpc();
   ipcMain.handle("z8l:read-dropped-file", (_event, filePath: unknown) => readDroppedFile(filePath));
   ipcMain.handle("z8l:app-version", () => appUpdateInfo());
-  ipcMain.handle("z8l:check-for-updates", () => checkAndDownloadUpdate());
-  ipcMain.handle("z8l:install-update", () => installDownloadedUpdate());
+  // Renderer analytics: main re-sanitizes against the event/prop allowlists,
+  // so a renderer bug cannot send mail content or arbitrary events.
+  ipcMain.handle("z8l:analytics-capture", (_event, event: unknown, props: unknown) => {
+    const clean = sanitizeAnalyticsEvent(event, props);
+    if (clean) captureAnalytics(clean.event, clean.properties);
+  });
+  ipcMain.handle("z8l:check-for-updates", async () => {
+    try {
+      const status = await checkAndDownloadUpdate();
+      captureAnalytics("update_checked", { result: status.phase, update_version: status.version });
+      return status;
+    } catch (error) {
+      captureAnalytics("update_checked", { result: "error" });
+      throw error;
+    }
+  });
+  ipcMain.handle("z8l:install-update", () => {
+    const status = installDownloadedUpdate();
+    // Only a real restart-to-install counts; idle/error phases install nothing.
+    if (status.phase === "restarting") captureAnalytics("update_installed", { update_version: status.version });
+    return status;
+  });
 }
 
 /** Menus the renderer builds from its keymap. Accelerators are display only, so the renderer still gets the key. */
@@ -1834,6 +1971,7 @@ app.on("before-quit", (event) => {
   if (apnsQuietSent) return;
   apnsQuietSent = true;
   event.preventDefault();
+  endAnalyticsSession();
   // Flush queued undo-sends so quitting inside the undo window sends the mail
   // instead of losing it. Cap the wait: the queue is durable, so anything
   // still unsent at the cap completes on next launch, and an offline Mac
@@ -1846,6 +1984,8 @@ app.on("before-quit", (event) => {
       // upload whenever APNs/queue settled before the fetch finished.
       flushUsageStats(usageDeps(), { includeToday: true }),
       flushCrashQueue(crashDeps()),
+      // Bounded inside (1.5s) so analytics never holds up quitting.
+      flushAnalytics(),
     ]),
     new Promise<void>((resolve) => setTimeout(resolve, 15_000)),
   ]).finally(() => app.quit());

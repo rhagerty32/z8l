@@ -14,10 +14,14 @@ export type DictationEngineChoice = {
  * uses Apple Speech so dictation still works offline.
  */
 export function selectDictationEngine(input: {
+  preference?: "enhanced" | "apple";
   modelState: DictationModelState;
   parakeetStartFailed?: boolean;
   helperHasParakeet?: boolean;
 }): DictationEngineChoice {
+  if (input.preference === "apple") {
+    return { engine: "apple", fallback: false, reason: "Apple Speech selected" };
+  }
   if (input.parakeetStartFailed) {
     return { engine: "apple", fallback: true, reason: "helper startup failure" };
   }

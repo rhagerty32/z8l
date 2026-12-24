@@ -24,7 +24,6 @@ import { installUnclaimedOsFileDrop } from "./attachmentDrop";
 import { installOsFileDragGuard } from "./localFileDrop";
 import { installProfile } from "./profile";
 import { installGridPinch } from "./gridPinch";
-import { schedulePosthogInit } from "./lib/posthog";
 
 initScrollFade();
 installOsFileDragGuard();
@@ -47,15 +46,13 @@ createRoot(document.getElementById("root")!).render(
   </ErrorBoundary>,
 );
 
-schedulePosthogInit();
-
-// Settings, Slack, HubSpot and the viewers are separate chunks. Fetch them once the first
-// screen has painted so their first open is instant without costing startup time.
-window.addEventListener(
-  "load",
-  () => {
-    const idle = window.requestIdleCallback ?? ((callback: () => void) => window.setTimeout(callback, 0));
-    window.setTimeout(() => idle(preloadLazyViews), 1500);
-  },
-  { once: true },
-);
+// Settings, Slack, HubSpot and the viewers are separate chunks. Fetch them right after
+// the first paint (not window load + a delay) so even a quick first open is instant
+// without costing startup time; preloadLazyViews prioritizes Settings.
+window.requestAnimationFrame(() => {
+  window.requestAnimationFrame(() => {
+    const idle: (callback: () => void, options?: IdleRequestOptions) => void =
+      window.requestIdleCallback?.bind(window) ?? ((callback) => window.setTimeout(callback, 0));
+    idle(preloadLazyViews, { timeout: 300 });
+  });
+});

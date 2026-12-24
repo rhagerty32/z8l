@@ -1049,6 +1049,7 @@ function reflowSignatureLines(lines: string[]): string[] {
     // Word wraps a mailto so "from my" and "name@x.com email." land on two lines.
     if (
       prior &&
+      !isFieldLabel(prior) &&
       !/[.!?:"']$/.test(prior) &&
       /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i.test(line)
     ) {

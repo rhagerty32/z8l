@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { encodeEndFrame, encodePcmFrame, foldDictation, parseDictationLine } from "./speechProtocol.js";
+import { encodeEndFrame, encodePcmFrame, foldDictation, microphoneGate, parseDictationLine } from "./speechProtocol.js";
 
 test("foldDictation replaces the volatile tail and keeps final pieces", () => {
   let state = { stable: "" };
@@ -43,6 +43,15 @@ test("parseDictationLine accepts helper events and drops junk", () => {
     text: "hi",
     final: false,
   });
+  assert.deepEqual(
+    parseDictationLine('{"type":"phase","message":"Downloading","progress":0.42}'),
+    { type: "phase", message: "Downloading", progress: 0.42 },
+  );
+  assert.deepEqual(parseDictationLine('{"type":"phase","message":"Downloading","progress":2}'), {
+    type: "phase",
+    message: "Downloading",
+    progress: 1,
+  });
   assert.equal(parseDictationLine(""), null);
   assert.equal(parseDictationLine("not json"), null);
   assert.equal(parseDictationLine('{"type":"result","text":1,"final":true}'), null);
@@ -55,4 +64,16 @@ test("pcm frames are little-endian float32 with a length prefix", () => {
   assert.equal(frame.readFloatLE(8), -1);
   assert.equal(encodeEndFrame().readUInt32LE(0), 0);
   assert.equal(encodeEndFrame().length, 4);
+});
+
+test("microphoneGate only opens Settings on a definitive denial", () => {
+  assert.equal(microphoneGate("granted", null), "allow");
+  assert.equal(microphoneGate("not-determined", true), "allow");
+  assert.equal(microphoneGate("denied", null), "settings");
+  assert.equal(microphoneGate("restricted", false), "settings");
+  // Prompt suppressed (dev build under a terminal): status stays
+  // not-determined and ask resolves false even though the z8l toggle is on.
+  // Must not loop into Settings; getUserMedia decides.
+  assert.equal(microphoneGate("not-determined", false), "try");
+  assert.equal(microphoneGate("unknown", false), "try");
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bytesFromDataURL, createDriveFolder, driveFolderListQuery, driveFolderSearchQuery, listDriveFolders, listDriveShares, listSharedDrives, searchDriveFolders, setDriveShareRole, shareDriveFile, syncDriveReaders, uploadDriveFile, type DriveFetch, type DriveResponse } from "./driveApi.js";
+import { bytesFromDataURL, createDriveFolder, DriveApiError, driveFolderListQuery, fetchDrivePreview, mapDrivePreviewItem, driveFolderSearchQuery, listDriveFolders, listDriveShares, listSharedDrives, searchDriveFolders, setDriveShareRole, shareDriveFile, syncDriveReaders, uploadDriveFile, type DriveFetch, type DriveResponse } from "./driveApi.js";
 
 function response(status: number, body: unknown, headers: Record<string, string> = {}): DriveResponse {
   const raw = typeof body === "string" ? body : JSON.stringify(body);
@@ -215,4 +215,78 @@ test("share throws when Drive fails for a reason other than the address", async 
     shareDriveFile({ token: "tok", fetch }, { fileId: "file-1", shares: [{ email: "ada@example.com", role: "reader" }] }),
     /down/,
   );
+});
+
+test("preview mapping keeps name, size, thumbnail and a Drive link", () => {
+  const item = mapDrivePreviewItem({
+    id: "file-1",
+    name: "  Brief.pdf ",
+    mimeType: "application/pdf",
+    size: "2048",
+    modifiedTime: "2026-12-20T10:00:00.000Z",
+    thumbnailLink: "https://lh3.googleusercontent.com/thumb",
+    iconLink: "https://drive-thirdparty.googleusercontent.com/icon",
+  });
+  assert.deepEqual(item, {
+    id: "file-1",
+    name: "Brief.pdf",
+    mimeType: "application/pdf",
+    isFolder: false,
+    size: 2048,
+    modifiedTime: "2026-12-20T10:00:00.000Z",
+    thumbnailLink: "https://lh3.googleusercontent.com/thumb",
+    iconLink: "https://drive-thirdparty.googleusercontent.com/icon",
+    webViewLink: "https://drive.google.com/file/d/file-1/view",
+  });
+  assert.equal(mapDrivePreviewItem({ id: "bad id", name: "x" }), null);
+  assert.equal(mapDrivePreviewItem(null), null);
+});
+
+test("folder preview lists children with thumbnails", async () => {
+  const urls: string[] = [];
+  const fetch: DriveFetch = async (url) => {
+    urls.push(url);
+    if (url.includes("/files/folder-1?")) {
+      return response(200, {
+        id: "folder-1",
+        name: "Suns assets",
+        mimeType: "application/vnd.google-apps.folder",
+        webViewLink: "https://drive.google.com/drive/folders/folder-1",
+      });
+    }
+    return response(200, {
+      files: [
+        { id: "file-1", name: "Deck", mimeType: "application/vnd.google-apps.presentation", thumbnailLink: "https://lh3.googleusercontent.com/t" },
+        { id: "sub-1", name: "Photos", mimeType: "application/vnd.google-apps.folder" },
+        { id: "bad id", name: "Skip" },
+      ],
+    });
+  };
+  const preview = await fetchDrivePreview({ token: "tok", fetch }, "folder-1");
+  assert.equal(preview.item.isFolder, true);
+  assert.deepEqual(preview.children.map((child) => child.name), ["Deck", "Photos"]);
+  assert.equal(preview.children[0]?.thumbnailLink, "https://lh3.googleusercontent.com/t");
+  const list = new URL(urls[1]!);
+  assert.equal(list.searchParams.get("q"), "'folder-1' in parents and trashed=false");
+  assert.match(list.searchParams.get("fields") ?? "", /thumbnailLink/);
+});
+
+test("file preview does not list children; 403/404 carry their status", async () => {
+  let calls = 0;
+  const okFetch: DriveFetch = async () => {
+    calls += 1;
+    return response(200, { id: "file-1", name: "Brief.pdf", mimeType: "application/pdf", size: "10" });
+  };
+  const preview = await fetchDrivePreview({ token: "tok", fetch: okFetch }, "file-1");
+  assert.equal(calls, 1);
+  assert.deepEqual(preview.children, []);
+
+  for (const status of [403, 404]) {
+    const denied: DriveFetch = async () => response(status, { error: { message: "no" } });
+    await assert.rejects(fetchDrivePreview({ token: "tok", fetch: denied }, "file-1"), (error: unknown) => {
+      assert.ok(error instanceof DriveApiError);
+      assert.equal(error.status, status);
+      return true;
+    });
+  }
 });

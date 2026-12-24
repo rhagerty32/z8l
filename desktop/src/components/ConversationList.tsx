@@ -17,6 +17,7 @@ import {
   relativeListTime,
   snippet,
   presentReactionPreview,
+  withAccountPhoto,
 } from "../format";
 import { initialsFrom, selfEmailSet } from "../person";
 import { visibleThreadMessages } from "../reactionRules";
@@ -1758,7 +1759,7 @@ function forwardSenderFace(state: RowPeople, fromEmail: string): Person | null {
   if (!email) return null;
   const self = selfEmailSet(state.account, state.google?.email);
   if (self.has(email.toLowerCase()) && state.account) {
-    return personForEmail(state.people, email, accountPerson(state.account)) ?? accountPerson(state.account);
+    return withAccountPhoto(personForEmail(state.people, email, accountPerson(state.account)) ?? accountPerson(state.account), state.account, state.google, state.people);
   }
   const known = personForEmail(state.people, email);
   if (known) return known;
@@ -1865,8 +1866,13 @@ function pinPeopleFor(state: RowPeople, conversation: Conversation): Person[] {
   if (others.length > 0) return others;
   if (state.account) {
     return [
-      personForEmail(state.people, state.account.email, accountPerson(state.account)) ??
-        accountPerson(state.account),
+      withAccountPhoto(
+        personForEmail(state.people, state.account.email, accountPerson(state.account)) ??
+          accountPerson(state.account),
+        state.account,
+        state.google,
+        state.people,
+      ),
     ];
   }
   return [];

@@ -22,15 +22,8 @@ import { buildThreadEml, buildThreadPrintHtml, exportFilename } from "./threadEx
 import { clearReplyReminder, setReplyReminder, takeDueReplyReminders } from "./remindIfNoReply";
 import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type QueuedSendRecord, type SendMailPayload, type SendResultEvent, type SyncPart, type WriteFailure, type WriteFailureOp } from "./desktopApi";
 import { profileEnabled, profileGmailSwitch, profileNote } from "./profile";
+import { track } from "./analytics";
 import { applyDockBadge, beginSearchResultsLayout, endSearchResultsLayout, getAppPrefs, isThreadMuted, setThreadMuted, subscribeAppPrefs } from "./appPrefs";
-import {
-  captureMailArchived,
-  captureMailSent,
-  captureMailSnoozed,
-  capturePluginUsed,
-  captureSearchPerformed,
-  captureThreadOpened,
-} from "./lib/posthog";
 import { readLayoutMode } from "./verticalLayout";
 import { noteThreadOpened } from "./replyFocus";
 import { OtpAutoArchiveScheduler } from "./otpAutoArchive.ts";
@@ -4053,6 +4046,7 @@ export function actions() {
       try {
         const snapshot = await api.googleSignIn();
         applySnapshot(snapshot);
+        if (snapshot.google) track("feature_used", { feature: "onboarding", result: "google_sign_in_completed" });
       } catch (error) {
         set({
           signingIn: false,
@@ -4086,6 +4080,18 @@ export function actions() {
       if (nav.kind === "waiting" && !getAppPrefs().waitingEnabled) {
         nav = defaultInboxNav(getAppPrefs().inboxSortMode);
       }
+      // Kind + fixed mailbox/tab/bucket enums only; a label nav sends
+      // neither the label id nor its name.
+      track("screen_viewed", {
+        screen:
+          nav.kind === "mailbox"
+            ? `mailbox_${nav.mailbox}`
+            : nav.kind === "tab"
+              ? `tab_${nav.tab}`
+              : nav.kind === "z8l"
+                ? `bucket_${nav.bucket}`
+                : nav.kind,
+      });
       const fromUnread = navIsUnread();
       const fromID = state.selectedID;
       const landOnFirst = Boolean(options?.landOnFirst);
@@ -4132,7 +4138,7 @@ export function actions() {
     },
 
     selectConversation(id: string, options?: { immediate?: boolean }) {
-      const openedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+      track("thread_opened", { source: "list" }); // count only, never the id
       retainForwardNav(id);
       if (openStoredComposeDraft(id)) return;
       endSearchResultsLayout();
@@ -4175,12 +4181,6 @@ export function actions() {
       // A mouse swipe is not a click. The fork animation can drop that update, so history applies now.
       if (state.spacesOpen || options?.immediate) applySelection();
       else runWithForkTransition(from, to, applySelection);
-      if (id !== previousID || state.composing) {
-        captureThreadOpened({
-          duration_ms: (typeof performance !== "undefined" ? performance.now() : Date.now()) - openedAt,
-          source: state.search.trim() ? "search" : "inbox",
-        });
-      }
       if (clearID) markReadNow([clearID]);
       if (to?.unread) dismissConversationNotification(id);
       if (showsMail(state) && !threadBodyReady(openedMessages)) void desktopAPI()?.hydrateThread(id);
@@ -4337,16 +4337,17 @@ export function actions() {
     searchGmail(query: string) {
       const trimmed = query.trim();
       if (!trimmed) return;
-      captureSearchPerformed();
       // A pasted local DB UUID resolves against the local store only;
       // Gmail and the text index have nothing to add and would empty the list.
       if (uuidSearchQuery(trimmed)) {
         cancelRemoteSearch();
+        const ids = uuidSearchConversationIDs(state.conversations, state.messages, trimmed);
+        track("search_performed", { source: "local_id", result: "ok", result_count: ids.length });
         set({
           search: trimmed,
           remoteSearch: {
             query: trimmed,
-            ids: uuidSearchConversationIDs(state.conversations, state.messages, trimmed),
+            ids,
             loading: false,
             exhausted: true,
             error: null,
@@ -4362,6 +4363,7 @@ export function actions() {
       const api = desktopAPI();
       if (!api?.searchMail || !showsMail(state)) {
         cancelRemoteSearch();
+        track("search_performed", { source: "local", result: "ok" });
         set({ search: trimmed, remoteSearch: null });
         return;
       }
@@ -4377,12 +4379,33 @@ export function actions() {
         if (gen !== remoteSearchGen || !ids.length || !prev || prev.query !== trimmed) return;
         set({ remoteSearch: { ...prev, ids: mergeAfter(ids, prev.ids) } });
       });
+      const searchStartedAt = performance.now();
       void api
         .searchMail({ query: trimmed, more: false })
-        .then(async (result) => finishRemoteSearch(gen, trimmed, { ...result, conversationIDs: mergeAfter(await local, result.conversationIDs) }, false))
-        .catch((error) =>
-          finishRemoteSearch(gen, trimmed, { conversationIDs: [], exhausted: false, added: 0, error: errorText(error) }, false),
-        );
+        .then(async (result) => {
+          const conversationIDs = mergeAfter(await local, result.conversationIDs);
+          // Count + duration only; the query itself is never sent.
+          if (gen === remoteSearchGen) {
+            track("search_performed", {
+              source: "gmail",
+              result: result.error ? "error" : "ok",
+              result_count: conversationIDs.length,
+              duration_ms: Math.round(performance.now() - searchStartedAt),
+            });
+          }
+          finishRemoteSearch(gen, trimmed, { ...result, conversationIDs }, false);
+        })
+        .catch((error) => {
+          if (gen === remoteSearchGen) {
+            track("search_performed", {
+              source: "gmail",
+              result: "error",
+              result_count: 0,
+              duration_ms: Math.round(performance.now() - searchStartedAt),
+            });
+          }
+          finishRemoteSearch(gen, trimmed, { conversationIDs: [], exhausted: false, added: 0, error: errorText(error) }, false);
+        });
     },
 
     /** Next page of the Gmail search already on screen. */
@@ -4561,6 +4584,13 @@ export function actions() {
         resumeGmailDraft(conversationID);
         logHubSpotSend(hubSpot);
         logGoHighLevelSend(hubSpot);
+        // Sending on a To do thread completes it: removing the label flips
+        // TodoToggle on→off, which plays its green success state.
+        const todoLabel = findTodoLabel(state.gmailLabels);
+        const current = state.conversations.find((c) => c.id === conversationID);
+        if (todoLabel && current?.userLabelIDs?.includes(todoLabel.id)) {
+          void actions().toggleTodo(conversationID);
+        }
       };
       const onFail = () => {
         resumeGmailDraft(conversationID);
@@ -5384,7 +5414,6 @@ export function actions() {
       }
       const snap = captureSelection();
       applyArchiveMove(id);
-      captureMailArchived();
       dismissConversationNotification(id);
       recordMailboxUndo(
         {
@@ -5732,7 +5761,18 @@ export function actions() {
       const previous = getSnoozedUntil(id);
       const snap = captureSelection();
       setSnoozeUntil(id, until);
-      captureMailSnoozed();
+      track("feature_used", {
+        feature: "snooze",
+        result:
+          until.getTime() - Date.now() < 3_600_000
+            ? "lt_1h"
+            : until.getTime() - Date.now() < 86_400_000
+              ? "1_24h"
+              : until.getTime() - Date.now() < 604_800_000
+                ? "1_7d"
+                : "gt_7d",
+        source: previous ? "resnooze" : "new",
+      });
       void desktopAPI()?.syncThreadTag?.(id, "snoozed", true);
       pushSnoozeNotification(id);
       if (state.selectedID === id || layoutHasID(state.threadLayout, id)) {
@@ -5763,6 +5803,7 @@ export function actions() {
       if (!isSnoozed(id) || !previous) return;
       const snap = captureSelection();
       clearSnoozeUntil(id);
+      track("feature_used", { feature: "snooze", result: "unsnoozed" });
       void desktopAPI()?.syncThreadTag?.(id, "snoozed", false);
       void desktopAPI()?.cancelSnoozeNotification?.(id);
       if (state.selectedID === id) {
@@ -6129,6 +6170,16 @@ export function actions() {
       const conversation = state.conversations.find((c) => c.id === id);
       if (!conversation) return;
       const previous = conversation.userLabelIDs ?? [];
+      // Counts only; label ids/names are never sent.
+      const addedCount = userLabelIDs.filter((labelID) => !previous.includes(labelID)).length;
+      const removedCount = previous.filter((labelID) => !userLabelIDs.includes(labelID)).length;
+      if (addedCount > 0 || removedCount > 0) {
+        track("feature_used", {
+          feature: "label_applied",
+          result: addedCount > 0 && removedCount > 0 ? "mixed" : addedCount > 0 ? "added" : "removed",
+          count: addedCount + removedCount,
+        });
+      }
       const snap = captureSelection();
       persistConversationLabels(id, userLabelIDs);
       set({
@@ -6148,10 +6199,12 @@ export function actions() {
     openSettings(section: SettingsSection | string = "general") {
       const find = resolveSettingsTarget(section);
       requestSettingsTarget(find ? settingsFindId(find.label) : null, Boolean(find));
+      const resolvedSection = find?.section ?? resolveSettingsSection(section);
+      track("settings_opened", { screen: resolvedSection });
       set({
         settingsOpen: true,
         composing: false,
-        settingsSection: find?.section ?? resolveSettingsSection(section),
+        settingsSection: resolvedSection,
       });
     },
 
@@ -6330,6 +6383,7 @@ export function actions() {
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, userLabelIDs } : c)),
         todoLingerId: !adding && state.todoLingerId === id ? null : state.todoLingerId,
       });
+      track("feature_used", { feature: "todo", result: adding ? "added" : "removed" });
       pushThreadLabelDiff(id, current, userLabelIDs);
       recordMailboxUndo(
         {
@@ -6357,6 +6411,8 @@ export function actions() {
         conversations: state.conversations.map((c) => (c.id === id ? { ...c, userLabelIDs } : c)),
       });
       const name = state.gmailLabels.find((label) => label.id === labelID)?.name ?? "label";
+      // The label name/id stays local; only the direction is sent.
+      track("feature_used", { feature: "label_toggled", result: adding ? "added" : "removed" });
       pushThreadLabelDiff(id, current, userLabelIDs);
       recordMailboxUndo(
         {
@@ -7327,7 +7383,6 @@ function logHubSpotSend(args: {
     bcc: args.bcc,
     associations: associations.map((item) => ({ kind: item.kind, id: item.id })),
   })
-    .then(() => capturePluginUsed("hubspot"))
     .catch((error: unknown) => {
       console.warn("[z8l] HubSpot log failed", error);
     });
@@ -7339,7 +7394,6 @@ function logGoHighLevelSend(args: { subject: string; html: string; to: string[] 
   const gohighlevelLog = desktopAPI()?.gohighlevelLogEmail;
   if (!gohighlevelLog) return;
   void gohighlevelLog({ subject: args.subject, text: editorPlainText(args.html), to: args.to })
-    .then(() => capturePluginUsed("gohighlevel"))
     .catch((error: unknown) => {
       console.warn("[z8l] GoHighLevel log failed", error);
     });
@@ -7396,7 +7450,6 @@ function fireGmailSend(
         payload.kind === "new",
       );
       hooks.onSuccess?.(result.conversationID);
-      captureMailSent();
       if (!getState().uiPreview) void recordSuccessfulSend();
     })
     .catch((error: unknown) => {

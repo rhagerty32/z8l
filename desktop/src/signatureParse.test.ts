@@ -564,6 +564,14 @@ test("a sentence that mentions someone else's email is not a signature card", ()
   assert.doesNotMatch(wrapped.signature, /jlee@example\.com/);
 });
 
+test("a field label above an email stays on its own signature line", () => {
+  const peeled = peelPlainSignature(
+    ["Sounds good.", "Thanks,", "Jordan", "Example Co", "emailAddress", "jordan@example.com"].join("\n"),
+    { senderName: "Jordan B", senderEmail: "jordan@example.com" },
+  );
+  assert.match(peeled.signature, /emailAddress\njordan@example\.com/);
+});
+
 test("Acme Partners is a company, Suite 400 is an address, and both phones are kept", () => {
   const profile = parseProfile(
     ["Ella Steinhilber", "Acme Partners", "Suite 400", "Mobile: (617) 555-0100", "Office: (617) 555-0199"].join("\n"),

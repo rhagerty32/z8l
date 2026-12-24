@@ -6,7 +6,7 @@ import {
   type MutableRefObject,
   type ReactNode,
 } from "react";
-import { Check, ChevronLeft, CircleHelp, Copy } from "lucide-react";
+import { Check, ChevronLeft, Copy } from "lucide-react";
 import gohighlevelIcon from "../assets/gohighlevel.svg";
 import grokBotIcon from "../assets/grokbot.png";
 import hubspotIcon from "../assets/hubspot.webp";
@@ -15,6 +15,8 @@ import linearIcon from "../assets/linear.svg";
 import museIcon from "../assets/muse.svg";
 import ticktickIcon from "../assets/ticktick.svg";
 import { desktopAPI } from "../desktopApi";
+import { InfoTip } from "./InfoTip";
+import { handleSwitchRowClick } from "./SettingsGeneral";
 import { SettingsPluginKeySync } from "./SettingsPluginKeySync";
 import { settingsFindId } from "../settingsKeyboard";
 import {
@@ -193,7 +195,6 @@ export function SettingsIntegrations() {
           <header className="settings-header">
             <div>
               <h2>Plugins</h2>
-              <p>Grok Bot, Muse, HubSpot, Slack, Linear, TickTick, and GoHighLevel.</p>
             </div>
           </header>
           <div className="settings-body settings-integrations-body">
@@ -201,42 +202,49 @@ export function SettingsIntegrations() {
               <PluginRow
                 icon={grokBotIcon}
                 name="Grok Bot"
+                detail="Send a thread and prompt to your Grok Bot"
                 status={grokStatus}
                 onOpen={() => setPage("grok")}
               />
               <PluginRow
                 icon={museIcon}
                 name="Muse"
+                detail="Send a thread and prompt to Muse"
                 status={museStatus}
                 onOpen={() => setPage("muse")}
               />
               <PluginRow
                 icon={hubspotIcon}
                 name="HubSpot"
+                detail="Track sent mail and attach CRM records"
                 status={hubspotStatus}
                 onOpen={() => setPage("hubspot")}
               />
               <PluginRow
                 icon={slackIcon}
                 name="Slack"
+                detail="Send a thread to a channel or DM"
                 status={slackStatus}
                 onOpen={() => setPage("slack")}
               />
               <PluginRow
                 icon={linearIcon}
                 name="Linear"
+                detail="Create or attach a Linear issue"
                 status={linearStatus}
                 onOpen={() => setPage("linear")}
               />
               <PluginRow
                 icon={ticktickIcon}
                 name="TickTick"
+                detail="Make a task from a thread"
                 status={ticktickStatus}
                 onOpen={() => setPage("ticktick")}
               />
               <PluginRow
                 icon={gohighlevelIcon}
                 name="GoHighLevel"
+                detail="Log mail and actions to contacts"
                 status={gohighlevelStatus}
                 onOpen={() => setPage("gohighlevel")}
               />
@@ -287,11 +295,13 @@ export function SettingsIntegrations() {
 function PluginRow({
   icon,
   name,
+  detail,
   status,
   onOpen,
 }: {
   icon: string;
   name: string;
+  detail: string;
   status: { tone: PluginTone; label: string };
   onOpen: () => void;
 }) {
@@ -303,7 +313,15 @@ function PluginRow({
       onClick={onOpen}
     >
       <img className={name === "Muse" || name === "TickTick" ? "plugin-mark plugin-mark-mark" : "plugin-mark"} src={icon} alt="" width={28} height={28} />
-      <span className="plugin-row-name">{name}</span>
+      <span className="plugin-row-name">
+        {name}
+        <span
+          className="general-settings-note"
+          style={{ display: "block", fontWeight: 400, letterSpacing: 0 }}
+        >
+          {detail}
+        </span>
+      </span>
       <StatusChip tone={status.tone} label={status.label} />
     </button>
   );
@@ -358,26 +376,18 @@ function PluginDetail({
                 : "Slack";
   const note =
     page === "grok"
-      ? grokStatus.tone === "connected"
-        ? "On. The Grok Bot icon is in the thread header."
-        : "Send a thread and a prompt to your own Grok Bot routine."
+      ? "Send a thread and prompt to your Grok Bot"
       : page === "muse"
-        ? museStatus.tone === "connected"
-          ? "On. The Muse icon is in the thread header."
-          : "Drop a thread in an inbox. Muse picks it up and replies in Muse chat."
+        ? "Send a thread and prompt to Muse"
         : page === "hubspot"
-          ? "Track sent mail, and attach contacts, companies, and deals."
+          ? "Track sent mail and attach CRM records"
           : page === "linear"
-            ? "Create an issue, or attach this thread to one you already have."
+            ? "Create or attach a Linear issue"
             : page === "ticktick"
-              ? ticktickStatus.tone === "connected"
-                ? "On. The TickTick icon is in the thread header."
-                : "Make a TickTick task from a thread. The steps below get the API token."
+              ? "Make a task from a thread"
               : page === "gohighlevel"
-                ? gohighlevelStatus.tone === "connected"
-                  ? "On. The GoHighLevel icon is in the thread header."
-                  : "Match thread participants to GoHighLevel contacts, then log notes, tag, task, or enroll them in a workflow."
-                : "Send a thread into a channel or DM from the header.";
+                ? "Log mail and actions to contacts"
+                : "Send a thread to a channel or DM";
   const status =
     page === "grok"
       ? grokStatus
@@ -394,7 +404,16 @@ function PluginDetail({
                 : slackStatus;
   return (
     <>
-      <header className="settings-header">
+      <header
+        className={page === "grok" || page === "muse" ? "settings-header settings-switch-row" : "settings-header"}
+        onClick={
+          page === "grok"
+            ? (event) => handleSwitchRowClick(event, grokEnabled, () => onToggleGrok())
+            : page === "muse"
+              ? (event) => handleSwitchRowClick(event, museEnabled, () => onToggleMuse())
+              : undefined
+        }
+      >
         <div>
           <button ref={backRef} type="button" className="settings-page-back" onClick={onBack}>
             <ChevronLeft size={14} strokeWidth={1.75} aria-hidden />
@@ -517,7 +536,6 @@ function GrokBotSetup({ grokBot, showKey, onToggleKey, onFocusField, onChange }:
           </span>
           <div className="grok-step-body">
             <strong>Pick a Grok Bot</strong>
-            <p>Open the Grok Bot you want handling your mail.</p>
           </div>
         </li>
         <li className="grok-step">
@@ -558,6 +576,9 @@ function GrokBotSetup({ grokBot, showKey, onToggleKey, onFocusField, onChange }:
       <div className="plugin-fields">
         <label className="plugin-field" data-plugin-field="grok-url">
           <span>Webhook URL</span>
+          <span className="general-settings-note" style={{ fontWeight: 400 }}>
+            From your Grok Bot routine
+          </span>
           <input
             ref={urlRef}
             className="settings-text-input"
@@ -571,7 +592,13 @@ function GrokBotSetup({ grokBot, showKey, onToggleKey, onFocusField, onChange }:
           />
         </label>
         <label className="plugin-field" data-plugin-field="grok-key">
-          <span>Key</span>
+          <span>
+            Key
+            <InfoTip text="z8l sends your key as Authorization: Bearer for you. Paste only the key." />
+          </span>
+          <span className="general-settings-note" style={{ fontWeight: 400 }}>
+            Paste only the key — z8l adds the Bearer header
+          </span>
           <div className="plugin-key-row">
             <input
               ref={keyRef}
@@ -618,15 +645,10 @@ function GrokBotSetup({ grokBot, showKey, onToggleKey, onFocusField, onChange }:
               </>
             ) : test.phase === "error" ? (
               test.message
-            ) : (
-              "Sends a short test message and asks your Grok Bot to reply that it worked."
-            )}
+            ) : null}
           </p>
         </div>
       </div>
-      <p className="plugin-note">
-        z8l sends your key as <code>Authorization: Bearer</code> for you. Paste only the key.
-      </p>
     </div>
   );
 }
@@ -738,7 +760,7 @@ function MuseSetup({
           </span>
           <div className="grok-step-body">
             <strong>Create the inbox</strong>
-            <p>z8l makes a watch URL that Muse can check. Creating again replaces the old key.</p>
+            <p>Creating again replaces the old key</p>
             <button className="settings-save grok-test-btn" type="button" disabled={creating} onClick={() => void createInbox()}>
               {creating ? "Creating…" : ready ? "Create inbox again" : "Create inbox"}
             </button>
@@ -776,9 +798,7 @@ function MuseSetup({
                   </button>
                 </div>
               </div>
-            ) : (
-              <p>Create the inbox first. Then copy the setup message into Muse.</p>
-            )}
+            ) : null}
           </div>
         </li>
       </ol>
@@ -786,7 +806,10 @@ function MuseSetup({
       {ready ? (
         <div className="plugin-fields">
           <label className="plugin-field">
-            <span>Watch URL</span>
+            <span>
+              Watch URL
+              <InfoTip text="The watch URL shows only a waiting-job count. Muse reads the thread id and prompt with the key." />
+            </span>
             <input className="settings-text-input" value={muse.watchUrl} readOnly spellCheck={false} aria-label="Muse watch URL" />
           </label>
           <label className="plugin-field">
@@ -832,31 +855,17 @@ function MuseSetup({
                 </>
               ) : test.phase === "error" ? (
                 test.message
-              ) : (
-                "Drops a test job in the inbox. Muse should reply that it worked."
-              )}
+              ) : null}
             </p>
           </div>
         </div>
       ) : null}
-      <p className="plugin-note">The watch URL shows only a waiting-job count. Muse reads the thread id and prompt with the key.</p>
     </div>
   );
 }
 
 function StatusChip({ tone, label }: { tone: "connected" | "partial" | "off"; label: string }) {
   return <span className={`plugin-status-chip is-${tone}`} title={label} aria-label={label} role="img" />;
-}
-
-function FieldHelp({ text }: { text: string }) {
-  return (
-    <span className="settings-help" tabIndex={0} aria-label={text}>
-      <CircleHelp size={13} strokeWidth={1.75} aria-hidden />
-      <span className="settings-help-tip" role="tooltip">
-        {text}
-      </span>
-    </span>
-  );
 }
 
 function HubSpotCard({
@@ -951,7 +960,7 @@ function HubSpotCard({
         <div className="settings-field-label">
           <strong>
             BCC address
-            <FieldHelp text="Sent mail is BCC’d when Track with HubSpot is on. Optional if you only attach records." />
+            <InfoTip text="BCC’d when Track with HubSpot is on. Optional if you only attach records." />
           </strong>
         </div>
         <form
@@ -987,7 +996,7 @@ function HubSpotCard({
         <div className="settings-field-label settings-field-label-sub">
           <strong>
             Private app token
-            <FieldHelp text="Create a private app with contacts, companies, and deals (read) plus emails (write). Stored encrypted on this Mac." />
+            <InfoTip text="Private app scopes: contacts, companies, deals (read); emails (write). Stored encrypted on this Mac." />
           </strong>
         </div>
         <form
@@ -1082,10 +1091,7 @@ function GoHighLevelCard() {
           </span>
           <div className="grok-step-body">
             <strong>Switch into your sub-account</strong>
-            <p>
-              In GoHighLevel, open the sub-account (location) whose contacts you want in z8l. The token must be
-              created inside that sub-account — an agency-level token won’t work for contacts.
-            </p>
+            <p>Open the sub-account whose contacts you want. Agency-level tokens won’t work.</p>
           </div>
         </li>
         <li className="grok-step">
@@ -1095,11 +1101,9 @@ function GoHighLevelCard() {
           <div className="grok-step-body">
             <strong>Create a Private Integration Token</strong>
             <p>
-              Go to <strong>Settings → Private Integrations → Create New Integration</strong>. Name it “z8l” and
-              select these scopes: <code>contacts.readonly</code>, <code>contacts.write</code>, and{" "}
-              <code>workflows.readonly</code>. Copy the token when it’s shown — GoHighLevel only displays it once.
-              You can edit scopes later without regenerating the token, and rotating it about every 90 days is
-              recommended.
+              <strong>Settings → Private Integrations → Create New Integration</strong>. Name it “z8l”; scopes:{" "}
+              <code>contacts.readonly</code>, <code>contacts.write</code>, <code>workflows.readonly</code>. Copy it
+              now — shown once.
             </p>
           </div>
         </li>
@@ -1110,9 +1114,7 @@ function GoHighLevelCard() {
           <div className="grok-step-body">
             <strong>Find your Location ID</strong>
             <p>
-              Still in the sub-account, open <strong>Settings → Business Profile</strong> — the Location ID is the
-              first field under General Information. (It’s also the value after <code>/location/</code> in the
-              browser URL.)
+              <strong>Settings → Business Profile</strong>, first field under General Information
             </p>
           </div>
         </li>
@@ -1122,10 +1124,7 @@ function GoHighLevelCard() {
           </span>
           <div className="grok-step-body">
             <strong>Paste both below and connect</strong>
-            <p>
-              The token is stored encrypted on this Mac, like the other plugin tokens. z8l verifies it against
-              GoHighLevel before saving.
-            </p>
+            <p>Stored encrypted on this Mac; verified before saving</p>
           </div>
         </li>
       </ol>
@@ -1134,7 +1133,7 @@ function GoHighLevelCard() {
         <div className="settings-field-label">
           <strong>
             Private Integration Token
-            <FieldHelp text="Created inside the sub-account under Settings → Private Integrations, with contacts.readonly, contacts.write, and workflows.readonly scopes." />
+            <InfoTip text="Created in the sub-account: Settings → Private Integrations" />
           </strong>
         </div>
         <div className="settings-field-row" data-plugin-field="gohighlevel-token">
@@ -1157,7 +1156,7 @@ function GoHighLevelCard() {
         <div className="settings-field-label settings-field-label-sub">
           <strong>
             Location ID
-            <FieldHelp text="Settings → Business Profile in the sub-account, first field under General Information." />
+            <InfoTip text="Settings → Business Profile, first field under General Information" />
           </strong>
         </div>
         <form
@@ -1202,7 +1201,7 @@ function GoHighLevelCard() {
         <div className="settings-field-label settings-field-label-sub">
           <strong>
             Log sent mail
-            <FieldHelp text="When on, the composer shows a GoHighLevel toggle. Sent mail is added as a note on each recipient who matches a GoHighLevel contact. Unmatched recipients are skipped — no contact is created." />
+            <InfoTip text="Sent mail is noted on matching contacts only; unmatched recipients are skipped" />
           </strong>
         </div>
         <label className="ticktick-include">
@@ -1215,18 +1214,10 @@ function GoHighLevelCard() {
         </label>
       </div>
 
-      <p className="plugin-note">
-        <strong>Plans:</strong> HighLevel currently lists Private Integration Tokens and its standard API endpoints
-        as available on the Starter, Unlimited, and Founder plans, so no plan upgrade should be required to use this
-        plugin’s contact, note, tag, task, and workflow-enrollment features. Access still depends on creating the
-        token inside the correct sub-account with the scopes above, and on your user having Private Integrations
-        permission, which your agency admin may restrict (this applies on white-label sub-accounts too). HighLevel
-        controls plan and endpoint availability and can change it at any time, so if token creation or a feature is
-        blocked in your account, check with your agency admin or HighLevel support before upgrading your plan.
-      </p>
       <p className="plugin-note is-plain">
-        One token connects one sub-account. Notes are used for logging instead of the conversations inbox, so
-        logging an email never triggers your customer-facing workflow automations.
+        Plans
+        <InfoTip text="Available on Starter, Unlimited, and Founder plans. If token creation is blocked, check Private Integrations permission with your agency admin before upgrading." />
+        <InfoTip text="One token per sub-account. Logging uses notes, so it never triggers workflow automations." />
       </p>
     </div>
   );

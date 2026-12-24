@@ -157,6 +157,9 @@ export function PluginKeySyncSection({
         >
           <label className="plugin-field">
             <span>Recovery key</span>
+            <span className="general-settings-note" style={{ fontWeight: 400 }}>
+              From the device where sync is already on
+            </span>
             <div className="settings-field-row">
               <input
                 className="settings-text-input"
@@ -205,7 +208,7 @@ export function PluginKeySyncSection({
           </div>
           <div className="plugin-key-qr-side">
             <p className="plugin-settings-note">
-              Open z8l on your iPhone and scan this code. Anyone who sees or records this code can read your synced plugin keys.
+              Scan with z8l on your iPhone. Anyone who sees this code can read your synced plugin keys.
             </p>
             <div className="plugin-key-actions">
               <button className="settings-save" type="button" onClick={onPair}>
@@ -232,7 +235,7 @@ export function PluginKeySyncSection({
             {copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy"}
           </button>
           <p className="plugin-settings-note">
-            Save this recovery key in a password manager, such as 1Password. Do not put it in email or chat.
+            Save in a password manager. Never email or chat it.
           </p>
         </div>
       ) : null}
@@ -240,7 +243,7 @@ export function PluginKeySyncSection({
       {resetConfirm ? (
         <div className="plugin-key-reset-confirm" ref={resetRef} role="group" aria-label="Confirm reset sync key">
           <p className="plugin-settings-note">
-            This deletes the synced plugin keys in the cloud. Keys saved on this device stay. Other devices must pair again.
+            Deletes synced keys from the cloud. This device keeps its keys; others must pair again.
           </p>
           <div className="plugin-key-actions">
             <button className="settings-save" type="button" disabled={busy} onClick={onCancelReset}>

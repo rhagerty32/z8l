@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { assignBundledEnv } from "./bundledConfig.js";
+import { parsePosthogConfig, type PosthogConfig } from "./posthog.js";
 import { parseRelayConfig, type RelayConfig } from "./relayConfig.js";
 
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -143,6 +144,13 @@ export const googleConfig = {
 export const relayConfig = {
   get(): RelayConfig | null {
     return parseRelayConfig(readValue("Z8L_SUPABASE_URL", "SUPABASE_URL"), readValue("Z8L_SUPABASE_ANON_KEY", "SUPABASE_ANON_KEY"));
+  },
+};
+
+/** PostHog product analytics (optional, public phc_ project key only). Absent, no events are sent. */
+export const posthogConfig = {
+  get(): PosthogConfig | null {
+    return parsePosthogConfig(readValue("Z8L_POSTHOG_KEY", "POSTHOG_KEY", "VITE_POSTHOG_PROJECT_TOKEN", "VITE_POSTHOG_KEY"), readValue("Z8L_POSTHOG_HOST", "POSTHOG_HOST", "VITE_POSTHOG_HOST"));
   },
 };
 

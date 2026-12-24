@@ -54,21 +54,6 @@ export function dictationEnterShouldSend(
   return !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
 }
 
-/** Committed sentences stay solid. The uncommitted tail is its own live bubble. */
-export function dictationBubbles(stable: string, text: string): { text: string; live: boolean }[] {
-  const committed = stable.trim();
-  const live = (text.startsWith(stable) ? text.slice(stable.length) : text).trim();
-  const bubbles: { text: string; live: boolean }[] = [];
-  if (committed) {
-    for (const sentence of committed.split(/(?<=[.!?])\s+/)) {
-      const trimmed = sentence.trim();
-      if (trimmed) bubbles.push({ text: trimmed, live: false });
-    }
-  }
-  if (live) bubbles.push({ text: live, live: true });
-  return bubbles;
-}
-
 export async function startDictationMic(
   onPcm: (samples: Float32Array) => void,
   onLevel?: (samples: Float32Array) => void,

@@ -20,7 +20,9 @@ import {
 } from "lucide-react";
 import { AppleIntelligenceIcon } from "./AppleIntelligenceIcon";
 import { useComposerDictation } from "../composerDictation";
+import { track } from "../analytics";
 import { dictationEnterShouldSend } from "../dictationAudio";
+import { stripDictationHtml, unwrapDictationSpans } from "../dictationInline";
 import { DictationOverlay } from "./DictationWave";
 import { Avatar } from "./Avatar";
 import { ComposerAttachmentChip } from "./AttachmentViews";
@@ -356,9 +358,12 @@ function insertHtmlInEditor(root: HTMLElement, html: string) {
 }
 
 function normalizeHtml(html: string) {
-  const trimmed = html.trim();
+  // Live dictation renders as decorated spans in the editor; drafts and
+  // sent mail carry the plain text only.
+  const stripped = stripDictationHtml(html);
+  const trimmed = stripped.trim();
   if (!trimmed || trimmed === "<br>") return "";
-  return html;
+  return stripped;
 }
 
 /** Headings, quotes, and code keep the browser's Enter so a new block can start. Lists are handled first. */
@@ -1305,6 +1310,9 @@ export function Composer({
     if (!found) return;
     const range = rangeFromTextOffsets(root, found.start, found.end);
     if (!range) return;
+    // Command kind only (snippet/quote/label/…); never the snippet,
+    // label name, or person it points at.
+    track("feature_used", { feature: "slash_command", result: item.payload.kind });
 
     let insert: string | null = null;
     if (item.payload.kind === "quoteLast") {
@@ -1740,12 +1748,11 @@ export function Composer({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [reviewKey, accountId]);
 
-  const dictationText = dictation.listening ? dictation.transcript.text.trim() : "";
   const sendAs = useSendAsIdentities();
   const [pendingToLocal, setPendingToLocal] = useState(pendingToProp);
   const pendingTo = pendingToProp || pendingToLocal;
   const hasBody =
-    sendWithoutBody || editorCanSend(value, pendingAttachments.length) || Boolean(dictationText);
+    sendWithoutBody || editorCanSend(value, pendingAttachments.length);
   const oversized = attachmentsExceedGmailLimit(pendingAttachments);
   const sendBlock = composerSendBlockReason({
     hasTo: hasRecipient(addressing, pendingTo),
@@ -1838,7 +1845,7 @@ export function Composer({
     }
     if (
       pendingAttachments.length === 0 &&
-      shouldWarnForgottenAttachment(`${editorPlainText(value)} ${dictationText}`.trim()) &&
+      shouldWarnForgottenAttachment(editorPlainText(value).trim()) &&
       !attachOverride.current
     ) {
       if (attachWarn) {
@@ -2098,12 +2105,14 @@ export function Composer({
           e.target.value = "";
         }}
       />
-      {dictation.listening ? (
+      {dictation.listening || dictation.download ? (
         <DictationOverlay
-          text={dictation.transcript.text}
-          stable={dictation.transcript.stable}
           levelsRef={dictation.levelsRef}
-          downloadHint={dictation.downloadHint}
+          download={dictation.download}
+          listening={dictation.listening}
+          onRetry={
+            dictation.download?.background ? dictation.retryDownload : dictation.toggle
+          }
         />
       ) : null}
       <div className="composer-card">
@@ -2530,12 +2539,16 @@ export function Composer({
             onKeyDownCapture={(e) => {
               const editor = ref.current;
               if (editor && (eventMatchesShortcut(e, "undo") || eventMatchesShortcut(e, "redo"))) {
+                // Undo while dictating first ends the session (keeping the
+                // text), then steps back over finalized sections.
+                if (dictation.listening) dictation.stop();
                 const restored = eventMatchesShortcut(e, "undo")
                   ? history.current.undo(editor)
                   : history.current.redo(editor);
                 if (!restored) return;
                 e.preventDefault();
                 e.stopPropagation();
+                unwrapDictationSpans(editor);
                 emitChange();
                 history.current.reselect(editor);
                 syncTypingFromCaret();
@@ -3109,18 +3122,27 @@ export function Composer({
                   {dictation.visible ? (
                     <button
                       className={
-                        dictation.listening ? "composer-tool is-active is-recording" : "composer-tool"
+                        dictation.starting
+                          ? "composer-tool is-starting"
+                          : dictation.listening
+                            ? "composer-tool is-active is-recording"
+                            : "composer-tool"
                       }
                       type="button"
                       data-composer-tool=""
                       title={dictation.title}
                       aria-label={dictation.title}
                       aria-pressed={dictation.listening}
+                      aria-busy={dictation.starting}
                       disabled={dictation.disabled}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={dictation.toggle}
                     >
-                      <Mic size={15} strokeWidth={1.75} aria-hidden />
+                      {dictation.starting ? (
+                        <span className="composer-mic-spinner" aria-hidden />
+                      ) : (
+                        <Mic size={15} strokeWidth={1.75} aria-hidden />
+                      )}
                     </button>
                   ) : null}
                   {onPendingAttachmentsChange ? (

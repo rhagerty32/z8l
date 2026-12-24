@@ -24,7 +24,8 @@ import {
   type ThreadListSettings,
 } from "../threadListSettings";
 import { Avatar } from "./Avatar";
-import { GeneralSection, PrefSwitch } from "./SettingsGeneral";
+import { GeneralSection, PrefSwitch, handleSwitchRowClick } from "./SettingsGeneral";
+import { InfoTip } from "./InfoTip";
 import { ReviewFieldMenu } from "./ReviewBar";
 import { resolveQuick } from "./RowQuickActions";
 import { SettingsRowQuick } from "./SettingsRowQuick";
@@ -272,15 +273,23 @@ function Segmented<T extends string | number>({
   );
 }
 
-function OptionRow({ title, hint, changed, children }: { title: string; hint: string; changed?: boolean; children: ReactNode }) {
+function OptionRow({ title, hint, info, changed, children }: { title: string; hint?: string; info?: string; changed?: boolean; children: ReactNode }) {
+  const switchChild =
+    children && typeof children === "object" && "type" in children && children.type === PrefSwitch
+      ? (children.props as { on: boolean; onChange: (on: boolean) => void; disabled?: boolean })
+      : null;
   return (
-    <div className="tl-option">
+    <div
+      className={switchChild ? "tl-option settings-switch-row" : "tl-option"}
+      onClick={switchChild ? (event) => handleSwitchRowClick(event, switchChild.on, switchChild.onChange, switchChild.disabled) : undefined}
+    >
       <div className="tl-option-text">
         <span className="tl-option-title">
           {title}
+          {info ? <InfoTip text={info} /> : null}
           {changed ? <span className="tl-changed-dot" title="Changed from the preset" aria-label="changed" /> : null}
         </span>
-        <span className="tl-option-hint">{hint}</span>
+        {hint ? <span className="tl-option-hint">{hint}</span> : null}
       </div>
       {children}
     </div>
@@ -422,7 +431,6 @@ export function SettingsThreadList({ state }: { state: AppState }) {
           <SectionHead title="Behavior" aside="Grouping and clicks" />
           <GeneralSection
             kicker="Inbox sort"
-            note="How the inbox is grouped."
             extra={
               <ReviewFieldMenu
                 className="is-settings"
@@ -443,7 +451,7 @@ export function SettingsThreadList({ state }: { state: AppState }) {
 
           <GeneralSection
             kicker="Double-click a thread"
-            note="Single click still opens the thread. This is the extra action on a second click."
+            info="Single click still opens the thread."
             extra={
               <ReviewFieldMenu
                 className="is-settings"
@@ -465,7 +473,7 @@ export function SettingsThreadList({ state }: { state: AppState }) {
 
           <GeneralSection
             kicker="Middle-click a thread"
-            note="Single click still opens the thread. A checked set uses every checked thread."
+            info="Applies to every checked thread, if any are checked."
             extra={
               <ReviewFieldMenu
                 className="is-settings"
@@ -536,10 +544,10 @@ export function SettingsThreadList({ state }: { state: AppState }) {
 
           <SectionHead title="Row" aside="Changing any option switches to Custom" />
           <div className="tl-group">
-            <OptionRow title="Top line" hint="What you read first on each row" changed={changed.has("topLine")}>
+            <OptionRow title="Top line" changed={changed.has("topLine")}>
               <Segmented label="Top line" value={tl.topLine} options={[...ROW_OPTIONS.topLine]} onChange={(topLine) => patchThreadListPrefs({ topLine })} />
             </OptionRow>
-            <OptionRow title={otherField} hint={`Where the ${otherField.toLowerCase()} goes`} changed={changed.has("secondary")}>
+            <OptionRow title={otherField} changed={changed.has("secondary")}>
               <Segmented
                 label={otherField}
                 value={tl.secondary}
@@ -547,7 +555,7 @@ export function SettingsThreadList({ state }: { state: AppState }) {
                 onChange={(secondary) => patchThreadListPrefs({ secondary })}
               />
             </OptionRow>
-            <OptionRow title="Preview" hint="How much of the latest message to show" changed={changed.has("preview")}>
+            <OptionRow title="Preview" changed={changed.has("preview")}>
               <Segmented
                 label="Preview"
                 value={String(tl.preview) as "0" | "1" | "2"}
@@ -555,29 +563,29 @@ export function SettingsThreadList({ state }: { state: AppState }) {
                 onChange={(value) => patchThreadListPrefs({ preview: Number(value) as 0 | 1 | 2 })}
               />
             </OptionRow>
-            <OptionRow title="Time" hint="Right edge lines times up in a column" changed={changed.has("time")}>
+            <OptionRow title="Time" changed={changed.has("time")}>
               <Segmented label="Time" value={tl.time} options={[...ROW_OPTIONS.time]} onChange={(time) => patchThreadListPrefs({ time })} />
             </OptionRow>
           </div>
 
           <SectionHead title="Details" />
           <div className="tl-group">
-            <OptionRow title="Density" hint="Row height and text size, together" changed={changed.has("density")}>
+            <OptionRow title="Density" info="Changes row height and text size together." changed={changed.has("density")}>
               <Segmented label="Density" value={tl.density} options={[...ROW_OPTIONS.density]} onChange={(density) => patchThreadListPrefs({ density })} />
             </OptionRow>
-            <OptionRow title="Unread" hint="How unread threads stand out" changed={changed.has("unread")}>
+            <OptionRow title="Unread" changed={changed.has("unread")}>
               <Segmented label="Unread" value={tl.unread} options={THREAD_LIST_UNREAD} onChange={(unread) => patchThreadListPrefs({ unread })} />
             </OptionRow>
-            <OptionRow title="Unread background" hint="A light wash behind unread rows, from your theme">
+            <OptionRow title="Unread background" info="Light theme-colored wash behind unread rows.">
               <PrefSwitch label="Unread background" on={tl.unreadFill} onChange={(unreadFill) => patchThreadListPrefs({ unreadFill })} />
             </OptionRow>
-            <OptionRow title="Avatars" hint="Initials or photo at the start of each row" changed={changed.has("avatars")}>
+            <OptionRow title="Avatars" changed={changed.has("avatars")}>
               <PrefSwitch label="Avatars" on={tl.avatars} onChange={(avatars) => patchThreadListPrefs({ avatars })} />
             </OptionRow>
-            <OptionRow title="Attachment count" hint="Paperclip and number when a thread has files" changed={changed.has("attachmentCount")}>
+            <OptionRow title="Attachment count" changed={changed.has("attachmentCount")}>
               <PrefSwitch label="Attachment count" on={tl.attachmentCount} onChange={(attachmentCount) => patchThreadListPrefs({ attachmentCount })} />
             </OptionRow>
-            <OptionRow title="Reply count" hint="Number of messages in the thread" changed={changed.has("replyCount")}>
+            <OptionRow title="Reply count" changed={changed.has("replyCount")}>
               <PrefSwitch label="Reply count" on={tl.replyCount} onChange={(replyCount) => patchThreadListPrefs({ replyCount })} />
             </OptionRow>
           </div>

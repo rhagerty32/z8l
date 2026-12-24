@@ -26,12 +26,15 @@ import { REVIEW_REPLY_KEYWORDS, reviewVoteKeyword } from "../reviewWindow";
 import { parseReviewNotice } from "../reviewNotice";
 import { otpCodeInNotice } from "../../electron/otpNotice";
 import { OtpCopy } from "./OtpCopy";
+import { DriveLinkPreviews } from "./DriveLinkPreview";
 import { ReviewNoticeCard } from "./ReviewNoticeCard";
+import { supportTicketInThread } from "../supportTicket";
+import { SupportTicketView } from "./SupportTicketView";
 import { decodeHtmlEntities } from "../htmlEntities.ts";
 import { HtmlPreviewModal, ParserFlagModal, RawHtmlViewer } from "./lazyViews";
 import { editorPlainText } from "../editorSettings";
 import { allowReplyFieldFocus } from "../replyFocus";
-import { conversationTitle, dateSeparator, messageTime, personForEmail, sameClockMinute, snippet } from "../format";
+import { accountAvatarPerson, conversationTitle, dateSeparator, messageTime, personForEmail, sameClockMinute, snippet, withAccountPhoto } from "../format";
 import { scheduledBubbleLabel } from "../sendFixes";
 import { scheduledSendForMessage } from "../scheduledSends";
 import { beginSplitDrag, consumeSplitDragClick, listCardRect, useSplitDrag } from "../threadSplitDrag";
@@ -3001,7 +3004,11 @@ function SenderDigest({
   onForward: (message: Message, scope?: "latest" | "thread") => void;
   onViewRaw: (message: Message, section: RawSection, returnTo?: HTMLElement | null) => void;
 }) {
-  const person = personForEmail(state.people, item.from);
+  const rawPerson = personForEmail(state.people, item.from);
+  const person =
+    rawPerson && selfEmailSet(state.account, state.google?.email).has(item.from.toLowerCase())
+      ? withAccountPhoto(rawPerson, state.account, state.google, state.people)
+      : rawPerson;
   const name = person?.name ?? item.from;
   const searchTerms = useSearchTerms();
   const first = item.messages[0];
@@ -3278,9 +3285,22 @@ function Bubble({
     [message, threadMessages, subject],
   );
   const esign = esignView.notice;
+  // A support-desk thread folds into one header card + timeline on its latest
+  // support message; earlier ticket messages hide into that timeline.
+  const supportView = useMemo(
+    () =>
+      forcePeeled || esign || message.invite
+        ? { ticket: null, hide: false }
+        : supportTicketInThread(message, threadMessages, subject ?? "", [
+            state.account?.email ?? "",
+            ...(state.account?.selfEmails ?? []),
+          ]),
+    [forcePeeled, esign, message, threadMessages, subject, state.account],
+  );
+  const supportTicket = supportView.ticket;
   // On a shared sender (a list, a notification service) the name comes from this message's own From header.
   const shownName = esign ? esignSenderName(message.fromName, message.from) : bubbleName(message, person);
-  const who: Person = person
+  const baseWho: Person = person
     ? shownName === person.name
       ? person
       : { ...person, name: shownName, initials: initialsFrom(shownName) }
@@ -3290,6 +3310,9 @@ function Bubble({
         initials: initialsFrom(shownName),
         color: "gray",
       };
+  // Self faces use the account/Google photo wherever it exists; the contact
+  // record for an alias often has none, which left initials in bubbles.
+  const who: Person = outgoing ? withAccountPhoto(baseWho, state.account, state.google, state.people) : baseWho;
   const searchTerms = useSearchTerms();
   const [renaming, setRenaming] = useState(false);
   const sendPhase = messageSendPhase(
@@ -3371,7 +3394,7 @@ function Bubble({
     [inviteTitle, holdForInvite, message.isPartial, visibleBody],
   );
   const liveCard = useMemo(() => {
-    if (message.invite || message.inviteHint || esign) return undefined;
+    if (message.invite || message.inviteHint || esign || supportTicket) return undefined;
     const from = message.fromName ? `${message.fromName} <${message.from}>` : message.from;
     const parsed =
       parseSmartCard({
@@ -3385,7 +3408,7 @@ function Bubble({
     if (message.smartCard?.kind === "order" && parsed?.kind !== "order") return parsed;
     if (message.smartCard) return message.smartCard;
     return parsed;
-  }, [message.smartCard, message.invite, message.inviteHint, message.fromName, message.from, esign, subject, visibleBody, fullHtml]);
+  }, [message.smartCard, message.invite, message.inviteHint, message.fromName, message.from, esign, supportTicket, subject, visibleBody, fullHtml]);
   const smartPlan = useMemo(
     () => smartCardBodyPlan({ smartCard: liveCard, body: visibleBody }),
     [liveCard, visibleBody],
@@ -3394,13 +3417,14 @@ function Bubble({
   const inviteLike = invitePlan.card !== "none";
   const inviteCoversBody = inviteLike && inviteNote == null;
   const smartCoversBody = smartPlan.card === "show" && smartPlan.plainOnly;
-  const reviewNotice = useMemo(() => parseReviewNotice(fullHtml || ""), [fullHtml]);
+  const reviewNotice = useMemo(() => (supportTicket ? null : parseReviewNotice(fullHtml || "")), [supportTicket, fullHtml]);
   const otpCode = useMemo(() => (reviewNotice ? null : otpCodeInNotice(subject, message.body)), [reviewNotice, subject, message.body]);
   const templateCoversBody = inviteCoversBody || smartCoversBody;
   const stripTemplateHtml = invitePlan.plainOnly || smartPlan.plainOnly;
   const richLayout = useMemo(
     () =>
       !reviewNotice &&
+      !supportTicket &&
       !forcePeeled &&
       !message.invite &&
       !holdForInvite &&
@@ -3408,10 +3432,10 @@ function Bubble({
       liveCard?.kind !== "notes" &&
       !esign &&
       messageUsesRichPreview(message, subject),
-    [reviewNotice, forcePeeled, message, subject, holdForInvite, esign, liveCard],
+    [reviewNotice, supportTicket, forcePeeled, message, subject, holdForInvite, esign, liveCard],
   );
   const shownFiles = useMemo(() => {
-    const siblingFiles = esignView.siblingIds.flatMap(
+    const siblingFiles = [...esignView.siblingIds, ...(supportTicket?.hiddenIds ?? [])].flatMap(
       (id) => threadMessages.find((item) => item.id === id)?.attachments ?? [],
     );
     const attachments =
@@ -3423,9 +3447,9 @@ function Bubble({
       return { ...withFiles, attachments: withFiles.attachments.filter((file) => !isCalendarAttachment(file)) };
     }
     return withFiles;
-  }, [message, invitePlan.hideCalendarFiles, esignView.siblingIds, threadMessages]);
+  }, [message, invitePlan.hideCalendarFiles, esignView.siblingIds, supportTicket, threadMessages]);
   const filling = useShowAfter(Boolean(message.isPartial));
-  const showName = !grouped || Boolean(esign);
+  const showName = (!grouped || Boolean(esign)) && !supportTicket;
   const scheduled = Boolean(message.scheduledAt);
   const scheduleRecord = scheduledSendForMessage(message.id);
   const scheduleLabel = scheduledBubbleLabel({
@@ -3447,7 +3471,7 @@ function Bubble({
   const { index: dedupeIndex } = useDedupe();
   const hasHiddenRepeats = hiddenRepeatsFor(message, dedupeIndex, isHiddenAttachmentChip).length > 0;
   const showRail = runStyle === "spine" && ((grouped && !esign) || runRole === "first");
-  const showAvatar = !grouped || Boolean(esign);
+  const showAvatar = (!grouped || Boolean(esign)) && !supportTicket;
   const prefs = useAppPrefs();
   const textPreviewCap = previewBodyCap(prefs.messagePreviewLength);
   const previewCap = richLayout ? richPreviewBodyCap(prefs.messagePreviewLength) : textPreviewCap;
@@ -3718,10 +3742,10 @@ function Bubble({
     }
   };
 
-  const expandable = previewCap != null && bodyOverflows;
+  const expandable = previewCap != null && bodyOverflows && !supportTicket;
   const clamped = expandable && !bodyOpen;
 
-  if (esignView.hide) return null;
+  if (esignView.hide || supportView.hide) return null;
 
   return (
     <div
@@ -3733,6 +3757,7 @@ function Bubble({
         sendPhase === "sending" ? "is-sending" : "",
         sendPhase === "sent" ? "is-just-sent" : "",
         grouped && !esign ? "is-grouped" : "",
+        supportTicket ? "is-support" : "",
         compact ? "is-compact" : "",
         `is-run-${runStyle}`,
         `is-role-${runRole}`,
@@ -3786,7 +3811,7 @@ function Bubble({
         ) : null}
       </div>
       <div className="bubble-col">
-        {showName || showTime || scheduled || hasHiddenRepeats ? (
+        {!supportTicket && (showName || showTime || scheduled || hasHiddenRepeats) ? (
           <div className="bubble-meta">
             {showName ? (
               renaming && !outgoing ? (
@@ -3940,8 +3965,26 @@ function Bubble({
             });
           }}
         >
-          {otpCode ? <OtpCopy code={otpCode} size="thread" /> : null}
-          {reviewNotice ? (
+          {otpCode && !supportTicket ? <OtpCopy code={otpCode} size="thread" /> : null}
+          {supportTicket ? (
+            <SupportTicketView ticket={supportTicket} selfName={state.account?.displayName} selfPerson={accountAvatarPerson(state.account, state.google, state.people) ?? undefined}>
+              <MessageBody
+                message={{
+                  ...message,
+                  body: visibleBody,
+                  htmlBody: message.htmlBody,
+                  rawHtmlBody: message.rawHtmlBody,
+                }}
+                findQuery={findQuery}
+                findHit={findHit}
+                hideSignature={!isSigHit}
+                senderName={who.name}
+                knownSignature={who.signatureText}
+                exactSignature={Boolean(who.signatureLocked)}
+                clamped={false}
+              />
+            </SupportTicketView>
+          ) : reviewNotice ? (
             <ReviewNoticeCard
               notice={reviewNotice}
               onVote={(id) => {
@@ -4001,12 +4044,15 @@ function Bubble({
           ) : null}
           <AttachmentList message={shownFiles} />
           <HiddenInviteFileNote message={message} />
-          {quietTime && !unsendShown && sendPhase !== "sending" && sendPhase !== "sent" ? (
+          {quietTime && !supportTicket && !unsendShown && sendPhase !== "sending" && sendPhase !== "sent" ? (
             <time className="bubble-hover-time" dateTime={message.sentAt}>
               {messageTime(message.sentAt)}
             </time>
           ) : null}
         </div>
+        {!esign && !supportTicket ? (
+          <DriveLinkPreviews body={visibleBody} html={fullHtml} />
+        ) : null}
         <MessageReactionChips
           chips={reactionChips}
           pendingKeyFor={(emoji) =>

@@ -22,10 +22,11 @@ test("sanitize keeps stored switches and defaults the rest", () => {
     replySuggestions: true,
     summaries: true,
     dictation: true,
+    dictationEngine: "enhanced",
   });
   assert.deepEqual(
     sanitizeAppleIntelligencePrefs({ enabled: true, draftedReplies: false, summaries: false, dictation: false }),
-    { enabled: true, draftedReplies: false, replySuggestions: false, summaries: false, dictation: false },
+    { enabled: true, draftedReplies: false, replySuggestions: false, summaries: false, dictation: false, dictationEngine: "enhanced" },
   );
   assert.deepEqual(
     sanitizeAppleIntelligencePrefs({
@@ -34,7 +35,7 @@ test("sanitize keeps stored switches and defaults the rest", () => {
       replySuggestions: true,
       summaries: true,
     }),
-    { enabled: true, draftedReplies: false, replySuggestions: true, summaries: true, dictation: true },
+    { enabled: true, draftedReplies: false, replySuggestions: true, summaries: true, dictation: true, dictationEngine: "enhanced" },
   );
 });
 
@@ -45,7 +46,7 @@ test("an older drafted-replies opt-out also turns auto-fill off until the user s
 });
 
 test("feature runs only when master and feature switches are on", () => {
-  const on = { enabled: true, draftedReplies: true, replySuggestions: true, summaries: true, dictation: true };
+  const on = { enabled: true, draftedReplies: true, replySuggestions: true, summaries: true, dictation: true, dictationEngine: "enhanced" };
   assert.equal(appleIntelligenceFeatureEnabled(on, "draftedReplies"), true);
   assert.equal(appleIntelligenceFeatureEnabled(on, "replySuggestions"), true);
   assert.equal(appleIntelligenceFeatureEnabled(on, "summaries"), true);
@@ -78,7 +79,7 @@ test("feature runs only when master and feature switches are on", () => {
 });
 
 test("no-reply threads suppress every on-device feature regardless of settings", () => {
-  const on = { enabled: true, draftedReplies: true, replySuggestions: true, summaries: true, dictation: true };
+  const on = { enabled: true, draftedReplies: true, replySuggestions: true, summaries: true, dictation: true, dictationEngine: "enhanced" };
   assert.equal(appleIntelligenceOnThread(on, "draftedReplies", { noReply: false }), true);
   assert.equal(appleIntelligenceOnThread(on, "replySuggestions", { noReply: false }), true);
   assert.equal(appleIntelligenceOnThread(on, "summaries", { noReply: false }), true);
@@ -105,4 +106,9 @@ test("a Figma no-reply thread keeps summaries, drafts, and auto-fill off", () =>
   assert.equal(appleIntelligenceOnThread(on, "summaries", { noReply }), false);
   assert.equal(appleIntelligenceOnThread(on, "draftedReplies", { noReply }), false);
   assert.equal(appleIntelligenceOnThread(on, "replySuggestions", { noReply }), false);
+});
+
+test("dictation engine pref sanitizes to enhanced unless apple", () => {
+  assert.equal(sanitizeAppleIntelligencePrefs({ dictationEngine: "apple" }).dictationEngine, "apple");
+  assert.equal(sanitizeAppleIntelligencePrefs({ dictationEngine: "off" }).dictationEngine, "enhanced");
 });

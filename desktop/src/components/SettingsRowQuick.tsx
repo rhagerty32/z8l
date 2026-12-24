@@ -31,7 +31,7 @@ export function SettingsRowQuick() {
     patchAppPrefs({ rowQuickActions: assignRowQuick(slots, slot, id as RowQuickAction) });
   const options = ROW_QUICK_ACTIONS.map((o) => ({ id: o.id, label: o.title, icon: optionIcon(o.id) }));
   return (
-    <GeneralSection kicker="Hover actions" note="Two small buttons in a thread’s left gutter when you point at it. Pick what each one does.">
+    <GeneralSection kicker="Hover actions" note="Buttons shown when you point at a thread">
       <div className="quick-settings">
         <QuickPreview slots={slots} />
         <div className="quick-pickers">

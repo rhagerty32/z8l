@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { resolveElectronBinary } from "./electronBin.mjs";
+import { resolveElectronBinary, spawnElectron } from "./electronBin.mjs";
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -57,9 +57,8 @@ async function waitForVite() {
 await waitForVite();
 
 function startElectron() {
-  electron = spawn(electronPath, ["."], {
+  electron = spawnElectron(electronPath, ["."], {
     cwd: root,
-    stdio: "inherit",
     env: {
       ...process.env,
       VITE_DEV_SERVER_URL: url,

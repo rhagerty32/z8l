@@ -4,7 +4,11 @@ import { defaultInboxNav, resolveNav } from "../inboxSort";
 import { Icon } from "../icons";
 import { SIDEBAR_PAGES, navAfterHiding, sidebarItemOn, sidebarItemPatch, sidebarPageDetail, type SidebarPage } from "../sidebarOrder";
 import { actions, type AppState } from "../store";
+import { settingsFindId } from "../settingsKeyboard";
+import { InfoTip } from "./InfoTip";
 import { GeneralSection, PrefSwitch } from "./SettingsGeneral";
+
+const SENT_INFO = "Hidden: sent mail stays in Inbox. Shown: separate Sent folder.";
 
 /** Settings › Sidebar. One switch per page. Reuses the General list, row and switch. */
 export function SettingsSidebarPages({ state }: { state: AppState }) {
@@ -32,12 +36,18 @@ export function SettingsSidebarPages({ state }: { state: AppState }) {
   const row = (page: SidebarPage) => {
     const locked = Boolean(page.lock);
     const on = isOn(page);
-    const detail = sidebarPageDetail(page, prefs.foldHiddenCategories);
+    const isSent = page.id === "box:sent";
+    // Only details where hiding has a side effect survive, behind an info icon;
+    // definitional detail (To do, All Mail, Spaces) is dropped. Sent has its own.
+    const rawDetail = isSent ? "" : sidebarPageDetail(page, prefs.foldHiddenCategories);
+    const detail =
+      page.id === "view:primary" || rawDetail.startsWith("Off keeps") ? rawDetail : null;
     return (
       <li
         key={page.id}
         className={locked ? "general-list-row sidebar-page-row is-locked" : "general-list-row sidebar-page-row"}
         data-sidebar-page={page.id}
+        data-settings-find={isSent ? settingsFindId("Separate Sent folder") : undefined}
         onClick={(event) => {
           if ((event.target as HTMLElement).closest("button")) return;
           toggle(page, !on);
@@ -48,7 +58,8 @@ export function SettingsSidebarPages({ state }: { state: AppState }) {
         </span>
         <span className="general-list-title">
           {page.label}
-          {detail ? <span className="sidebar-page-detail">{detail}</span> : null}
+          {detail ? <InfoTip text={detail} /> : null}
+          {isSent ? <InfoTip text={SENT_INFO} /> : null}
         </span>
         {locked ? (
           <span className="sidebar-page-lock" title={page.lock} role="img" aria-label={page.lock}>
@@ -67,7 +78,7 @@ export function SettingsSidebarPages({ state }: { state: AppState }) {
         <div>
           <h2>Sidebar</h2>
           <p>
-            Choose which pages show in the sidebar. Drag rows in the sidebar to reorder them.{" "}
+            Show/hide pages. Drag in the sidebar to reorder.{" "}
             <button type="button" className="settings-cross-link" onClick={() => actions().selectSettingsSection("labels")}>
               Label colors and hotkeys live in Labels →
             </button>
@@ -89,13 +100,14 @@ export function SettingsSidebarPages({ state }: { state: AppState }) {
             >
               Reset to default
             </button>
+            <InfoTip text="Restore default pages, order, Sent, and category folding." />
           </div>
         ) : null}
       </header>
       <div className="settings-body settings-general-body">
         <GeneralSection
           kicker="Fold hidden categories into Inbox"
-          note="Off by default. Hiding Promotions, Updates, Social, or Forums takes them out of the sidebar, Inbox, unread counts, and notifications. Turn this on to keep that unarchived mail in Inbox."
+          note="Hidden categories stay in Inbox instead of disappearing from counts and notifications."
           extra={
             <PrefSwitch
               label="Fold hidden categories into Inbox"
@@ -119,7 +131,7 @@ export function SettingsSidebarPages({ state }: { state: AppState }) {
               </span>
               <span className="general-list-title">
                 Settings
-                <span className="sidebar-page-detail">Always on. Opens from your name at the bottom.</span>
+                <InfoTip text="Always on, at bottom under your name." />
               </span>
               <span className="sidebar-page-lock" title="Settings can't be hidden." role="img" aria-label="Settings can't be hidden.">
                 <Lock size={13} strokeWidth={1.75} aria-hidden />

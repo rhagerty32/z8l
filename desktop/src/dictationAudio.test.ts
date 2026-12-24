@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createDownsampler, dictationBubbles, noteDictationLevel } from "./dictationAudio.ts";
+import { createDownsampler, noteDictationLevel } from "./dictationAudio.ts";
 
 test("createDownsampler emits one sample per 16 kHz step", () => {
   const push = createDownsampler(48_000);
@@ -22,14 +22,6 @@ test("noteDictationLevel shifts history and writes the newest loudness", () => {
   assert.equal(history[1], 1);
 });
 
-test("dictationBubbles keeps finished sentences and a live tail", () => {
-  assert.deepEqual(dictationBubbles("", "Hello"), [{ text: "Hello", live: true }]);
-  assert.deepEqual(dictationBubbles("Hello there.", "Hello there. And"), [
-    { text: "Hello there.", live: false },
-    { text: "And", live: true },
-  ]);
-});
-
 test("createDownsampler carries a partial window into the next chunk", () => {
   const push = createDownsampler(48_000);
   assert.equal(push(Float32Array.of(1)).length, 0);
@@ -38,3 +30,4 @@ test("createDownsampler carries a partial window into the next chunk", () => {
   assert.equal(out.length, 2);
   assert.ok(Math.abs(out[0] - 1) < 1e-6);
 });
+

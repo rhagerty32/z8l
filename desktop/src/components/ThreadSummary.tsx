@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { RefreshCw, X } from "lucide-react";
 import { desktopAPI } from "../desktopApi";
+import { track } from "../analytics";
 import { useAppPrefs } from "../appPrefs";
 import { appleIntelligenceOnThread } from "../appleIntelligencePrefs";
 import { AppleIntelligenceIcon } from "./AppleIntelligenceIcon";
@@ -95,6 +96,8 @@ export function useThreadSummary(conversationID: string, threadKey: string, noRe
     dispatch({ type: "generate-start" });
     try {
       const outcome = await api.summary({ conversationID, force });
+      // Status enum + whether the user forced a refresh; no thread id.
+      track("feature_used", { feature: "summary", result: outcome.status, source: force ? "refresh" : "auto" });
       if (liveRef.current !== conversationID) return;
       if (outcome.status !== "ok") {
         console.warn(`[z8l:summary] ${outcome.status} for ${conversationID}; no peek strip`);

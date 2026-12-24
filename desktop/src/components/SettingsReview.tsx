@@ -11,6 +11,7 @@ import {
 } from "react";
 import { Check, ChevronDown, Clock3, Ellipsis, Pencil, Plus, Search, X } from "lucide-react";
 import { Avatar } from "./Avatar";
+import { handleSwitchRowClick } from "./SettingsGeneral";
 import { settingsFindId } from "../settingsKeyboard";
 import { initialsFrom } from "../person";
 import type { Person, PersonColor } from "../types";
@@ -77,7 +78,6 @@ export function SettingsReview({ accountId, people }: { accountId: string; peopl
       <header className="settings-header">
         <div>
           <h2>Review Window</h2>
-          <p>Reviewer groups, the default delay, and when mail is allowed to send.</p>
         </div>
       </header>
       <div className="settings-body settings-general-body">
@@ -85,7 +85,7 @@ export function SettingsReview({ accountId, people }: { accountId: string; peopl
           <div className="general-settings-section-head is-split">
             <div>
               <h3 className="general-settings-kicker">Reviewer groups</h3>
-              <p className="general-settings-note">The default group is picked for you in the composer. Members get the review email.</p>
+              <p className="general-settings-note">The default group is preselected in the composer</p>
             </div>
             {groups.length > 0 ? (
               <button type="button" className="ghost-chip rw-btn is-secondary" onClick={addGroup}>
@@ -97,7 +97,7 @@ export function SettingsReview({ accountId, people }: { accountId: string; peopl
           {groups.length === 0 ? (
             <div className="rw-empty">
               <p className="rw-empty-title">No reviewer groups yet</p>
-              <p className="general-settings-note">Make a group for the people who check your mail before it goes out.</p>
+              <p className="general-settings-note">People who check your mail before it sends</p>
               <button type="button" className="primary-chip rw-btn is-primary" onClick={addGroup}>
                 <Plus size={14} aria-hidden />
                 Create a group
@@ -126,7 +126,7 @@ export function SettingsReview({ accountId, people }: { accountId: string; peopl
               <h3 className="general-settings-kicker" id="rw-delay-label">
                 Default delay
               </h3>
-              <p className="general-settings-note">Used when you turn Review Window on. Tomorrow 9am stays a one-off in the composer.</p>
+              <p className="general-settings-note">Used when Review Window is on</p>
             </div>
             <div className="pref-segment rw-segment" role="radiogroup" aria-labelledby="rw-delay-label">
               {defaultDelayChoices().map((choice) => {
@@ -150,10 +150,13 @@ export function SettingsReview({ accountId, people }: { accountId: string; peopl
         </section>
 
         <section className="general-settings-well" data-settings-find={settingsFindId("Notify me on Send early votes")}>
-          <div className="general-settings-section-head is-split rw-row">
+          <div
+            className="general-settings-section-head is-split rw-row settings-switch-row"
+            onClick={(event) => handleSwitchRowClick(event, settings.notifyOnVotes, (on) => patchReviewSettings(accountId, { notifyOnVotes: on }))}
+          >
             <div>
               <h3 className="general-settings-kicker">Notify me on Send early votes</h3>
-              <p className="general-settings-note">Off by default. The vote that sends the email always notifies.</p>
+              <p className="general-settings-note">The vote that sends always notifies</p>
             </div>
             <button
               type="button"
@@ -176,10 +179,13 @@ export function SettingsReview({ accountId, people }: { accountId: string; peopl
 
         {SUGGEST_REVIEW_FLAG ? (
           <section className="general-settings-well">
-            <div className="general-settings-section-head is-split rw-row">
+            <div
+              className="general-settings-section-head is-split rw-row settings-switch-row"
+              onClick={(event) => handleSwitchRowClick(event, settings.suggestReview, (on) => patchReviewSettings(accountId, { suggestReview: on }))}
+            >
               <div>
                 <h3 className="general-settings-kicker">Suggest review</h3>
-                <p className="general-settings-note">Suggest Review Window for large external sends. Off until you turn it on.</p>
+                <p className="general-settings-note">Suggest Review Window for large external sends</p>
               </div>
               <button
                 type="button"
@@ -237,7 +243,7 @@ function GroupCard({
           nested={nested}
         />
         {group.isDefault ? (
-          <span className="rw-badge" title="Picked for you in the composer">
+          <span className="rw-badge" title="Preselected in the composer">
             <Check size={12} aria-hidden />
             Default
           </span>
@@ -275,8 +281,7 @@ function GroupCard({
           }}
         >
           <p>
-            Delete <strong>{group.name}</strong>?{" "}
-            {group.isDefault ? "Another group becomes the default. " : ""}Sends already in review keep their reviewers.
+            Delete <strong>{group.name}</strong>? Sends already in review keep their reviewers.
           </p>
           <div className="rw-confirm-actions">
             <button
@@ -712,12 +717,15 @@ function QuietHoursBlock({
   const warn = quiet.enabled && quiet.days.length === 0;
   return (
     <section className="general-settings-well" data-settings-find={settingsFindId("Quiet hours")}>
-      <div className="general-settings-section-head is-split rw-row">
+      <div
+        className="general-settings-section-head is-split rw-row settings-switch-row"
+        onClick={(event) => handleSwitchRowClick(event, quiet.enabled, (on) => onQuiet({ ...quiet, enabled: on }))}
+      >
         <div>
           <h3 className="general-settings-kicker" id="rw-quiet-label">
             Quiet hours
           </h3>
-          <p className="general-settings-note">Automatic sends only go out inside the hours you allow. Sending by hand is never blocked.</p>
+          <p className="general-settings-note">Automatic sends wait outside these hours. Manual sends are never blocked.</p>
         </div>
         <button
           type="button"

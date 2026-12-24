@@ -49,7 +49,7 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsFindsMatching("updates")[0]?.label, "Updates");
   assert.equal(settingsFindsMatching("updates")[0]?.section, "general");
   assert.equal(settingsFindsMatching("auto-fill")[0]?.section, "compose");
-  assert.equal(settingsFindsMatching("auto-fill")[0]?.label, "Apple Intelligence");
+  assert.equal(settingsFindsMatching("auto-fill")[0]?.label, "On-device AI");
   assert.equal(settingsFindsMatching("dark mode")[0]?.label, "Color mode");
   assert.equal(settingsFindsMatching("signature")[0]?.section, "compose");
   assert.equal(settingsFindsMatching("integrations").length > 0, true);

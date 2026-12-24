@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { desktopAPI } from "./desktopApi";
-import { setPosthogCapturing } from "./lib/posthog";
+import { track } from "./analytics";
 import { isValidEmail, normalizeEmail } from "./teamAlignment";
 import {
   THREAD_DENSITIES,
@@ -159,8 +159,6 @@ export type AppPrefs = {
   crashReportsEnabled: boolean;
   /** Opt-in aggregate usage statistics. Off unless the user turns it on. */
   usageStatsEnabled: boolean;
-  /** Opt-in PostHog analytics, errors, performance, and sampled replay. Off unless the user turns it on. */
-  posthogEnabled: boolean;
   /** Telemetry disclosure version the user last answered. 0 = never asked. */
   telemetryConsentVersion: number;
 };
@@ -231,7 +229,6 @@ export const PREF_KEYS = {
   composerDuringPreview: "z8l.composerDuringPreview",
   crashReportsEnabled: "z8l.crashReportsEnabled",
   usageStatsEnabled: "z8l.usageStatsEnabled",
-  posthogEnabled: "z8l.posthogEnabled",
   telemetryConsentVersion: "z8l.telemetryConsentVersion",
 } as const;
 
@@ -349,12 +346,11 @@ const DEFAULTS: AppPrefs = {
   composerDuringPreview: true,
   crashReportsEnabled: false,
   usageStatsEnabled: false,
-  posthogEnabled: false,
   telemetryConsentVersion: 0,
 };
 
 const listeners = new Set<() => void>();
-let publishedTelemetry: { crash: boolean; usage: boolean; posthog: boolean } | null = null;
+let publishedTelemetry: { crash: boolean; usage: boolean } | null = null;
 let prefs: AppPrefs = loadPrefs();
 publishMailWatchPrefs(prefs);
 publishTelemetryPrefs(prefs);
@@ -514,7 +510,6 @@ function loadPrefs(): AppPrefs {
     composerDuringPreview: readBool(PREF_KEYS.composerDuringPreview, DEFAULTS.composerDuringPreview),
     crashReportsEnabled: readBool(PREF_KEYS.crashReportsEnabled, DEFAULTS.crashReportsEnabled),
     usageStatsEnabled: readBool(PREF_KEYS.usageStatsEnabled, DEFAULTS.usageStatsEnabled),
-    posthogEnabled: readBool(PREF_KEYS.posthogEnabled, DEFAULTS.posthogEnabled),
     telemetryConsentVersion: readConsentVersion(),
   };
 }
@@ -773,7 +768,6 @@ function commit(next: AppPrefs) {
   persistBool(PREF_KEYS.composerDuringPreview, next.composerDuringPreview);
   persistBool(PREF_KEYS.crashReportsEnabled, next.crashReportsEnabled);
   persistBool(PREF_KEYS.usageStatsEnabled, next.usageStatsEnabled);
-  persistBool(PREF_KEYS.posthogEnabled, next.posthogEnabled);
   persistNumber(PREF_KEYS.telemetryConsentVersion, next.telemetryConsentVersion);
   applyListChrome(next);
   publishMailWatchPrefs(next);
@@ -795,18 +789,11 @@ function publishMailWatchPrefs(next: AppPrefs) {
 function publishTelemetryPrefs(next: AppPrefs) {
   const crash = next.crashReportsEnabled;
   const usage = next.usageStatsEnabled;
-  const posthog = next.posthogEnabled;
-  if (
-    publishedTelemetry?.crash === crash &&
-    publishedTelemetry?.usage === usage &&
-    publishedTelemetry?.posthog === posthog
-  ) {
+  if (publishedTelemetry?.crash === crash && publishedTelemetry?.usage === usage) {
     return;
   }
-  const posthogChanged = publishedTelemetry != null && publishedTelemetry.posthog !== posthog;
-  publishedTelemetry = { crash, usage, posthog };
+  publishedTelemetry = { crash, usage };
   if (typeof window === "undefined") return;
-  if (posthogChanged) void setPosthogCapturing(posthog);
   const api = desktopAPI();
   if (!api) return;
   // Main's handler is a no-op for unchanged toggles, so the first publish
@@ -835,12 +822,40 @@ export function reloadAppPrefs(): void {
   emit();
 }
 
+// Pure window geometry: changed by dragging, not a feature choice, and
+// far too chatty to report even coalesced.
+const UNREPORTED_PREF_KEYS = new Set([
+  "sidebarWidth",
+  "conversationListWidth",
+  "inspectorWidth",
+  "threadSplitRatio",
+  "threadSplitCol1",
+  "threadSplitRow",
+  "verticalSplitRatio",
+]);
+
 export function patchAppPrefs(patch: Partial<AppPrefs> | ((prev: AppPrefs) => AppPrefs)) {
+  const prev = prefs;
   const next = typeof patch === "function" ? patch(prefs) : { ...prefs, ...patch };
   if (typeof patch !== "function" && Object.prototype.hasOwnProperty.call(patch, "layoutMode")) {
     searchLayoutReturn = null;
   }
   commit(next);
+  // Changed keys only — never values (several prefs hold addresses, label
+  // ids, or folder names). The one exception is a theme key, whose value
+  // is a fixed enum; theme mode itself lives in theme.ts setTheme.
+  const changedKeys = (Object.keys(next) as (keyof AppPrefs)[]).filter(
+    (key) => next[key] !== prev[key] && !UNREPORTED_PREF_KEYS.has(key),
+  );
+  const themeValue = (next as Record<string, unknown>).theme;
+  for (const key of changedKeys) {
+    track("feature_used", {
+      feature: "setting_changed",
+      setting: key,
+      // Theme is the one value sent, and only as its fixed enum.
+      ...(/theme/i.test(key) && typeof themeValue === "string" ? { result: themeValue } : {}),
+    });
+  }
 }
 
 /** Search results use the full-width list. A split layout comes back when a result opens. */

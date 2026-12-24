@@ -19,6 +19,7 @@ import {
   encodeEndFrame,
   encodePcmFrame,
   foldDictation,
+  microphoneGate,
   parseDictationLine,
   type DictationFold,
 } from "./speechProtocol.js";
@@ -27,12 +28,12 @@ export type DictationStatus = { available: boolean; help: string };
 
 export type DictationUiEvent =
   | { type: "ready" }
-  | { type: "phase"; message: string }
+  | { type: "phase"; message: string; progress?: number }
   | { type: "update"; text: string; stable: string }
   | { type: "error"; message: string }
   | { type: "end" };
 
-export type DictationStart = { ok: true } | { ok: false; help: string };
+export type DictationStart = { ok: true } | { ok: false; help: string; openMicrophoneSettings?: boolean };
 
 export type DictationModelStatus = DictationModelProgress & {
   engine: DictationEngineName;
@@ -86,8 +87,12 @@ function modelManager() {
   });
 }
 
-function decorateModelStatus(progress: DictationModelProgress): DictationModelStatus {
+function decorateModelStatus(
+  progress: DictationModelProgress,
+  preference: "enhanced" | "apple" = "enhanced",
+): DictationModelStatus {
   const choice = selectDictationEngine({
+    preference,
     modelState: progress.state,
     parakeetStartFailed,
   });
@@ -102,10 +107,12 @@ function decorateModelStatus(progress: DictationModelProgress): DictationModelSt
   };
 }
 
-export async function dictationModelStatus(): Promise<DictationModelStatus> {
+export async function dictationModelStatus(
+  preference: "enhanced" | "apple" = "enhanced",
+): Promise<DictationModelStatus> {
   const manager = modelManager();
   const progress = await manager.refresh();
-  return decorateModelStatus(progress);
+  return decorateModelStatus(progress, preference);
 }
 
 export async function downloadDictationModel(): Promise<DictationModelStatus> {
@@ -193,15 +200,28 @@ export function writeDictationPcm(payload: unknown) {
 async function microphoneAllowed(): Promise<DictationStart> {
   if (process.platform !== "darwin") return { ok: false, help: "Dictation runs on macOS." };
   const status = systemPreferences.getMediaAccessStatus("microphone");
-  if (status === "granted") return { ok: true };
-  if (status === "denied" || status === "restricted") {
+  if (microphoneGate(status, null) === "allow") return { ok: true };
+  if (microphoneGate(status, null) === "settings") {
     return {
       ok: false,
       help: "The microphone is off for z8l. Turn it on in System Settings, Privacy & Security, Microphone.",
+      openMicrophoneSettings: true,
     };
   }
+  // not-determined/unknown: trigger the native prompt. If it resolves false
+  // with no prompt shown, macOS attributed the request to a responsible
+  // process that cannot prompt (a dev build exec-ed from a terminal) — the
+  // z8l toggle can already be on, so opening Settings would loop. Proceed
+  // and let getUserMedia decide; the renderer surfaces its real error.
   const granted = await systemPreferences.askForMediaAccess("microphone");
-  if (!granted) return { ok: false, help: "z8l needs the microphone to dictate." };
+  const after = systemPreferences.getMediaAccessStatus("microphone");
+  if (microphoneGate(after, granted) === "settings") {
+    return {
+      ok: false,
+      help: "The microphone is off for z8l. Turn it on in System Settings, Privacy & Security, Microphone.",
+      openMicrophoneSettings: true,
+    };
+  }
   return { ok: true };
 }
 
@@ -349,7 +369,10 @@ function appleSpeechStatus(bin: string): Promise<DictationStatus> {
   });
 }
 
-export async function startDictation(send: (event: DictationUiEvent) => void): Promise<DictationStart> {
+export async function startDictation(
+  preference: "enhanced" | "apple",
+  send: (event: DictationUiEvent) => void,
+): Promise<DictationStart> {
   stopDictation();
   if (process.platform !== "darwin") return { ok: false, help: "Dictation runs on macOS." };
   const bin = helperPath();
@@ -363,8 +386,8 @@ export async function startDictation(send: (event: DictationUiEvent) => void): P
 
   const manager = modelManager();
   const model = await manager.refresh();
-  const choice = selectDictationEngine({ modelState: model.state, parakeetStartFailed });
-  if (choice.engine === "apple") maybeStartBackgroundDownload();
+  const choice = selectDictationEngine({ preference, modelState: model.state, parakeetStartFailed });
+  if (preference === "enhanced" && choice.engine === "apple") maybeStartBackgroundDownload();
   if (model.state === "downloading" || model.state === "verifying") {
     send({ type: "phase", message: parakeetDownloadLabel(model.percent) });
   }

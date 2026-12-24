@@ -143,15 +143,17 @@ const SETTINGS_KEYS = [
   "listPrefixes", "labelHotkeys",
 ] as const;
 
-export function SettingsModal() {
+export function SettingsModal({ open }: { open: boolean }) {
   const state = useAppSelector(
     (s) => s,
-    (a, b) => SETTINGS_KEYS.every((key) => Object.is(a[key], b[key])),
+    // Frozen while keep-alive hidden: mail sync must not repaint a closed modal.
+    // The open flip re-reads the selector, so reopening still sees fresh state.
+    (a, b) => !open || SETTINGS_KEYS.every((key) => Object.is(a[key], b[key])),
   );
-  return <SettingsModalView state={state} />;
+  return <SettingsModalView state={state} open={open} />;
 }
 
-function SettingsModalView({ state }: { state: AppState }) {
+function SettingsModalView({ state, open }: { state: AppState; open: boolean }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
   const previewSeed = useRef(settingsPreview()).current;
@@ -166,6 +168,13 @@ function SettingsModalView({ state }: { state: AppState }) {
   const preview = state.settingsSection === "theme";
   const sectionTitle = settingsSectionLabel(state.settingsSection);
   const filterRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (open) return;
+    setQuery("");
+    setSelectedKey("close");
+    hadQuery.current = false;
+  }, [open]);
 
   const close = () => {
     const restore = settingsReturnTarget(restoreRef.current);
@@ -221,10 +230,12 @@ function SettingsModalView({ state }: { state: AppState }) {
   };
 
   useLayoutEffect(() => {
+    if (!open) return;
     restoreRef.current = resolveSettingsReturn(document.activeElement);
-  }, []);
+  }, [open]);
 
   useLayoutEffect(() => {
+    if (!open) return;
     // A seeded label color picker (or its Esc return) owns focus.
     if (labelSeed.mode !== "off") return;
     if (getShortcutFocusRequest().id) return;
@@ -246,7 +257,7 @@ function SettingsModalView({ state }: { state: AppState }) {
       if (target && document.activeElement !== target) focusSettingsTarget(target);
     });
     return () => window.cancelAnimationFrame(id);
-  }, [previewSeed, labelSeed]);
+  }, [open, previewSeed, labelSeed]);
 
   const runNavRef = useRef(runNavRequest);
   runNavRef.current = runNavRequest;
@@ -263,6 +274,7 @@ function SettingsModalView({ state }: { state: AppState }) {
   };
 
   useEffect(() => {
+    if (!open) return;
     const q = query.trim();
     if (!q) {
       if (hadQuery.current) requestSettingsTarget(null);
@@ -278,9 +290,10 @@ function SettingsModalView({ state }: { state: AppState }) {
     requestSettingsTarget(settingsFindId(hits[0].label));
     actions().selectSettingsSection(hits[0].section);
     setSelectedKey(hits[0].section);
-  }, [query]);
+  }, [open, query]);
 
   useEffect(() => {
+    if (!open) return;
     const hits = settingsFindsMatching(query);
     const findSections = new Set(hits.map((item) => item.section));
     const visible = SETTINGS_SECTIONS.filter(
@@ -292,9 +305,10 @@ function SettingsModalView({ state }: { state: AppState }) {
       actions().selectSettingsSection(visible[0].id);
       setSelectedKey(visible[0].id);
     }
-  }, [query, state.settingsSection]);
+  }, [open, query, state.settingsSection]);
 
   useLayoutEffect(() => {
+    if (!open) return;
     const root = dialogRef.current;
     if (!root) return;
     root.querySelectorAll(".is-settings-hit").forEach((el) => el.classList.remove("is-settings-hit"));
@@ -333,9 +347,10 @@ function SettingsModalView({ state }: { state: AppState }) {
     reveal();
     const frame = window.requestAnimationFrame(reveal);
     return () => window.cancelAnimationFrame(frame);
-  }, [query, state.settingsSection, targetId, targetGen]);
+  }, [open, query, state.settingsSection, targetId, targetGen]);
 
   useLayoutEffect(() => {
+    if (!open) return;
     let frame = 0;
     const apply = () => {
       window.cancelAnimationFrame(frame);
@@ -350,9 +365,10 @@ function SettingsModalView({ state }: { state: AppState }) {
       window.cancelAnimationFrame(frame);
       unsubscribe();
     };
-  }, []);
+  }, [open]);
 
   useEffect(() => {
+    if (!open) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.key === "Process") return;
       if (isRecordingShortcut()) return;
@@ -463,7 +479,7 @@ function SettingsModalView({ state }: { state: AppState }) {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
+  }, [open]);
 
   const onDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing || event.key === "Process") return;
@@ -615,17 +631,32 @@ function SettingsModalView({ state }: { state: AppState }) {
     setSelectedKey(active.dataset.settingsKey ?? null);
   };
 
+  // Keep-alive: after first open the shell/sidebar/General stay mounted hidden,
+  // so reopening is a style flip. While closed it carries none of the marker
+  // classes other surfaces probe for (.settings-overlay/.settings-modal), is
+  // inert, and renders General only so polling sections (Stats/Devices/…)
+  // unmount instead of ticking behind the mail.
+  const paneState = open ? state : { ...state, settingsSection: "general" as const };
   return createPortal(
     <div
-      className={preview ? "settings-overlay is-preview" : "settings-overlay"}
+      className={
+        open
+          ? preview
+            ? "settings-overlay is-preview"
+            : "settings-overlay"
+          : "settings-keepalive"
+      }
       role="presentation"
+      aria-hidden={!open}
+      // @ts-expect-error inert is supported in Electron/Chromium; React types lag.
+      inert={!open ? "" : undefined}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) close();
       }}
     >
       <div
         ref={dialogRef}
-        className="settings-modal"
+        className={open ? "settings-modal" : "settings-keepalive-modal"}
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-modal-title"
@@ -698,7 +729,7 @@ function SettingsModalView({ state }: { state: AppState }) {
             />
           </div>
           <div className="settings-modal-pane-well">
-            <Settings state={state} />
+            <Settings state={paneState} />
           </div>
         </div>
       </div>

@@ -72,15 +72,15 @@ function QrCode({ payload }: { payload: string }) {
 const PAIR_STEPS: Array<{ title: string; detail: string }> = [
   {
     title: "Open z8l on your phone",
-    detail: "Sign in with the same account you use here.",
+    detail: "Sign in with the same account",
   },
   {
     title: "Choose “Sync from your computer”",
-    detail: "It appears right after sign-in, or later in Settings › Devices.",
+    detail: "After sign-in, or in Settings › Devices",
   },
   {
     title: "Scan this code",
-    detail: "Point your phone’s camera at the QR code. Pairing starts on its own.",
+    detail: "Pairing starts on its own",
   },
 ];
 
@@ -159,8 +159,8 @@ export function SettingsDevices() {
         <div>
           <h2>Devices</h2>
           <p>
-            Sync mail and setup straight from this Mac to your phone over your local network.
-            Nothing is stored on our servers.
+            Sync mail and setup to your phone over your local network. Nothing is stored on our
+            servers.
           </p>
         </div>
         {stage === "idle" ? (
@@ -189,8 +189,8 @@ export function SettingsDevices() {
                   {pairing.confirmCode ? (
                     <div className="devices-confirm" role="status">
                       <p>
-                        <strong>{pairing.peerName ?? "Your phone"}</strong> is connecting. Make
-                        sure this code matches the one on your phone, then confirm there:
+                        <strong>{pairing.peerName ?? "Your phone"}</strong> is connecting. Check
+                        this matches your phone, then confirm there:
                       </p>
                       <span className="devices-confirm-code">{pairing.confirmCode}</span>
                     </div>
@@ -213,15 +213,9 @@ export function SettingsDevices() {
                     <Wifi size={15} aria-hidden />
                     <span>
                       <strong>Same Wi-Fi required.</strong> Keep both devices on this network
-                      while the first mailbox copy transfers. Later syncs still need a path to
-                      this Mac.
+                      during the first copy.
                     </span>
                   </div>
-                  {secondsLeft === 0 && !pairing.confirmCode ? (
-                    <p className="general-settings-note is-warn">
-                      This code expired. Generate a new one to keep pairing.
-                    </p>
-                  ) : null}
                   <div className="devices-pair-actions">
                     {secondsLeft === 0 && !pairing.confirmCode ? (
                       <button className="devices-add-btn" type="button" disabled={busy} onClick={addPhone}>
@@ -247,8 +241,8 @@ export function SettingsDevices() {
               <div className="devices-transfer-head">
                 <p className="general-settings-note">
                   {preparing
-                    ? `Preparing this mailbox for ${progress.peerName}. Keep both devices on this network.`
-                    : `Sending ${progress.emailCount.toLocaleString()} emails (${formatBytes(progress.totalBytes)}) to ${progress.peerName}. Keep both devices on this network; an interrupted transfer resumes where it stopped.`}
+                    ? `Preparing for ${progress.peerName}. Keep both devices on this network.`
+                    : `Sending ${progress.emailCount.toLocaleString()} emails (${formatBytes(progress.totalBytes)}) to ${progress.peerName}. Interrupted transfers resume where they stopped.`}
                 </p>
                 <span className="devices-transfer-pct">
                   {preparing ? "…" : `${Math.round(progressFraction * 100)}%`}
@@ -306,17 +300,14 @@ export function SettingsDevices() {
               </span>
               <p className="devices-empty-title">No phone paired yet</p>
               <p className="devices-empty-detail">
-                Pair your phone to copy this mailbox and your setup over in about a minute —
-                directly, device to device.
+                Copy this mailbox and your setup to your phone
               </p>
               <button className="devices-add-btn" type="button" disabled={busy} onClick={addPhone}>
                 <Plus size={15} strokeWidth={2.5} aria-hidden />
                 {busy ? "Preparing…" : "Add a phone"}
               </button>
             </div>
-          ) : (
-            <p className="general-settings-note">Finish pairing to see the phone here.</p>
-          )}
+          ) : null}
           {errorText ? (
             <p className="general-settings-note is-warn devices-error" role="alert">
               {errorText}

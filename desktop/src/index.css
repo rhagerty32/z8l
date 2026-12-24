@@ -512,7 +512,7 @@ html.electron .settings-pane {
   padding: 28px 20px;
   background: color-mix(in srgb, var(--bg) 28%, rgb(0 0 0 / 0.58));
   -webkit-app-region: no-drag;
-  animation: settings-overlay-in 0.16s var(--ease-out);
+  animation: settings-overlay-in 0.12s var(--ease-out);
   transition: background var(--motion-med) var(--ease-out);
 }
 
@@ -542,7 +542,12 @@ html.electron .settings-pane {
   overflow: hidden;
   outline: none;
   color: var(--text);
-  animation: settings-modal-in 0.18s var(--ease-out);
+  animation: settings-modal-in 0.14s var(--ease-out);
+}
+
+/* Settings keep-alive: mounted hidden between opens so reopening is instant. */
+.settings-keepalive {
+  display: none;
 }
 
 .telemetry-overlay {
@@ -588,7 +593,7 @@ html.electron .settings-pane {
 
 .telemetry-choice {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 20px;
   padding: 14px 16px;
@@ -611,7 +616,9 @@ html.electron .settings-pane {
 }
 
 .telemetry-choice .pref-switch {
-  margin-top: 2px;
+  align-self: center;
+  margin-top: 0;
+  margin-bottom: 0;
 }
 
 .telemetry-note {
@@ -3308,6 +3315,65 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   font-size: var(--type-body);
 }
 
+/* Switch rows: whole row toggles, hover wash + pointer. Negative margins keep
+   label/switch alignment while the wash extends past the text column. */
+.settings-switch-row {
+  cursor: pointer;
+  align-items: center;
+  border-radius: 8px;
+  transition: background var(--motion-fast, 120ms) var(--ease-out);
+}
+/* Switches sit dead-center in their row, even when the label wraps or a
+   description makes the row taller than the switch. Compound selectors beat
+   the per-section margin-top nudges further down this file. */
+.settings-switch-row .pref-switch,
+.general-settings-section-head.settings-switch-row .pref-switch,
+.appearance-settings-section-head.settings-switch-row .pref-switch,
+.pref-section-head.settings-switch-row .pref-switch,
+.settings-header.settings-switch-row .pref-switch {
+  align-self: center;
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.settings-switch-row:hover {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.pref-toggle-row.settings-switch-row,
+.general-settings-section-head.settings-switch-row,
+.appearance-settings-section-head.settings-switch-row,
+.pref-section-head.settings-switch-row {
+  padding: 6px 8px;
+  margin: -6px -8px;
+}
+.pref-toggle-row.settings-switch-row {
+  min-height: 32px;
+}
+.settings-theme .pref-toggle-row.settings-switch-row {
+  margin: 0;
+}
+.sg-toggle-line.settings-switch-row {
+  padding: 5px 8px;
+  margin: -5px -8px;
+}
+/* Roomier settings rows: taller hit/hover area, switches stay centered. */
+.pref-control-stack { gap: 6px; }
+.pref-toggle-row.settings-switch-row,
+.general-settings-section-head.settings-switch-row,
+.appearance-settings-section-head.settings-switch-row,
+.pref-section-head.settings-switch-row,
+.sg-toggle-line.settings-switch-row {
+  min-height: 44px;
+  padding-top: 11px;
+  padding-bottom: 11px;
+  margin-top: -3px;
+  margin-bottom: -3px;
+}
+.settings-theme .pref-toggle-row.settings-switch-row { margin-top: 0; margin-bottom: 0; }
+.general-list-row { min-height: 40px; padding-top: 9px; padding-bottom: 9px; }
+.sidebar-page-row:not(.is-locked) {
+  cursor: pointer;
+}
+
 .pref-control-stack {
   display: flex;
   flex-direction: column;
@@ -3333,6 +3399,7 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
 .pref-switch {
   position: relative;
   flex: none;
+  align-self: center;
   width: 32px;
   height: 18px;
   padding: 0;
@@ -4493,6 +4560,8 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
 
 .pref-segment {
   display: inline-flex;
+  flex: none;
+  width: fit-content;
   align-items: stretch;
   max-width: 100%;
   padding: 3px;
@@ -4990,7 +5059,7 @@ button.theme-color-swatch:focus-visible {
   gap: 16px;
 }
 
-.appearance-settings-section-head.is-split > div {
+.appearance-settings-section-head.is-split > div:first-child {
   min-width: 0;
   flex: 1;
 }
@@ -5897,7 +5966,7 @@ button.theme-color-swatch:focus-visible {
   gap: 16px;
 }
 
-.general-settings-section-head.is-split > div {
+.general-settings-section-head.is-split > div:first-child {
   min-width: 0;
   flex: 1;
 }
@@ -6793,7 +6862,7 @@ button.theme-color-swatch:focus-visible {
   gap: 12px;
 }
 
-.account-settings-section-head.is-split > div {
+.account-settings-section-head.is-split > div:first-child {
   min-width: 0;
   flex: 1;
 }
@@ -11886,10 +11955,12 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   cursor: pointer;
   outline: none;
   animation: summary-peek-in 300ms cubic-bezier(0.2, 0, 0, 1);
+  /* Horizontal geometry is identical in every state (rest / hover /
+     pinned / refreshing): widening on hover rewrapped the summary
+     (2 lines -> 1), flipped data-lines, and shifted scroll clearance
+     under the cursor. Only the vertical lift animates. */
   transition:
     transform 200ms cubic-bezier(0.2, 0, 0, 1),
-    left 200ms cubic-bezier(0.2, 0, 0, 1),
-    right 200ms cubic-bezier(0.2, 0, 0, 1),
     padding-bottom 200ms cubic-bezier(0.2, 0, 0, 1),
     box-shadow 200ms ease;
 }
@@ -11906,8 +11977,9 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 }
 
 /*
- * Hover bridge: the lift moves the strip's box (top +10px, bottom +32px,
- * sides out 8px), so the raw box is a moving hover target — a cursor near
+ * Hover bridge: the lift moves the strip's box (top +10px, bottom +32px;
+ * sides stay put so the text never rewraps), so the raw box is a moving
+ * hover target — a cursor near
  * an edge falls off mid-lift, the strip drops back under it, and hover
  * oscillates (worst on the refresh button, where the click also swaps in
  * the spinner). This invisible extension makes the hover area the union
@@ -11935,8 +12007,6 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .summary-peek.is-refreshing,
 .summary-peek:focus-visible {
   transform: translateY(-32px);
-  left: 20px;
-  right: 20px;
   padding-bottom: 10px;
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 3%),
@@ -11965,7 +12035,17 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  text-wrap: balance;
+  /* Pretty, not balance: balance split short summaries into two
+     near-equal lines with a ragged first line ("...charge from /
+     Evolution Parking...") even when line one could hold more.
+     Pretty fills line one and only avoids an orphaned last word.
+     One-line min-height keeps skeleton -> summary and refresh
+     swaps from collapsing the strip; two-line summaries still
+     grow it. break-word lets a long unbroken token (account /
+     dispute ids) wrap instead of overflowing the clamp. */
+  text-wrap: pretty;
+  overflow-wrap: break-word;
+  min-height: calc(var(--type-body) * 1.4);
 }
 
 /* Refreshing: previous summary stays readable, just quieter. */
@@ -12026,10 +12106,18 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 }
 
 .summary-peek-tag {
+  /* Fixed-width trailing slot, always laid out: the hover actions
+     crossfade over this exact space (opacity only), so revealing
+     them never changes the text measure or rewraps the summary.
+     58px covers "on-device" at caption size and the two 24px
+     action buttons + gap (50px). */
   flex: none;
+  width: 58px;
   margin-top: 3px;
   font-size: var(--type-caption);
   color: var(--text-3);
+  text-align: right;
+  white-space: nowrap;
   transition: opacity var(--motion-fast) ease;
 }
 
@@ -12041,9 +12129,11 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 }
 
 .summary-peek-actions {
+  /* Absolute over the tag's reserved slot; only opacity and
+     pointer-events change on hover, never layout. */
   position: absolute;
   top: 6px;
-  right: 8px;
+  right: 14px;
   display: flex;
   gap: 2px;
   opacity: 0;
@@ -12693,6 +12783,63 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   color: var(--text-3);
   font-size: var(--type-kicker);
 }
+
+/* To do progress ring (option B), scaled to the 28px thread-actions row:
+   28px glass pill, 16px ring, green #3d7a59, solid count badge */
+.thread-actions .thread-todo {
+  /* Match the unread/waiting chip (.shell-chrome .sidebar-pulse) exactly. */
+  height: 22px; padding: 0 9px; gap: 5px; border-radius: 6px;
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--theme-nav-fg, var(--text)) 7%, transparent);
+  box-shadow: none;
+  font-size: var(--type-kicker); font-weight: 550; line-height: 1; letter-spacing: 0.01em; color: var(--text-3);
+  transition: background 200ms ease, border-color 200ms ease, box-shadow 200ms ease, transform 200ms ease;
+}
+.thread-actions .thread-todo:hover:not(:focus-visible):not(.is-on) {
+  background: color-mix(in srgb, var(--theme-nav-fg, var(--text)) 12%, transparent);
+  border-color: transparent; color: var(--text);
+}
+.thread-actions .thread-todo.is-on,
+.thread-actions .thread-todo.is-on:hover,
+.thread-actions .thread-todo.is-on:focus,
+.thread-actions .thread-todo.is-on:focus-visible {
+  /* In To do, not done yet: neutral, green is reserved for Done. */
+  border-color: transparent;
+  background: color-mix(in srgb, var(--theme-nav-fg, var(--text)) 14%, transparent);
+  box-shadow: none;
+  color: var(--text);
+}
+.thread-actions .thread-todo.is-on .thread-todo-label { color: #1f2124; }
+.thread-todo-ring { position: relative; flex: none; width: 13px; height: 13px; display: inline-flex; }
+.thread-todo-ring > svg { display: block; width: 13px; height: 13px; transform: rotate(-90deg); }
+.thread-todo-ring-track { fill: none; stroke: #9a9584; stroke-width: 1.9; stroke-dasharray: 2.2 2.6; transition: stroke 200ms ease; }
+.thread-actions .thread-todo:hover:not(.is-on) .thread-todo-ring-track { stroke: #2f6b4a; }
+.thread-actions .thread-todo.is-on .thread-todo-ring-track { stroke: #b9b3a2; stroke-dasharray: none; }
+.thread-todo-ring-value { fill: none; stroke: #3d7a59; stroke-width: 2.25; stroke-linecap: round; transition: stroke-dashoffset 560ms cubic-bezier(.22,1,.36,1), stroke 240ms ease; }
+.thread-todo.is-on:not(.is-success) .thread-todo-ring-value { stroke: #62665f; }
+.thread-todo.is-many .thread-todo-ring-value { stroke: #b8860b; }
+.thread-todo-ring-center { position: absolute; inset: 1px; border-radius: 50%; display: flex; align-items: center; justify-content: center; pointer-events: none; transition: background 200ms ease, color 200ms ease, transform 240ms cubic-bezier(.34,1.56,.64,1); }
+.thread-todo-ring-center.is-add { color: #8a8f85; background: transparent; }
+.thread-actions .thread-todo:hover .thread-todo-ring-center.is-add { color: #3d7a59; transform: scale(1.12); }
+.thread-todo-ring-center.is-on { color: #3f4440; background: transparent; transform: scale(1); }
+.thread-actions .thread-todo.is-success, .thread-actions .thread-todo.is-success:hover { border-color: #3d7a59; background: linear-gradient(180deg, #e9f5ec 0%, #d9eedd 100%); box-shadow: 0 2px 10px rgba(61,122,89,.22), inset 0 1px 0 rgba(255,255,255,.9); color: #1f2124; }
+.thread-todo-ring-center.is-success { color: #fff; background: #3d7a59; animation: todo-success-pop 480ms cubic-bezier(.34,1.56,.64,1); }
+@keyframes todo-success-pop { 0% { transform: scale(.4); } 55% { transform: scale(1.25); } 100% { transform: scale(1); } }
+.thread-actions .thread-todo.is-success .thread-todo-label { color: #2f6b4a; font-weight: 700; }
+.thread-todo-label { display: inline-block; overflow: hidden; white-space: nowrap; transition: width 260ms cubic-bezier(.22,1,.36,1); }
+.thread-todo-label-text { display: inline-block; animation: todo-label-in 240ms ease; }
+@keyframes todo-label-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+.thread-actions .thread-todo:not(.is-on) .thread-todo-label { color: inherit; font-weight: 550; }
+.thread-actions .thread-todo:hover:not(.is-on) .thread-todo-label { color: #1f2124; }
+.thread-todo-count { min-width: 14px; height: 14px; padding: 0 4px; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; background: #3d7a59; color: #fff; font-size: 10px; font-weight: 750; line-height: 1; animation: todo-count-pop 260ms cubic-bezier(.34,1.56,.64,1); transition: background 200ms ease; }
+.thread-todo.is-on:not(.is-success) .thread-todo-count { background: #62665f; }
+.thread-todo.is-many .thread-todo-count { background: #b8860b; color: #fff; }
+@keyframes todo-count-pop { from { transform: scale(.7); } to { transform: scale(1); } }
+.thread-todo-keycap { flex: none; width: 0; margin-left: -6px; overflow: hidden; display: inline-flex; justify-content: center; opacity: 0; transform: translateX(3px); transition: width 220ms cubic-bezier(.22,1,.36,1), margin-left 220ms cubic-bezier(.22,1,.36,1), opacity 180ms ease, transform 180ms ease; pointer-events: none; }
+.thread-actions .thread-todo:hover .thread-todo-keycap,
+.thread-actions .thread-todo:focus-visible .thread-todo-keycap { width: 16px; margin-left: 0; opacity: 1; transform: none; }
+.thread-actions .thread-todo .shortcut-keycap { min-width: 14px; height: 14px; padding: 0 3px; border-radius: 4px; border: 1px solid #d8d3c6; background: #fff; color: #62665f; font-size: 10px; font-weight: 650; }
+@media (prefers-reduced-motion: reduce) { .thread-todo-ring-value, .thread-todo-ring-center, .thread-todo-keycap, .thread-todo-label { transition: none; } .thread-todo-count, .thread-todo-ring-center.is-success, .thread-todo-label-text { animation: none; } }
 
 .conv-mailbox-chip {
   display: inline-flex;
@@ -14971,10 +15118,24 @@ a.person-popover-row:hover span {
 .bubble-html-open {
   position: absolute;
   top: 6px;
-  right: 0;
-  z-index: 3;
+  right: 6px;
+  /* Above the sticky support card (z 4) so it never half-hides under it. */
+  z-index: 6;
   opacity: 0;
   pointer-events: none;
+  /* Opaque chip: transparent over mail/sticky cards looked broken. */
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.06),
+    0 6px 16px -6px rgb(0 0 0 / 0.22);
+  transition: opacity var(--motion-fast) ease, background var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+
+.bubble-html-open:hover {
+  background: var(--bg-card);
+  color: var(--text);
 }
 
 .bubble-row:hover .bubble-html-open,
@@ -15463,13 +15624,194 @@ a.person-popover-row:hover span {
 }
 
 .composer-dictation-pill,
-.composer-dictation-bubble {
+.composer-dictation-pill.is-download {
   color: var(--text);
   background: color-mix(in srgb, var(--text) 4.6%, var(--bg-elev, var(--bg)));
   box-shadow:
     inset 0 0 0 1px color-mix(in srgb, var(--text) 10%, transparent),
     0 2px 8px rgb(0 0 0 / 8%);
   animation: composer-dictation-in 260ms ease-out;
+  height: auto;
+  min-height: 32px;
+  padding: 7px 12px;
+  border-radius: 16px;
+  pointer-events: auto;
+}
+
+.composer-dictation-download {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  /* Hug label + percent so the % never spills outside the pill. */
+  width: max-content;
+  min-width: 12rem;
+  max-width: min(24rem, calc(100vw - 64px));
+  box-sizing: border-box;
+}
+
+.composer-dictation-download-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.78rem;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.composer-dictation-progress {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+}
+
+.composer-dictation-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--action, var(--text));
+  transition: width 240ms ease-out;
+}
+
+.composer-dictation-progress.is-indeterminate > span {
+  width: 38%;
+  animation: composer-dictation-progress-slide 1.15s ease-in-out infinite;
+}
+
+@keyframes composer-dictation-progress-slide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(280%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-dictation-progress.is-indeterminate > span {
+    animation: none;
+    width: 100%;
+    opacity: 0.45;
+  }
+}
+
+.composer-dictation-retry {
+  align-self: flex-start;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 12%, transparent);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.composer-dictation-retry:hover {
+  background: color-mix(in srgb, var(--text) 13%, transparent);
+}
+
+.composer-dictation-pill.is-download {
+  transition:
+    background 320ms ease,
+    box-shadow 320ms ease,
+    opacity 380ms ease,
+    transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.composer-dictation-pill.is-download.is-success {
+  background: color-mix(in srgb, var(--action) 22%, var(--bg-elev, var(--bg)));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--action) 45%, transparent),
+    0 4px 16px color-mix(in srgb, var(--action) 22%, transparent);
+  animation: composer-dictation-success-pop 480ms cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+.composer-dictation-pill.is-download.is-leaving {
+  opacity: 0;
+  transform: translateY(4px) scale(0.96);
+}
+
+.composer-dictation-pill.is-download.is-error {
+  background: color-mix(in srgb, #c0392b 12%, var(--bg-elev, var(--bg)));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, #c0392b 38%, transparent),
+    0 2px 8px rgb(0 0 0 / 8%);
+  animation: composer-dictation-error-shake 460ms ease-in-out;
+}
+
+.composer-dictation-download-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.composer-dictation-download-pct {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.composer-dictation-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  color: #fff;
+  background: var(--action);
+  animation: composer-dictation-check-pop 520ms cubic-bezier(0.22, 1.6, 0.36, 1);
+}
+
+.composer-dictation-check path {
+  stroke-dasharray: 16;
+  stroke-dashoffset: 16;
+  animation: composer-dictation-check-draw 380ms 90ms ease-out forwards;
+}
+
+.composer-dictation-pill.is-error .composer-dictation-retry {
+  color: #c0392b;
+  background: color-mix(in srgb, #c0392b 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #c0392b 32%, transparent);
+  transition: background 180ms ease, transform 180ms ease;
+}
+
+.composer-dictation-pill.is-error .composer-dictation-retry:hover {
+  background: color-mix(in srgb, #c0392b 18%, transparent);
+  transform: translateY(-1px);
+}
+
+@keyframes composer-dictation-success-pop {
+  0% { transform: scale(0.96); }
+  55% { transform: scale(1.035); }
+  100% { transform: scale(1); }
+}
+
+@keyframes composer-dictation-check-pop {
+  0% { transform: scale(0.4); opacity: 0; }
+  60% { transform: scale(1.18); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes composer-dictation-check-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes composer-dictation-error-shake {
+  0%, 100% { transform: translateX(0); }
+  18% { transform: translateX(-5px); }
+  38% { transform: translateX(4px); }
+  58% { transform: translateX(-3px); }
+  78% { transform: translateX(2px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-dictation-pill.is-download,
+  .composer-dictation-check,
+  .composer-dictation-check path {
+    animation: none;
+    transition: opacity 160ms ease;
+  }
+  .composer-dictation-check path { stroke-dashoffset: 0; }
 }
 
 .composer-dictation-pill {
@@ -15488,19 +15830,23 @@ a.person-popover-row:hover span {
   mask-image: linear-gradient(90deg, transparent, #000 15%, #000 85%, transparent);
 }
 
-.composer-dictation-bubble {
-  max-width: min(28rem, 100%);
-  border-radius: 16px;
-  padding: 6px 12px;
-  font-size: 0.92rem;
-  line-height: 1.35;
+/* Inline dictation: the transcript is real editable composer text.
+   New volatile words fade in muted; when a section finalizes its words
+   settle to full opacity in place. Settled words never re-animate, and
+   the decoration spans are stripped from drafts/sent mail. */
+.composer-dictation-inline-word {
+  opacity: 1;
+  transition: opacity 350ms ease;
+}
+.composer-dictation-inline-word.is-volatile {
+  opacity: 0.55;
+  animation: composer-dictation-inline-in 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.composer-dictation-inline-word.is-settling {
+  animation: composer-dictation-inline-settle 420ms ease-out;
 }
 
-.composer-dictation-bubble.is-live {
-  opacity: 0.62;
-}
-
-.composer-dictation-download {
+.composer-dictation-stack > .composer-dictation-download {
   color: var(--text-muted, var(--text));
   font-size: 0.75rem;
   line-height: 1.3;
@@ -15515,6 +15861,32 @@ a.person-popover-row:hover span {
   to {
     opacity: 1;
     transform: none;
+  }
+}
+@keyframes composer-dictation-inline-in {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+  }
+  to {
+    opacity: 0.55;
+    filter: blur(0);
+  }
+}
+@keyframes composer-dictation-inline-settle {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-dictation-inline-word,
+  .composer-dictation-inline-word.is-volatile,
+  .composer-dictation-inline-word.is-settling {
+    animation: none;
+    transition: none;
   }
 }
 
@@ -15669,6 +16041,22 @@ a.person-popover-row:hover span {
 .composer-card:has(.composer-parked:hover),
 .composer-card:has(.composer-parked:focus-visible) {
   overflow: visible;
+}
+
+.composer-mic-spinner {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.75px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  animation: composer-mic-spin 0.8s linear infinite;
+}
+@keyframes composer-mic-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer-mic-spinner { animation-duration: 2s; }
 }
 
 .composer-tool:hover:not(:disabled):not(:focus-visible),
@@ -19625,13 +20013,61 @@ a.person-popover-row:hover span {
   overflow: hidden;
 }
 
+.recipient-chip-label {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  height: 1.25em;
+  width: var(--chip-name-w, auto);
+  max-width: 14rem;
+  overflow: hidden;
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.recipient-chip:hover .recipient-chip-label,
+.recipient-chip:focus .recipient-chip-label,
+.recipient-chip:focus-visible .recipient-chip-label {
+  width: var(--chip-email-w, var(--chip-name-w, auto));
+}
+
 .recipient-chip-name {
+  position: absolute;
+  left: 0;
+  top: 50%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
   max-width: 14rem;
   color: inherit;
+  transform: translateY(-50%);
+  transition: opacity 140ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.recipient-chip-name.is-email {
+  opacity: 0;
+  transform: translateY(calc(-50% + 3px));
+}
+
+.recipient-chip:hover .recipient-chip-label.has-email .recipient-chip-name.is-name,
+.recipient-chip:focus .recipient-chip-label.has-email .recipient-chip-name.is-name,
+.recipient-chip:focus-visible .recipient-chip-label.has-email .recipient-chip-name.is-name {
+  opacity: 0;
+  transform: translateY(calc(-50% - 3px));
+}
+
+.recipient-chip:hover .recipient-chip-name.is-email,
+.recipient-chip:focus .recipient-chip-name.is-email,
+.recipient-chip:focus-visible .recipient-chip-name.is-email {
+  opacity: 1;
+  transform: translateY(-50%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recipient-chip-label,
+  .recipient-chip-name {
+    transition: none;
+  }
 }
 
 .recipient-chip.is-source {
@@ -26573,7 +27009,7 @@ a.linear-success-id:hover {
   gap: 10px;
 }
 
-.plugin-settings-section-head.is-split > div {
+.plugin-settings-section-head.is-split > div:first-child {
   min-width: 0;
   flex: 1;
 }
@@ -28281,6 +28717,429 @@ a.linear-success-id:hover {
   font-size: 12px;
   line-height: 1.4;
 }
+
+/* Support ticket (Zendesk & kin): header card + timeline in place of the bubble. */
+.bubble-row.is-support {
+  /* Above later rows so the sticky card is never painted over while stuck;
+     still below the composer dock (z 5). */
+  z-index: 4;
+}
+
+.bubble-row.is-support .bubble-avatar {
+  display: none;
+}
+
+.thread-pane .bubble-row.is-support {
+  /* Exactly the normal thread column: --thread-read (comfortable/wide/full)
+     is applied by .thread-scroll-inner; nothing support-specific may cap
+     the row (the generic .bubble-row 720px / .bubble-col 68ch caps must
+     not shrink a ticket below the column the composer uses). */
+  width: 100% !important;
+  max-width: none !important;
+  gap: 0;
+}
+
+.thread-pane .bubble-row.is-support .bubble-col {
+  flex: 1 1 auto;
+  width: auto;
+  max-width: none !important;
+  min-width: 0;
+}
+
+.thread-pane .bubble-row.is-support .bubble,
+.bubble:has(.support-ticket) {
+  width: 100% !important;
+  max-width: none !important;
+}
+
+.thread-pane .bubble-row.is-support .bubble-body {
+  max-width: none !important;
+}
+
+/* Ancestors: a ticket usually sits inside a branch cluster (760px cap)
+   or sender digest (720px cap) — those caps, not the bubble, were
+   shrinking the ticket below the thread column. */
+.thread-pane .branch-cluster:has(.support-ticket),
+.thread-pane .sender-digest:has(.support-ticket) {
+  width: 100%;
+  max-width: none;
+}
+
+.thread-pane .branch-cluster:has(.support-ticket) .branch-runs,
+.thread-pane .branch-cluster:has(.support-ticket) .branch-run {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+}
+
+.support-ticket {
+  width: 100%;
+  max-width: none;
+  color: var(--text);
+}
+
+.support-card {
+  /* Sticky + compact: one short row — identity left, props filling the
+     middle, rate action right — so it earns its pinned height. */
+  position: sticky;
+  top: 10px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg-card);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.04),
+    0 12px 28px -12px rgb(0 0 0 / 0.18);
+}
+
+.support-card-id {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  min-width: 0;
+}
+
+.support-logo {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--action-text);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.support-card-title {
+  min-width: 0;
+}
+
+.support-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.support-card-title h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+}
+
+.support-card-title p {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.support-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.support-chip.is-solved {
+  background: var(--accent-soft);
+  color: var(--action-text);
+}
+
+.support-chip.is-open {
+  background: var(--sched-soft);
+  color: var(--sched);
+}
+
+.support-chip.is-tag {
+  background: var(--hover);
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.support-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.support-props {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: space-evenly;
+  gap: 8px 24px;
+  margin: 0;
+  padding-left: 22px;
+  border-left: 1px solid var(--border);
+  min-width: 0;
+}
+
+.support-props dt {
+  margin-bottom: 2px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.support-props dd {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.support-rate {
+  flex: none;
+  padding: 9px 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--action);
+  color: var(--action-ink);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.support-rate:hover {
+  background: var(--action-hover);
+}
+
+@media (max-width: 900px) {
+  .support-card {
+    flex-wrap: wrap;
+    gap: 12px 18px;
+  }
+
+  .support-props {
+    flex-basis: 100%;
+    order: 3;
+    justify-content: flex-start;
+    padding: 10px 0 0;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .support-rate {
+    margin-left: auto;
+  }
+}
+
+.support-timeline {
+  position: relative;
+  margin-top: 28px;
+  padding-left: 38px;
+}
+
+.support-timeline::before {
+  content: "";
+  position: absolute;
+  left: 13px;
+  top: 14px;
+  bottom: 20px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.support-entry {
+  position: relative;
+  padding-bottom: 26px;
+}
+
+.support-entry.is-system {
+  padding-bottom: 6px;
+}
+
+.support-avatar {
+  position: absolute;
+  left: -38px;
+  top: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--bg-card);
+  box-shadow: 0 0 0 3px var(--bg-list);
+}
+
+.support-avatar.is-you {
+  background: var(--text-2);
+}
+.support-avatar.has-photo {
+  overflow: hidden;
+  background: transparent;
+}
+.support-avatar.has-photo .avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+
+.support-avatar.is-agent {
+  background: var(--action);
+  color: var(--action-ink);
+}
+
+.support-avatar.is-system {
+  background: var(--bg-card);
+  border: 1.5px solid var(--border);
+  color: var(--text-2);
+}
+
+.support-who {
+  margin: 0;
+  font-size: 14px;
+}
+
+.support-who strong {
+  font-weight: 650;
+}
+
+.support-role {
+  font-weight: 550;
+  color: var(--text-3);
+}
+
+.support-who time {
+  margin-left: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+.support-body {
+  margin: 5px 0 0;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.support-sysline {
+  margin: 0;
+  padding-top: 4px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.support-sysline strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.support-survey {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  /* Clear the sticky header card when "Rate support" scrolls here. */
+  scroll-margin-top: 110px;
+  margin-top: 20px;
+  padding: 16px 18px;
+  border: 1px solid color-mix(in srgb, var(--action) 28%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--action) 7%, transparent);
+}
+
+.support-survey-q {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.support-survey-sub {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.support-faces {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.support-face {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-card);
+  color: var(--text-2);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+}
+
+.support-face:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--text) 24%, transparent);
+}
+
+.support-face.is-good {
+  border-color: var(--action);
+  background: color-mix(in srgb, var(--action) 8%, transparent);
+  color: var(--action-text);
+}
+
+.support-original-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.support-original-toggle:hover {
+  color: var(--text);
+}
+
+.support-original-toggle svg {
+  transition: transform var(--motion-fast) ease;
+}
+
+.support-original-toggle svg.is-open {
+  transform: rotate(90deg);
+}
+
+.support-original {
+  margin-top: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-card);
+}
+
 
 .review-bar,
 .review-detail {
@@ -35341,3 +36200,241 @@ a.contact-page-link:hover {
   }
 }
 
+
+/* Drive link preview cards below a message bubble. */
+.drive-previews {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  max-width: 520px;
+}
+
+.drive-preview {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-elev);
+  overflow: hidden;
+}
+
+.drive-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.drive-preview-head:hover {
+  background: var(--hover);
+}
+
+.drive-preview-thumb {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 6px;
+  object-fit: cover;
+  background: var(--hover);
+}
+
+.drive-preview-thumb.is-large {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+}
+
+.drive-preview-icon {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  object-fit: contain;
+}
+
+.drive-preview-icon.is-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+}
+
+.drive-preview-children .drive-preview-icon.is-mark {
+  width: 28px;
+  height: 28px;
+}
+
+.drive-preview-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.drive-preview-name {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drive-preview-meta {
+  color: var(--text-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drive-preview-open {
+  flex: none;
+  color: var(--text-3);
+}
+
+.drive-preview-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 10px;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.drive-preview-enable {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--bg-elev);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.drive-preview-enable:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.drive-preview-note {
+  margin: 0;
+  padding: 0 12px 10px;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+
+.drive-preview-children {
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.drive-preview-children a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.drive-preview-children a:hover {
+  background: var(--hover);
+}
+
+.drive-preview-child-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drive-preview-child-meta {
+  flex: none;
+  color: var(--text-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.drive-preview-more a {
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+/* Settings › Compose › On-device AI › Dictation engine card (Option A).
+   Same surfaces as the rest of Settings: --hover well, --border, pref-segment,
+   ghost-chip, update-progress. */
+.dictation-engine-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 2px 0 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--hover) 55%, var(--bg));
+}
+.dictation-engine-title {
+  font-size: var(--type-body);
+  font-weight: 600;
+  color: var(--text);
+}
+.dictation-engine-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.dictation-engine-row .general-settings-note {
+  min-width: 0;
+}
+.dictation-engine-row .ghost-chip {
+  flex: none;
+}
+.dictation-engine-delete {
+  color: var(--danger);
+}
+
+/* Sliding thumb for segmented controls (Engine: Enhanced | Apple | Off).
+   Same 180ms ease as the Drive share pill; width + location both animate
+   since the options are unequal widths. */
+.pref-segment.has-thumb {
+  position: relative;
+}
+.pref-segment-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  border-radius: 6px;
+  background: var(--bg-elev);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.22);
+  pointer-events: none;
+}
+.pref-segment.has-thumb.is-ready .pref-segment-thumb {
+  transition:
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    width 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.pref-segment.has-thumb button {
+  position: relative;
+  z-index: 1;
+  transition: color 180ms ease;
+}
+.pref-segment.has-thumb button.is-active {
+  background: transparent;
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pref-segment.has-thumb.is-ready .pref-segment-thumb,
+  .pref-segment.has-thumb button {
+    transition: none;
+  }
+}

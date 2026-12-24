@@ -20,6 +20,12 @@ export const BUNDLED_PUBLIC_KEYS = [
   "LINEAR_CLIENT_ID",
   "Z8L_LINEAR_CLIENT_ID",
   "GOOGLE_PICKER_API_KEY",
+  "Z8L_POSTHOG_KEY",
+  "POSTHOG_KEY",
+  "Z8L_POSTHOG_HOST",
+  "POSTHOG_HOST",
+  "VITE_POSTHOG_PROJECT_TOKEN",
+  "VITE_POSTHOG_HOST",
 ] as const;
 
 export type BundledPublicKey = (typeof BUNDLED_PUBLIC_KEYS)[number];

@@ -80,6 +80,25 @@ export type SearchMailResult = {
 import type { AutoReadStatus, AutoReadTarget } from "./autoReadMenu.ts";
 import type { Account, Conversation, GmailLabel, Message, Person } from "./types.ts";
 
+export type DrivePreviewItem = {
+  id: string;
+  name: string;
+  mimeType: string;
+  isFolder: boolean;
+  size: number | null;
+  modifiedTime: string | null;
+  thumbnailLink: string | null;
+  iconLink: string | null;
+  webViewLink: string;
+};
+
+export type DrivePreview = {
+  item: DrivePreviewItem;
+  children: DrivePreviewItem[];
+  hasMore: boolean;
+  childrenUnavailable: boolean;
+};
+
 export type StoredShortcutBinding = { key: string; meta?: boolean; ctrl?: boolean; shift?: boolean; alt?: boolean };
 export type StoredShortcutPrefs = {
   version: 1;
@@ -440,7 +459,7 @@ export type DictationStart = { ok: true } | { ok: false; help: string };
 
 export type DictationUiEvent =
   | { type: "ready" }
-  | { type: "phase"; message: string }
+  | { type: "phase"; message: string; progress?: number }
   | { type: "update"; text: string; stable: string }
   | { type: "error"; message: string }
   | { type: "end" };
@@ -971,11 +990,11 @@ export type DesktopAPI = {
   draftReply?: (prompt: string) => Promise<DraftReplyResult>;
   /** On-device streaming dictation. Audio stays on this Mac. */
   dictationStatus?: () => Promise<DictationStatus>;
-  dictationStart?: () => Promise<DictationStart>;
+  dictationStart?: (engine?: "enhanced" | "apple") => Promise<DictationStart>;
   dictationStop?: () => Promise<void>;
   dictationAudio?: (pcm: ArrayBuffer) => void;
   onDictation?: (callback: (event: DictationUiEvent) => void) => () => void;
-  dictationModelStatus?: () => Promise<DictationModelStatus>;
+  dictationModelStatus?: (engine?: "enhanced" | "apple") => Promise<DictationModelStatus>;
   dictationModelDownload?: () => Promise<DictationModelStatus>;
   dictationModelCancel?: () => Promise<DictationModelStatus>;
   dictationModelRemove?: () => Promise<DictationModelStatus>;
@@ -1112,6 +1131,15 @@ export type DesktopAPI = {
     { ok: true; people: Array<{ email: string; role: "reader" | "commenter" | "writer" }> } | { ok: false; error: string }
   >;
   driveSetShare?: (input: { fileId: string; email: string; role: "reader" | "commenter" | "writer" }) => Promise<{ ok: true } | { ok: false; error: string }>;
+  /**
+   * Preview a Drive link from a message. Without `enable`, main only fetches
+   * when full Drive access is already granted (`needs-scope` otherwise, no
+   * consent popup); `enable: true` runs the incremental consent first.
+   */
+  drivePreview?: (input: { id: string; enable?: boolean }) => Promise<
+    | { ok: true; preview: DrivePreview }
+    | { ok: false; error: string; reason?: "needs-scope" | "denied" }
+  >;
   notificationAccess?: () => Promise<{
     supported: boolean;
     permission?: "granted" | "denied" | "default";
@@ -1128,6 +1156,16 @@ export type DesktopAPI = {
   /** Opt-in telemetry toggles (Settings › General). Main owns queue/counters. */
   setCrashReportsEnabled?: (on: boolean) => Promise<void> | void;
   setUsageStatsEnabled?: (on: boolean) => Promise<void> | void;
+  /**
+   * Product analytics event (PostHog, main process). Main allowlists event
+   * names and property keys and only accepts short identifier-shaped string
+   * values, numbers, and booleans — never pass mail content, addresses, or
+   * search text. Inert unless usage statistics are opted in.
+   */
+  analyticsCapture?: (
+    event: string,
+    props?: Record<string, string | number | boolean>,
+  ) => Promise<void> | void;
   /** Renderer error-boundary report. Main scrubs and queues it if opted in. */
   reportRendererError?: (payload: {
     name: string;

@@ -1,8 +1,10 @@
 /**
- * Apple Intelligence feature switches. Settings › Compose ›
- * Apple Intelligence. The master switch turns every on-device model
+ * On-device AI feature switches. Settings › Compose ›
+ * On-device AI. The master switch turns every on-device model
  * feature off; each feature can also be turned off on its own.
  */
+
+export type DictationEnginePref = "enhanced" | "apple";
 
 export type AppleIntelligencePrefs = {
   /** Master switch. Off means no on-device model calls at all. */
@@ -15,6 +17,8 @@ export type AppleIntelligencePrefs = {
   summaries: boolean;
   /** Composer dictation. Speech stays on this Mac. */
   dictation: boolean;
+  /** Dictation engine: enhanced Parakeet model, or Apple Speech native. */
+  dictationEngine: DictationEnginePref;
 };
 
 export const DEFAULT_APPLE_INTELLIGENCE_PREFS: AppleIntelligencePrefs = {
@@ -23,6 +27,7 @@ export const DEFAULT_APPLE_INTELLIGENCE_PREFS: AppleIntelligencePrefs = {
   replySuggestions: true,
   summaries: true,
   dictation: true,
+  dictationEngine: "enhanced",
 };
 
 export function sanitizeAppleIntelligencePrefs(value: unknown): AppleIntelligencePrefs {
@@ -43,6 +48,7 @@ export function sanitizeAppleIntelligencePrefs(value: unknown): AppleIntelligenc
     ),
     summaries: bool(raw.summaries, DEFAULT_APPLE_INTELLIGENCE_PREFS.summaries),
     dictation: bool(raw.dictation, DEFAULT_APPLE_INTELLIGENCE_PREFS.dictation),
+    dictationEngine: raw.dictationEngine === "apple" ? "apple" : "enhanced",
   };
 }
 

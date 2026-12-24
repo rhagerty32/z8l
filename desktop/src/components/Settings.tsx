@@ -1,24 +1,26 @@
-import { lazy, Suspense } from "react";
 import type { AppState } from "../store";
-import { SettingsAccounts } from "./SettingsAccounts";
 import { SettingsGeneral } from "./SettingsGeneral";
-import { SettingsCompose } from "./SettingsCompose";
-import { SettingsIntegrations } from "./SettingsIntegrations";
-import { SettingsFilters } from "./SettingsFilters";
-import { SettingsLabels } from "./SettingsLabels";
-import { SettingsShortcuts } from "./SettingsShortcuts";
-import { SettingsSidebarPages } from "./SettingsSidebarPages";
-import { SettingsStats } from "./SettingsStats";
-import { SettingsTheme } from "./SettingsTheme";
-import { SettingsThreadList } from "./SettingsThreadList";
-import { SettingsReading } from "./SettingsThreads";
+import {
+  SettingsAccounts,
+  SettingsCompose,
+  SettingsDevices,
+  SettingsFilters,
+  SettingsIntegrations,
+  SettingsLabels,
+  SettingsReading,
+  SettingsReview,
+  SettingsShortcuts,
+  SettingsSidebarPages,
+  SettingsStats,
+  SettingsTheme,
+  SettingsThreadList,
+} from "./settingsSections";
 
-// Review Window settings are opened rarely; load them on first visit.
-const SettingsReview = lazy(() => import("./SettingsReview").then((module) => ({ default: module.SettingsReview })));
-
-// Devices carries the QR renderer; keep it out of the main bundle too.
-const SettingsDevices = lazy(() => import("./SettingsDevices").then((module) => ({ default: module.SettingsDevices })));
-
+/**
+ * Only the active section renders. General ships with the modal shell (it is
+ * the default landing page); every other section is a lazy chunk preloaded at
+ * idle / on nav hover, so neither opening nor switching waits on parsing.
+ */
 export function Settings({ state }: { state: AppState }) {
   return (
     <section className="settings-pane">
@@ -34,33 +36,9 @@ export function Settings({ state }: { state: AppState }) {
       {state.settingsSection === "labels" ? <SettingsLabels state={state} /> : null}
       {state.settingsSection === "filters" ? <SettingsFilters state={state} /> : null}
       {state.settingsSection === "integrations" ? <SettingsIntegrations /> : null}
-      {state.settingsSection === "devices" ? (
-        <Suspense
-          fallback={
-            <div className="settings-general settings-devices">
-              <header className="settings-header">
-                <div>
-                  <h2>Devices</h2>
-                  <p>Sync mail and setup straight from this Mac to your phone.</p>
-                </div>
-              </header>
-              <div className="settings-body settings-general-body">
-                <div className="devices-skeleton" aria-hidden>
-                  <span />
-                  <span />
-                  <span />
-                </div>
-              </div>
-            </div>
-          }
-        >
-          <SettingsDevices />
-        </Suspense>
-      ) : null}
+      {state.settingsSection === "devices" ? <SettingsDevices /> : null}
       {state.settingsSection === "review" ? (
-        <Suspense fallback={null}>
-          <SettingsReview accountId={state.account?.email ?? "local"} people={Object.values(state.people)} />
-        </Suspense>
+        <SettingsReview accountId={state.account?.email ?? "local"} people={Object.values(state.people)} />
       ) : null}
     </section>
   );

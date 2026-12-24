@@ -15,6 +15,7 @@ import type { AppState } from "../store";
 import { sidebarUserLabels } from "../todo";
 import type { GmailLabel, InboxTab } from "../types";
 import { EmptyState } from "./EmptyState";
+import { InfoTip } from "./InfoTip";
 import { ToggleRow } from "./SettingsGeneral";
 
 const FILTER_CATEGORIES: { id: InboxTab; label: string }[] = [
@@ -209,7 +210,6 @@ export function SettingsFilters({ state }: { state: AppState }) {
       <header className="settings-header">
         <div>
           <h2>Filters & forwarding</h2>
-          <p>Route incoming Gmail messages automatically. Synced with your Gmail filters.</p>
         </div>
         <div className="settings-header-actions">
           <button
@@ -229,10 +229,7 @@ export function SettingsFilters({ state }: { state: AppState }) {
         {needsScope ? (
           <section className="mail-filter-scope" role="status">
             <h3>Reconnect Gmail to manage filters</h3>
-            <p>
-              This account signed in before z8l asked for filter and forwarding access. Reconnect Gmail to grant
-              those permissions.
-            </p>
+            <p>Reconnect to grant filter and forwarding access.</p>
             <button type="button" className="primary-chip" disabled={busy} onClick={() => void reconnect()}>
               {busy ? "Waiting on Google…" : "Reconnect Gmail"}
             </button>
@@ -240,7 +237,7 @@ export function SettingsFilters({ state }: { state: AppState }) {
         ) : null}
 
         {!state.google && !preview ? (
-          <EmptyState title="Connect Gmail" detail="Filters and forwarding live on your Gmail account." />
+          <EmptyState title="Connect Gmail" />
         ) : null}
 
         {(state.google || preview) && !needsScope ? (
@@ -283,10 +280,7 @@ export function SettingsFilters({ state }: { state: AppState }) {
 
             {loading ? <p className="mail-filter-empty">Loading filters…</p> : null}
             {!loading && visible.length === 0 ? (
-              <EmptyState
-                title={query.trim() ? "No filters match" : "No filters yet"}
-                detail={query.trim() ? "Try a sender, label, or forwarding address." : "Create a filter to route new mail."}
-              />
+              <EmptyState title={query.trim() ? "No filters match" : "No filters yet"} />
             ) : null}
             <ul className="mail-filter-list">
               {visible.map((filter) => (
@@ -580,12 +574,14 @@ function FilterEditor({
             <ToggleRow label="Never send to Spam" on={draft.neverSpam} onChange={(on) => patch({ neverSpam: on })} />
             <div className="mail-filter-trash">
               <ToggleRow label="Delete it (Trash)" on={draft.trash} onChange={(on) => patch({ trash: on })} />
-              <p>Moves to Trash</p>
             </div>
           </div>
           <div className="mail-filter-forward-pick">
             <label>
-              Forward to
+              <span>
+                Forward to
+                <InfoTip text="New addresses must be verified in Gmail first." />
+              </span>
               <select
                 className="settings-text-input"
                 value={draft.forward}
@@ -600,7 +596,6 @@ function FilterEditor({
               </select>
             </label>
             <VerifyForwardingLink />
-            <p>Gmail requires verifying new forwarding addresses before filters can forward to them.</p>
           </div>
         </section>
 
@@ -710,10 +705,6 @@ function FilterDeleteDialog({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onCancel]);
 
-  const copy = filter.forward
-    ? `New messages will stop matching this filter and auto-forwarding to ${filter.forward}. Existing messages and labels will not be changed.`
-    : "New messages will stop matching this filter. Existing messages and labels will not be changed.";
-
   return createPortal(
     <div
       className="filter-delete-dialog"
@@ -733,7 +724,7 @@ function FilterDeleteDialog({
             <FilterPills pills={filter.pills} />
           </div>
         </div>
-        <p className="filter-delete-copy">{copy}</p>
+        <p className="filter-delete-copy">Existing mail and labels won't change.</p>
         <footer>
           <button ref={cancelRef} type="button" className="ghost-chip" onClick={onCancel}>
             Cancel

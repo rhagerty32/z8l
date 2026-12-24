@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, X } from "lucide-react";
 import { COMPOSER_COMMAND_EVENT, composerIsActive, type ComposerCommand } from "../composerCommands";
@@ -44,6 +44,38 @@ function copyRecipientEmail(email: string) {
     () => pushActionToast({ verb: "Could not copy email", undoable: false, tone: "error" }),
   );
 }
+/** Chip label: name at rest, email on chip hover/focus, width animates between. */
+function RecipientChipLabel({ name, email }: { name: string; email: string }) {
+  const nameRef = useRef<HTMLSpanElement>(null);
+  const emailRef = useRef<HTMLSpanElement>(null);
+  const [widths, setWidths] = useState<{ name: number; email: number } | null>(null);
+  useLayoutEffect(() => {
+    const cap = 224; // 14rem, matches .recipient-chip-name max-width
+    const measure = (el: HTMLSpanElement | null) =>
+      el ? Math.min(Math.ceil(el.scrollWidth), cap) : 0;
+    setWidths({ name: measure(nameRef.current), email: measure(emailRef.current) });
+  }, [name, email]);
+  const showEmail = name.trim().toLowerCase() !== email.trim().toLowerCase();
+  return (
+    <span
+      className={showEmail ? "recipient-chip-label has-email" : "recipient-chip-label"}
+      style={
+        widths
+          ? ({
+              "--chip-name-w": `${widths.name}px`,
+              "--chip-email-w": `${showEmail ? widths.email : widths.name}px`,
+            } as CSSProperties)
+          : undefined
+      }
+    >
+      <span ref={nameRef} className="recipient-chip-name is-name">{name}</span>
+      {showEmail ? (
+        <span ref={emailRef} className="recipient-chip-name is-email" aria-hidden="true">{email}</span>
+      ) : null}
+    </span>
+  );
+}
+
 const RECIPIENT_PREVIEW_OFF: RecipientPreview = {
   mode: "off",
   lane: "to",
@@ -738,7 +770,7 @@ export function RecipientEditor({
                 tabIndex={-1}
                 draggable
                 aria-label={`${person.name}, ${email}`}
-                title={`${email}\nDrag to To, Cc, or Bcc`}
+                title="Drag to To, Cc, or Bcc · Right-click to copy email"
                 onKeyDown={(event) => {
                   if (event.nativeEvent.isComposing || event.key === "Process") return;
                   if (event.key === "ArrowLeft") {
@@ -790,7 +822,7 @@ export function RecipientEditor({
                 }}
               >
                 <Avatar person={person} size={16} />
-                <span className="recipient-chip-name">{person.name}</span>
+                <RecipientChipLabel name={person.name} email={email} />
                 <button
                   type="button"
                   tabIndex={-1}

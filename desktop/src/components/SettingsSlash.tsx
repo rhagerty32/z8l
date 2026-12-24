@@ -21,13 +21,13 @@ import { GeneralSection } from "./SettingsGeneral";
 
 type SnippetControl = "edit" | "delete";
 
-const BUILTINS: { command: string; detail: string }[] = [
-  { command: "/quote @name", detail: "Insert that person’s last message as a quote" },
-  { command: "/unquote", detail: "Remove quoted blocks from the draft" },
-  { command: "/solo @name", detail: "Reply only to that person" },
-  { command: "/all", detail: "Reply to everyone in the thread" },
-  { command: "/label name", detail: "Queue a Gmail label to apply on send" },
-  { command: "/draft", detail: "Write a reply with Apple Intelligence" },
+const BUILTINS: { command: string; detail?: string }[] = [
+  { command: "/quote @name" },
+  { command: "/unquote" },
+  { command: "/solo @name" },
+  { command: "/all" },
+  { command: "/label name", detail: "Apply a Gmail label on send" },
+  { command: "/draft" },
 ];
 
 export function SettingsSlash() {
@@ -159,25 +159,23 @@ export function SettingsSlash() {
       <header className="settings-header">
         <div>
           <h2>Slash commands</h2>
-          <p>Type / in the composer. Built-ins stay reserved; snippets insert custom HTML.</p>
+          <p>Type / in the composer</p>
         </div>
       </header>
       <div className="settings-body settings-general-body">
-        <GeneralSection kicker="Built-in commands" note="These triggers can’t be used for snippets.">
+        <GeneralSection kicker="Built-in commands" note="Reserved — can’t be used for snippets">
           <ul className="slash-command-list">
             {BUILTINS.map((item) => (
               <li key={item.command} className="slash-command-row">
                 <strong>{item.command}</strong>
-                <span>{item.detail}</span>
+                {item.detail ? <span>{item.detail}</span> : null}
               </li>
             ))}
           </ul>
         </GeneralSection>
 
-        <GeneralSection kicker="Snippets" note="Custom HTML inserted when you type the trigger.">
-          {empty ? (
-            <p className="general-settings-note">No custom snippets yet. Add one below.</p>
-          ) : (
+        <GeneralSection kicker="Snippets">
+          {empty ? null : (
             <ul className="general-list">
               {snippets.map((snippet) => {
                 const selected = focusedId === snippet.id;
@@ -234,10 +232,12 @@ export function SettingsSlash() {
 
         <GeneralSection
           kicker={editingID ? "Edit snippet" : "New snippet"}
-          note="The word after /. Merge tags like {{First Name}} fill from the To person. Missing values highlight when the snippet runs."
+          note="Merge tags like {{First Name}} fill from the To person"
         >
           <label className="slash-trigger-field">
-            Trigger
+            <span>
+              Trigger <span className="general-settings-note">— the word after /</span>
+            </span>
             <span className="slash-trigger-input">
               <span aria-hidden>/</span>
               <input

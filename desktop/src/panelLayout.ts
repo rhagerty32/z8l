@@ -61,6 +61,40 @@ export function sidebarDragHides(requestedWidth: number): boolean {
   return requestedWidth < PANEL_LAYOUT.sidebar.min;
 }
 
+/**
+ * Width to show while dragging. Narrowing always follows the pointer 1:1
+ * (down to the panel minimum): the window-space clamp in clampPanelWidth
+ * must never snap an already-too-wide panel narrower on the first move.
+ * Widening still respects the window-space clamp, but never below the
+ * width the drag started at.
+ */
+export function dragPanelWidth(
+  panel: ResizablePanel,
+  requested: number,
+  startWidth: number,
+  ctx: Parameters<typeof clampPanelWidth>[2],
+): number {
+  const spec = PANEL_LAYOUT[panel];
+  if (requested <= startWidth) {
+    return Math.round(clamp(requested, spec.min, spec.max));
+  }
+  return Math.max(Math.min(startWidth, spec.max), clampPanelWidth(panel, requested, ctx));
+}
+
+/**
+ * What releasing a sidebar drag does. Crossing below the minimum during
+ * the drag only previews the close (the panel holds at its minimum and
+ * dragging back out cancels it); the close commits on release, and only
+ * if the pointer is still below the minimum then.
+ */
+export function resolveSidebarDragEnd(
+  requestedWidth: number,
+): { action: "hide" } | { action: "resize"; width: number } {
+  if (sidebarDragHides(requestedWidth)) return { action: "hide" };
+  const spec = PANEL_LAYOUT.sidebar;
+  return { action: "resize", width: Math.round(clamp(requestedWidth, spec.min, spec.max)) };
+}
+
 export function applyPanelWidthVar(panel: ResizablePanel, width: number) {
   const px = `${Math.round(width)}px`;
   document.documentElement.style.setProperty(PANEL_CSS_VARS[panel], px);

@@ -40,3 +40,11 @@ test("download label includes a rounded percent", () => {
   assert.equal(parakeetDownloadLabel(42.4), "Downloading enhanced dictation… 42%");
   assert.equal(parakeetDownloadLabel(null), "Downloading enhanced dictation…");
 });
+
+test("Apple preference wins even when Parakeet is ready", () => {
+  assert.deepEqual(selectDictationEngine({ preference: "apple", modelState: "ready" }), {
+    engine: "apple",
+    fallback: false,
+    reason: "Apple Speech selected",
+  });
+});

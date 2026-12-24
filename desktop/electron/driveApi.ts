@@ -400,3 +400,108 @@ export async function setDriveShareRole(
   const created = await shareDriveFile(client, { fileId: args.fileId, shares: [{ email, role }] });
   if (created.rejected.includes(email)) throw new Error(`Drive did not share with ${email}.`);
 }
+
+export type DrivePreviewItem = {
+  id: string;
+  name: string;
+  mimeType: string;
+  isFolder: boolean;
+  size: number | null;
+  modifiedTime: string | null;
+  thumbnailLink: string | null;
+  iconLink: string | null;
+  webViewLink: string;
+};
+
+export type DrivePreview = {
+  item: DrivePreviewItem;
+  /** Folder children (empty for files). Capped; `hasMore` when Drive had another page. */
+  children: DrivePreviewItem[];
+  hasMore: boolean;
+  /** Folder metadata loaded but its children could not be listed. */
+  childrenUnavailable: boolean;
+};
+
+/** Drive HTTP failure with its status, so callers can tell 403/404 (no access) apart. */
+export class DriveApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "DriveApiError";
+    this.status = status;
+  }
+}
+
+const PREVIEW_FIELDS = "id,name,mimeType,size,modifiedTime,thumbnailLink,iconLink,webViewLink";
+
+function httpsOrNull(value: unknown): string | null {
+  return typeof value === "string" && value.startsWith("https://") ? value : null;
+}
+
+/** One Drive `files` resource as a preview item. Null when it has no usable id/name. */
+export function mapDrivePreviewItem(raw: unknown): DrivePreviewItem | null {
+  if (!raw || typeof raw !== "object") return null;
+  const item = raw as Record<string, unknown>;
+  const id = typeof item.id === "string" ? item.id : "";
+  const name = typeof item.name === "string" ? item.name.trim() : "";
+  if (!FOLDER_ID.test(id) || !name) return null;
+  const mimeType = typeof item.mimeType === "string" ? item.mimeType : "";
+  const isFolder = mimeType === FOLDER_MIME;
+  const size = typeof item.size === "string" ? Number(item.size) : typeof item.size === "number" ? item.size : NaN;
+  return {
+    id,
+    name,
+    mimeType,
+    isFolder,
+    size: Number.isFinite(size) && size >= 0 ? size : null,
+    modifiedTime: typeof item.modifiedTime === "string" && item.modifiedTime ? item.modifiedTime : null,
+    thumbnailLink: httpsOrNull(item.thumbnailLink),
+    iconLink: httpsOrNull(item.iconLink),
+    webViewLink:
+      httpsOrNull(item.webViewLink) ??
+      (isFolder
+        ? `https://drive.google.com/drive/folders/${id}`
+        : `https://drive.google.com/file/d/${id}/view`),
+  };
+}
+
+/**
+ * Metadata for one Drive file/folder, plus a folder's children.
+ * Throws DriveApiError; 403/404 means the signed-in account cannot see it.
+ */
+export async function fetchDrivePreview(client: DriveClient, fileId: string): Promise<DrivePreview> {
+  const id = driveFolderParentId(fileId);
+  const call = clientFetch(client);
+  const headers = { Authorization: `Bearer ${client.token}` };
+  const response = await call(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?supportsAllDrives=true&fields=${PREVIEW_FIELDS}`,
+    { headers },
+  );
+  if (!response.ok) throw new DriveApiError(response.status, await readError(response));
+  const item = mapDrivePreviewItem(await response.json());
+  if (!item) throw new DriveApiError(404, "Drive did not return that item.");
+  if (!item.isFolder) return { item, children: [], hasMore: false, childrenUnavailable: false };
+
+  const url = new URL("https://www.googleapis.com/drive/v3/files");
+  url.searchParams.set("q", `'${id}' in parents and trashed=false`);
+  url.searchParams.set("fields", `nextPageToken,files(${PREVIEW_FIELDS})`);
+  url.searchParams.set("orderBy", "folder,name");
+  url.searchParams.set("pageSize", "50");
+  url.searchParams.set("spaces", "drive");
+  url.searchParams.set("supportsAllDrives", "true");
+  url.searchParams.set("includeItemsFromAllDrives", "true");
+  const listed = await call(url.toString(), { headers });
+  if (!listed.ok) {
+    return { item, children: [], hasMore: false, childrenUnavailable: true };
+  }
+  const json = (await listed.json()) as { nextPageToken?: unknown; files?: unknown };
+  const children = (Array.isArray(json.files) ? json.files : [])
+    .map(mapDrivePreviewItem)
+    .filter((child): child is DrivePreviewItem => child != null);
+  return {
+    item,
+    children,
+    hasMore: typeof json.nextPageToken === "string" && json.nextPageToken.length > 0,
+    childrenUnavailable: false,
+  };
+}

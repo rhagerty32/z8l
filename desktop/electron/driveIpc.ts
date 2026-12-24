@@ -2,10 +2,10 @@ import { ipcMain } from "electron";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { googleConfig } from "./config.js";
-import { bytesFromDataURL, createDriveFolder, DRIVE_FILE_SCOPE, DRIVE_SCOPE, listDriveFolders, listDriveShares, listSharedDrives, readDriveItem, searchDriveFolders, setDriveShareRole, shareDriveFile, syncDriveReaders, uploadDriveFile } from "./driveApi.js";
+import { bytesFromDataURL, createDriveFolder, DriveApiError, DRIVE_FILE_SCOPE, DRIVE_SCOPE, fetchDrivePreview, listDriveFolders, listDriveShares, listSharedDrives, readDriveItem, searchDriveFolders, setDriveShareRole, shareDriveFile, syncDriveReaders, uploadDriveFile, type DrivePreview } from "./driveApi.js";
 import { DROPPED_FILE_MAX_BYTES } from "./droppedFile.js";
 import { mimeFromFilename } from "./clipboardFiles.js";
-import { GoogleAuthError, grantScopes, pickDriveFolder, validAccessToken } from "./oauth.js";
+import { GoogleAuthError, grantScopes, hasGrantedScope, pickDriveFolder, validAccessToken } from "./oauth.js";
 
 export type DriveIpcOk<T> = { ok: true } & T;
 export type DriveIpcFail = { ok: false; error: string; reason?: "no-key" };
@@ -63,6 +63,14 @@ function sharesOf(value: unknown): Array<{ email: string; role: "reader" | "comm
   }
   return out;
 }
+
+type PreviewResult =
+  | { ok: true; preview: DrivePreview }
+  | { ok: false; error: string; reason?: "denied" | "no-key" };
+
+const PREVIEW_CACHE_MS = 5 * 60 * 1000;
+const previewCache = new Map<string, { at: number; value: PreviewResult }>();
+const previewInflight = new Map<string, Promise<PreviewResult>>();
 
 export function registerDriveIpc(): void {
   ipcMain.handle("z8l:drive-picker-configured", () => googleConfig.clientID() != null);
@@ -169,6 +177,57 @@ export function registerDriveIpc(): void {
       const token = await driveToken();
       await setDriveShareRole({ token }, { fileId, email, role: roleOf(input) });
       return { ok: true as const };
+    } catch (error) {
+      return fail(error);
+    }
+  });
+
+  // Link previews in messages. Opening a thread must never pop a consent
+  // window: without full Drive access already granted this answers
+  // `needs-scope` and the card offers an explicit Enable button, which
+  // re-calls with `enable: true` to run the incremental consent.
+  ipcMain.handle("z8l:drive-preview", async (_event, payload: unknown) => {
+    const input = payload && typeof payload === "object" ? (payload as { id?: unknown; enable?: unknown }) : {};
+    const id = typeof input.id === "string" ? input.id.trim() : "";
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) {
+      return { ok: false as const, error: "That Drive link is not valid.", reason: "denied" as const };
+    }
+    try {
+      if (!hasGrantedScope(DRIVE_SCOPE)) {
+        if (input.enable !== true) {
+          return { ok: false as const, error: "Drive preview is not enabled yet.", reason: "needs-scope" as const };
+        }
+        await grantScopes([DRIVE_FILE_SCOPE, DRIVE_SCOPE]);
+      }
+      const cached = previewCache.get(id);
+      if (cached && Date.now() - cached.at < PREVIEW_CACHE_MS) return cached.value;
+      let pending = previewInflight.get(id);
+      if (!pending) {
+        pending = (async (): Promise<PreviewResult> => {
+          try {
+            const token = await validAccessToken();
+            const preview = await fetchDrivePreview({ token }, id);
+            return { ok: true as const, preview };
+          } catch (error) {
+            if (error instanceof DriveApiError && (error.status === 403 || error.status === 404)) {
+              return {
+                ok: false as const,
+                error: "You don't have access to this Drive item.",
+                reason: "denied" as const,
+              };
+            }
+            return fail(error);
+          }
+        })();
+        previewInflight.set(id, pending);
+        void pending.finally(() => previewInflight.delete(id));
+      }
+      const value = await pending;
+      // Cache hits and clean denials per id; transient failures retry next open.
+      if (value.ok || value.reason === "denied") {
+        previewCache.set(id, { at: Date.now(), value });
+      }
+      return value;
     } catch (error) {
       return fail(error);
     }

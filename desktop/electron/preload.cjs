@@ -237,7 +237,7 @@ contextBridge.exposeInMainWorld("z8l", {
   draftStatus: () => ipcRenderer.invoke("z8l:draft-status"),
   draftReply: (prompt) => ipcRenderer.invoke("z8l:draft-reply", prompt),
   dictationStatus: () => ipcRenderer.invoke("z8l:dictation-status"),
-  dictationStart: () => ipcRenderer.invoke("z8l:dictation-start"),
+  dictationStart: (engine) => ipcRenderer.invoke("z8l:dictation-start", engine),
   dictationStop: () => ipcRenderer.invoke("z8l:dictation-stop"),
   dictationAudio: (pcm) => ipcRenderer.send("z8l:dictation-audio", pcm),
   onDictation: (callback) => {
@@ -245,7 +245,7 @@ contextBridge.exposeInMainWorld("z8l", {
     ipcRenderer.on("z8l:dictation", handler);
     return () => ipcRenderer.removeListener("z8l:dictation", handler);
   },
-  dictationModelStatus: () => ipcRenderer.invoke("z8l:dictation-model-status"),
+  dictationModelStatus: (engine) => ipcRenderer.invoke("z8l:dictation-model-status", engine),
   dictationModelDownload: () => ipcRenderer.invoke("z8l:dictation-model-download"),
   dictationModelCancel: () => ipcRenderer.invoke("z8l:dictation-model-cancel"),
   dictationModelRemove: () => ipcRenderer.invoke("z8l:dictation-model-remove"),
@@ -382,6 +382,7 @@ contextBridge.exposeInMainWorld("z8l", {
   driveSyncShare: (input) => ipcRenderer.invoke("z8l:drive-sync-share", input),
   driveListShares: (input) => ipcRenderer.invoke("z8l:drive-list-shares", input),
   driveSetShare: (input) => ipcRenderer.invoke("z8l:drive-set-share", input),
+  drivePreview: (input) => ipcRenderer.invoke("z8l:drive-preview", input),
   notificationAccess: () => ipcRenderer.invoke("z8l:notification-access"),
   requestNotificationAccess: () => ipcRenderer.invoke("z8l:request-notification-access"),
   notificationPolicy: () => ipcRenderer.invoke("z8l:notification-policy"),
@@ -396,6 +397,9 @@ contextBridge.exposeInMainWorld("z8l", {
   setCrashReportsEnabled: (on) => ipcRenderer.invoke("z8l:set-crash-reports-enabled", on === true),
   setUsageStatsEnabled: (on) => ipcRenderer.invoke("z8l:set-usage-stats-enabled", on === true),
   reportRendererError: (payload) => ipcRenderer.send("z8l:renderer-error", payload),
+  // Product analytics. Main allowlists event names and property keys and
+  // drops anything that is not a short identifier-shaped value.
+  analyticsCapture: (event, props) => ipcRenderer.invoke("z8l:analytics-capture", event, props),
   setMailWatchPrefs: (payload) => ipcRenderer.invoke("z8l:mail-watch-prefs", payload),
   scheduleSnoozeNotification: (payload) => ipcRenderer.invoke("z8l:schedule-snooze-notification", payload),
   cancelSnoozeNotification: (id) => ipcRenderer.invoke("z8l:cancel-snooze-notification", id),

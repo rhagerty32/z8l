@@ -29,6 +29,7 @@ function harness(overrides: Partial<CrashReportingDeps> = {}) {
     osVersion: "15.2",
     arch: "arm64",
     platform: "macos",
+    environment: "development",
     homeDir: "/Users/ryan",
     logFile,
     now: () => now,
@@ -200,4 +201,44 @@ test("retry delay grows and caps", () => {
   assert.equal(crashRetryDelayMs(2, noJitter), 60_000);
   assert.equal(crashRetryDelayMs(3, noJitter), 120_000);
   assert.equal(crashRetryDelayMs(30, noJitter), 6 * 60 * 60 * 1000);
+});
+
+test("environment tag: unpackaged is development, packaged is production", async () => {
+  const { telemetryEnvironment } = await import("./crashReporting.js");
+  assert.equal(telemetryEnvironment(false), "development");
+  assert.equal(telemetryEnvironment(true), "production");
+  const h = harness();
+  try {
+    setCrashReportingEnabled(h.deps, true);
+    const payload = captureCrash(h.deps, { errorType: "main-uncaught", error: boom() });
+    assert.equal(payload?.environment, "development");
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("upload strips environment and retries once until the column migration lands", async () => {
+  const bodies: Array<Record<string, unknown>> = [];
+  const h = harness({
+    fetchImpl: async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      if (bodies.length === 1) {
+        return new Response(
+          JSON.stringify({ code: "PGRST204", message: "Could not find the 'environment' column" }),
+          { status: 400 },
+        );
+      }
+      return new Response(null, { status: 201 });
+    },
+  });
+  try {
+    setCrashReportingEnabled(h.deps, true);
+    captureCrash(h.deps, { errorType: "main-uncaught", error: boom() });
+    assert.deepEqual(await flushCrashQueue(h.deps), { sent: 1, failed: 0, queued: 0 });
+    assert.equal(bodies.length, 2);
+    assert.equal(bodies[0].environment, "development");
+    assert.ok(!("environment" in bodies[1]));
+  } finally {
+    h.cleanup();
+  }
 });

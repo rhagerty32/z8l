@@ -63,10 +63,10 @@ test("archive follows the right-click menu rules", () => {
     assert.equal(meta?.run, "none", mailbox);
     assert.match(meta?.label ?? "", /^Can\u2019t archive from /);
   }
-  // Same rule the menu uses.
-  assert.match(read("components/ConversationActionsMenu.tsx"), /canArchive = conversation\.mailbox === "inbox" \|\| conversation\.mailbox === "sent"/);
+  // Archive lives in the menu Move submenu now; To do matches the top-right button labels.
+  assert.match(read("components/ConversationActionsMenu.tsx"), /bulkMove\(conversation\.id, folder\.id/);
   assert.match(read("components/ConversationActionsMenu.tsx"), /bulkToggleTodo/);
-  assert.match(read("components/ConversationActionsMenu.tsx"), /Mark To do/);
+  assert.match(read("components/ConversationActionsMenu.tsx"), /\+ To do/);
 });
 
 test("read flips with the thread, using the mark read and unread shortcuts", () => {

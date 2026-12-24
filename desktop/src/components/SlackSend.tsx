@@ -17,7 +17,6 @@ import { isUiPreviewEnv, slackPreview, type SlackPreview } from "../uiPreview";
 import type { Conversation, Message } from "../types";
 import { loadAttachmentDataURL } from "./AttachmentViews";
 import type { AppState } from "../store";
-import { capturePluginUsed } from "../lib/posthog";
 
 function previewChannelId(preview: boolean, seed: SlackPreview): string | null {
   if (!preview) return null;
@@ -278,7 +277,6 @@ export function SlackSendPopover({
       }
       const payload = await buildPayload(channel.id);
       await api.slackSend(payload);
-      capturePluginUsed("slack");
       setSuccess(`Sent to ${channel.name}`);
       window.setTimeout(() => onClose(true), 900);
     } catch (err) {

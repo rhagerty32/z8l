@@ -33,6 +33,14 @@ const STACK_MAX = 16_000;
 const LOG_TAIL_MAX = 16_000;
 const LOG_READ_BYTES = 256 * 1024;
 
+/** Dev sessions must not pollute production stats: every telemetry row is tagged. */
+export type TelemetryEnvironment = "development" | "production";
+
+/** Packaged builds are production; anything run from a checkout is development. */
+export function telemetryEnvironment(isPackaged: boolean): TelemetryEnvironment {
+  return isPackaged ? "production" : "development";
+}
+
 export type CrashErrorType =
   | "main-uncaught"
   | "main-unhandled-rejection"
@@ -46,6 +54,7 @@ export type CrashReportPayload = {
   macos_version: string;
   arch: string;
   platform: string;
+  environment: TelemetryEnvironment;
   error_type: CrashErrorType;
   error_name: string | null;
   message: string | null;
@@ -80,6 +89,8 @@ export type CrashReportingDeps = {
   arch: string;
   /** Live column accepts `macos` or `ios`. This desktop app reports `macos`. */
   platform: string;
+  /** `development` for unpackaged/dev runs, `production` for packaged builds. */
+  environment: TelemetryEnvironment;
   homeDir?: string | null;
   /** Path of the app log file, for the scrubbed tail. */
   logFile?: string | null;
@@ -279,6 +290,7 @@ export function buildCrashPayload(
     macos_version: deps.osVersion.slice(0, 64),
     arch: deps.arch.slice(0, 32),
     platform: deps.platform.slice(0, 32),
+    environment: deps.environment,
     error_type: input.errorType,
     error_name: scrub(name, 200),
     message: scrubbedMessage,
@@ -342,6 +354,45 @@ let flushing = false;
  * only on a 2xx; failures back off and are dropped after CRASH_MAX_ATTEMPTS
  * or CRASH_QUEUE_MAX_AGE_MS. Never throws, never overlaps itself.
  */
+
+/**
+ * Insert one telemetry row. Until the `environment` column migration is
+ * applied in Supabase, PostgREST rejects rows carrying it (PGRST204);
+ * strip the tag and retry once so uploads keep working either side of the
+ * migration instead of queueing/backing off for a schema change.
+ */
+export async function insertTelemetryRow(
+  fetchImpl: FetchImpl,
+  config: RelayConfig,
+  table: "crash_reports" | "usage_stats",
+  payload: Record<string, unknown>,
+  label: string,
+): Promise<Response> {
+  const post = (body: Record<string, unknown>) =>
+    fetchWithTimeout(
+      fetchImpl,
+      `${config.restUrl}/${table}`,
+      {
+        method: "POST",
+        headers: {
+          apikey: config.anonKey,
+          Authorization: `Bearer ${config.anonKey}`,
+          "Content-Type": "application/json",
+          Prefer: "return=minimal",
+        },
+        body: JSON.stringify(body),
+      },
+      15_000,
+      label,
+    );
+  const response = await post(payload);
+  if (response.ok || !("environment" in payload)) return response;
+  const detail = await response.clone().text().catch(() => "");
+  if (!/environment|PGRST204/i.test(detail)) return response;
+  const { environment: _dropped, ...withoutEnvironment } = payload;
+  return post(withoutEnvironment);
+}
+
 export async function flushCrashQueue(deps: CrashReportingDeps): Promise<CrashFlushResult> {
   const result: CrashFlushResult = { sent: 0, failed: 0, queued: 0 };
   if (flushing) return result;
@@ -354,20 +405,11 @@ export async function flushCrashQueue(deps: CrashReportingDeps): Promise<CrashFl
     for (const entry of pruneQueue(deps.dir, now)) {
       if (entry.report.nextAttemptAt > now) continue;
       try {
-        const response = await fetchWithTimeout(
+        const response = await insertTelemetryRow(
           fetchImpl,
-          `${config.restUrl}/crash_reports`,
-          {
-            method: "POST",
-            headers: {
-              apikey: config.anonKey,
-              Authorization: `Bearer ${config.anonKey}`,
-              "Content-Type": "application/json",
-              Prefer: "return=minimal",
-            },
-            body: JSON.stringify(entry.report.payload),
-          },
-          15_000,
+          config,
+          "crash_reports",
+          { ...entry.report.payload },
           "Crash report upload",
         );
         if (!response.ok) throw new Error(`crash_reports insert failed: ${response.status}`);

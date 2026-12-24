@@ -32,6 +32,7 @@ import { stepPersonItem } from "../personPopoverNav";
 import { actions, type AppState } from "../store";
 import { normalizeEmail } from "../teamAlignment";
 import { EmptyState } from "./EmptyState";
+import { InfoTip } from "./InfoTip";
 
 type GeneralList = "muted-threads" | "muted-senders";
 
@@ -244,7 +245,6 @@ export function SettingsGeneral({ state }: { state: AppState }) {
       <div ref={generalBodyRef} className="settings-body settings-general-body">
         <GeneralSection
           kicker="Notifications"
-          note="Your own sends are skipped. Banners keep arriving after you quit, about once a minute; macOS may ask you to allow the login item."
           extra={
             prefs.desktopNotificationsEnabled ? (
               <button
@@ -265,6 +265,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
           <div className="pref-control-stack">
             <ToggleRow
               label="Desktop notifications"
+              info="Banners continue after you quit (~once a minute); your own sends are skipped. macOS may ask you to allow the login item."
               on={prefs.desktopNotificationsEnabled}
               onChange={async (on) => {
                 patchAppPrefs({ desktopNotificationsEnabled: on });
@@ -290,7 +291,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
 
 <SettingsGroupHead title="Automation" />
 
-        <GeneralSection kicker="Mutes" note="Muted threads and muted senders never banner.">
+        <GeneralSection kicker="Mutes">
           <div className="general-mute-links">
             <button
               type="button"
@@ -329,7 +330,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
 
         <GeneralSection
           kicker="Waiting"
-          note="Threads where you sent last and a reply would still be useful. Turn this off to hide the Waiting list and Done."
+          note="Threads where you sent last, awaiting a reply."
           extra={
             <PrefSwitch
               label="Waiting list"
@@ -345,7 +346,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
         >
           {prefs.waitingEnabled ? (
             <div className="pref-toggle-row">
-              <span>Mark done with</span>
+              <span>Mark done with<InfoTip text="How you mark a waiting thread done." /></span>
               <ReviewFieldMenu
                 className="is-settings"
                 label="Mark done with"
@@ -367,7 +368,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
 
         <GeneralSection
           kicker="Sign-in codes"
-          note="Threads carrying a sign-in code archive themselves about 30 seconds after they land, once you have had a chance to copy the code. Only fresh, unread code mail counts, and a thread you have open waits until you move on. A notice offers Undo."
+          note="Archives fresh code mail ~30 seconds after it arrives, with Undo."
           extra={
             <PrefSwitch
               label="Auto-archive sign-in codes"
@@ -381,7 +382,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
 
         <GeneralSection
           kicker="Crash reports"
-          note="Off unless you turn it on. When on, z8l sends a report after a crash: app version, macOS version, the error and stack trace, the last ~50 log lines, and a random anonymous install ID. Email content, addresses, and subjects are scrubbed out before anything is sent. Reports are stored in Supabase and deleted after 90 days. Turning this off deletes queued reports."
+          note="Off by default. Anonymous crash data only — no email content; deleted after 90 days."
           extra={
             <PrefSwitch
               label="Send crash reports"
@@ -393,7 +394,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
 
         <GeneralSection
           kicker="Usage statistics"
-          note="Off unless you turn it on. When on, z8l sends daily totals only: launches, time in app, emails sent and received, error counts, and per-plugin use counts, tied to the same anonymous install ID. No email addresses, subjects, content, thread IDs, recipients, or search queries — and nothing is counted while this is off. Stored in Supabase and deleted after 90 days. Turning this off deletes un-uploaded counts."
+          note="Off by default. Daily anonymous totals and anonymous feature-usage events via PostHog — no addresses, subjects, content, or search queries; deleted after 90 days."
           extra={
             <PrefSwitch
               label="Share usage statistics"
@@ -403,38 +404,6 @@ export function SettingsGeneral({ state }: { state: AppState }) {
           }
         />
 
-        <GeneralSection
-          kicker="Analytics & crash diagnostics"
-          note="Off unless you turn it on. When on, z8l sends anonymous product events, performance timings, and scrubbed crash details. A masked session recording starts for 10% of sessions, or immediately after an error. Email addresses, subjects, message content, and raw thread URLs never leave this Mac. Nothing is sent while this is off."
-          extra={
-            <PrefSwitch
-              label="Share analytics and crash diagnostics"
-              on={prefs.posthogEnabled}
-              onChange={(on) => patchAppPrefs({ posthogEnabled: on })}
-            />
-          }
-        />
-
-        <SettingsGroupHead title="Mailboxes" />
-
-        <GeneralSection
-          kicker="Separate Sent folder"
-          note="Sent mail stays in the inbox by default, like a chat. Turn this on for a separate Sent folder."
-          extra={
-            <PrefSwitch
-              label="Separate Sent folder"
-              on={prefs.legacySentMailbox}
-              onChange={(on) => {
-                patchAppPrefs({ legacySentMailbox: on });
-                if (!on && state.nav.kind === "mailbox" && state.nav.mailbox === "sent") {
-                  actions().selectNav(defaultInboxNav(prefs.inboxSortMode));
-                }
-              }}
-            />
-          }
-        />
-
-        <DictationSetting />
 
         <UpdatesSection />
 
@@ -492,9 +461,6 @@ function MuteSettingsPage({
 }) {
   const threads = page === "muted-threads";
   const title = threads ? "Muted threads" : "Muted senders";
-  const note = threads
-    ? "Mute a thread from the inspector or its context menu. Muted threads stay unread but never banner."
-    : "Mute an address or a whole domain with @company.com.";
   return (
     <>
       <header className="settings-header">
@@ -504,7 +470,6 @@ function MuteSettingsPage({
             General
           </button>
           <h2>{title}</h2>
-          <p>{note}</p>
         </div>
       </header>
       <div className="settings-body settings-general-body" data-settings-find={settingsFindId(title)}>
@@ -605,15 +570,15 @@ export function AppleIntelligenceSetting() {
     patchAppPrefs({ appleIntelligence: { ...ai, ...next } });
   return (
     <GeneralSection
-      kicker="Apple Intelligence"
+      kicker="On-device AI"
       note={
         status && !status.available
           ? status.help
-          : "On-device dictation, drafting, auto-fill suggestions, and summaries. Turn this off to stop all Apple Intelligence features in z8l."
+          : "Dictation, drafting, suggestions, and summaries — on your Mac."
       }
       extra={
         <PrefSwitch
-          label="Apple Intelligence"
+          label="On-device AI"
           on={ai.enabled}
           onChange={(on) => patch({ enabled: on })}
         />
@@ -625,6 +590,14 @@ export function AppleIntelligenceSetting() {
             label="Dictation"
             on={ai.dictation}
             onChange={(on) => patch({ dictation: on })}
+          />
+          <DictationEngineCard
+            engine={ai.dictation ? ai.dictationEngine : "off"}
+            onEngine={(engine) =>
+              engine === "off"
+                ? patch({ dictation: false })
+                : patch({ dictation: true, dictationEngine: engine })
+            }
           />
           <ToggleRow
             label="Drafted replies"
@@ -647,17 +620,48 @@ export function AppleIntelligenceSetting() {
   );
 }
 
-export function DictationSetting() {
+type DictationEngineChoice = "enhanced" | "apple" | "off";
+
+/** Parakeet TDT v3 archive size; status totalBytes takes over once known. */
+const PARAKEET_MODEL_BYTES = 477_305_993;
+
+function DictationEngineCard({
+  engine,
+  onEngine,
+}: {
+  engine: DictationEngineChoice;
+  onEngine: (engine: DictationEngineChoice) => void;
+}) {
   const api = desktopAPI();
   const [status, setStatus] = useState<DictationModelStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  // Sliding thumb: measure the active button so the pill animates its
+  // size/location between options, like the other tab controls.
+  const segmentRef = useRef<HTMLDivElement | null>(null);
+  const optionRefs = useRef(new Map<DictationEngineChoice, HTMLButtonElement>());
+  const [thumb, setThumb] = useState<{ x: number; width: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const segment = segmentRef.current;
+    const active = optionRefs.current.get(engine);
+    if (!segment || !active) return;
+    const measure = () =>
+      setThumb({ x: active.offsetLeft, width: active.offsetWidth });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(segment);
+    return () => observer.disconnect();
+  }, [engine]);
 
   useEffect(() => {
     if (!api?.dictationModelStatus) return;
     let live = true;
-    void api.dictationModelStatus().then((next) => {
-      if (live) setStatus(next);
-    });
+    void api
+      .dictationModelStatus(engine === "apple" ? "apple" : "enhanced")
+      .then((next) => {
+        if (live) setStatus(next);
+      })
+      .catch(() => undefined);
     const cancel = api.onDictationModel?.((next) => {
       if (live) setStatus(next);
     });
@@ -665,72 +669,127 @@ export function DictationSetting() {
       live = false;
       cancel?.();
     };
-  }, [api]);
+  }, [api, engine]);
 
   if (!api?.dictationModelStatus) return null;
 
   const downloading = status?.state === "downloading" || status?.state === "verifying";
   const ready = status?.state === "ready";
-  const fraction = status && status.totalBytes > 0 ? Math.min(1, status.bytesDownloaded / status.totalBytes) : null;
+  const fraction =
+    status && status.totalBytes > 0 ? Math.min(1, status.bytesDownloaded / status.totalBytes) : null;
+  const sizeMB = Math.round((status?.totalBytes || PARAKEET_MODEL_BYTES) / 1_000_000);
 
   async function act(kind: "download" | "remove" | "cancel") {
     if (!api) return;
     setBusy(true);
     try {
-      if (kind === "download") setStatus(await api.dictationModelDownload?.() ?? status);
-      if (kind === "remove") setStatus(await api.dictationModelRemove?.() ?? status);
-      if (kind === "cancel") setStatus(await api.dictationModelCancel?.() ?? status);
+      if (kind === "download") setStatus((await api.dictationModelDownload?.()) ?? status);
+      if (kind === "remove") setStatus((await api.dictationModelRemove?.()) ?? status);
+      if (kind === "cancel") setStatus((await api.dictationModelCancel?.()) ?? status);
     } finally {
       setBusy(false);
     }
   }
 
+  const detail = status?.error
+    ? status.error
+    : downloading
+      ? `${status?.downloadLabel ?? "Downloading enhanced dictation…"} Apple dictation works meanwhile.`
+      : ready
+        ? `Parakeet TDT v3 · downloaded · ${sizeMB} MB`
+        : engine === "apple"
+          ? "Using Apple native dictation."
+          : `Parakeet TDT v3 · not downloaded · ${sizeMB} MB. Apple dictation works meanwhile.`;
+
   return (
-    <GeneralSection
-      kicker="Dictation"
-      note={
-        status?.error
-          ? status.error
-          : ready
-            ? "Parakeet TDT v3 runs on this Mac. Apple Speech stays available if the enhanced model cannot start."
-            : "Dictation starts with Apple Speech. Download the enhanced on-device model when you want Parakeet TDT v3."
-      }
-      extra={
-        downloading ? (
-          <button className="ghost-chip" type="button" disabled={busy} onClick={() => void act("cancel")}>
+    <div className="dictation-engine-card">
+      <span className="dictation-engine-title">Engine</span>
+      <div
+        ref={segmentRef}
+        className={thumb ? "pref-segment has-thumb is-ready" : "pref-segment has-thumb"}
+        role="radiogroup"
+        aria-label="Dictation engine"
+      >
+        {thumb ? (
+          <span
+            aria-hidden="true"
+            className="pref-segment-thumb"
+            style={{ width: thumb.width, transform: `translateX(${thumb.x}px)` }}
+          />
+        ) : null}
+        {(
+          [
+            ["enhanced", "Enhanced"],
+            ["apple", "Apple"],
+            ["off", "Off"],
+          ] as const
+        ).map(([id, title]) => (
+          <button
+            key={id}
+            ref={(node) => {
+              if (node) optionRefs.current.set(id, node);
+              else optionRefs.current.delete(id);
+            }}
+            className={engine === id ? "is-active" : undefined}
+            type="button"
+            role="radio"
+            aria-checked={engine === id}
+            onClick={() => onEngine(id)}
+          >
+            {title}
+          </button>
+        ))}
+      </div>
+      {downloading ? (
+        <div
+          className={fraction == null ? "update-progress is-indeterminate" : "update-progress"}
+          role="progressbar"
+          aria-label="Enhanced dictation download"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          {...(fraction == null ? {} : { "aria-valuenow": Math.round(fraction * 100) })}
+        >
+          <span
+            className="update-progress-fill"
+            style={fraction == null ? undefined : { transform: `scaleX(${fraction})` }}
+          />
+        </div>
+      ) : null}
+      <div className="dictation-engine-row">
+        <p className="general-settings-note">{detail}</p>
+        {downloading ? (
+          <button
+            className="ghost-chip"
+            type="button"
+            disabled={busy}
+            onClick={() => void act("cancel")}
+          >
             Cancel
           </button>
         ) : ready ? (
-          <button className="ghost-chip" type="button" disabled={busy} onClick={() => void act("remove")}>
-            Remove model
+          <button
+            className="ghost-chip dictation-engine-delete"
+            type="button"
+            disabled={busy}
+            onClick={() => void act("remove")}
+          >
+            Delete
           </button>
         ) : (
-          <button className="ghost-chip" type="button" disabled={busy} onClick={() => void act("download")}>
-            Download enhanced dictation (~455 MB)
-          </button>
-        )
-      }
-    >
-      <p className="general-settings-note">Active engine: {status?.engineLabel ?? "Apple Speech"}</p>
-      {downloading ? (
-        <>
-          <p className="general-settings-note">{status?.downloadLabel ?? "Downloading enhanced dictation…"}</p>
-          <div
-            className={fraction == null ? "update-progress is-indeterminate" : "update-progress"}
-            role="progressbar"
-            aria-label="Enhanced dictation download"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            {...(fraction == null ? {} : { "aria-valuenow": Math.round(fraction * 100) })}
+          <button
+            className="ghost-chip"
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              onEngine("enhanced");
+              void act("download");
+            }}
           >
-            <span
-              className="update-progress-fill"
-              style={fraction == null ? undefined : { transform: `scaleX(${fraction})` }}
-            />
-          </div>
-        </>
-      ) : null}
-    </GeneralSection>
+            Download
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -841,7 +900,7 @@ export function LocalSearchSetting() {
       note={
         pref?.locked
           ? "Z8L_LOCAL_SEARCH is set, so this switch cannot change it."
-          : "Search the mail already on this Mac, including by meaning. Turn this off to use Gmail search only."
+          : "Search mail on this Mac, including by meaning. Off = Gmail search only."
       }
       extra={<PrefSwitch label="Local search" on={enabled} disabled={pref?.locked} onChange={(on) => void api.localSearch?.setEnabled?.(on).then(setPref)} />}
     />
@@ -859,7 +918,7 @@ export function DownloadFolderSetting() {
   return (
     <GeneralSection
       kicker="Downloads"
-      note="Attachments save with their own filename. No save dialog."
+      info="Attachments save there directly, no save dialog."
       extra={
         <>
           {folder?.custom ? (
@@ -889,25 +948,51 @@ export function SettingsGroupHead({ title }: { title: string }) {
   );
 }
 
+/** Click anywhere on a switch row toggles it. Nested controls (the switch
+ * itself, ⓘ, buttons, inputs, segmented) keep their own behavior. */
+export function handleSwitchRowClick(
+  event: { target: EventTarget | null; preventDefault: () => void },
+  on: boolean,
+  onChange: (on: boolean) => void,
+  disabled?: boolean,
+) {
+  if (disabled) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("button, input, select, textarea, a, [data-no-row-toggle]")) return;
+  // Stop <label> rows forwarding the click to the nested switch (double toggle).
+  event.preventDefault();
+  onChange(!on);
+}
+
 export function GeneralSection({
   kicker,
   note,
   noteWarn,
+  info,
   extra,
   children,
 }: {
   kicker: string;
   note?: string;
+  /** Tooltip-only detail, shown as an ⓘ next to the kicker instead of inline. */
+  info?: string;
   /** Draws the note in the warning color. */
   noteWarn?: boolean;
   extra?: ReactNode;
   children?: ReactNode;
 }) {
+  const switchExtra =
+    extra && typeof extra === "object" && "type" in extra && extra.type === PrefSwitch
+      ? (extra.props as { on: boolean; onChange: (on: boolean) => void; disabled?: boolean })
+      : null;
   return (
     <section className="general-settings-well" data-settings-find={settingsFindId(kicker)}>
-      <div className={extra ? "general-settings-section-head is-split" : "general-settings-section-head"}>
+      <div
+        className={`${extra ? "general-settings-section-head is-split" : "general-settings-section-head"}${switchExtra ? " settings-switch-row" : ""}`}
+        onClick={switchExtra ? (event) => handleSwitchRowClick(event, switchExtra.on, switchExtra.onChange, switchExtra.disabled) : undefined}
+      >
         <div>
-          <h3 className="general-settings-kicker">{kicker}</h3>
+          <h3 className="general-settings-kicker">{kicker}{info ? <InfoTip text={info} /> : null}</h3>
           {note ? <p className={noteWarn ? "general-settings-note is-warn" : "general-settings-note"}>{note}</p> : null}
         </div>
         {extra}
@@ -987,16 +1072,19 @@ export function PrefSwitch({
 
 export function ToggleRow({
   label,
+  info,
   on,
   onChange,
 }: {
   label: string;
+  /** Tooltip-only detail, shown as an ⓘ next to the label instead of inline. */
+  info?: string;
   on: boolean;
   onChange: (on: boolean) => void;
 }) {
   return (
-    <div className="pref-toggle-row">
-      <span>{label}</span>
+    <div className="pref-toggle-row settings-switch-row" onClick={(event) => handleSwitchRowClick(event, on, onChange)}>
+      <span>{label}{info ? <InfoTip text={info} /> : null}</span>
       <PrefSwitch label={label} on={on} onChange={onChange} />
     </div>
   );

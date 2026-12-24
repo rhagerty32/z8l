@@ -65,7 +65,6 @@ import { PluginModalsHost } from "./components/PluginModals";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { TelemetryConsentModal } from "./components/TelemetryConsentModal";
 import { shouldShowTelemetryConsent } from "./telemetryConsent";
-import { captureScreenViewed } from "./lib/posthog";
 import { closeRenameDialog, getRenameDialog } from "./renameDialog";
 import { ThreadActionPicker } from "./components/ThreadActionPicker";
 import { ConversationList } from "./components/ConversationList";
@@ -211,23 +210,6 @@ export function App() {
   const popped = popThreadQuery();
 
   useEffect(() => installViewHistory(), []);
-
-  const screenName = state.settingsOpen
-    ? "settings"
-    : state.composing
-      ? "composer"
-      : paletteOpen || state.search
-        ? "search"
-        : state.spacesOpen
-          ? "spaces"
-          : state.contactPageEmail
-            ? "contact"
-            : state.selectedID
-              ? "thread"
-              : "inbox";
-  useEffect(() => {
-    captureScreenViewed(screenName);
-  }, [screenName]);
 
   useEffect(() => installThreadTrail(runHistory), []);
 
@@ -1133,7 +1115,7 @@ export function App() {
     return (
       <>
         <SignedOutScreen />
-        {state.settingsOpen ? <ErrorBoundary label="Settings"><SettingsModal /></ErrorBoundary> : null}
+        <ErrorBoundary label="Settings"><SettingsModal /></ErrorBoundary>
         <ActionToasts />
         <DriveFolderHost />
         <ErrorBoundary label="A plugin"><PluginModalsHost /></ErrorBoundary>
@@ -1150,7 +1132,7 @@ export function App() {
             <ErrorBoundary label="The thread view"><ThreadWorkspace /></ErrorBoundary>
           </div>
         </div>
-        {state.settingsOpen ? <ErrorBoundary label="Settings"><SettingsModal /></ErrorBoundary> : null}
+        <ErrorBoundary label="Settings"><SettingsModal /></ErrorBoundary>
         {paletteOpen ? (
           <CommandPalette
             initialQuery={paletteSeed.query}
@@ -1242,7 +1224,7 @@ export function App() {
           </SidebarInset>
         </SidebarProvider>
       </div>
-      {state.settingsOpen ? <ErrorBoundary label="Settings"><SettingsModal /></ErrorBoundary> : null}
+      <ErrorBoundary label="Settings"><SettingsModal /></ErrorBoundary>
       {!state.settingsOpen &&
       !state.composing &&
       !paletteOpen &&

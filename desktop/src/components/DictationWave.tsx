@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { dictationBubbles } from "../dictationAudio";
+import type { DictationDownload } from "../composerDictation";
 
 /** Same bar shape as T3's symmetric voice pill. Newest loudness sits on the right. */
 function paintWave(canvas: HTMLCanvasElement, history: number[]) {
@@ -52,37 +52,93 @@ export function DictationWave({ levelsRef }: { levelsRef: { current: number[] } 
   return <canvas ref={canvasRef} className="composer-dictation-wave" aria-hidden />;
 }
 
-export function DictationOverlay({
-  text,
-  stable,
-  levelsRef,
-  downloadHint,
+function DictationDownloadPill({
+  download,
+  onRetry,
 }: {
-  text: string;
-  stable: string;
-  levelsRef: { current: number[] };
-  downloadHint?: string | null;
+  download: DictationDownload;
+  onRetry?: () => void;
 }) {
-  const bubbles = dictationBubbles(stable, text);
+  const pct =
+    download.progress == null ? null : Math.round(Math.min(1, Math.max(0, download.progress)) * 100);
+  return (
+    <div
+      className={`composer-dictation-pill is-download is-${download.status}${download.leaving ? " is-leaving" : ""}`}
+      role={download.error ? "alert" : "status"}
+      aria-live="polite"
+    >
+      <div className="composer-dictation-download">
+        <div className="composer-dictation-download-label">
+          <span className="composer-dictation-download-title">
+            {download.status === "success" ? (
+              <span className="composer-dictation-check" aria-hidden>
+                <svg viewBox="0 0 16 16" width="11" height="11">
+                  <path
+                    d="M3 8.5 6.5 12 13 4.5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </span>
+            ) : null}
+            {download.message}
+          </span>
+          {pct != null && download.status === "downloading" ? (
+            <span className="composer-dictation-download-pct">{pct}%</span>
+          ) : null}
+        </div>
+        {download.error ? (
+          <button type="button" className="composer-dictation-retry" onClick={onRetry}>
+            Retry
+          </button>
+        ) : download.status === "success" ? null : (
+          <div
+            className={pct == null ? "composer-dictation-progress is-indeterminate" : "composer-dictation-progress"}
+            role="progressbar"
+            aria-label={download.message}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={pct ?? undefined}
+          >
+            <span style={pct == null ? undefined : { width: `${pct}%` }} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function DictationOverlay({
+  levelsRef,
+  download,
+  onRetry,
+  listening = true,
+}: {
+  levelsRef: { current: number[] };
+  download?: DictationDownload | null;
+  onRetry?: () => void;
+  listening?: boolean;
+}) {
+  // The transcript itself is live editable text in the composer; the
+  // overlay is only the waveform (and the model-download pill). A
+  // background download pill outlives dictation: after stop it stands
+  // alone, no waveform.
+  if (download && (!download.background || !listening)) {
+    return (
+      <div className="composer-dictation-stack">
+        <DictationDownloadPill download={download} onRetry={onRetry} />
+      </div>
+    );
+  }
   return (
     <div className="composer-dictation-stack">
       <div className="composer-dictation-pill">
         <DictationWave levelsRef={levelsRef} />
       </div>
-      {downloadHint ? (
-        <div className="composer-dictation-download" role="status">
-          {downloadHint}
-        </div>
-      ) : null}
-      {bubbles.map((bubble, index) => (
-        <div
-          key={`${index}-${bubble.live ? "live" : "done"}`}
-          className={bubble.live ? "composer-dictation-bubble is-live" : "composer-dictation-bubble"}
-          role="status"
-        >
-          {bubble.text}
-        </div>
-      ))}
+      {download ? <DictationDownloadPill download={download} onRetry={onRetry} /> : null}
     </div>
   );
 }

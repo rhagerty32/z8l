@@ -31,7 +31,9 @@ export function accountAvatarPerson(
       color: saved?.color ?? "green",
     },
   );
-  const sessionPhoto = google && google.email.toLowerCase() === email.toLowerCase() ? google.pictureURL : undefined;
+  // The Google profile is the signed-in person even when mail goes out under
+  // an alias (e.g. a work address), so its photo applies to every self face.
+  const sessionPhoto = google?.pictureURL;
   return {
     ...base,
     name: saved?.name || base.name,
@@ -39,6 +41,20 @@ export function accountAvatarPerson(
     color: saved?.color || base.color,
     pictureURL: saved?.pictureURL || sessionPhoto,
   };
+}
+
+/** A self Person with the account photo filled in when the contact record
+ *  has none — bubbles/list faces resolve self from people, which often
+ *  lacks the Google profile picture the sidebar shows. */
+export function withAccountPhoto(
+  person: Person,
+  account: Account | null | undefined,
+  google: { displayName: string; email: string; pictureURL?: string } | null | undefined,
+  people: Record<string, Person> = {},
+): Person {
+  if (person.pictureURL) return person;
+  const self = accountAvatarPerson(account, google, people);
+  return self?.pictureURL ? { ...person, pictureURL: self.pictureURL } : person;
 }
 
 export function personForEmail(

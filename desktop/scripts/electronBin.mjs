@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -211,4 +211,65 @@ export function resolveElectronBinary(desktopRoot, stockBinary) {
   flushDockIconCache();
   fs.writeFileSync(stampPath, !wantPush || signedAs === "push" ? stamp : `${stamp}\nretry`);
   return binary;
+}
+
+/**
+ * Launch the dev app through LaunchServices instead of exec-ing the binary.
+ *
+ * TCC attributes privacy prompts (microphone) to the *responsible process*.
+ * Exec-ed from a terminal, that is the terminal app — which cannot prompt
+ * for z8l, so askForMediaAccess resolves false with no prompt and the
+ * status stays not-determined even though z8l.app is toggled on in Privacy
+ * settings. Launched via `open`, the responsible process is z8l.app itself:
+ * the existing grant applies and prompts appear as z8l.
+ *
+ * Returns a ChildProcess-like handle for the `open -W` waiter; kill() is
+ * redirected at the app binary since killing `open` would orphan the app.
+ * App stdout/stderr land in .cache/electron.log and are tailed to ours.
+ */
+export function spawnElectron(binary, args, { cwd, env } = {}) {
+  const marker = ".app/Contents/MacOS/";
+  const at = binary.indexOf(marker);
+  if (process.platform !== "darwin" || at === -1) {
+    return spawn(binary, args, { cwd, stdio: "inherit", env });
+  }
+  const appPath = binary.slice(0, at + ".app".length);
+  const logPath = path.join(path.dirname(path.dirname(appPath)), "electron.log");
+  fs.mkdirSync(path.dirname(logPath), { recursive: true });
+  fs.writeFileSync(logPath, "");
+  const passEnv = {};
+  for (const [key, value] of Object.entries(env || {})) {
+    if (/^(VITE_|Z8L_)/.test(key) || ["PATH", "HOME", "USER", "LANG", "TMPDIR", "SHELL", "NODE_ENV"].includes(key)) {
+      passEnv[key] = value;
+    }
+  }
+  const openArgs = ["-W", "-n", "--stdout", logPath, "--stderr", logPath];
+  for (const [key, value] of Object.entries(passEnv)) openArgs.push("--env", `${key}=${value}`);
+  openArgs.push("-a", appPath, "--args", ...args.map((a) => (a === "." ? cwd : a)));
+  const child = spawn("open", openArgs, { cwd, stdio: "inherit" });
+  // Tail the app log so dev output still lands in this terminal.
+  let offset = 0;
+  const tail = setInterval(() => {
+    try {
+      const size = fs.statSync(logPath).size;
+      if (size < offset) offset = 0;
+      if (size > offset) {
+        const fd = fs.openSync(logPath, "r");
+        const buf = Buffer.alloc(size - offset);
+        fs.readSync(fd, buf, 0, buf.length, offset);
+        fs.closeSync(fd);
+        offset = size;
+        process.stdout.write(buf);
+      }
+    } catch { /* log rotated/gone */ }
+  }, 250);
+  child.on("exit", () => clearInterval(tail));
+  const kill = child.kill.bind(child);
+  child.kill = (signal = "SIGTERM") => {
+    const sig = signal === "SIGKILL" ? "-KILL" : "-TERM";
+    const hit = spawnSync("pkill", [sig, "-f", `^${binary}( |$)`]);
+    if (hit.status !== 0) return kill(signal);
+    return true;
+  };
+  return child;
 }

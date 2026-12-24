@@ -37,6 +37,7 @@ import {
 } from "../uiPreview";
 import { restoreContextMenuFocus } from "./ContextMenu";
 import { EmptyState, SurfaceHint } from "./EmptyState";
+import { InfoTip } from "./InfoTip";
 import { LabelTagIcon } from "./LabelTag";
 import { ShortcutKeys } from "./ShortcutHint";
 
@@ -374,10 +375,11 @@ export function SettingsLabels({ state }: { state: AppState }) {
     >
       <header className="settings-header">
         <div>
-          <h2>Labels</h2>
+          <h2>
+            Labels
+            <InfoTip text="Colors stay on this device. A bound key toggles the label on the open thread." />
+          </h2>
           <p>
-            Colors stay on this device. Click or ↵ a chip to bind a key that toggles the label on the open
-            thread.{" "}
             <button type="button" className="settings-cross-link" onClick={() => actions().selectSettingsSection("sidebar")}>
               Choose which labels show in Sidebar →
             </button>
@@ -540,7 +542,7 @@ export function SettingsLabels({ state }: { state: AppState }) {
                             type="button"
                             data-label-control="shortcut"
                             aria-pressed={listening}
-                            title="Shortcut that toggles this label on the selected thread"
+                            title="Toggles this label on the selected thread"
                             onFocus={() => setFocusedId(label.id)}
                             onClick={() => beginRecording(label)}
                           >
@@ -717,9 +719,7 @@ export function LabelDeleteDialog({
             <strong id="label-delete-title">Delete “{label.name}”?</strong>
           </div>
         </header>
-        <p className="label-delete-copy">
-          The label is removed from every conversation that has it. The mail itself stays.
-        </p>
+        <p className="label-delete-copy">Removed from every conversation. Mail stays.</p>
         <footer className="attach-preview-footer">
           <div className="attach-preview-actions">
             <button

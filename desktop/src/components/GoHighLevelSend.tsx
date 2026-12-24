@@ -13,7 +13,6 @@ import { openPluginModal, pluginModalSnapshot, subscribePluginModal } from "../p
 import { getState } from "../store";
 import type { Conversation, Message } from "../types";
 import { isUiPreviewEnv } from "../uiPreview";
-import { capturePluginUsed } from "../lib/posthog";
 
 export function GoHighLevelHeaderButton({ conversation }: { conversation: Conversation }) {
   const gohighlevel = useGoHighLevel();
@@ -163,23 +162,19 @@ export function GoHighLevelPopover({
           .filter(Boolean)
           .join("\n");
         await api?.gohighlevelNote?.(selected.id, body);
-        capturePluginUsed("gohighlevel");
         finish(`Note added to ${selected.name}`);
       } else if (action === "tag") {
         const clean = tag.trim();
         if (!clean) throw new Error("Type a tag first.");
         await api?.gohighlevelTags?.(selected.id, [clean]);
-        capturePluginUsed("gohighlevel");
         finish(`Tagged ${selected.name} “${clean}”`);
       } else if (action === "task") {
         const title = taskTitle.trim() || `Follow up: ${subject}`;
         await api?.gohighlevelTask?.({ contactId: selected.id, title, body: threadLink(conversation.gmailThreadID) ?? subject });
-        capturePluginUsed("gohighlevel");
         finish(`Task created for ${selected.name}`);
       } else {
         if (!workflowId) throw new Error("Pick a workflow first.");
         await api?.gohighlevelEnroll?.(selected.id, workflowId);
-        capturePluginUsed("gohighlevel");
         finish(`Enrolled ${selected.name} in the workflow`);
       }
     } catch (err) {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { patchAppPrefs, useAppPrefs } from "../appPrefs";
+import { track } from "../analytics";
 import { PRIVACY_POLICY_URL, TELEMETRY_CONSENT_VERSION } from "../telemetryConsent";
 import { PrefSwitch } from "./SettingsGeneral";
 
@@ -25,6 +26,12 @@ export function TelemetryConsentModal() {
       crashReportsEnabled: on,
       usageStatsEnabled: on,
       telemetryConsentVersion: TELEMETRY_CONSENT_VERSION,
+    });
+    // After the patch, so an opt-in is already published to main; an
+    // opt-out is dropped by main's consent gate, as it should be.
+    track("feature_used", {
+      feature: "onboarding",
+      result: on ? "telemetry_consent_enabled" : "telemetry_consent_declined",
     });
   };
 

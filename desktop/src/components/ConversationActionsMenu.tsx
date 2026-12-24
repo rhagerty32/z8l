@@ -8,11 +8,9 @@ import {
   alignLabel,
   alignMute,
   alignPin,
-  bulkArchive,
   bulkMarkRead,
   bulkMarkUnread,
   bulkMove,
-  bulkSpam,
   bulkToggleTodo,
   bulkTrash,
   bulkWaiting,
@@ -48,6 +46,42 @@ const INBOX_CATEGORIES: { id: InboxTab; label: string }[] = [
   { id: "forums", label: "Forums" },
 ];
 
+/**
+ * Mirrors the top-right TodoToggle button states: off = dashed ring
+ * ("+ To do", click adds), on = solid neutral ring + check ("To do",
+ * click completes — the button then plays the green Done sequence).
+ */
+function TodoMenuIcon({ on }: { on: boolean }) {
+  const r = 6.25;
+  const c = 2 * Math.PI * r;
+  return (
+    <span className={`thread-todo-ring${on ? " is-on" : ""}`} aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 16 16">
+        <circle
+          className="thread-todo-ring-track"
+          cx="8" cy="8" r={r}
+          style={on ? { stroke: "#b9b3a2", strokeDasharray: "none" } : undefined}
+        />
+        {on ? (
+          <circle
+            className="thread-todo-ring-value"
+            cx="8" cy="8" r={r}
+            strokeDasharray={c} strokeDashoffset={0}
+            style={{ stroke: "#62665f" }}
+          />
+        ) : null}
+      </svg>
+      <span className={`thread-todo-ring-center ${on ? "is-on" : "is-add"}`}>
+        {on ? (
+          <svg width="8" height="8" viewBox="0 0 12 12" fill="none">
+            <path d="M2.5 6.5 4.8 8.8 9.5 3.4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        ) : null}
+      </span>
+    </span>
+  );
+}
+
 export function ConversationActionsMenu({
   state,
   conversation,
@@ -71,7 +105,6 @@ export function ConversationActionsMenu({
   };
   const muted = isThreadMuted(conversation.id);
   const waiting = conversationWaitingStatus(conversation, state);
-  const canArchive = conversation.mailbox === "inbox" || conversation.mailbox === "sent";
   const canRemind = conversation.mailbox !== "trash" && conversation.mailbox !== "spam";
   const labels = sortLabels(sidebarUserLabels(getState().gmailLabels));
   const onLabels = new Set(conversation.userLabelIDs ?? []);
@@ -142,12 +175,13 @@ export function ConversationActionsMenu({
         {conversation.important ? "Not important" : "Mark as important"}
       </MenuItem>
       <MenuItem
-        icon={<Icon name={todoOn ? "todoCircleCheck" : "todoCircle"} size={14} />}
+        icon={<TodoMenuIcon on={todoOn} />}
         hint={formatShortcut(getBinding("toggleTodo"))}
         onClick={() => run(() => bulkToggleTodo(idsTouching(conversation.id)))}
       >
-        {todoOn ? "Remove from To do" : "Mark To do"}
+        {todoOn ? "To do" : "+ To do"}
       </MenuItem>
+      <MenuDivider />
       {canRemind ? (
         <MenuItem
           icon={<Icon name="snooze" size={14} />}
@@ -279,39 +313,6 @@ export function ConversationActionsMenu({
           onClick={() => run(() => actions().renameConversation(conversation.id, null))}
         >
           Reset to subject
-        </MenuItem>
-      ) : null}
-      <MenuDivider />
-      {canArchive ? (
-        <MenuItem
-          className="archive"
-          icon={<Icon name="archive" size={14} />}
-          onClick={() => run(() => bulkArchive(idsTouching(conversation.id)))}
-        >
-          Archive
-        </MenuItem>
-      ) : null}
-      {conversation.mailbox === "archive" ? (
-        <MenuItem
-          icon={<Icon name="archive" size={14} />}
-          onClick={() => run(() => bulkArchive(idsTouching(conversation.id)))}
-        >
-          Unarchive
-        </MenuItem>
-      ) : null}
-      {conversation.mailbox === "spam" ? (
-        <MenuItem
-          icon={<Icon name="spam" size={14} />}
-          onClick={() => run(() => bulkSpam(idsTouching(conversation.id)))}
-        >
-          Not spam
-        </MenuItem>
-      ) : conversation.mailbox !== "trash" ? (
-        <MenuItem
-          icon={<Icon name="spam" size={14} />}
-          onClick={() => run(() => bulkSpam(idsTouching(conversation.id)))}
-        >
-          Move to spam
         </MenuItem>
       ) : null}
       <MenuDivider />

@@ -16,6 +16,7 @@ import { Avatar } from "./Avatar";
 import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState } from "./EmptyState";
 import { GeneralSection } from "./SettingsGeneral";
+import { InfoTip } from "./InfoTip";
 
 const LIST = "team-people";
 
@@ -129,12 +130,12 @@ export function SettingsTeamSection({ state }: { state: AppState }) {
     >
         <GeneralSection
           kicker="Your team"
-          note="In a thread with people outside the team, teammates sit on the right with you. If the thread is only your team, only you stay on the right."
+          note="Teammates sit on your side of a thread"
         >
           {people.length === 0 ? (
             <EmptyState
               title="No teammates yet"
-              detail="Add an email below. Work-domain people can be added in bulk."
+              detail="Add an email below"
               art={<EmptyIllustration name="teammates" />}
             />
           ) : (
@@ -205,7 +206,8 @@ export function SettingsTeamSection({ state }: { state: AppState }) {
             </button>
           ) : (
             <p className="general-settings-status">
-              Sign in with a work email to auto-add people on your domain. Gmail and other public inboxes are skipped.
+              Bulk add
+              <InfoTip text="Sign in with a work email to bulk-add your domain. Public inboxes are skipped." />
             </p>
           )}
           {status ? <p className="general-settings-status">{status}</p> : null}

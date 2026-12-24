@@ -334,6 +334,11 @@ function waitForDrivePick(args: {
   });
 }
 
+/** Whether a scope is already granted. Never opens a consent window. */
+export function hasGrantedScope(scope: string): boolean {
+  return tokenStore.load()?.scopes.includes(scope) ?? false;
+}
+
 /** Forget one stored scope so the next grant asks Google again. The refresh token stays. */
 export function dropGrantedScope(scope: string): void {
   const session = tokenStore.load();

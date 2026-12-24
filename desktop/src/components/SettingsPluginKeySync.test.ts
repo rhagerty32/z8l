@@ -162,7 +162,7 @@ test("reset asks for inline confirmation", () => {
     status: status({ paired: true, keyVersion: 1, fingerprint: "aabbccddeeff0011" }),
     resetConfirm: true,
   });
-  assert.match(html, /Other devices must pair again/);
+  assert.match(html, /others must pair again/);
   assert.match(html, /Cancel/);
   assert.match(html, /Confirm reset sync key/);
 });

@@ -1,6 +1,7 @@
 import { BookOpen, ChartColumn, CircleUser, Funnel, Keyboard, List, PanelLeft, PenLine, Plug, SlidersHorizontal, Smartphone, SunMoon, Tag, Users } from "lucide-react";
 import { settingsFindId, settingsFindsMatching, settingsQueryMatches, type SettingsFind } from "../settingsKeyboard";
 import { actions, type AppState, type SettingsSection } from "../store";
+import { preloadSettingsSection } from "./settingsSections";
 
 export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: string; icon: typeof SunMoon }[] = [
   { id: "general", label: "General", keywords: "notifications dock mute waiting done sent folder badges sign-in codes otp verification 2fa auto-archive automation", icon: SlidersHorizontal },
@@ -48,7 +49,6 @@ function SettingsFindRow({
       onClick={() => onOpen?.(id)}
     >
       <span>{item.label}</span>
-      <small>{settingsSectionLabel(item.section)}</small>
     </button>
   );
 }
@@ -79,8 +79,14 @@ function SettingsNavRow({
       data-settings-key={section.id}
       aria-current={active ? "page" : undefined}
       onClick={() => actions().selectSettingsSection(section.id)}
-      onFocus={() => onSelectKey?.(section.id)}
-      onPointerEnter={() => onSelectKey?.(section.id)}
+      onFocus={() => {
+        preloadSettingsSection(section.id);
+        onSelectKey?.(section.id);
+      }}
+      onPointerEnter={() => {
+        preloadSettingsSection(section.id);
+        onSelectKey?.(section.id);
+      }}
       onPointerLeave={(event) => {
         if (pointerMovedToSettingsChrome(event.relatedTarget)) return;
         onPointerSelectionEnd?.();

@@ -5,13 +5,13 @@ import {
   BACKFILL_THREAD_CHOICES,
   backfillEstimate,
   backfillWire,
-  threadsPerWeek,
   type BackfillPref,
 } from "../backfillPlan";
 import { desktopAPI } from "../desktopApi";
 import { foldedInboxTabs } from "../hiddenNotice";
 import { listPrefixKey } from "../olderMail";
 import type { AppState } from "../store";
+import { InfoTip } from "./InfoTip";
 
 type MailUsage = { threads: number; messages: number; bytes: number };
 
@@ -81,43 +81,17 @@ export function SettingsBackfill({ state }: { state: AppState }) {
   const now = Date.now();
   const wire = backfillWire(pref, have, times, now);
   const estimate = backfillEstimate(wire, have);
-  const rate = threadsPerWeek(times);
-  const ids = key ? state.listPrefixes?.[key] : undefined;
-  const want = ids ? new Set(ids) : null;
-  let oldest: number | null = null;
-  if (want) {
-    for (const conversation of state.conversations) {
-      if (!conversation.gmailThreadID || !want.has(conversation.gmailThreadID)) continue;
-      const at = Date.parse(conversation.lastMessageAt);
-      if (!Number.isFinite(at)) continue;
-      if (oldest == null || at < oldest) oldest = at;
-    }
-  }
-  const allTime = pref.mode === "days" && pref.days == null;
-  const reachedDate =
-    pref.mode === "days" && pref.days != null && oldest != null && oldest <= now - pref.days * 24 * 60 * 60 * 1000;
-  const reachedCount = pref.mode === "threads" && have >= pref.threads;
-  const detail = allTime
-    ? "Downloads until Gmail runs out of older mail."
-    : reachedCount
-      ? "This list already has that many threads."
-      : reachedDate
-        ? "This list already goes back that far."
-        : pref.mode === "days" && rate == null
-          ? "Not enough mail is stored yet to estimate that far back. The download stops when the list reaches that date."
-          : "The download stops when the list reaches that date.";
-
   const byCount = pref.mode === "threads";
   const limitLabel = byCount ? "Stop after this many threads" : "Go back this far";
 
   return (
     <section className="account-settings-well" data-settings-find="backfill">
       <div className="account-settings-section-head">
-        <h3 className="account-settings-kicker">Older mail</h3>
-        <p className="account-settings-note">
-          How far back to download the list you're viewing. A message older than a week keeps a short preview until you
-          open it.
-        </p>
+        <h3 className="account-settings-kicker">
+          Older mail
+          <InfoTip text="Mail older than a week keeps a short preview until opened" />
+        </h3>
+        <p className="account-settings-note">How far back to download this list</p>
       </div>
       <p className="backfill-stored">
         <strong>{storedMessages.toLocaleString("en-US")}</strong> emails
@@ -193,9 +167,7 @@ export function SettingsBackfill({ state }: { state: AppState }) {
           <span aria-hidden>·</span>
           <strong>{compactSize(estimate.bytes)}</strong>
         </p>
-      ) : (
-        <p className="account-settings-note">{detail}</p>
-      )}
+      ) : null}
       <div className="backfill-apply">
         <button
           className={dirty ? "primary-chip" : "settings-save"}

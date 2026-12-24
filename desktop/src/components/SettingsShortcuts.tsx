@@ -33,6 +33,7 @@ import { stepPersonItem } from "../personPopoverNav";
 import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState, SurfaceHint } from "./EmptyState";
 import { Keycaps, ShortcutKeys } from "./ShortcutHint";
+import { InfoTip } from "./InfoTip";
 import { GeneralSection } from "./SettingsGeneral";
 
 export function SettingsShortcuts() {
@@ -288,7 +289,7 @@ export function SettingsShortcuts() {
       <header className="settings-header">
         <div>
           <h2>Keyboard shortcuts</h2>
-          <p>Click or ↵ a row, then press the new keys. ⎋ cancels. ⌫ unbinds.</p>
+          <p>Click a row, press new keys. ⎋ cancels, ⌫ unbinds.</p>
         </div>
         <div className="settings-header-actions">
           <button
@@ -305,6 +306,7 @@ export function SettingsShortcuts() {
           >
             Reset all
           </button>
+          <InfoTip text="Restore all default shortcuts." />
           <label className="settings-search">
             <Search size={14} strokeWidth={1.75} aria-hidden />
             <input
@@ -326,10 +328,10 @@ export function SettingsShortcuts() {
         {!query.trim() || /copy|clipboard|link/.test(query.trim().toLowerCase()) ? (
           <GeneralSection
             kicker="What Copy writes"
-            note="What the Copy shortcut puts on the clipboard for the open thread."
             extra={
               <label className="shortcut-copy-target">
                 Copies
+                <InfoTip text="Clipboard contents for the open thread." />
                 <select
                   aria-label="What Copy writes"
                   value={prefs.copyShortcutTarget}
@@ -362,10 +364,10 @@ export function SettingsShortcuts() {
             {sections.map(({ section, actions }) => (
               <section key={section.id} className="shortcut-section">
                 <div className="shortcut-section-head">
-                  <h3 className="shortcut-section-kicker">{section.title}</h3>
-                  {section.id === "composer" ? (
-                    <span className="shortcut-section-note">{COMPOSER_SHORTCUT_NOTE}</span>
-                  ) : null}
+                  <h3 className="shortcut-section-kicker">
+                    {section.title}
+                    {section.id === "composer" ? <InfoTip text={COMPOSER_SHORTCUT_NOTE} /> : null}
+                  </h3>
                 </div>
                 <ul className="shortcut-list">
                   {actions.map((shortcut) => {
@@ -391,6 +393,7 @@ export function SettingsShortcuts() {
                           className={rowClass}
                           type="button"
                           data-shortcut-id={shortcut.id}
+                          title={shortcut.scopes.map((scope) => SHORTCUT_SCOPE_LABELS[scope]).join(" · ")}
                           aria-pressed={isListening}
                           ref={(el) => {
                             if (el) rowRefs.current.set(shortcut.id, el);
@@ -411,9 +414,6 @@ export function SettingsShortcuts() {
                               ) : null}
                             </div>
                             <span className="shortcut-desc">{shortcut.description}</span>
-                            <span className="shortcut-scope">
-                              {shortcut.scopes.map((scope) => SHORTCUT_SCOPE_LABELS[scope]).join(" · ")}
-                            </span>
                           </div>
                           <div className={sequence.length ? "shortcut-actions has-sequence" : "shortcut-actions"}>
                             {isListening ? (
@@ -482,8 +482,7 @@ export function SettingsShortcuts() {
                           >
                             <p>
                               <strong>{formatShortcutLabel(pending.binding)}</strong> already runs{" "}
-                              <strong>{pending.with.label}</strong>
-                              {pending.with.scopes.length ? ` (${pending.with.scopes.map((scope) => SHORTCUT_SCOPE_LABELS[scope]).join(", ")})` : ""}.
+                              <strong>{pending.with.label}</strong>.
                             </p>
                             <div className="shortcut-conflict-actions">
                               <button
@@ -491,11 +490,11 @@ export function SettingsShortcuts() {
                                 type="button"
                                 autoFocus
                                 onClick={() => resolvePending("swap")}
-                                title={`Give ${pending.with.label} the keys ${shortcut.label} had`}
+                                title={`Trade keys with ${pending.with.label}.`}
                               >
                                 Swap
                               </button>
-                              <button className="text-btn" type="button" onClick={() => resolvePending("replace")}>
+                              <button className="text-btn" type="button" title={`Take the keys; unbind ${pending.with.label}.`} onClick={() => resolvePending("replace")}>
                                 Replace
                               </button>
                               <button className="text-btn" type="button" onClick={() => resolvePending("cancel")}>

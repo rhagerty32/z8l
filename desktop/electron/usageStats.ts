@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomic } from "./atomicFile.js";
-import { readTelemetryState } from "./crashReporting.js";
-import { fetchWithTimeout, type FetchImpl } from "./fetchTimeout.js";
+import { insertTelemetryRow, readTelemetryState, type TelemetryEnvironment } from "./crashReporting.js";
+import type { FetchImpl } from "./fetchTimeout.js";
 import type { RelayConfig } from "./relayConfig.js";
 
 /**
@@ -56,6 +56,8 @@ export type UsageStatsDeps = {
   osVersion: string;
   /** Live column accepts `macos` or `ios`. This desktop app reports `macos`. */
   platform: string;
+  /** `development` for unpackaged/dev runs, `production` for packaged builds. */
+  environment: TelemetryEnvironment;
   fetchImpl?: FetchImpl;
   now?: () => number;
 };
@@ -211,6 +213,7 @@ export type UsageStatsPayload = {
   app_version: string;
   macos_version: string;
   platform: string;
+  environment: TelemetryEnvironment;
   emails_sent: number;
   emails_received: number;
   errors: number;
@@ -236,6 +239,7 @@ export function usagePayload(
     app_version: deps.appVersion.slice(0, 64),
     macos_version: deps.osVersion.slice(0, 64),
     platform: deps.platform.slice(0, 32),
+    environment: deps.environment,
     emails_sent: counters.emails_sent,
     emails_received: counters.emails_received,
     errors: counters.errors,
@@ -298,20 +302,11 @@ export async function flushUsageStats(
     const fetchImpl = deps.fetchImpl ?? ((url, init) => fetch(url, init));
     for (const day of due) {
       try {
-        const response = await fetchWithTimeout(
+        const response = await insertTelemetryRow(
           fetchImpl,
-          `${config.restUrl}/usage_stats`,
-          {
-            method: "POST",
-            headers: {
-              apikey: config.anonKey,
-              Authorization: `Bearer ${config.anonKey}`,
-              "Content-Type": "application/json",
-              Prefer: "return=minimal",
-            },
-            body: JSON.stringify(usagePayload(deps, day, snapshot[day], state.installId)),
-          },
-          15_000,
+          config,
+          "usage_stats",
+          { ...usagePayload(deps, day, snapshot[day], state.installId) },
           "Usage statistics upload",
         );
         if (!response.ok) throw new Error(`usage_stats insert failed: ${response.status}`);

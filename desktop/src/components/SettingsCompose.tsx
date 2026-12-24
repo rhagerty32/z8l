@@ -96,7 +96,7 @@ export function SettingsCompose({ state }: { state: AppState }) {
     );
   }
 
-  const linkRow = (target: ComposePage, title: string, detail: string, findLabel: string) => (
+  const linkRow = (target: ComposePage, title: string, findLabel: string) => (
     <button
       type="button"
       className="general-mute-link"
@@ -109,7 +109,6 @@ export function SettingsCompose({ state }: { state: AppState }) {
     >
       <span className="general-mute-link-copy">
         <strong>{title}</strong>
-        <span>{detail}</span>
       </span>
       <ChevronRight size={14} strokeWidth={1.75} aria-hidden />
     </button>
@@ -120,13 +119,13 @@ export function SettingsCompose({ state }: { state: AppState }) {
       <header className="settings-header">
         <div>
           <h2>Compose</h2>
-          <p>Writing, sending, and Apple Intelligence.</p>
+          <p>Writing, sending, and on-device AI.</p>
         </div>
       </header>
       <div ref={bodyRef} className="settings-body settings-general-body">
         <GeneralSection
           kicker="Send shortcut"
-          note="⇧⌘↵ sends, then runs this action. ⌘↵ still sends the draft. The default is Send with review."
+          note="⇧⌘↵ sends, then does this. ⌘↵ just sends."
           extra={
             <ReviewFieldMenu
               className="is-settings"
@@ -146,12 +145,10 @@ export function SettingsCompose({ state }: { state: AppState }) {
           }
         />
 
-        <GeneralSection
-          kicker="@ mentions"
-          note="An @ name adds that person to Cc. With this on, deleting that name removes them from Cc. A person who was already on Cc stays."
-        >
+        <GeneralSection kicker="@ mentions">
           <ToggleRow
             label="Remove from Cc when the @ name is deleted"
+            info="Someone already on Cc before the @mention stays."
             on={prefs.mentionDropCc}
             onChange={(on) => patchAppPrefs({ mentionDropCc: on })}
           />
@@ -159,10 +156,10 @@ export function SettingsCompose({ state }: { state: AppState }) {
 
         <AppleIntelligenceSetting />
 
-        <GeneralSection kicker="Signature and snippets" note="What gets inserted while you write.">
+        <GeneralSection kicker="Signature and snippets">
           <div className="general-mute-links">
-            {linkRow("signature", "Signature", "Sign-offs for new messages, replies, and forwards", "Signature")}
-            {linkRow("slash", "Slash commands", "Built-in commands and your own snippets", "Slash commands")}
+            {linkRow("signature", "Signature", "Signature")}
+            {linkRow("slash", "Slash commands", "Slash commands")}
           </div>
         </GeneralSection>
       </div>

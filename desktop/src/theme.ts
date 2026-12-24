@@ -1,3 +1,5 @@
+import { track } from "./analytics";
+
 export type Theme = "system" | "light" | "dark";
 
 const STORAGE_KEY = "z8l-theme";
@@ -36,6 +38,7 @@ export function reloadTheme() {
 }
 
 export function setTheme(next: Theme) {
+  if (next !== theme) track("feature_used", { feature: "setting_changed", setting: "theme", result: next });
   theme = next;
   localStorage.setItem(STORAGE_KEY, next);
   applyTheme(next);

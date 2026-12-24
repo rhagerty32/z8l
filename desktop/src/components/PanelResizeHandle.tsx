@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getAppPrefs, patchAppPrefs, setSidebarOpen, useAppPrefs } from "../appPrefs";
 import {
   applyPanelWidthVar,
-  clampPanelWidth,
+  dragPanelWidth,
   PANEL_LAYOUT,
-  sidebarDragHides,
+  resolveSidebarDragEnd,
   type ResizablePanel,
 } from "../panelLayout";
 import { getState } from "../store";
@@ -30,15 +30,15 @@ type Props = {
 export function PanelResizeHandle({ panel, edge }: Props) {
   const prefs = useAppPrefs();
   const [dragging, setDragging] = useState(false);
-  const drag = useRef<{ startX: number; startWidth: number; lastWidth: number } | null>(null);
+  const drag = useRef<{ startX: number; startWidth: number; lastWidth: number; requestedWidth: number } | null>(null);
 
   const currentWidth = prefs[PREF_KEY[panel]];
   const spec = PANEL_LAYOUT[panel];
 
   const measure = useCallback(
-    (next: number) => {
+    (next: number, startWidth: number = next) => {
       const live = getAppPrefs();
-      return clampPanelWidth(panel, next, {
+      return dragPanelWidth(panel, next, startWidth, {
         windowWidth: window.innerWidth,
         sidebarWidth: live.sidebarWidth,
         sidebarOpen: live.sidebarOpen,
@@ -53,8 +53,8 @@ export function PanelResizeHandle({ panel, edge }: Props) {
   );
 
   const commit = useCallback(
-    (width: number) => {
-      const clamped = measure(width);
+    (width: number, startWidth: number = currentWidth) => {
+      const clamped = measure(width, startWidth);
       const draggingNow = drag.current != null;
       if (!draggingNow) document.documentElement.classList.add("is-panel-resizing");
       applyPanelWidthVar(panel, clamped);
@@ -65,15 +65,15 @@ export function PanelResizeHandle({ panel, edge }: Props) {
         });
       }
     },
-    [measure, panel],
+    [measure, panel, currentWidth],
   );
 
   const endDrag = useCallback(
-    (width: number | null) => {
+    (width: number | null, startWidth?: number) => {
       drag.current = null;
       setDragging(false);
       document.documentElement.classList.remove("is-panel-resizing");
-      if (width != null) commit(width);
+      if (width != null) commit(width, startWidth ?? width);
     },
     [commit],
   );
@@ -114,29 +114,53 @@ export function PanelResizeHandle({ panel, edge }: Props) {
         event.preventDefault();
         event.currentTarget.focus({ preventScroll: true });
         event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { startX: event.clientX, startWidth: currentWidth, lastWidth: currentWidth };
+        // Start from the width on screen, not the stored pref: if the two
+        // have diverged, delta math from the pref crosses the hide
+        // threshold early and the panel closes while still wide.
+        const rendered = event.currentTarget.parentElement?.getBoundingClientRect().width ?? 0;
+        const startWidth =
+          panel === "sidebar" && rendered >= spec.min - 16 && rendered <= spec.max + 64
+            ? Math.round(rendered)
+            : currentWidth;
+        drag.current = {
+          startX: event.clientX,
+          startWidth,
+          lastWidth: startWidth,
+          requestedWidth: startWidth,
+        };
         setDragging(true);
         document.documentElement.classList.add("is-panel-resizing");
       }}
       onPointerMove={(event) => {
         const session = drag.current;
-        if (!session) return;
+        if (!session || event.buttons === 0) return;
         const delta = event.clientX - session.startX;
         const requested = session.startWidth + (edge === "end" ? delta : -delta);
-        if (panel === "sidebar" && sidebarDragHides(requested)) {
-          applyPanelWidthVar(panel, session.startWidth);
-          endDrag(null);
-          setSidebarOpen(false);
-          return;
-        }
-        const next = measure(requested);
+        session.requestedWidth = requested;
+        // Below the sidebar minimum the panel holds at its minimum as a
+        // preview; it only closes if released down there (see onPointerUp),
+        // and dragging back out resumes the resize. No instant close.
+        const next = measure(requested, session.startWidth);
         session.lastWidth = next;
         applyPanelWidthVar(panel, next);
       }}
       onPointerUp={() => {
         const session = drag.current;
         if (!session) return;
-        endDrag(session.lastWidth);
+        if (panel === "sidebar") {
+          const outcome = resolveSidebarDragEnd(session.requestedWidth);
+          if (outcome.action === "hide") {
+            // Restore the pre-drag width var so reopening comes back at the
+            // width it had; the stored pref was never touched.
+            applyPanelWidthVar(panel, session.startWidth);
+            endDrag(null);
+            setSidebarOpen(false);
+            return;
+          }
+          endDrag(outcome.width, session.startWidth);
+          return;
+        }
+        endDrag(session.lastWidth, session.startWidth);
       }}
       onPointerCancel={() => {
         const session = drag.current;
@@ -147,7 +171,7 @@ export function PanelResizeHandle({ panel, edge }: Props) {
       onLostPointerCapture={() => {
         const session = drag.current;
         if (!session) return;
-        endDrag(session.lastWidth);
+        endDrag(session.lastWidth, session.startWidth);
       }}
       onDoubleClick={() => {
         if (document.querySelector("[data-z8l-menu]")) return;

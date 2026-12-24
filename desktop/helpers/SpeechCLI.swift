@@ -237,7 +237,20 @@ struct SpeechCLI {
         case .supported, .downloading:
             guard let request = try await AssetInventory.assetInstallationRequest(supporting: modules) else { return }
             emit(["type": "phase", "message": "Downloading the speech model…"])
+            // AssetInstallationRequest is ProgressReporting; stream real
+            // fractionCompleted so the UI bar is determinate when possible.
+            let observation = request.progress.observe(\.fractionCompleted, options: [.initial, .new]) { progress, _ in
+                if progress.totalUnitCount > 0 {
+                    emit([
+                        "type": "phase",
+                        "message": "Downloading the speech model…",
+                        "progress": min(1, max(0, progress.fractionCompleted)),
+                    ])
+                }
+            }
+            defer { observation.invalidate() }
             try await request.downloadAndInstall()
+            emit(["type": "phase", "message": "Downloading the speech model…", "progress": 1])
         @unknown default:
             throw SpeechFailure.unavailable
         }

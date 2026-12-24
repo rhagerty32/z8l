@@ -21,6 +21,7 @@ import type { StatsFacts } from "../../electron/statsFacts.ts";
 import { accentIsGrayish, activeScheme, getColorTheme, resolveColors, subscribeColorTheme } from "../colorTheme";
 import { desktopAPI } from "../desktopApi";
 import { settingsFindId } from "../settingsKeyboard";
+import { InfoTip } from "./InfoTip";
 import { actions, type AppState } from "../store";
 
 const LENSES: { id: StatsLens; label: string }[] = [
@@ -172,11 +173,7 @@ export function SettingsStats({ state }: { state: AppState }) {
       <header className="settings-header">
         <div>
           <h2>Stats for nerds</h2>
-          <p>
-            {state.account
-              ? `${state.account.email}. Counts from messages stored on this Mac.`
-              : "Counts from messages stored on this Mac."}
-          </p>
+          <p>Counts from mail stored on this Mac</p>
         </div>
         {facts === "loading" || counted > 0 || years.length > 0 ? (
           <div className="settings-header-actions">
@@ -299,14 +296,6 @@ function StatsBody({
   const averaged = span === "all";
   const heatGrid = rollup ? (averaged ? rollup.averageGrid : (rollup.yearGrids[0]?.grid ?? rollup.grid)) : HEAT_GHOST;
   const peak = heatGrid.reduce((max, cell) => Math.max(max, cell ? lensCount(cell, lens) : 0), 0);
-  let busiest: { date: string; count: number } | null = null;
-  if (rollup) {
-    for (const cell of heatGrid) {
-      if (!cell) continue;
-      const count = lensCount(cell, lens);
-      if (!busiest || count >= busiest.count) busiest = { date: cell.date, count };
-    }
-  }
   const labels = rollup ? monthLabels(heatGrid) : Array.from({ length: HEAT_WEEKS }, () => null);
   const weeks = Math.floor(heatGrid.length / 7);
   const heatCount = heatGrid.reduce((sum, cell) => sum + (cell ? lensCount(cell, lens) : 0), 0);
@@ -327,16 +316,13 @@ function StatsBody({
       {loading ? <p className="sr-only" role="status">Counting the Inbox on this Mac.</p> : null}
       <p className="stats-note">
         {range ? `${range} ` : null}
-        Only the Inbox. Social, Promotions, Updates, Forums, drafts, reactions, and mail outside the Inbox are left out.
+        Inbox only — Social, Promotions, Updates, Forums, drafts, and reactions are left out.
         {!loading && filling ? " Older mail is still downloading." : ""}
       </p>
 
       <section className="stats-block">
         <div className="stats-block-head">
           <h3>Messages per day</h3>
-          <span className="stats-window">
-            {loading ? "\u00a0" : averaged ? `${formatAverage(heatCount)} across the year, on average` : `${formatCount(heatCount)} in ${span}`}
-          </span>
         </div>
         <div className="stats-heat-scroll">
           <div
@@ -369,22 +355,19 @@ function StatsBody({
           ))}
           <span>More</span>
         </div>
-        {loading ? (
-          <p className="stats-caption">{"\u00a0"}</p>
-        ) : busiest && busiest.count > 0 ? (
-          <p className="stats-caption">
-            {averaged
-              ? `Busiest date, averaged across years: ${civilLabel(busiest.date)}, ${formatAverage(busiest.count)} a year.`
-              : `Busiest day ${civilWeekday(busiest.date)}, ${civilLabel(busiest.date, true)}: ${formatCount(busiest.count)}.`}
-            {averaged ? " Days before the oldest stored message are left out of the average." : ""}
-          </p>
-        ) : (
-          <p className="stats-caption">No messages in {span === "all" ? "this range" : span} for this selection.</p>
-        )}
       </section>
 
       <section className="stats-block">
-        <h3>Rolling totals</h3>
+        <h3>
+          Rolling totals
+          <InfoTip
+            text={
+              span === "all" || loading || !rollup
+                ? "Windows end today. Replies count as separate messages."
+                : `Windows end ${civilLabel(rollup.through, true)}. Replies count as separate messages.`
+            }
+          />
+        </h3>
         <div className="stats-totals">
           <Total index={0} pending={loading} value={rollup ? lensCount(rollup.rolling.today, lens) : 0} label={span === "all" ? "Today" : "Last day"} />
           <Total index={1} pending={loading} value={rollup ? lensCount(rollup.rolling.days7, lens) : 0} label="7 days" />
@@ -397,16 +380,26 @@ function StatsBody({
           />
           {span === "all" ? <Total index={4} pending={loading} value={rollup ? lensCount(rollup.totals, lens) : 0} label="On this Mac" /> : null}
         </div>
-        <p className="stats-caption">
-          {span === "all" || loading
-            ? "The windows end today. On this Mac is every counted Inbox message stored here. Six replies in a thread are six messages."
-            : `The windows end ${civilLabel(rollup.through, true)}. The year is every counted Inbox message in ${span}. Six replies in a thread are six messages.`}
-        </p>
       </section>
 
       {loading || (span === "all" && rollup && rollup.years.length > 0) ? (
         <section className="stats-block">
-          <h3>Calendar years</h3>
+          <h3>
+            Calendar years
+            {rollup && !loading ? (
+              <InfoTip
+                text={rollup.years
+                  .slice()
+                  .reverse()
+                  .map((year) =>
+                    year.first === year.last
+                      ? `${year.year} is ${civilLabel(year.first)}`
+                      : `${year.year} is ${civilLabel(year.first)}–${civilLabel(year.last)}`,
+                  )
+                  .join(". ")}
+              />
+            ) : null}
+          </h3>
           <div className="stats-table-wrap is-years">
             <table className="stats-table">
               <thead>
@@ -431,25 +424,15 @@ function StatsBody({
               </tbody>
             </table>
           </div>
-          <p className="stats-caption">
-            {loading || !rollup
-              ? "\u00a0"
-              : `${rollup.years
-                  .slice()
-                  .reverse()
-                  .map((year) =>
-                    year.first === year.last
-                      ? `${year.year} is ${civilLabel(year.first)}`
-                      : `${year.year} is ${civilLabel(year.first)}–${civilLabel(year.last)}`,
-                  )
-                  .join(". ")}.`}
-          </p>
         </section>
       ) : null}
 
       <section className="stats-block">
         <div className="stats-block-head">
-          <h3>{grain === "day" ? "Last 14 days" : grain === "week" ? "Last 12 weeks" : "Last 12 months"}</h3>
+          <h3>
+            {grain === "day" ? "Last 14 days" : grain === "week" ? "Last 12 weeks" : "Last 12 months"}
+            <InfoTip text="Dashed line is the mean" />
+          </h3>
           <div className="pref-segment" role="radiogroup" aria-label="Bar chart range">
             {GRAINS.map((option) => (
               <button
@@ -466,21 +449,20 @@ function StatsBody({
           </div>
         </div>
         <BarChart buckets={buckets} lens={lens} pending={loading} />
-        <p className="stats-caption">{loading || !rollup ? "\u00a0" : barCaption(rollup, grain, span)}</p>
       </section>
 
       <section className="stats-block">
         <h3>Messages by hour of day</h3>
         <HourChart rollup={rollup} lens={lens} pending={loading} />
-        <p className="stats-caption">
-          Hours in {zone}. Midnight is at the left.{" "}
-          {span === "all" ? "Every counted Inbox message." : `Counted Inbox messages in ${span}.`}
-        </p>
+        <p className="stats-caption">Hours in {zone}</p>
       </section>
 
       <section className="stats-block">
         <div className="stats-block-head">
-          <h3>People</h3>
+          <h3>
+            People
+            <InfoTip text="Multi-recipient mail counts once per address here. Your own addresses are excluded." />
+          </h3>
           <label className="settings-search stats-filter">
             <input
               value={filter}
@@ -522,13 +504,9 @@ function StatsBody({
         ) : (
           <AddressTable lens={lens} rows={people.rows} other={people.other} />
         )}
-        <p className="stats-caption">
-          {!loading && people?.truncated ? "Showing the first 40 matches. " : ""}
-          One message to three people counts once in the charts and once for each address here. A
-          spotparking.com address and a spotparking.app address with the same name are one person. Your own
-          addresses are left off this list.
-          {lens === "all" ? "" : " Share is of this direction."}
-        </p>
+        {!loading && people?.truncated ? (
+          <p className="stats-caption">Showing the first 40 matches.</p>
+        ) : null}
       </section>
     </div>
   );
@@ -973,12 +951,3 @@ function AddressTable({
   );
 }
 
-function barCaption(rollup: MailRollup, grain: StatsGrain, span: "all" | number): string {
-  const through = civilLabel(rollup.through, true);
-  const partial = span === "all" || rollup.through === rollup.today ? " The current month is partial." : "";
-  if (grain === "day") return `Last 14 days, through ${through}. The dashed line is the mean of these bars.`;
-  if (grain === "week") return `Last 12 weeks, labeled by Monday, through ${through}. The dashed line is the mean of these bars.`;
-  const first = rollup.volume.months[0];
-  const last = rollup.volume.months.at(-1);
-  return `Last 12 months, ${first?.label ?? ""} through ${last?.label ?? ""}, ending ${through}.${partial} The dashed line is the mean of these bars.`;
-}

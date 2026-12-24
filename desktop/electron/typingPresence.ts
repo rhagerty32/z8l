@@ -7,6 +7,8 @@ export const TYPING_PULSE_MS = 2_000;
 export const TYPING_STALE_MS = 5_000;
 const TOKEN_LEAD_MS = 10 * 60 * 1000;
 const RETRY_MS = 15_000;
+/** Coalesce Message-ID changes while a thread is still loading. */
+export const TYPING_JOIN_DEBOUNCE_MS = 400;
 /** Matches MAX_TYPING_ROOMS in the relay. One thread sends at most 3 Message-IDs. */
 const MAX_ROOMS = 8;
 
@@ -101,6 +103,8 @@ export function createTypingPresence(deps: TypingDeps) {
   let pulseTimer: ReturnType<typeof setInterval> | null = null;
   let sweepTimer: ReturnType<typeof setInterval> | null = null;
   let lastLog = "";
+  let joinWait: Promise<void> | null = null;
+  let grantedRooms: Room[] = [];
 
   function logOnce(message: string): void {
     if (message === lastLog) return;
@@ -286,11 +290,19 @@ export function createTypingPresence(deps: TypingDeps) {
       leaveSocketRooms();
       rooms = [];
       roomsKey = "";
+      grantedRooms = [];
       jwt = "";
       expiresAt = 0;
       return;
     }
     const fresh = jwt !== "" && expiresAt * 1000 - deps.clock.now() > TOKEN_LEAD_MS;
+    const reused = ids.map((id) => grantedRooms.find((room) => room.id === id));
+    if (!force && fresh && reused.every((room): room is Room => Boolean(room))) {
+      roomsKey = key;
+      rooms = reused;
+      ensureJoined();
+      return;
+    }
     if (!force && key === roomsKey && fresh) {
       ensureJoined();
       return;
@@ -322,8 +334,22 @@ export function createTypingPresence(deps: TypingDeps) {
     jwt = result.jwt;
     expiresAt = result.expiresAt;
     roomsKey = key;
+    grantedRooms = result.rooms;
     retryAt = 0;
     ensureJoined();
+  }
+
+  function requestJoin(force: boolean): void {
+    if (force || desiredIds().length === 0) {
+      joinWait = null;
+      void syncJoin(force);
+      return;
+    }
+    if (joinWait) return;
+    joinWait = deps.clock.sleep(TYPING_JOIN_DEBOUNCE_MS).then(() => {
+      joinWait = null;
+      void syncJoin(false);
+    });
   }
 
   async function syncJoin(force: boolean): Promise<void> {
@@ -376,13 +402,13 @@ export function createTypingPresence(deps: TypingDeps) {
       if (prev && sameView(prev, next)) return;
       views.set(senderId, next);
     }
-    void syncJoin(false);
+    requestJoin(false);
     publish(false);
   }
 
   function forget(senderId: number): void {
     if (!views.delete(senderId)) return;
-    void syncJoin(false);
+    requestJoin(false);
     publish(false);
   }
 
@@ -395,7 +421,7 @@ export function createTypingPresence(deps: TypingDeps) {
       emit();
       return;
     }
-    void syncJoin(false);
+    requestJoin(false);
   }
 
   function sweep(): void {
@@ -410,7 +436,7 @@ export function createTypingPresence(deps: TypingDeps) {
     if (changed) emit();
     if (retryAt && now >= retryAt) {
       retryAt = 0;
-      void syncJoin(false);
+      requestJoin(false);
     } else if (expiresAt > 0 && jwt && expiresAt * 1000 - now < TOKEN_LEAD_MS && desiredIds().length > 0) {
       void syncJoin(true);
     }

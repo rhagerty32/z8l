@@ -112,9 +112,10 @@ test("iOS register upserts push_devices and unregister deletes the token", async
     deps,
   );
   assert.equal(registered.status, 200);
-  assert.equal(calls.length, 1);
-  assert.match(calls[0]!.url, /\/rest\/v1\/push_devices\?on_conflict=email,device_token/);
-  const stored = JSON.parse(String(calls[0]!.init?.body)) as {
+  assert.equal(calls.length, 2);
+  assert.match(calls[0]!.url, /\/rest\/v1\/push_devices\?email=eq\./);
+  assert.match(calls[1]!.url, /\/rest\/v1\/push_devices\?on_conflict=email,device_token/);
+  const stored = JSON.parse(String(calls[1]!.init?.body)) as {
     email: string;
     device_token: string;
     platform: string;

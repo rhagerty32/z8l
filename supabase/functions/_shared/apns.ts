@@ -3,8 +3,11 @@ import { channelId } from "./channel.ts";
 import { mailAlert, newestInboxNotice, newestMailNotice, refreshGoogleAccess, type GoogleOauth } from "./gmailNotice.ts";
 import type { FetchLike } from "./google.ts";
 
-/** How long a running app may stay quiet before a remote banner is allowed. The app checks in more often than this. */
-export const STALE_AFTER_MS = 2 * 60 * 1000;
+/**
+ * How long a focused Mac may stay silent before a remote banner is allowed.
+ * The app refreshes last-seen well inside this window, and it marks quit or blur immediately.
+ */
+export const STALE_AFTER_MS = 30 * 60 * 1000;
 const APNS_HOST = "https://api.push.apple.com";
 
 export type ApnsCredentials = {
@@ -72,26 +75,89 @@ function noticeSkipLabels(value: unknown): string[] {
   return ids;
 }
 
+export type StoredDevice = {
+  token: string;
+  channel: string;
+  lastSeenAt: string;
+  refreshToken: string;
+  historyId: string;
+  skipLabels: string[];
+};
+
+export async function readDevice(fetch: FetchLike, store: DeviceStore, token: string): Promise<StoredDevice | null> {
+  const headers = serviceHeaders(store.serviceKey);
+  const base = `${store.supabaseUrl.replace(/\/+$/, "")}/rest/v1/apns_devices?token=eq.${encodeURIComponent(token)}`;
+  const withSkip = await fetch(`${base}&select=token,channel,last_seen_at,refresh_token,history_id,skip_labels`, { headers });
+  const response = withSkip.ok
+    ? withSkip
+    : await fetch(`${base}&select=token,channel,last_seen_at,refresh_token,history_id`, { headers });
+  if (!response.ok) return null;
+  let rows: Array<{
+    token?: unknown;
+    channel?: unknown;
+    last_seen_at?: unknown;
+    refresh_token?: unknown;
+    history_id?: unknown;
+    skip_labels?: unknown;
+  }>;
+  try {
+    rows = (await response.json()) as typeof rows;
+  } catch {
+    return null;
+  }
+  const row = Array.isArray(rows) ? rows[0] : undefined;
+  if (!row || typeof row.token !== "string" || typeof row.channel !== "string" || typeof row.last_seen_at !== "string") return null;
+  return {
+    token: row.token,
+    channel: row.channel,
+    lastSeenAt: row.last_seen_at,
+    refreshToken: typeof row.refresh_token === "string" ? row.refresh_token : "",
+    historyId: typeof row.history_id === "string" ? row.history_id : "",
+    skipLabels: noticeSkipLabels(row.skip_labels),
+  };
+}
+
+/** True when a repeat register would only bump last_seen and nothing else changed. */
+export function deviceRegisterUnchanged(
+  existing: StoredDevice,
+  next: { channel: string; seenAt: string; refreshToken?: string; historyId?: string; skipLabels?: readonly string[] },
+  nowMs: number,
+): boolean {
+  if (existing.channel !== next.channel) return false;
+  if (next.refreshToken && existing.refreshToken !== next.refreshToken) return false;
+  if (next.historyId && existing.historyId !== next.historyId) return false;
+  if (next.skipLabels !== undefined && noticeSkipLabels(next.skipLabels).join(",") !== existing.skipLabels.join(",")) return false;
+  const quiet = Date.parse(next.seenAt) === 0;
+  const wasQuiet = Date.parse(existing.lastSeenAt) === 0;
+  if (quiet !== wasQuiet) return false;
+  if (quiet) return true;
+  return !deviceIsQuiet(existing.lastSeenAt, nowMs);
+}
+
 export async function upsertDevice(
   fetch: FetchLike,
   store: DeviceStore,
   device: { token: string; channel: string; seenAt: string; refreshToken?: string; historyId?: string; skipLabels?: readonly string[] },
 ): Promise<void> {
+  const skip = device.skipLabels === undefined ? undefined : noticeSkipLabels(device.skipLabels).join(",");
   const row: Record<string, string> = { token: device.token, channel: device.channel, last_seen_at: device.seenAt };
   if (device.refreshToken) row.refresh_token = device.refreshToken;
   if (device.historyId) row.history_id = device.historyId;
-  const response = await fetch(`${store.supabaseUrl.replace(/\/+$/, "")}/rest/v1/apns_devices?on_conflict=token`, {
-    method: "POST",
-    headers: serviceHeaders(store.serviceKey, { prefer: "resolution=merge-duplicates,return=minimal" }),
-    body: JSON.stringify(row),
-  });
-  if (!response.ok) throw new Error(`device upsert failed (${response.status})`);
-  if (device.skipLabels === undefined) return;
+  if (skip !== undefined) row.skip_labels = skip;
+  const url = `${store.supabaseUrl.replace(/\/+$/, "")}/rest/v1/apns_devices?on_conflict=token`;
+  const headers = serviceHeaders(store.serviceKey, { prefer: "resolution=merge-duplicates,return=minimal" });
+  const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(row) });
+  if (response.ok) return;
   // A database without skip_labels still keeps the device. The open app clears those banners itself.
+  if (skip === undefined) throw new Error(`device upsert failed (${response.status})`);
+  const fallback = { ...row };
+  delete fallback.skip_labels;
+  const retry = await fetch(url, { method: "POST", headers, body: JSON.stringify(fallback) });
+  if (!retry.ok) throw new Error(`device upsert failed (${retry.status})`);
   await fetch(`${store.supabaseUrl.replace(/\/+$/, "")}/rest/v1/apns_devices?token=eq.${encodeURIComponent(device.token)}`, {
     method: "PATCH",
     headers: serviceHeaders(store.serviceKey, { prefer: "return=minimal" }),
-    body: JSON.stringify({ skip_labels: noticeSkipLabels(device.skipLabels).join(",") }),
+    body: JSON.stringify({ skip_labels: skip }),
   });
 }
 

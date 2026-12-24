@@ -2,7 +2,7 @@ import { channelId, normalizeEmail } from "./channel.ts";
 import { RelayError } from "./errors.ts";
 import { bearer } from "./google.ts";
 import { jsonResponse } from "./register.ts";
-import { isDeviceToken, upsertDevice, type DeviceStore } from "./apns.ts";
+import { deviceRegisterUnchanged, isDeviceToken, readDevice, upsertDevice, type DeviceStore } from "./apns.ts";
 import { deletePushDevice, isPushDeviceToken, upsertPushDevice } from "./iosPush.ts";
 
 export type ApnsRegisterDeps = {
@@ -92,15 +92,25 @@ export async function handleApnsRegister(request: Request, deps: ApnsRegisterDep
     const channel = await channelId(email, deps.config.hmacSecret);
     // Quit marks the Mac quiet immediately. A fresh check-in means the open app is already notifying itself.
     const seenAt = payload?.quiet === true ? new Date(0).toISOString() : new Date(deps.nowMs()).toISOString();
+    const refreshToken = typeof payload?.refreshToken === "string" ? payload.refreshToken : undefined;
+    const historyId = typeof payload?.historyId === "string" ? payload.historyId : undefined;
+    const skipLabels = Array.isArray(payload?.skipLabels)
+      ? payload.skipLabels.filter((item): item is string => typeof item === "string")
+      : undefined;
+    const existing = await readDevice(deps.fetch, deps.config.store, token);
+    if (
+      existing &&
+      deviceRegisterUnchanged(existing, { channel, seenAt, refreshToken, historyId, skipLabels }, deps.nowMs())
+    ) {
+      return jsonResponse(200, { ok: true, unchanged: true });
+    }
     await upsertDevice(deps.fetch, deps.config.store, {
       token,
       channel,
       seenAt,
-      refreshToken: typeof payload?.refreshToken === "string" ? payload.refreshToken : undefined,
-      historyId: typeof payload?.historyId === "string" ? payload.historyId : undefined,
-      skipLabels: Array.isArray(payload?.skipLabels)
-        ? payload.skipLabels.filter((item): item is string => typeof item === "string")
-        : undefined,
+      refreshToken,
+      historyId,
+      skipLabels,
     });
     return jsonResponse(200, { ok: true });
   } catch (error) {

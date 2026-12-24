@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   deleteDevice,
   deviceIsQuiet,
+  deviceRegisterUnchanged,
   isDeviceToken,
   notifyInboxChange,
   signApnsJwt,
@@ -42,8 +43,10 @@ async function credentials(): Promise<ApnsCredentials & { publicKey: CryptoKey }
 test("a device token is hex, and a recent check-in is not quiet", () => {
   assert.equal(isDeviceToken(TOKEN), true);
   assert.equal(isDeviceToken("xyz"), false);
+  assert.equal(STALE_AFTER_MS, 30 * 60 * 1000);
   assert.equal(deviceIsQuiet(new Date(NOW - STALE_AFTER_MS).toISOString(), NOW), true);
   assert.equal(deviceIsQuiet(new Date(NOW - 1000).toISOString(), NOW), false);
+  assert.equal(deviceIsQuiet(new Date(0).toISOString(), NOW), true);
   assert.equal(senderName('"Ada Lovelace" <ada@example.com>'), "Ada Lovelace");
   const alert = mailAlert("Ada Lovelace", "Notes from the lab", "t-thread") as {
     aps: { alert: { title: string; body: string } };
@@ -96,8 +99,9 @@ test("register stores the token on the mailbox channel and rejects junk", async 
     },
   );
   assert.equal(response.status, 200);
-  assert.equal(calls.length, 1);
-  const stored = JSON.parse(String(calls[0].init?.body)) as { token: string; channel: string };
+  assert.equal(calls.length, 2);
+  assert.equal(String(calls[0].init?.method ?? "GET"), "GET");
+  const stored = JSON.parse(String(calls[1].init?.body)) as { token: string; channel: string };
   assert.equal(stored.token, TOKEN);
   assert.equal(stored.channel.includes("@"), false);
   const quietCalls: Array<{ url: string; init?: RequestInit }> = [];
@@ -118,9 +122,9 @@ test("register stores the token on the mailbox channel and rejects junk", async 
     },
   );
   assert.equal(quiet.status, 200);
-  const quietBody = JSON.parse(String(quietCalls[0].init?.body)) as { last_seen_at: string };
+  const quietBody = JSON.parse(String(quietCalls[1].init?.body)) as { last_seen_at: string };
   assert.equal(quietBody.last_seen_at, new Date(0).toISOString());
-  assert.equal(String(calls[0].init?.body).includes("example.com"), false);
+  assert.equal(String(calls[1].init?.body).includes("example.com"), false);
   const missing = await handleApnsRegister(
     new Request("https://x/", { method: "POST", headers: { authorization: "Bearer google-token" }, body: "{}" }),
     {
@@ -131,6 +135,86 @@ test("register stores the token on the mailbox channel and rejects junk", async 
     },
   );
   assert.equal(missing.status, 400);
+});
+
+test("register writes skip labels in the same upsert and skips a fresh unchanged row", async () => {
+  const writes: Array<{ method: string; body: string }> = [];
+  const first = await handleApnsRegister(
+    new Request("https://x/", {
+      method: "POST",
+      headers: { authorization: "Bearer google-token" },
+      body: JSON.stringify({ token: TOKEN, skipLabels: ["CATEGORY_UPDATES"] }),
+    }),
+    {
+      verifyUser: async () => ({ email: "a@b.co" }),
+      nowMs: () => NOW,
+      fetch: async (url, init) => {
+        const method = String(init?.method ?? "GET");
+        writes.push({ method, body: String(init?.body ?? "") });
+        if (method === "GET") return new Response("[]", { status: 200 });
+        return new Response(null, { status: 201 });
+      },
+      config: { hmacSecret: "hmac-secret-for-tests", store: { supabaseUrl: "https://abc.supabase.co", serviceKey: "service" } },
+    },
+  );
+  assert.equal(first.status, 200);
+  assert.equal(writes.filter((call) => call.method === "PATCH").length, 0);
+  const posted = writes.find((call) => call.method === "POST");
+  assert.ok(posted);
+  assert.equal(JSON.parse(posted.body).skip_labels, "CATEGORY_UPDATES");
+
+  const { channelId } = await import("./channel.ts");
+  const channel = await channelId("a@b.co", "hmac-secret-for-tests");
+  const skipped: string[] = [];
+  const again = await handleApnsRegister(
+    new Request("https://x/", {
+      method: "POST",
+      headers: { authorization: "Bearer google-token" },
+      body: JSON.stringify({ token: TOKEN, skipLabels: ["CATEGORY_UPDATES"] }),
+    }),
+    {
+      verifyUser: async () => ({ email: "a@b.co" }),
+      nowMs: () => NOW + 60_000,
+      fetch: async (url, init) => {
+        const method = String(init?.method ?? "GET");
+        skipped.push(method);
+        if (method === "GET") {
+          return new Response(
+            JSON.stringify([
+              {
+                token: TOKEN,
+                channel,
+                last_seen_at: new Date(NOW).toISOString(),
+                refresh_token: "",
+                history_id: "",
+                skip_labels: "CATEGORY_UPDATES",
+              },
+            ]),
+            { status: 200 },
+          );
+        }
+        return new Response(null, { status: 201 });
+      },
+      config: { hmacSecret: "hmac-secret-for-tests", store: { supabaseUrl: "https://abc.supabase.co", serviceKey: "service" } },
+    },
+  );
+  assert.equal(again.status, 200);
+  assert.deepEqual(skipped, ["GET"]);
+  assert.equal(
+    deviceRegisterUnchanged(
+      {
+        token: TOKEN,
+        channel,
+        lastSeenAt: new Date(NOW).toISOString(),
+        refreshToken: "",
+        historyId: "",
+        skipLabels: ["CATEGORY_UPDATES"],
+      },
+      { channel, seenAt: new Date(NOW + 60_000).toISOString(), skipLabels: ["CATEGORY_UPDATES"] },
+      NOW + 60_000,
+    ),
+    true,
+  );
 });
 
 test("a quiet Mac is told the sender and subject, and a dead token is removed", async () => {

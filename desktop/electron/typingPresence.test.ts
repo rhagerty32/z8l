@@ -3,7 +3,7 @@ import test from "node:test";
 import { parseRelayConfig } from "./relayConfig.js";
 import { RealtimeChannel, type SocketLike } from "./relayRealtime.js";
 import { FakeClock, jsonResponse, tick } from "./testSupport.js";
-import { createTypingPresence, TYPING_STALE_MS, type TypingSnapshot } from "./typingPresence.js";
+import { createTypingPresence, TYPING_JOIN_DEBOUNCE_MS, TYPING_STALE_MS, type TypingSnapshot } from "./typingPresence.js";
 
 const CONFIG = parseRelayConfig("https://abc.supabase.co", "anon-public-key")!;
 const START = 1_800_000_000_000;
@@ -89,6 +89,7 @@ test("typing uses the mailbox socket: join on open, broadcast while drafting, ig
   replyJoin(socket, `realtime:gmail:${"a".repeat(32)}`);
   typing.bind(channel);
   typing.setView(1, { ids: [`<${MESSAGE}>`, "g:local-thread"], typing: false, email: "me@ex.co", name: "Me" });
+  await clock.advance(TYPING_JOIN_DEBOUNCE_MS);
   const typingTopic = `realtime:type:${ROOM}`;
   for (let i = 0; i < 20 && !socket.sent.some((message) => message.topic === typingTopic); i += 1) await tick();
   assert.equal(registers, 2, "a 401 refreshes the Google token once");
@@ -140,4 +141,57 @@ test("typing uses the mailbox socket: join on open, broadcast while drafting, ig
   });
   assert.deepEqual(changes, ["42"]);
   assert.deepEqual(forces, [false, true]);
+});
+
+test("typing-join waits for Message-IDs to settle and reuses a live token", async () => {
+  const clock = new FakeClock(START);
+  let registers = 0;
+  let socket!: FakeSocket;
+  const channel = new RealtimeChannel({
+    url: CONFIG.realtimeUrl,
+    anonKey: CONFIG.anonKey,
+    topic: `gmail:${"a".repeat(32)}`,
+    jwt: "mail-jwt",
+    clock,
+    createSocket: (url) => {
+      socket = new FakeSocket(url);
+      return socket;
+    },
+    onJoined: () => {},
+    onChanged: () => {},
+    onClosed: () => {},
+  });
+  const typing = createTypingPresence({
+    config: () => CONFIG,
+    accessToken: async () => "token",
+    fetch: async (_url, init) => {
+      registers += 1;
+      const ids = (JSON.parse(String(init?.body)) as { ids: string[] }).ids;
+      return jsonResponse({
+        rooms: ids.map((id) => ({ id, channel: ROOM, topic: `type:${ROOM}` })),
+        jwt: "typing-jwt",
+        expiresAt: Math.floor(clock.now() / 1000) + 3600,
+      });
+    },
+    clock,
+    onChange: () => {},
+  });
+  channel.connect();
+  socket.open();
+  replyJoin(socket, `realtime:gmail:${"a".repeat(32)}`);
+  typing.bind(channel);
+  typing.setView(1, { ids: [MESSAGE], typing: false, email: "me@ex.co", name: "Me" });
+  typing.setView(1, { ids: [MESSAGE, "CABc999@mail.example"], typing: false, email: "me@ex.co", name: "Me" });
+  await clock.advance(TYPING_JOIN_DEBOUNCE_MS - 1);
+  assert.equal(registers, 0, "a loading thread does not join on the first id list");
+  await clock.advance(1);
+  for (let i = 0; i < 20 && registers === 0; i += 1) await tick();
+  assert.equal(registers, 1);
+  typing.setView(1, { ids: [MESSAGE], typing: true, email: "me@ex.co", name: "Me" });
+  await clock.advance(TYPING_JOIN_DEBOUNCE_MS);
+  for (let i = 0; i < 10; i += 1) await tick();
+  assert.equal(registers, 1, "a subset of the live grant reuses the typing token");
+  typing.setView(1, { ids: [MESSAGE], typing: true, email: "me@ex.co", name: "Me" });
+  await clock.advance(TYPING_JOIN_DEBOUNCE_MS);
+  assert.equal(registers, 1, "the same view does not request typing-join again");
 });

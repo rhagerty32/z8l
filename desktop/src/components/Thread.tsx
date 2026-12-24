@@ -1832,10 +1832,20 @@ export function Thread({
   useEffect(() => {
     if (!active) return;
     const ids = sharedTypingIds(typingKeys);
-    reportTyping(ids, draftHasText && ids.length > 0, {
+    const visible = typeof document === "undefined" || document.visibilityState !== "hidden";
+    reportTyping(visible ? ids : [], visible && draftHasText && ids.length > 0, {
       email: state.account?.email ?? "",
       name: state.account?.displayName ?? "",
     });
+    const onVisible = () => {
+      const shown = document.visibilityState !== "hidden";
+      reportTyping(shown ? ids : [], shown && draftHasText && ids.length > 0, {
+        email: state.account?.email ?? "",
+        name: state.account?.displayName ?? "",
+      });
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
   }, [active, conversation.id, draftHasText, typingKeys, state.account?.email, state.account?.displayName]);
 
   useEffect(() => {

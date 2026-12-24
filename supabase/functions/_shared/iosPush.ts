@@ -69,6 +69,8 @@ function restUrl(store: DeviceStore, query: string): string {
   return `${store.supabaseUrl.replace(/\/+$/, "")}/rest/v1/push_devices${query}`;
 }
 
+const PUSH_DEVICE_STALE_MS = 24 * 60 * 60 * 1000;
+
 export async function upsertPushDevice(
   fetch: FetchLike,
   store: DeviceStore,
@@ -82,6 +84,32 @@ export async function upsertPushDevice(
     sandbox: device.sandbox === true,
     updated_at: device.updatedAt,
   };
+  const existing = await fetch(
+    restUrl(
+      store,
+      `?email=eq.${encodeURIComponent(row.email)}&device_token=eq.${encodeURIComponent(row.device_token)}&select=platform,bundle_id,sandbox,updated_at`,
+    ),
+    { headers: serviceHeaders(store.serviceKey) },
+  );
+  if (existing.ok) {
+    try {
+      const found = (await existing.json()) as Array<{ platform?: unknown; bundle_id?: unknown; sandbox?: unknown; updated_at?: unknown }>;
+      const prev = found[0];
+      const seen = typeof prev?.updated_at === "string" ? Date.parse(prev.updated_at) : NaN;
+      const fresh = Number.isFinite(seen) && Date.parse(device.updatedAt) - seen < PUSH_DEVICE_STALE_MS;
+      if (
+        prev &&
+        prev.platform === row.platform &&
+        (prev.bundle_id ?? null) === row.bundle_id &&
+        Boolean(prev.sandbox) === row.sandbox &&
+        fresh
+      ) {
+        return;
+      }
+    } catch {
+      /* write the row */
+    }
+  }
   const response = await fetch(restUrl(store, "?on_conflict=email,device_token"), {
     method: "POST",
     headers: serviceHeaders(store.serviceKey, { prefer: "resolution=merge-duplicates,return=minimal" }),

@@ -11,6 +11,7 @@ import { defaultThumb, reconcileThumb } from "./spaceThumb";
 import { finishHistory, finishLocal, pendingQueries, recordPage, resetBackfill, resumeStatus, startLocal } from "./spaceBackfill";
 import { matchSpace, type SpaceSource } from "./spaceMatch";
 import { canSync, liveSpaces, mergeCloud, spaceToRow } from "./spaceCloud";
+import { shouldPullSpacesCloud, SPACES_CLOUD_TTL_MS, type SpacesCloudPullReason } from "./spacesCloudSync";
 
 export type SpacesState = {
   loaded: boolean;
@@ -242,12 +243,12 @@ export async function loadSpaces(): Promise<void> {
   void api?.spacesBytes?.().then((dbBytes) => set({ dbBytes }), () => {});
   for (const domain of new Set(spaces.flatMap((space) => space.rules.domains))) ensureDomainIcon(domain);
   persist();
-  void syncCloud();
-  // Edits on another Mac show up within minutes, and right away when this window comes back.
+  void syncCloud("startup");
+  // Another Mac's edits show up on the next stale pull, on focus after the cache ages, or when this Mac edits.
   if (typeof window !== "undefined" && api?.spacesCloudPull) {
-    window.setInterval(() => void syncCloud(), 5 * 60_000);
+    window.setInterval(() => void syncCloud("interval"), SPACES_CLOUD_TTL_MS);
     window.addEventListener("focus", () => {
-      if (!state.cloud.lastSyncedAt || Date.now() - state.cloud.lastSyncedAt > 60_000) void syncCloud();
+      void syncCloud("focus");
     });
   }
   for (const space of liveSpaces(spaces)) if (space.backfill.status === "history") void runHistory(space.id);
@@ -484,7 +485,7 @@ export const spacesActions = {
 
   /** Pull and push now (Settings, window focus). */
   syncNow() {
-    void syncCloud();
+    void syncCloud("manual");
   },
 
   /** Hand-added threads (exact threads only). */
@@ -515,7 +516,7 @@ function scheduleCloudPush() {
   if (pushTimer) clearTimeout(pushTimer);
   pushTimer = setTimeout(() => {
     pushTimer = null;
-    void syncCloud();
+    void syncCloud("edit");
   }, PUSH_DELAY_MS);
 }
 
@@ -524,7 +525,16 @@ function scheduleCloudPush() {
  * for startup and offline use; Supabase makes the same Spaces show up on any Mac signed in to this
  * Google account. Mail never leaves this Mac. Calendar events and topic indexes stay.
  */
-export function syncCloud(): Promise<void> {
+export function syncCloud(reason: SpacesCloudPullReason = "manual"): Promise<void> {
+  if (
+    !shouldPullSpacesCloud({
+      lastSyncedAt: state.cloud.lastSyncedAt,
+      now: Date.now(),
+      reason,
+    })
+  ) {
+    return Promise.resolve();
+  }
   if (syncing) {
     resync = true;
     return syncing;

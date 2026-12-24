@@ -8,6 +8,14 @@ import { validAccessToken } from "./oauth.js";
 import { parseMailWatchPrefs } from "./mailWatch.js";
 import { userDataDir } from "./paths.js";
 import { tokenStore } from "./tokenStore.js";
+import {
+  APNS_LOCAL_CHECK_MS,
+  APNS_REFRESH_AFTER_MS,
+  MAC_APNS_BUNDLE_ID,
+  apnsSkipLabelsKey,
+  shouldRegisterApns,
+  type ApnsRegisterFingerprint,
+} from "./apnsRegisterPolicy.js";
 
 function hiddenSkipLabels(): string[] {
   try {
@@ -18,16 +26,27 @@ function hiddenSkipLabels(): string[] {
   }
 }
 
-/** More often than the relay's quiet window, so a focused window does not also get a remote banner. */
-const CHECK_IN_MS = 45_000;
-
 let deviceToken: string | null = null;
 let historyID: () => string = () => "";
 /** True only while a z8l window is the focused window. Background and quit both get a banner. */
 let foreground = false;
+let lastSuccess: ApnsRegisterFingerprint | null = null;
+let lastSuccessAt: number | null = null;
+let inflight: Promise<void> | null = null;
 
 export function apnsRegistered(): boolean {
   return deviceToken != null && relayConfig.get() != null;
+}
+
+function currentFingerprint(token: string, quiet: boolean): ApnsRegisterFingerprint {
+  return {
+    token,
+    email: tokenStore.load()?.email ?? "",
+    bundleId: MAC_APNS_BUNDLE_ID,
+    quiet,
+    skipLabels: apnsSkipLabelsKey(hiddenSkipLabels()),
+    refreshToken: tokenStore.load()?.refreshToken ?? "",
+  };
 }
 
 /** A focused window checks in. Anything else is quiet, so the next message can banner immediately. */
@@ -41,23 +60,61 @@ export function setApnsPresence(focused: boolean): void {
   });
 }
 
-async function postToken(token: string, quiet: boolean): Promise<void> {
+async function postToken(token: string, quiet: boolean, force = false): Promise<void> {
   const relay = relayConfig.get();
   if (!relay) return;
-  const accessToken = await validAccessToken();
-  const refreshToken = tokenStore.load()?.refreshToken ?? "";
-  const response = await timedFetch(`${relay.functionsUrl}/apns-register`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${accessToken}`, apikey: relay.anonKey, "content-type": "application/json" },
-    body: JSON.stringify({
-      token,
-      ...(quiet ? { quiet: true } : {}),
-      ...(refreshToken ? { refreshToken } : {}),
-      ...(historyID() ? { historyId: historyID() } : {}),
-      skipLabels: hiddenSkipLabels(),
-    }),
-  });
-  if (!response.ok) throw new Error(`register failed (${response.status})`);
+  const next = currentFingerprint(token, quiet);
+  if (
+    !force &&
+    !shouldRegisterApns({
+      next,
+      lastSuccess,
+      lastSuccessAt,
+      now: Date.now(),
+      refreshAfterMs: APNS_REFRESH_AFTER_MS,
+    })
+  ) {
+    return;
+  }
+  if (inflight) {
+    await inflight;
+    if (
+      !force &&
+      !shouldRegisterApns({
+        next: currentFingerprint(token, quiet),
+        lastSuccess,
+        lastSuccessAt,
+        now: Date.now(),
+        refreshAfterMs: APNS_REFRESH_AFTER_MS,
+      })
+    ) {
+      return;
+    }
+  }
+  const work = (async () => {
+    const accessToken = await validAccessToken();
+    const refreshToken = tokenStore.load()?.refreshToken ?? "";
+    const response = await timedFetch(`${relay.functionsUrl}/apns-register`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${accessToken}`, apikey: relay.anonKey, "content-type": "application/json" },
+      body: JSON.stringify({
+        token,
+        ...(quiet ? { quiet: true } : {}),
+        ...(refreshToken ? { refreshToken } : {}),
+        ...(historyID() ? { historyId: historyID() } : {}),
+        skipLabels: hiddenSkipLabels(),
+      }),
+    });
+    if (!response.ok) throw new Error(`register failed (${response.status})`);
+    lastSuccess = currentFingerprint(token, quiet);
+    lastSuccessAt = Date.now();
+  })();
+  inflight = work;
+  try {
+    await work;
+  } finally {
+    if (inflight === work) inflight = null;
+  }
 }
 
 function markRemotePush(): void {
@@ -73,7 +130,7 @@ function markRemotePush(): void {
 export async function markApnsQuiet(): Promise<void> {
   if (!deviceToken) return;
   try {
-    await postToken(deviceToken, true);
+    await postToken(deviceToken, true, true);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.warn(`[z8l:apns] quiet failed: ${message}`);
@@ -122,5 +179,5 @@ export function startApns(onActivity: () => void, syncedHistoryID: () => string 
     }
   };
   void checkIn();
-  setInterval(() => void checkIn(), CHECK_IN_MS);
+  setInterval(() => void checkIn(), APNS_LOCAL_CHECK_MS);
 }

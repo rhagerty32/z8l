@@ -34,6 +34,10 @@ test("foldDictation keeps a growing full hypothesis without repeating it", () =>
 
 test("parseDictationLine accepts helper events and drops junk", () => {
   assert.deepEqual(parseDictationLine('{"type":"ready"}'), { type: "ready" });
+  assert.deepEqual(parseDictationLine('{"type":"fallback","message":"Parakeet failed"}'), {
+    type: "fallback",
+    message: "Parakeet failed",
+  });
   assert.deepEqual(parseDictationLine('{"type":"result","text":"hi","final":false}'), {
     type: "result",
     text: "hi",

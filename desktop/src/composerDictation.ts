@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useAppPrefs } from "./appPrefs";
 import { appleIntelligenceFeatureEnabled } from "./appleIntelligencePrefs";
-import { desktopAPI, type DictationUiEvent } from "./desktopApi";
+import { desktopAPI, type DictationModelStatus, type DictationUiEvent } from "./desktopApi";
 import { DICTATION_LEVEL_COUNT, noteDictationLevel, startDictationMic } from "./dictationAudio";
 
 const IDLE_TITLE = "Dictate";
@@ -59,6 +59,7 @@ export function useComposerDictation(options: {
   title: string;
   transcript: { text: string; stable: string };
   levelsRef: { current: number[] };
+  downloadHint: string | null;
   toggle: () => void;
   stop: () => void;
 } {
@@ -69,6 +70,7 @@ export function useComposerDictation(options: {
   const [title, setTitle] = useState(IDLE_TITLE);
   const [disabled, setDisabled] = useState(false);
   const [transcript, setTranscript] = useState({ text: "", stable: "" });
+  const [downloadHint, setDownloadHint] = useState<string | null>(null);
   const transcriptRef = useRef(transcript);
   const levelsRef = useRef<number[]>(Array.from({ length: DICTATION_LEVEL_COUNT }, () => 0));
   const heldRef = useRef(false);
@@ -144,6 +146,16 @@ export function useComposerDictation(options: {
     return () => {
       cancelled = true;
     };
+  }, [visible]);
+
+  useEffect(() => {
+    const api = desktopAPI();
+    if (!visible || !api?.dictationModelStatus) return;
+    const apply = (status: DictationModelStatus) => {
+      setDownloadHint(status.downloadLabel);
+    };
+    void api.dictationModelStatus().then(apply);
+    return api.onDictationModel?.(apply);
   }, [visible]);
 
   useEffect(() => {
@@ -257,5 +269,5 @@ export function useComposerDictation(options: {
     });
   };
 
-  return { visible, listening, disabled, title, transcript, levelsRef, toggle, stop };
+  return { visible, listening, disabled, title, transcript, levelsRef, downloadHint, toggle, stop };
 }

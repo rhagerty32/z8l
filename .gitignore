@@ -13,6 +13,8 @@ desktop/certificate.p12
 desktop/packaging/embedded.provisionprofile
 desktop/helpers/z8l-reply-draft
 desktop/helpers/z8l-speech
+desktop/helpers/speech-cli/.build
+desktop/helpers/speech-cli/.swiftpm
 desktop/helpers/libz8l_snooze_notify.dylib
 desktop/helpers/libz8l_app_icon.dylib
 

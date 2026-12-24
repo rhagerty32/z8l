@@ -445,6 +445,17 @@ export type DictationUiEvent =
   | { type: "error"; message: string }
   | { type: "end" };
 
+export type DictationModelStatus = {
+  state: "idle" | "downloading" | "verifying" | "ready" | "error";
+  bytesDownloaded: number;
+  totalBytes: number;
+  percent: number;
+  error: string | null;
+  engine: "parakeet" | "apple";
+  engineLabel: string;
+  downloadLabel: string | null;
+};
+
 export type DraftReplyResult = {
   kind: string;
   body: string;
@@ -964,6 +975,11 @@ export type DesktopAPI = {
   dictationStop?: () => Promise<void>;
   dictationAudio?: (pcm: ArrayBuffer) => void;
   onDictation?: (callback: (event: DictationUiEvent) => void) => () => void;
+  dictationModelStatus?: () => Promise<DictationModelStatus>;
+  dictationModelDownload?: () => Promise<DictationModelStatus>;
+  dictationModelCancel?: () => Promise<DictationModelStatus>;
+  dictationModelRemove?: () => Promise<DictationModelStatus>;
+  onDictationModel?: (callback: (status: DictationModelStatus) => void) => () => void;
   /** On-device Apple Intelligence summary, cached in SQLite until the thread changes. */
   summary?: (request: SummaryRequest) => Promise<SummaryOutcome>;
   hubspotStatus?: () => Promise<{ configured: boolean }>;

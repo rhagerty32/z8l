@@ -56,10 +56,12 @@ export function DictationOverlay({
   text,
   stable,
   levelsRef,
+  downloadHint,
 }: {
   text: string;
   stable: string;
   levelsRef: { current: number[] };
+  downloadHint?: string | null;
 }) {
   const bubbles = dictationBubbles(stable, text);
   return (
@@ -67,6 +69,11 @@ export function DictationOverlay({
       <div className="composer-dictation-pill">
         <DictationWave levelsRef={levelsRef} />
       </div>
+      {downloadHint ? (
+        <div className="composer-dictation-download" role="status">
+          {downloadHint}
+        </div>
+      ) : null}
       {bubbles.map((bubble, index) => (
         <div
           key={`${index}-${bubble.live ? "live" : "done"}`}

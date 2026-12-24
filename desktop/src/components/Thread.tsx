@@ -28,7 +28,7 @@ import { otpCodeInNotice } from "../../electron/otpNotice";
 import { OtpCopy } from "./OtpCopy";
 import { ReviewNoticeCard } from "./ReviewNoticeCard";
 import { decodeHtmlEntities } from "../htmlEntities.ts";
-import { HtmlPreviewModal, RawHtmlViewer } from "./lazyViews";
+import { HtmlPreviewModal, ParserFlagModal, RawHtmlViewer } from "./lazyViews";
 import { editorPlainText } from "../editorSettings";
 import { allowReplyFieldFocus } from "../replyFocus";
 import { conversationTitle, dateSeparator, messageTime, personForEmail, sameClockMinute, snippet } from "../format";
@@ -48,7 +48,7 @@ import { richPreviewBodyCap } from "../htmlFrameSize";
 import { reportTyping, typerLabel, useThreadTypers } from "../typingStore";
 import { sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
-import { ArrowLeft, Check, ChevronUp, Copy, FileCode, Forward, Hash, Quote, Reply, ReplyAll } from "lucide-react";
+import { ArrowLeft, Check, ChevronUp, Copy, FileCode, Flag, Forward, Hash, Quote, Reply, ReplyAll } from "lucide-react";
 import { mailboxBackLabel } from "../inboxSort";
 import { headerMenuPoint, registerHeaderConversationMenu, THREAD_COMMAND, type ThreadCommand } from "../conversationActions";
 import { openThreadPicker } from "../threadPicker";
@@ -172,6 +172,7 @@ import {
   type ReactionViewer,
 } from "../reactionRules";
 import { pushActionToast } from "../actionToast";
+import { captureParserFlagSnapshot, type ParserFlagSnapshot } from "../parserFlagCapture";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
 import { isHubSpotLoggingBccEmail } from "../hubspotStore";
 import { replyAllFromMessage, replyFromMessage, replyTargetsAreNoReply } from "../replyRecipients";
@@ -3344,6 +3345,8 @@ function Bubble({
   });
   const [htmlPreviewOpen, setHtmlPreviewOpen] = useState(false);
   const htmlOpenerRef = useRef<HTMLButtonElement>(null);
+  const [flagOpen, setFlagOpen] = useState(false);
+  const [flagSnapshot, setFlagSnapshot] = useState<ParserFlagSnapshot | null>(null);
   const signatureSource = who.signatureLocked
     ? [message.body, message.signatureBody].filter(Boolean).join("\n")
     : message.body;
@@ -3449,6 +3452,28 @@ function Bubble({
   const textPreviewCap = previewBodyCap(prefs.messagePreviewLength);
   const previewCap = richLayout ? richPreviewBodyCap(prefs.messagePreviewLength) : textPreviewCap;
   const bubbleRef = useRef<HTMLDivElement>(null);
+  const bodyHints = useMemo(
+    () => ({
+      hideSignature: !isSigHit,
+      senderName: who.name,
+      knownSignature: who.signatureText,
+      exactSignature: Boolean(who.signatureLocked),
+    }),
+    [isSigHit, who.name, who.signatureText, who.signatureLocked],
+  );
+  const bubbleMessage = useMemo(
+    () => ({
+      ...message,
+      body: message.isPartial ? partialSnippetText(visibleBody) : (inviteNote ?? visibleBody),
+      htmlBody: stripTemplateHtml
+        ? undefined
+        : who.signatureLocked && message.rawHtmlBody
+          ? message.rawHtmlBody
+          : message.htmlBody,
+      rawHtmlBody: stripTemplateHtml ? undefined : message.rawHtmlBody,
+    }),
+    [message, visibleBody, inviteNote, stripTemplateHtml, who.signatureLocked],
+  );
   const reactionViewer = useMemo<ReactionViewer>(
     () => ({
       selfEmails: [state.account?.email, ...(state.account?.selfEmails ?? [])].filter(
@@ -3508,6 +3533,21 @@ function Bubble({
   };
 
   const close = () => setMenu(null);
+  const openParserFlag = () => {
+    setFlagSnapshot(
+      captureParserFlagSnapshot({
+        message,
+        bubbleMessage,
+        subject: subject ?? null,
+        hints: bodyHints,
+        isRichLayout: richLayout,
+        hasSmartCard: Boolean(liveCard || message.smartCard),
+        hasInvite: Boolean(message.invite || message.inviteHint),
+      }),
+    );
+    setFlagOpen(true);
+    close();
+  };
 
   const openMenu = (x: number, y: number, returnTo: HTMLElement | null) => {
     setMenu({ x, y, returnTo });
@@ -3910,22 +3950,13 @@ function Bubble({
             />
           ) : esign || templateCoversBody ? null : (
             <MessageBody
-              message={{
-                ...message,
-                body: message.isPartial ? partialSnippetText(visibleBody) : (inviteNote ?? visibleBody),
-                htmlBody: stripTemplateHtml
-                  ? undefined
-                  : who.signatureLocked && message.rawHtmlBody
-                    ? message.rawHtmlBody
-                    : message.htmlBody,
-                rawHtmlBody: stripTemplateHtml ? undefined : message.rawHtmlBody,
-              }}
+              message={bubbleMessage}
               findQuery={findQuery}
               findHit={findHit}
-              hideSignature={!isSigHit}
-              senderName={who.name}
-              knownSignature={who.signatureText}
-              exactSignature={Boolean(who.signatureLocked)}
+              hideSignature={bodyHints.hideSignature}
+              senderName={bodyHints.senderName}
+              knownSignature={bodyHints.knownSignature}
+              exactSignature={bodyHints.exactSignature}
               clamped={clamped}
               richLayout={richLayout}
             />
@@ -3993,6 +4024,16 @@ function Bubble({
             onClose={() => setHtmlPreviewOpen(false)}
             onMarkSignature={(text) => actions().lockSignature(message.from, text, message.conversationID, message.id)}
             reviewReply={{ conversationID: message.conversationID, to: message.from }}
+          />
+        ) : null}
+        {flagOpen && flagSnapshot ? (
+          <ParserFlagModal
+            snapshot={flagSnapshot}
+            returnFocus={bubbleRef.current}
+            onClose={() => {
+              setFlagOpen(false);
+              setFlagSnapshot(null);
+            }}
           />
         ) : null}
       </div>
@@ -4122,6 +4163,14 @@ function Bubble({
             }}
           >
             View HTML
+          </MenuItem>
+          <MenuItem
+            icon={<Flag size={14} strokeWidth={1.75} />}
+            onClick={() => {
+              openParserFlag();
+            }}
+          >
+            Flag parsing issue…
           </MenuItem>
           <MenuDivider />
           {scheduled ? (

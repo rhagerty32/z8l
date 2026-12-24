@@ -161,6 +161,7 @@ contextBridge.exposeInMainWorld("z8l", {
   spacesCloudPull: () => ipcRenderer.invoke("z8l:spaces-cloud-pull"),
   spacesCloudPush: (rows) => ipcRenderer.invoke("z8l:spaces-cloud-push", rows),
   spacesCloudSettings: (settings) => ipcRenderer.invoke("z8l:spaces-cloud-settings", settings),
+  submitParserFlag: (payload) => ipcRenderer.invoke("z8l:submit-parser-flag", payload),
   settingsSyncStatus: () => ipcRenderer.invoke("z8l:settings-sync-status"),
   settingsSyncNow: () => ipcRenderer.invoke("z8l:settings-sync-now"),
   settingsLocalChanged: (payload) => ipcRenderer.invoke("z8l:settings-local-changed", payload),

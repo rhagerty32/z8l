@@ -837,6 +837,8 @@ export type DesktopAPI = {
   spacesCloudPull?: () => Promise<SpacesCloudResult<{ rows: Record<string, unknown>[]; settings: Record<string, unknown> | null; userId: string }>>;
   spacesCloudPush?: (rows: Record<string, unknown>[]) => Promise<SpacesCloudResult<{ written: number }>>;
   spacesCloudSettings?: (settings: Record<string, unknown>) => Promise<SpacesCloudResult<{ saved: true }>>;
+  /** Flag a badly parsed message for the nightly parser loop (`public.parser_flags`). */
+  submitParserFlag?: (payload: ParserFlagSubmitPayload) => Promise<ParserFlagSubmitResult>;
   settingsSyncStatus?: () => Promise<{ configured: boolean; signedIn: boolean; firstSyncDone: boolean; dirty: number; lastError: string | null }>;
   settingsSyncNow?: () => Promise<{ configured: boolean; signedIn: boolean; firstSyncDone: boolean; dirty: number; lastError: string | null }>;
   settingsLocalChanged?: (payload: unknown) => Promise<unknown>;
@@ -1256,6 +1258,27 @@ export type PluginKeySyncStatus = {
 };
 
 export type SpacesCloudResult<T> = ({ ok: true } & T) | { ok: false; error: string; offline?: boolean; unconfigured?: boolean };
+
+export type ParserFlagSubmitPayload = {
+  category: "html" | "quote" | "signature" | "layout" | "smart_card" | "other";
+  description: string;
+  correction?: string | null;
+  gmail_message_id?: string | null;
+  rfc_message_id?: string | null;
+  sender_domain?: string | null;
+  subject?: string | null;
+  raw_html?: string | null;
+  plain_text?: string | null;
+  quoted_body?: string | null;
+  signature_body?: string | null;
+  parsed_html?: string | null;
+  parsed_meta?: Record<string, unknown>;
+  hints?: Record<string, unknown>;
+};
+
+export type ParserFlagSubmitResult =
+  | { ok: true; id?: string }
+  | { ok: false; error: string; offline?: boolean; unconfigured?: boolean };
 
 export type SpacesSnapshotWire = {
   spaces: unknown[];

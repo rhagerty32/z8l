@@ -148,3 +148,18 @@ jobs:
         if: always()
         working-directory: desktop
         run: rm -f certificate.p12 packaging/embedded.provisionprofile
+
+      # GITHUB_TOKEN cannot start the notify-z8l-web-release workflow from this publish.
+      # Ping the same hook here. A missing secret or a hook error must not fail the Mac release.
+      - name: Notify z8l-web
+        continue-on-error: true
+        env:
+          DEPLOY_HOOK: ${{ secrets.Z8L_WEB_DEPLOY_HOOK }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DEPLOY_HOOK" ]; then
+            echo "::notice::Z8L_WEB_DEPLOY_HOOK repository secret is not configured yet. Add the Vercel Deploy Hook URL under Settings → Secrets and variables → Actions as Z8L_WEB_DEPLOY_HOOK."
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 20 -X POST "$DEPLOY_HOOK"
+          echo "Triggered z8l-web deploy."

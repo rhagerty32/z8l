@@ -1,6 +1,8 @@
 # Rebuilds the z8l-web Vercel site when a GitHub Release is published or edited.
 # Repo secret: Z8L_WEB_DEPLOY_HOOK (the Vercel Deploy Hook URL).
 # If that secret is missing, this workflow logs a notice and exits 0.
+# Tag releases published by release.yml use GITHUB_TOKEN, so that workflow pings
+# the same hook itself. This file covers UI publishes, edits, and workflow_dispatch.
 
 name: Notify z8l-web release
 

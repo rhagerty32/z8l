@@ -245,6 +245,15 @@ contextBridge.exposeInMainWorld("z8l", {
     ipcRenderer.on("z8l:dictation", handler);
     return () => ipcRenderer.removeListener("z8l:dictation", handler);
   },
+  dictationModelStatus: () => ipcRenderer.invoke("z8l:dictation-model-status"),
+  dictationModelDownload: () => ipcRenderer.invoke("z8l:dictation-model-download"),
+  dictationModelCancel: () => ipcRenderer.invoke("z8l:dictation-model-cancel"),
+  dictationModelRemove: () => ipcRenderer.invoke("z8l:dictation-model-remove"),
+  onDictationModel: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on("z8l:dictation-model", handler);
+    return () => ipcRenderer.removeListener("z8l:dictation-model", handler);
+  },
   summary: (request) => ipcRenderer.invoke("z8l:summary", request),
   hubspotStatus: () => ipcRenderer.invoke("z8l:hubspot-status"),
   hubspotSetToken: (token) => ipcRenderer.invoke("z8l:hubspot-set-token", token),

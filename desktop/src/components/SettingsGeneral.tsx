@@ -21,7 +21,7 @@ import {
 } from "../appPrefs";
 import { sendTestNotification } from "../mailNotifications";
 import { conversationTitle } from "../format";
-import { desktopAPI, type AppUpdateStatus } from "../desktopApi";
+import { desktopAPI, type AppUpdateStatus, type DictationModelStatus } from "../desktopApi";
 import { defaultInboxNav } from "../inboxSort";
 import { settingsFindId, settingsFindsMatching, settingsFindUnfold } from "../settingsKeyboard";
 import { version as appBuild } from "../../package.json";
@@ -422,6 +422,8 @@ export function SettingsGeneral({ state }: { state: AppState }) {
           }
         />
 
+        <DictationSetting />
+
         <UpdatesSection />
 
       </div>
@@ -628,6 +630,93 @@ export function AppleIntelligenceSetting() {
             onChange={(on) => patch({ summaries: on })}
           />
         </div>
+      ) : null}
+    </GeneralSection>
+  );
+}
+
+export function DictationSetting() {
+  const api = desktopAPI();
+  const [status, setStatus] = useState<DictationModelStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!api?.dictationModelStatus) return;
+    let live = true;
+    void api.dictationModelStatus().then((next) => {
+      if (live) setStatus(next);
+    });
+    const cancel = api.onDictationModel?.((next) => {
+      if (live) setStatus(next);
+    });
+    return () => {
+      live = false;
+      cancel?.();
+    };
+  }, [api]);
+
+  if (!api?.dictationModelStatus) return null;
+
+  const downloading = status?.state === "downloading" || status?.state === "verifying";
+  const ready = status?.state === "ready";
+  const fraction = status && status.totalBytes > 0 ? Math.min(1, status.bytesDownloaded / status.totalBytes) : null;
+
+  async function act(kind: "download" | "remove" | "cancel") {
+    if (!api) return;
+    setBusy(true);
+    try {
+      if (kind === "download") setStatus(await api.dictationModelDownload?.() ?? status);
+      if (kind === "remove") setStatus(await api.dictationModelRemove?.() ?? status);
+      if (kind === "cancel") setStatus(await api.dictationModelCancel?.() ?? status);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <GeneralSection
+      kicker="Dictation"
+      note={
+        status?.error
+          ? status.error
+          : ready
+            ? "Parakeet TDT v3 runs on this Mac. Apple Speech stays available if the enhanced model cannot start."
+            : "Dictation starts with Apple Speech. Download the enhanced on-device model when you want Parakeet TDT v3."
+      }
+      extra={
+        downloading ? (
+          <button className="ghost-chip" type="button" disabled={busy} onClick={() => void act("cancel")}>
+            Cancel
+          </button>
+        ) : ready ? (
+          <button className="ghost-chip" type="button" disabled={busy} onClick={() => void act("remove")}>
+            Remove model
+          </button>
+        ) : (
+          <button className="ghost-chip" type="button" disabled={busy} onClick={() => void act("download")}>
+            Download enhanced dictation (~455 MB)
+          </button>
+        )
+      }
+    >
+      <p className="general-settings-note">Active engine: {status?.engineLabel ?? "Apple Speech"}</p>
+      {downloading ? (
+        <>
+          <p className="general-settings-note">{status?.downloadLabel ?? "Downloading enhanced dictation…"}</p>
+          <div
+            className={fraction == null ? "update-progress is-indeterminate" : "update-progress"}
+            role="progressbar"
+            aria-label="Enhanced dictation download"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            {...(fraction == null ? {} : { "aria-valuenow": Math.round(fraction * 100) })}
+          >
+            <span
+              className="update-progress-fill"
+              style={fraction == null ? undefined : { transform: `scaleX(${fraction})` }}
+            />
+          </div>
+        </>
       ) : null}
     </GeneralSection>
   );

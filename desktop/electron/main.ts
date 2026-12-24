@@ -70,8 +70,13 @@ import {
 } from "./scheduledNotifications.js";
 import { draftStatus, generateDraftReply, generateSummary } from "./appleIntelligence.js";
 import {
+  bindDictationModelBroadcast,
+  cancelDictationModelDownload,
+  dictationModelStatus,
   dictationStatus,
+  downloadDictationModel,
   installDictationPermissions,
+  removeDictationModel,
   startDictation,
   stopDictation,
   writeDictationPcm,
@@ -1172,6 +1177,15 @@ function registerIpc() {
     stopDictation();
   });
   ipcMain.on("z8l:dictation-audio", (_event, payload: unknown) => writeDictationPcm(payload));
+  ipcMain.handle("z8l:dictation-model-status", () => dictationModelStatus());
+  ipcMain.handle("z8l:dictation-model-download", () => downloadDictationModel());
+  ipcMain.handle("z8l:dictation-model-cancel", () => cancelDictationModelDownload());
+  ipcMain.handle("z8l:dictation-model-remove", () => removeDictationModel());
+  bindDictationModelBroadcast((status) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send("z8l:dictation-model", status);
+    }
+  });
   ipcMain.handle("z8l:summary", (_event, payload: unknown) => {
     const body = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
     const request: SummaryRequest = {

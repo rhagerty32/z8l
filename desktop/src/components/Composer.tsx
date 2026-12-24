@@ -2103,6 +2103,7 @@ export function Composer({
           text={dictation.transcript.text}
           stable={dictation.transcript.stable}
           levelsRef={dictation.levelsRef}
+          downloadHint={dictation.downloadHint}
         />
       ) : null}
       <div className="composer-card">

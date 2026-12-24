@@ -1,7 +1,20 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
-import { systemPreferences, type Session } from "electron";
+import { net, systemPreferences, type Session } from "electron";
 import { helperBinary } from "./config.js";
+import { userDataDir } from "./paths.js";
+import { parakeetModelCacheDir } from "./dictationModels.js";
+import {
+  getDictationModelManager,
+  type DictationModelProgress,
+} from "./dictationModelManager.js";
+import {
+  dictationEngineLabel,
+  parakeetDownloadLabel,
+  selectDictationEngine,
+  shouldStartParakeetDownload,
+  type DictationEngineName,
+} from "./dictationEngine.js";
 import {
   encodeEndFrame,
   encodePcmFrame,
@@ -21,6 +34,12 @@ export type DictationUiEvent =
 
 export type DictationStart = { ok: true } | { ok: false; help: string };
 
+export type DictationModelStatus = DictationModelProgress & {
+  engine: DictationEngineName;
+  engineLabel: string;
+  downloadLabel: string | null;
+};
+
 const MISSING =
   "On-device dictation is not built. Run npm run build:speech. This needs Xcode on this Mac.";
 
@@ -30,6 +49,10 @@ let allowMicrophone = false;
 let killTimer: ReturnType<typeof setTimeout> | null = null;
 let stdout = "";
 let closing = false;
+let sessionEngine: DictationEngineName = "apple";
+let sessionReady = false;
+let parakeetStartFailed = false;
+let modelBroadcast: ((status: DictationModelStatus) => void) | null = null;
 
 export function dictationMicrophoneOpen(): boolean {
   return allowMicrophone;
@@ -49,8 +72,78 @@ export function installDictationPermissions(ses: Session) {
   });
 }
 
+export function bindDictationModelBroadcast(send: (status: DictationModelStatus) => void) {
+  modelBroadcast = send;
+}
+
 function helperPath(): string {
   return helperBinary("z8l-speech");
+}
+
+function modelManager() {
+  return getDictationModelManager(parakeetModelCacheDir(userDataDir()), (progress) => {
+    modelBroadcast?.(decorateModelStatus(progress));
+  });
+}
+
+function decorateModelStatus(progress: DictationModelProgress): DictationModelStatus {
+  const choice = selectDictationEngine({
+    modelState: progress.state,
+    parakeetStartFailed,
+  });
+  return {
+    ...progress,
+    engine: choice.engine,
+    engineLabel: dictationEngineLabel(choice.engine),
+    downloadLabel:
+      progress.state === "downloading" || progress.state === "verifying"
+        ? parakeetDownloadLabel(progress.state === "verifying" ? 100 : progress.percent)
+        : null,
+  };
+}
+
+export async function dictationModelStatus(): Promise<DictationModelStatus> {
+  const manager = modelManager();
+  const progress = await manager.refresh();
+  return decorateModelStatus(progress);
+}
+
+export async function downloadDictationModel(): Promise<DictationModelStatus> {
+  const manager = modelManager();
+  try {
+    await manager.ensureDownloaded();
+  } catch {
+    /* status carries the error */
+  }
+  return decorateModelStatus(manager.snapshot());
+}
+
+export async function cancelDictationModelDownload(): Promise<DictationModelStatus> {
+  const manager = modelManager();
+  manager.cancel();
+  return decorateModelStatus(manager.snapshot());
+}
+
+export async function removeDictationModel(): Promise<DictationModelStatus> {
+  const manager = modelManager();
+  const progress = await manager.remove();
+  parakeetStartFailed = false;
+  return decorateModelStatus(progress);
+}
+
+function maybeStartBackgroundDownload() {
+  const manager = modelManager();
+  const progress = manager.snapshot();
+  if (
+    !shouldStartParakeetDownload({
+      modelState: progress.state,
+      online: net.isOnline(),
+      failedRecently: manager.failedRecently(),
+    })
+  ) {
+    return;
+  }
+  void manager.ensureDownloaded().catch(() => undefined);
 }
 
 function clearKillTimer() {
@@ -63,6 +156,7 @@ export function stopDictation() {
   const current = child;
   allowMicrophone = false;
   closing = true;
+  sessionReady = false;
   if (!current) return;
   child = null;
   clearKillTimer();
@@ -111,10 +205,111 @@ async function microphoneAllowed(): Promise<DictationStart> {
   return { ok: true };
 }
 
+function helperArgs(engine: DictationEngineName): string[] {
+  if (engine !== "parakeet") return [];
+  return ["--engine", "parakeet", "--model-dir", modelManager().modelDir()];
+}
+
+function attachHelper(proc: ChildProcessWithoutNullStreams, send: (event: DictationUiEvent) => void) {
+  proc.stdin.on("error", () => undefined);
+  proc.stdout.setEncoding("utf8");
+  proc.stdout.on("data", (chunk: string) => {
+    if (child !== proc) return;
+    stdout += chunk;
+    const lines = stdout.split("\n");
+    stdout = lines.pop() ?? "";
+    for (const line of lines) {
+      const event = parseDictationLine(line);
+      if (!event || child !== proc) continue;
+      if (event.type === "fallback" || (event.type === "error" && sessionEngine === "parakeet" && !sessionReady)) {
+        fallbackToApple(send);
+        continue;
+      }
+      if (event.type === "result") {
+        const next = foldDictation(fold, event.text, event.final);
+        fold = next.state;
+        send({ type: "update", text: next.text, stable: next.state.stable });
+        continue;
+      }
+      if (event.type === "ready") sessionReady = true;
+      send(event);
+    }
+  });
+  proc.stderr.on("data", () => undefined);
+  proc.on("error", () => {
+    if (child !== proc) return;
+    if (sessionEngine === "parakeet" && !sessionReady) {
+      fallbackToApple(send);
+      return;
+    }
+    allowMicrophone = false;
+    child = null;
+    send({ type: "error", message: MISSING });
+    send({ type: "end" });
+  });
+  proc.on("close", (code, signal) => {
+    clearKillTimer();
+    if (child !== proc) return;
+    if (sessionEngine === "parakeet" && !sessionReady && !closing) {
+      fallbackToApple(send);
+      return;
+    }
+    const unexpected = !closing && (Boolean(signal) || (code != null && code !== 0));
+    allowMicrophone = false;
+    child = null;
+    if (unexpected) send({ type: "error", message: "Dictation stopped unexpectedly." });
+    send({ type: "end" });
+  });
+}
+
+function spawnEngine(engine: DictationEngineName, send: (event: DictationUiEvent) => void): boolean {
+  const bin = helperPath();
+  if (!fs.existsSync(bin)) return false;
+  fold = { stable: "" };
+  stdout = "";
+  sessionEngine = engine;
+  sessionReady = false;
+  const proc = spawn(bin, helperArgs(engine), { stdio: ["pipe", "pipe", "pipe"] });
+  child = proc;
+  attachHelper(proc, send);
+  return true;
+}
+
+function fallbackToApple(send: (event: DictationUiEvent) => void) {
+  parakeetStartFailed = true;
+  const current = child;
+  child = null;
+  sessionReady = false;
+  if (current) {
+    try {
+      current.kill("SIGKILL");
+    } catch {
+      /* already gone */
+    }
+  }
+  if (closing) return;
+  send({ type: "phase", message: "Using Apple Speech…" });
+  if (!spawnEngine("apple", send)) {
+    allowMicrophone = false;
+    send({ type: "error", message: MISSING });
+    send({ type: "end" });
+  }
+}
+
 export async function dictationStatus(): Promise<DictationStatus> {
   if (process.platform !== "darwin") return { available: false, help: "Dictation runs on macOS." };
   const bin = helperPath();
   if (!fs.existsSync(bin)) return { available: false, help: MISSING };
+  const model = await dictationModelStatus();
+  const apple = await appleSpeechStatus(bin);
+  if (apple.available) return apple;
+  if (model.state === "ready") {
+    return { available: true, help: "Dictation stays on this Mac." };
+  }
+  return apple;
+}
+
+function appleSpeechStatus(bin: string): Promise<DictationStatus> {
   return new Promise((resolve) => {
     const proc = spawn(bin, ["--status"], { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
@@ -162,47 +357,21 @@ export async function startDictation(send: (event: DictationUiEvent) => void): P
   const mic = await microphoneAllowed();
   if (!mic.ok) return mic;
 
-  fold = { stable: "" };
-  stdout = "";
   allowMicrophone = true;
   closing = false;
-  const proc = spawn(bin, [], { stdio: ["pipe", "pipe", "pipe"] });
-  child = proc;
-  proc.stdin.on("error", () => undefined);
-  proc.stdout.setEncoding("utf8");
-  proc.stdout.on("data", (chunk: string) => {
-    if (child !== proc) return;
-    stdout += chunk;
-    const lines = stdout.split("\n");
-    stdout = lines.pop() ?? "";
-    for (const line of lines) {
-      const event = parseDictationLine(line);
-      if (!event || child !== proc) continue;
-      if (event.type === "result") {
-        const next = foldDictation(fold, event.text, event.final);
-        fold = next.state;
-        send({ type: "update", text: next.text, stable: next.state.stable });
-        continue;
-      }
-      send(event);
-    }
-  });
-  proc.stderr.on("data", () => undefined);
-  proc.on("error", () => {
-    if (child !== proc) return;
+  parakeetStartFailed = false;
+
+  const manager = modelManager();
+  const model = await manager.refresh();
+  const choice = selectDictationEngine({ modelState: model.state, parakeetStartFailed });
+  if (choice.engine === "apple") maybeStartBackgroundDownload();
+  if (model.state === "downloading" || model.state === "verifying") {
+    send({ type: "phase", message: parakeetDownloadLabel(model.percent) });
+  }
+
+  if (!spawnEngine(choice.engine, send)) {
     allowMicrophone = false;
-    child = null;
-    send({ type: "error", message: MISSING });
-    send({ type: "end" });
-  });
-  proc.on("close", (code, signal) => {
-    clearKillTimer();
-    if (child !== proc) return;
-    const unexpected = !closing && (Boolean(signal) || (code != null && code !== 0));
-    allowMicrophone = false;
-    child = null;
-    if (unexpected) send({ type: "error", message: "Dictation stopped unexpectedly." });
-    send({ type: "end" });
-  });
+    return { ok: false, help: MISSING };
+  }
   return { ok: true };
 }

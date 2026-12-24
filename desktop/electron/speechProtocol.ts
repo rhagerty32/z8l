@@ -4,6 +4,7 @@ export type DictationLine =
   | { type: "phase"; message: string }
   | { type: "result"; text: string; final: boolean }
   | { type: "error"; message: string }
+  | { type: "fallback"; message: string }
   | { type: "end" };
 
 export type DictationFold = { stable: string };
@@ -37,6 +38,7 @@ export function parseDictationLine(line: string): DictationLine | null {
   if (raw.type === "ready" || raw.type === "end") return { type: raw.type };
   if (raw.type === "phase" && typeof raw.message === "string") return { type: "phase", message: raw.message };
   if (raw.type === "error" && typeof raw.message === "string") return { type: "error", message: raw.message };
+  if (raw.type === "fallback" && typeof raw.message === "string") return { type: "fallback", message: raw.message };
   if (raw.type === "result" && typeof raw.text === "string" && typeof raw.final === "boolean") {
     return { type: "result", text: raw.text, final: raw.final };
   }

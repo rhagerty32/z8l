@@ -10,6 +10,7 @@ export default defineConfig({
     "import.meta.env.Z8L_UI_PREVIEW": JSON.stringify(
       process.env.Z8L_UI_PREVIEW === "1" || process.env.Z8L_UI_PREVIEW?.toLowerCase() === "true",
     ),
+    "import.meta.env.VITE_Z8L_VERSION": JSON.stringify(process.env.npm_package_version ?? "0.0.0"),
   },
   resolve: {
     alias: {

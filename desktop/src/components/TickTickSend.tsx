@@ -11,6 +11,7 @@ import { ticktickRespondTitle, ticktickSenderName, ticktickTaskContent, ticktick
 import { DayWhenField, type DayWhenFieldHandle } from "./ScheduleCalendar";
 import type { Conversation, Message } from "../types";
 import { isUiPreviewEnv } from "../uiPreview";
+import { capturePluginUsed } from "../lib/posthog";
 
 type TickTickTag = { name: string; label: string; color: string };
 
@@ -186,6 +187,7 @@ export function TickTickPopover({
         tags: selectedTags,
       });
       if (!result) throw new Error("TickTick needs the Electron app.");
+      capturePluginUsed("ticktick");
       finish(result.title);
     } catch (err) {
       setPhase("idle");

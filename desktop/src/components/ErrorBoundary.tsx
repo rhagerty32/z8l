@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { desktopAPI } from "../desktopApi";
+import { captureAnalyticsException } from "../lib/posthog";
 
 type Props = { children: ReactNode; /** Compact inline fallback for one view/plugin, not the whole window. */ label?: string };
 type State = { error: Error | null };
@@ -66,6 +67,11 @@ export class ErrorBoundary extends Component<Props, State> {
       });
     } catch {
       /* reporting must never break the fallback UI */
+    }
+    try {
+      captureAnalyticsException(error, { source: this.props.label ?? "App" });
+    } catch {
+      /* analytics must never break the fallback UI */
     }
   }
 

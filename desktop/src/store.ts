@@ -23,6 +23,14 @@ import { clearReplyReminder, setReplyReminder, takeDueReplyReminders } from "./r
 import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type QueuedSendRecord, type SendMailPayload, type SendResultEvent, type SyncPart, type WriteFailure, type WriteFailureOp } from "./desktopApi";
 import { profileEnabled, profileGmailSwitch, profileNote } from "./profile";
 import { applyDockBadge, beginSearchResultsLayout, endSearchResultsLayout, getAppPrefs, isThreadMuted, setThreadMuted, subscribeAppPrefs } from "./appPrefs";
+import {
+  captureMailArchived,
+  captureMailSent,
+  captureMailSnoozed,
+  capturePluginUsed,
+  captureSearchPerformed,
+  captureThreadOpened,
+} from "./lib/posthog";
 import { readLayoutMode } from "./verticalLayout";
 import { noteThreadOpened } from "./replyFocus";
 import { OtpAutoArchiveScheduler } from "./otpAutoArchive.ts";
@@ -4124,6 +4132,7 @@ export function actions() {
     },
 
     selectConversation(id: string, options?: { immediate?: boolean }) {
+      const openedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
       retainForwardNav(id);
       if (openStoredComposeDraft(id)) return;
       endSearchResultsLayout();
@@ -4166,6 +4175,12 @@ export function actions() {
       // A mouse swipe is not a click. The fork animation can drop that update, so history applies now.
       if (state.spacesOpen || options?.immediate) applySelection();
       else runWithForkTransition(from, to, applySelection);
+      if (id !== previousID || state.composing) {
+        captureThreadOpened({
+          duration_ms: (typeof performance !== "undefined" ? performance.now() : Date.now()) - openedAt,
+          source: state.search.trim() ? "search" : "inbox",
+        });
+      }
       if (clearID) markReadNow([clearID]);
       if (to?.unread) dismissConversationNotification(id);
       if (showsMail(state) && !threadBodyReady(openedMessages)) void desktopAPI()?.hydrateThread(id);
@@ -4322,6 +4337,7 @@ export function actions() {
     searchGmail(query: string) {
       const trimmed = query.trim();
       if (!trimmed) return;
+      captureSearchPerformed();
       // A pasted local DB UUID resolves against the local store only;
       // Gmail and the text index have nothing to add and would empty the list.
       if (uuidSearchQuery(trimmed)) {
@@ -5368,6 +5384,7 @@ export function actions() {
       }
       const snap = captureSelection();
       applyArchiveMove(id);
+      captureMailArchived();
       dismissConversationNotification(id);
       recordMailboxUndo(
         {
@@ -5715,6 +5732,7 @@ export function actions() {
       const previous = getSnoozedUntil(id);
       const snap = captureSelection();
       setSnoozeUntil(id, until);
+      captureMailSnoozed();
       void desktopAPI()?.syncThreadTag?.(id, "snoozed", true);
       pushSnoozeNotification(id);
       if (state.selectedID === id || layoutHasID(state.threadLayout, id)) {
@@ -7297,17 +7315,19 @@ function logHubSpotSend(args: {
 }) {
   const associations = args.associations ?? takeHubSpotAssociations(args.draftId);
   if (!associations.length) return;
-  void desktopAPI()
-    ?.hubspotLogEmail?.({
-      subject: args.subject,
-      text: editorPlainText(args.html),
-      html: args.html,
-      from: args.from,
-      to: args.to,
-      cc: args.cc,
-      bcc: args.bcc,
-      associations: associations.map((item) => ({ kind: item.kind, id: item.id })),
-    })
+  const hubspotLog = desktopAPI()?.hubspotLogEmail;
+  if (!hubspotLog) return;
+  void hubspotLog({
+    subject: args.subject,
+    text: editorPlainText(args.html),
+    html: args.html,
+    from: args.from,
+    to: args.to,
+    cc: args.cc,
+    bcc: args.bcc,
+    associations: associations.map((item) => ({ kind: item.kind, id: item.id })),
+  })
+    .then(() => capturePluginUsed("hubspot"))
     .catch((error: unknown) => {
       console.warn("[z8l] HubSpot log failed", error);
     });
@@ -7316,8 +7336,10 @@ function logHubSpotSend(args: {
 function logGoHighLevelSend(args: { subject: string; html: string; to: string[] }) {
   const gohighlevel = getGoHighLevel();
   if (!gohighlevel.configured || !gohighlevel.logOnSend || !args.to.length) return;
-  void desktopAPI()
-    ?.gohighlevelLogEmail?.({ subject: args.subject, text: editorPlainText(args.html), to: args.to })
+  const gohighlevelLog = desktopAPI()?.gohighlevelLogEmail;
+  if (!gohighlevelLog) return;
+  void gohighlevelLog({ subject: args.subject, text: editorPlainText(args.html), to: args.to })
+    .then(() => capturePluginUsed("gohighlevel"))
     .catch((error: unknown) => {
       console.warn("[z8l] GoHighLevel log failed", error);
     });
@@ -7374,6 +7396,7 @@ function fireGmailSend(
         payload.kind === "new",
       );
       hooks.onSuccess?.(result.conversationID);
+      captureMailSent();
       if (!getState().uiPreview) void recordSuccessfulSend();
     })
     .catch((error: unknown) => {

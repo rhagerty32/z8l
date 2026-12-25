@@ -21,10 +21,15 @@ export function mergeUndoEntries(entries: UndoEntry[]): UndoEntry | null {
   if (entries.length === 1) return { ...entries[0], count };
   const label = entries.every((entry) => entry.label === entries[0]!.label) ? entries[0]!.label : "Updated";
   const keys = entries.map((entry) => entry.key).filter((key): key is string => Boolean(key));
+  const ttlMs = entries.reduce<number | undefined>(
+    (max, entry) => (entry.ttlMs == null ? max : Math.max(max ?? 0, entry.ttlMs)),
+    undefined,
+  );
   return {
     key: keys.length === 1 ? keys[0] : undefined,
     label,
     count,
+    ttlMs,
     silent: entries.every((entry) => entry.silent),
     undo() {
       for (let i = entries.length - 1; i >= 0; i -= 1) entries[i]!.undo();

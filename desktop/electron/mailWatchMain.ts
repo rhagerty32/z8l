@@ -5,7 +5,8 @@ import path from "node:path";
 import { app, clipboard, Notification } from "electron";
 import { otpCodeInNotice, otpCopiedBody } from "./otpNotice.js";
 import { googleConfig } from "./config.js";
-import { GmailAPIClient, GmailAPIError } from "./gmailApi.js";
+import { GmailAPIClient, GmailAPIError, GmailHistoryTooLargeError } from "./gmailApi.js";
+import { writeFileAtomic } from "./atomicFile.js";
 import {
   MAIL_WATCH_MAX_BANNERS,
   MAIL_WATCH_POLL_MS,
@@ -15,6 +16,7 @@ import {
   headerValue,
   mailWatchExpiryPlan,
   mailWatchHistoryExpired,
+  newestBannerIDs,
   parseFrom,
   parseMailWatchPrefs,
   parseMailWatchState,
@@ -98,7 +100,7 @@ export function readMailWatchPrefs(): MailWatchPrefs {
 
 export function writeMailWatchPrefs(prefs: MailWatchPrefs): void {
   fs.mkdirSync(userDataDir(), { recursive: true });
-  fs.writeFileSync(prefsFile(), JSON.stringify(parseMailWatchPrefs(prefs)), { mode: 0o600 });
+  writeFileAtomic(prefsFile(), JSON.stringify(parseMailWatchPrefs(prefs)), 0o600);
 }
 
 function readState(): MailWatchState {
@@ -107,7 +109,7 @@ function readState(): MailWatchState {
 
 function writeState(state: MailWatchState): void {
   fs.mkdirSync(userDataDir(), { recursive: true });
-  fs.writeFileSync(stateFile(), JSON.stringify(state), { mode: 0o600 });
+  writeFileAtomic(stateFile(), JSON.stringify(state), 0o600);
 }
 
 export function writeAppPresence(): void {
@@ -246,13 +248,13 @@ async function pollOnce(postBanners: boolean): Promise<void> {
   try {
     delta = await client.history(start);
   } catch (error) {
-    if (error instanceof GmailAPIError && mailWatchHistoryExpired(error)) {
+    if (error instanceof GmailHistoryTooLargeError || (error instanceof GmailAPIError && mailWatchHistoryExpired(error))) {
       await recoverExpiredHistory(client, email, prefs, state, postBanners);
       return;
     }
     throw error;
   }
-  const posted = await postAddedNotices(client, addedMessageIDs(delta.records), email, prefs, postBanners);
+  const posted = await postAddedNotices(client, newestBannerIDs(addedMessageIDs(delta.records), MAIL_WATCH_MAX_BANNERS * 4), email, prefs, postBanners);
   if (delta.historyId) {
     state.historyByEmail[email] = delta.historyId;
     writeState(state);
@@ -302,16 +304,25 @@ async function postAddedNotices(
   postBanners: boolean,
 ): Promise<number> {
   const mutedThreads = new Set(prefs.mutedThreadIDs);
+  const banneredThreads = new Set<string>();
   let posted = 0;
+  let copiedCode = false;
   for (const messageID of messageIDs) {
     if (posted >= MAIL_WATCH_MAX_BANNERS) break;
     let message: Awaited<ReturnType<GmailAPIClient["messageNotice"]>>;
     try {
       message = await client.messageNotice(messageID);
     } catch (error) {
-      if (error instanceof GmailAPIError && error.isNotFound) continue;
-      throw error;
+      // One poison message must not block the cursor (and re-banner every
+      // poll) forever. Skip it; the cursor still advances past the delta.
+      if (!(error instanceof GmailAPIError && error.isNotFound)) {
+        log(`notice fetch failed, skipping: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      continue;
     }
+    // One banner per thread: ids arrive newest first, so the first message
+    // seen for a thread is its newest.
+    if (message.threadId && banneredThreads.has(message.threadId)) continue;
     if (shouldSkipLabels(message.labelIds, prefs.skipLabelIds)) continue;
     const threadID = message.threadId ?? "";
     if (threadID && mutedThreads.has(threadID)) continue;
@@ -323,11 +334,17 @@ async function postAddedNotices(
     const threadRef = threadID ? notificationThreadRef(email, threadID) : "";
     const snippet = (message.snippet ?? "").replace(/\s+/g, " ").trim();
     const code = otpCodeInNotice(subject, snippet);
-    if (code) clipboard.writeText(code);
+    // Newest code wins the clipboard; older codes in the same burst do not
+    // overwrite it.
+    if (code && !copiedCode) {
+      clipboard.writeText(code);
+      copiedCode = true;
+    }
     if (!postBanners) {
       if (code) log("copied a sign-in code");
       continue;
     }
+    if (threadID) banneredThreads.add(threadID);
     postBanner(from.name || from.email, subject, code ? otpCopiedBody(code) : snippet, threadRef);
     posted += 1;
   }

@@ -57,7 +57,14 @@ export function otpCodeInNotice(...parts: Array<string | undefined>): string | n
   return found.code || null;
 }
 
-/** The sign-in code in a thread, from the newest incoming message. The preview is the fallback. */
+/**
+ * The sign-in code in a thread, from its newest message only. The preview is
+ * the fallback when no messages are loaded. An older code must not win once
+ * the thread has moved on: a human reply (or the user's own reply) after a
+ * code means the thread is ordinary mail again, and copying or auto-archiving
+ * it on the strength of the old code is wrong. Drafts do not count as the
+ * newest message; they have not been sent.
+ */
 export function otpCodeForThread(
   subject: string | undefined,
   messages: Array<{ body?: string; fromSelf?: boolean; isDraft?: boolean }> | undefined,
@@ -66,9 +73,9 @@ export function otpCodeForThread(
   if (messages && messages.length > 0) {
     for (let i = messages.length - 1; i >= 0; i--) {
       const message = messages[i];
-      if (!message || message.fromSelf || message.isDraft) continue;
-      const code = otpCodeInNotice(subject, message.body);
-      if (code) return code;
+      if (!message || message.isDraft) continue;
+      if (message.fromSelf) return null;
+      return otpCodeInNotice(subject, message.body);
     }
     return null;
   }

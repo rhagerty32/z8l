@@ -1,5 +1,6 @@
 import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, type IpcMainInvokeEvent, type NativeImage, type WebContents } from "electron";
 import fs from "node:fs";
+import { createStartupTimer } from "./startupMarks.js";
 import os from "node:os";
 import { AttachmentFileDragStore, decodeAttachmentDataURL } from "./attachmentFileDrag.js";
 import { downloadPathAllowed, isSilentDownloadURL, resolveDownloadDir, uniqueSavePath } from "./downloadSave.js";
@@ -194,6 +195,19 @@ import type { FetchAttachmentPayload, GmailDraftSave, ScheduleMailPayload, SendM
 
 const APP_NAME = "z8l";
 app.setName(APP_NAME);
+// One UI process per userData directory. Dev and installed builds share
+// the hardcoded userData path, so two UI copies would share mail.sqlite,
+// tokens, and both outboxes: duplicate queued sends and diff-baseline
+// fights. The quit-time mail watcher is exempt (it must run alongside,
+// and after, the UI), as is UI preview with its dummy data.
+const singleInstanceExempt =
+  process.argv.includes("--mailwatch") || process.env.Z8L_UI_PREVIEW === "1";
+const gotSingleInstanceLock = singleInstanceExempt || app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else if (!singleInstanceExempt) {
+  app.on("second-instance", () => showMainWindow());
+}
 app.setAboutPanelOptions({ applicationName: APP_NAME });
 if (process.platform === "win32") app.setAppUserModelId("app.z8l.desktop");
 process.title = APP_NAME;
@@ -1804,7 +1818,11 @@ try {
 }
 
 
+const startup = createStartupTimer();
+
 app.whenReady().then(() => {
+  if (!gotSingleInstanceLock) return;
+  startup.mark("when-ready");
   if (mailWatchProcess) {
     startMailWatch();
     return;
@@ -1813,8 +1831,6 @@ app.whenReady().then(() => {
   // where macOS ignored the Dock update before launch finished.
   applyDockIcon(undefined, { force: true });
   writeAppPresence();
-  syncMailWatchAgent(readMailWatchPrefs().enabled);
-  preloadFileDragIcons(path.join(app.getPath("temp"), "z8l-drag-icons"));
   stripImageReferrers(session.defaultSession);
   installDictationPermissions(session.defaultSession);
   installSilentDownloads();
@@ -1836,64 +1852,15 @@ app.whenReady().then(() => {
     return net.fetch(pathToFileURL(cached.file).href);
   });
   installAppMenu();
-  bindAppUpdater();
   setContactOverridesPath(contactOverridesPath);
   setContactNotesPath(contactNotesPath);
   migratePluginSecrets();
   registerIpc();
-  startTelemetry();
-  primeNotificationCenter();
-  primeScheduledNotifications(notificationActivationPath(), () => {
-    const watched = takePendingConversationOpen();
-    if (watched) deliverConversationOpen(watched, "mailwatch");
-  });
-  startApns(
-    () => {
-      void syncWorker.poll();
-    },
-    () => syncWorker.syncedHistoryID(),
-  );
-  const syncApnsPresence = () => setApnsPresence(BrowserWindow.getFocusedWindow() != null);
-  app.on("browser-window-focus", () => {
-    syncApnsPresence();
-    syncWorker.setWindowFocused(true);
-    void probeForUpdate();
-  });
-  app.on("browser-window-blur", () => {
-    setTimeout(() => {
-      syncApnsPresence();
-      syncWorker.setWindowFocused(BrowserWindow.getFocusedWindow() != null);
-    }, 0);
-  });
-  bindMailWake({
-    powerMonitor,
-    target: syncWorker,
-  });
-  typing.start();
-  void deviceSyncService().start();
-  syncWorker.restore();
-  startTypingBench();
-  startLocalSearch({ onMailboxChange: (fn) => syncWorker.onMailboxChange(fn), signedInAccount: () => syncWorker.signedInAccount() });
-  syncWorker.onMailboxChange(() => {
-    notificationOpens.mailboxChanged();
-    closeReadMailNotifications(syncWorker.unreadInboxThreadIDs());
-  });
-  syncWorker.onNotificationDismiss((payload) => {
-    const event = parseNotificationDismiss(payload);
-    if (!event) return;
-    dismissThreadNotification(event.threadId);
-    const conversation = syncWorker.conversationForThread(event.threadId);
-    if (conversation) {
-      dismissMailNotifications([conversation.id, event.threadId, `thread:${event.threadId}`]);
-      void cancelMailNotifications([conversation.id, event.threadId, `thread:${event.threadId}`]);
-    }
-    broadcastToWindows("z8l:notification-dismiss", {
-      threadId: event.threadId,
-      unreadCount: event.unreadCount,
-      conversationID: conversation?.id,
-    });
-    syncWorker.syncAfterRemoteDismiss();
-  });
+  // Everything above is what the renderer needs to load and boot: protocols,
+  // session handlers, menu, and IPC. The window is created now so the
+  // renderer parses in parallel with the service setup below, instead of
+  // boot serializing every service before the first window exists.
+  startup.mark("pre-window");
   createWindow();
   // Wired after the first window exists, so a click that launched z8l never opens a second one.
   // Clicks that arrived earlier were held in notifications.ts and run now.
@@ -1933,6 +1900,45 @@ app.whenReady().then(() => {
   void followSnoozeNotificationClick({ includeDelivered: true });
   const watchedAtLaunch = takePendingConversationOpen();
   if (watchedAtLaunch) deliverConversationOpen(watchedAtLaunch, "mailwatch");
+  startup.mark("window-created");
+  const syncApnsPresence = () => setApnsPresence(BrowserWindow.getFocusedWindow() != null);
+  app.on("browser-window-focus", () => {
+    syncApnsPresence();
+    syncWorker.setWindowFocused(true);
+    void probeForUpdate();
+  });
+  app.on("browser-window-blur", () => {
+    setTimeout(() => {
+      syncApnsPresence();
+      syncWorker.setWindowFocused(BrowserWindow.getFocusedWindow() != null);
+    }, 0);
+  });
+  bindMailWake({
+    powerMonitor,
+    target: syncWorker,
+  });
+  syncWorker.restore();
+  syncWorker.onMailboxChange(() => {
+    notificationOpens.mailboxChanged();
+    closeReadMailNotifications(syncWorker.unreadInboxThreadIDs());
+  });
+  syncWorker.onNotificationDismiss((payload) => {
+    const event = parseNotificationDismiss(payload);
+    if (!event) return;
+    dismissThreadNotification(event.threadId);
+    const conversation = syncWorker.conversationForThread(event.threadId);
+    if (conversation) {
+      dismissMailNotifications([conversation.id, event.threadId, `thread:${event.threadId}`]);
+      void cancelMailNotifications([conversation.id, event.threadId, `thread:${event.threadId}`]);
+    }
+    broadcastToWindows("z8l:notification-dismiss", {
+      threadId: event.threadId,
+      unreadCount: event.unreadCount,
+      conversationID: conversation?.id,
+    });
+    syncWorker.syncAfterRemoteDismiss();
+  });
+  startup.mark("restore-done");
   nativeTheme.on("updated", () => {
     const color = chromeBackground();
     for (const win of BrowserWindow.getAllWindows()) win.setBackgroundColor(color);
@@ -1951,6 +1957,31 @@ app.whenReady().then(() => {
       (open.find((win) => win.isFocused()) ?? open[0])?.focus();
     }
     checkNotificationClicks();
+  });
+  // Services the first paint does not need. One tick later, after the
+  // renderer has had the main thread for its boot IPC.
+  setImmediate(() => {
+    syncMailWatchAgent(readMailWatchPrefs().enabled);
+    preloadFileDragIcons(path.join(app.getPath("temp"), "z8l-drag-icons"));
+    bindAppUpdater();
+    startTelemetry();
+    primeNotificationCenter();
+    primeScheduledNotifications(notificationActivationPath(), () => {
+      const watched = takePendingConversationOpen();
+      if (watched) deliverConversationOpen(watched, "mailwatch");
+    });
+    startApns(
+      () => {
+        void syncWorker.poll();
+      },
+      () => syncWorker.syncedHistoryID(),
+    );
+    typing.start();
+    void deviceSyncService().start();
+    startTypingBench();
+    startLocalSearch({ onMailboxChange: (fn) => syncWorker.onMailboxChange(fn), signedInAccount: () => syncWorker.signedInAccount() });
+    startup.mark("deferred-services");
+    startup.report();
   });
 });
 

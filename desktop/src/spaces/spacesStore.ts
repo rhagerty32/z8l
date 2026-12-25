@@ -12,6 +12,12 @@ import { finishHistory, finishLocal, pendingQueries, recordPage, resetBackfill, 
 import { matchSpace, type SpaceSource } from "./spaceMatch";
 import { canSync, liveSpaces, mergeCloud, spaceToRow } from "./spaceCloud";
 import { shouldPullSpacesCloud, SPACES_CLOUD_TTL_MS, type SpacesCloudPullReason } from "./spacesCloudSync";
+import {
+  claimLegacyStorage,
+  localStateAccount,
+  scopedStorageKey,
+  subscribeLocalStateAccount,
+} from "../localStateAccount.ts";
 
 export type SpacesState = {
   loaded: boolean;
@@ -38,6 +44,8 @@ export type SpacesState = {
   metaStamp: Record<string, string>;
   /** Supabase sync for this Google account. "off" when Supabase is not configured or signed out. */
   cloud: SpacesCloudState;
+  /** Last load failure. A failed load is not an empty Spaces table. */
+  loadError: string | null;
 };
 
 export type SpacesCloudState = {
@@ -106,6 +114,7 @@ let state: SpacesState = {
   preview: false,
   dbBytes: 0,
   cloud: { status: "off", lastSyncedAt: null, error: null },
+  loadError: null,
   domainIcons: readStoredIcons(),
   meta: {},
   metaStamp: {},
@@ -154,9 +163,11 @@ export function spaceSource(): SpaceSource {
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+/** A failed load must never persist the empty fallback over the real table. */
+let loadFailed = false;
 
 function persist() {
-  if (state.preview) return;
+  if (state.preview || loadFailed) return;
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveTimer = null;
@@ -167,7 +178,7 @@ function persist() {
       });
     } else {
       try {
-        localStorage.setItem(LOCAL_KEY, JSON.stringify(state.spaces));
+        localStorage.setItem(scopedStorageKey(LOCAL_KEY), JSON.stringify(state.spaces));
       } catch {
         // Storage full or blocked: Spaces still work for this session.
       }
@@ -208,25 +219,27 @@ export async function loadSpaces(): Promise<void> {
   let events: CalendarEvent[] = [];
   let dismissed = false;
   let fetchedAt: number | null = null;
-  if (api?.spacesLoad) {
-    try {
+  try {
+    if (api?.spacesLoad) {
       const snap = await api.spacesLoad();
       spaces = snap.spaces.map(sanitizeSpace).filter((s): s is Space => Boolean(s));
       spaces = recoverFormerSharedSpaces(spaces, snap.formerShared ?? []);
       events = sanitizeEvents(snap.events);
       dismissed = snap.calendarDismissed;
       fetchedAt = snap.eventsFetchedAt;
-    } catch {
-      // fall through with nothing
-    }
-  } else {
-    try {
-      const raw = JSON.parse(localStorage.getItem(LOCAL_KEY) ?? "[]");
+    } else {
+      const raw = JSON.parse(localStorage.getItem(scopedStorageKey(LOCAL_KEY)) ?? "[]");
       spaces = (Array.isArray(raw) ? raw : []).map(sanitizeSpace).filter((s): s is Space => Boolean(s));
-    } catch {
-      spaces = [];
     }
+  } catch (error) {
+    // Load error is not "no Spaces": persisting the empty fallback here
+    // wiped the whole table. Stay unloaded so the next open retries, and
+    // block persist() until a load succeeds.
+    loadFailed = true;
+    set({ loadError: error instanceof Error ? error.message : String(error) });
+    return;
   }
+  loadFailed = false;
   if (state.loaded) return;
   const status = await api?.calendarStatus?.().catch(() => ({ granted: false }));
   const granted = status?.granted ?? false;
@@ -234,6 +247,7 @@ export async function loadSpaces(): Promise<void> {
   spaces = spaces.map((space) => ({ ...space, backfill: resumeStatus(space.backfill) }));
   set({
     loaded: true,
+    loadError: null,
     spaces,
     selectedId: liveSpaces(spaces)[0]?.id ?? null,
     events,
@@ -254,6 +268,29 @@ export async function loadSpaces(): Promise<void> {
   for (const space of liveSpaces(spaces)) if (space.backfill.status === "history") void runHistory(space.id);
   if (granted && (!fetchedAt || Date.now() - fetchedAt > 30 * 60_000)) void refreshCalendar();
 }
+
+// Account switch / sign-out: drop the previous account's Spaces, meta and
+// cloud state instead of syncing them into the next account. The main
+// process Spaces DB itself is not account-scoped yet, so a reload can still
+// surface the same local table; cloud push is guarded by account below.
+subscribeLocalStateAccount((account, previous) => {
+  if (account && !previous) claimLegacyStorage(LOCAL_KEY);
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  loadFailed = false;
+  set({
+    loaded: false,
+    loadError: null,
+    spaces: [],
+    selectedId: null,
+    meta: {},
+    metaStamp: {},
+    events: [],
+    eventsFetchedAt: null,
+    cloud: { status: "off", lastSyncedAt: null, error: null },
+  });
+  if (account) void loadSpaces();
+});
 
 let metaInFlight = false;
 let metaQueued: Conversation[] | null = null;
@@ -554,9 +591,12 @@ export function syncCloud(reason: SpacesCloudPullReason = "manual"): Promise<voi
 
 async function syncOnce(): Promise<void> {
   const api = desktopAPI();
-  if (state.preview || !api?.spacesCloudPull || !api.spacesCloudPush) return;
+  if (state.preview || loadFailed || !api?.spacesCloudPull || !api.spacesCloudPush) return;
+  const account = localStateAccount();
   set({ cloud: { ...state.cloud, status: "syncing", error: null } });
   const pulled = await api.spacesCloudPull().catch((error: unknown) => ({ ok: false as const, error: String(error) }));
+  // Account changed mid-pull: merging/pushing now would cross accounts.
+  if (localStateAccount() !== account) return;
   if (!pulled.ok) {
     const off = "unconfigured" in pulled && pulled.unconfigured;
     const offline = "offline" in pulled && pulled.offline;

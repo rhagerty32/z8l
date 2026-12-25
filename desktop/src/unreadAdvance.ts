@@ -21,9 +21,11 @@ export function readClearsOnNav(input: {
   toUnread: boolean;
   fromID: string | null;
   toID: string | null;
+  /** Selection landed on the folder's first row without the user opening it. */
+  autoLanded?: boolean;
 }): string[] {
   const ids: string[] = [];
-  if (!input.toUnread && input.toID) ids.push(input.toID);
+  if (!input.toUnread && input.toID && !input.autoLanded) ids.push(input.toID);
   if (input.fromUnread && !input.toUnread && input.fromID && input.fromID !== input.toID) {
     ids.push(input.fromID);
   }

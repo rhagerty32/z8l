@@ -71,6 +71,8 @@ export type TodoListContext = {
 
 /** Thread belongs in the To do smart list, including a linger row after reply. */
 export function inTodoList(conversation: Conversation, ctx: TodoListContext): boolean {
+  // A trashed/spammed thread keeps its Gmail label, but it is not a to-do.
+  if (conversation.mailbox === "trash" || conversation.mailbox === "spam") return false;
   const { todoLabelId, lingerId, selectedId } = ctx;
   if (todoLabelId && conversationHasTodo(conversation, todoLabelId)) return true;
   return Boolean(lingerId && selectedId === lingerId && conversation.id === lingerId);

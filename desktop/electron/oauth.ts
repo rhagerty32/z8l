@@ -1,5 +1,5 @@
 import http from "node:http";
-import { timedFetch, OAUTH_FETCH_TIMEOUT_MS } from "./fetchTimeout.js";
+import { timedFetchText, OAUTH_FETCH_TIMEOUT_MS } from "./fetchTimeout.js";
 import { BrowserWindow, session, shell } from "electron";
 import { focusAppAfterAuth } from "./focusApp.js";
 import { googleConfig, googleMissingClientMessage } from "./config.js";
@@ -121,8 +121,11 @@ export async function grantScopes(scopes: string[]): Promise<void> {
   const pkce = makePKCE();
   const state = randomURLSafe();
   // Ask for the scopes already stored plus the new one. prompt=consent issues a new refresh
-  // token, and that token only covers the scopes in this request.
-  const requested = [...new Set([...session.scopes, ...missing])];
+  // token, and that token only covers the scopes in this request. openid/email
+  // are always requested so the consenter's identity can be verified below:
+  // loginHint is only a hint, and picking account B in the consent screen used
+  // to save B's tokens onto A's session, syncing B's mail labelled as A.
+  const requested = [...new Set([...session.scopes, ...missing, "openid", "email"])];
   const { code, redirectUri } = await waitForCode({
     state,
     challenge: pkce.challenge,
@@ -141,7 +144,11 @@ export async function grantScopes(scopes: string[]): Promise<void> {
   if (missing.some((scope) => !nextScopes.includes(scope))) {
     throw new GoogleAuthError("Google did not grant the extra access.");
   }
-  const current = tokenStore.load() ?? session;
+  await verifyConsenter(tokens, session.email);
+  const current = tokenStore.load();
+  if (!current || current.email.toLowerCase() !== session.email.toLowerCase()) {
+    throw new GoogleAuthError("The signed-in account changed during the grant. Nothing was saved.");
+  }
   tokenStore.save({
     ...current,
     accessToken: tokens.access_token,
@@ -176,6 +183,7 @@ export async function pickDriveFolder(): Promise<{ id: string; accessToken: stri
     redirectUri: picked.redirectUri,
     verifier: pkce.verifier,
   });
+  await verifyPickerAccount(tokens.access_token, session.email);
   return { id: picked.id, accessToken: tokens.access_token };
 }
 
@@ -473,7 +481,21 @@ async function exchangeCode(args: {
   return postToken(body);
 }
 
-export async function refreshAccessToken(session: GoogleSession): Promise<GoogleSession> {
+/** One in-flight refresh per account+refresh-token; concurrent callers share it. */
+const refreshFlights = new Map<string, Promise<GoogleSession>>();
+
+export function refreshAccessToken(session: GoogleSession): Promise<GoogleSession> {
+  const key = `${session.email.toLowerCase()}\u0000${session.refreshToken}`;
+  const existing = refreshFlights.get(key);
+  if (existing) return existing;
+  const flight = refreshAccessTokenOnce(session).finally(() => {
+    if (refreshFlights.get(key) === flight) refreshFlights.delete(key);
+  });
+  refreshFlights.set(key, flight);
+  return flight;
+}
+
+async function refreshAccessTokenOnce(session: GoogleSession): Promise<GoogleSession> {
   const clientID = googleConfig.clientID();
   if (!clientID) throw new GoogleAuthError("Google OAuth is not configured.");
   const body = new URLSearchParams({
@@ -484,7 +506,12 @@ export async function refreshAccessToken(session: GoogleSession): Promise<Google
   const secret = googleConfig.clientSecret();
   if (secret) body.set("client_secret", secret);
   const payload = await postToken(body);
-  const latest = tokenStore.load() ?? session;
+  const latest = tokenStore.load();
+  // Signed out (or switched account) while the refresh was in flight: saving
+  // would resurrect the old session over the sign-out.
+  if (!latest || latest.email.toLowerCase() !== session.email.toLowerCase()) {
+    throw new GoogleAuthError("Not signed in with Google.");
+  }
   // A grant can replace the refresh token while this refresh is in flight. Saving the old
   // result would wipe the new scopes and put back an access token that lacks them.
   if (latest.refreshToken && session.refreshToken && latest.refreshToken !== session.refreshToken) {
@@ -513,16 +540,83 @@ export async function validAccessToken(forceRefresh = false): Promise<string> {
 }
 
 async function postToken(body: URLSearchParams): Promise<TokenResponse> {
-  const response = await timedFetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body,
-  }, OAUTH_FETCH_TIMEOUT_MS, "Google sign-in");
-  const text = await response.text();
+  // The body is read inside the deadline. Headers-then-text left a stalled
+  // body hanging every sync at its head (validAccessToken) forever.
+  const response = await timedFetchText(
+    "https://oauth2.googleapis.com/token",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+    },
+    OAUTH_FETCH_TIMEOUT_MS,
+    "Google sign-in",
+  );
   if (!response.ok) {
-    throw new GoogleAuthError(`Google token exchange failed: ${text || response.status}`);
+    throw new GoogleAuthError(`Google token exchange failed: ${response.text || response.status}`);
   }
-  return JSON.parse(text) as TokenResponse;
+  let payload: Partial<TokenResponse>;
+  try {
+    payload = JSON.parse(response.text) as Partial<TokenResponse>;
+  } catch {
+    throw new GoogleAuthError("Google returned an unreadable token response.");
+  }
+  if (
+    typeof payload.access_token !== "string" ||
+    !payload.access_token ||
+    typeof payload.expires_in !== "number" ||
+    !Number.isFinite(payload.expires_in) ||
+    payload.expires_in <= 0
+  ) {
+    throw new GoogleAuthError("Google returned an incomplete token response.");
+  }
+  return payload as TokenResponse;
+}
+
+/**
+ * The account that actually consented must be the signed-in account. Throws
+ * (and the caller saves nothing) on a mismatch or when identity cannot be
+ * verified at all.
+ */
+async function verifyConsenter(tokens: TokenResponse, expectedEmail: string): Promise<void> {
+  const profile = await loadProfile(tokens.access_token, tokens.id_token);
+  if (profile.email.toLowerCase() !== expectedEmail.toLowerCase()) {
+    throw new GoogleAuthError(
+      `That grant was for ${profile.email}, not ${expectedEmail}. Nothing was saved; try again and pick ${expectedEmail}.`,
+    );
+  }
+}
+
+/**
+ * Folder-picker tokens carry only drive.file, so userinfo may not answer.
+ * tokeninfo still names the account when Google returns an email for the
+ * token; a named mismatch is refused, an unnamed token is left to the picker
+ * flow (the folder id it returns is useless to another account's token).
+ */
+async function verifyPickerAccount(accessToken: string, expectedEmail: string): Promise<void> {
+  let email: string | undefined;
+  try {
+    const response = await timedFetchText(
+      "https://oauth2.googleapis.com/tokeninfo",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ access_token: accessToken }),
+      },
+      OAUTH_FETCH_TIMEOUT_MS,
+      "Google profile",
+    );
+    if (response.ok) {
+      email = (JSON.parse(response.text) as { email?: string }).email;
+    }
+  } catch {
+    return;
+  }
+  if (email && email.toLowerCase() !== expectedEmail.toLowerCase()) {
+    throw new GoogleAuthError(
+      `That folder was picked as ${email}, not ${expectedEmail}. Nothing was saved.`,
+    );
+  }
 }
 
 async function loadProfile(
@@ -530,11 +624,14 @@ async function loadProfile(
   idToken?: string,
 ): Promise<{ email: string; name: string; picture?: string }> {
   try {
-    const response = await timedFetch("https://openidconnect.googleapis.com/v1/userinfo", {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    }, OAUTH_FETCH_TIMEOUT_MS, "Google profile");
+    const response = await timedFetchText(
+      "https://openidconnect.googleapis.com/v1/userinfo",
+      { headers: { Authorization: `Bearer ${accessToken}` } },
+      OAUTH_FETCH_TIMEOUT_MS,
+      "Google profile",
+    );
     if (response.ok) {
-      const payload = (await response.json()) as { email?: string; name?: string; picture?: string };
+      const payload = JSON.parse(response.text) as { email?: string; name?: string; picture?: string };
       if (payload.email) {
         return { email: payload.email, name: payload.name ?? payload.email, picture: payload.picture };
       }

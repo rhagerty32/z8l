@@ -50,8 +50,8 @@ export type DeviceSyncDeps = {
   /** safeStorage-backed IO for the identity file (tokenStore pattern). */
   identityIO: SecretFileIO;
   accountEmail(): string | null;
-  /** Apply LWW-winning remote ops through the normal mutation functions. */
-  applyRemoteOps(ops: SyncOp[]): void;
+  /** Apply LWW-winning remote ops; resolves with those that landed. */
+  applyRemoteOps(ops: SyncOp[]): Promise<SyncOp[]>;
   /** Every status change, for IPC broadcast to the renderer. */
   onStatus(status: DeviceSyncStatus): void;
   log?(message: string): void;
@@ -161,6 +161,14 @@ export class DeviceSyncService {
     if (this.started) return;
     this.started = true;
     registerIntentObserver((ops) => this.recordLocalOps(ops));
+    // Ops merged but never claimed (apply failed, or quit mid-apply) are
+    // retried now; the peer's vector already covers them, so it will
+    // not resend.
+    const unclaimed = this.opLog.unclaimedWinners();
+    if (unclaimed.length > 0) {
+      const applied = await this.deps.applyRemoteOps(unclaimed).catch(() => [] as SyncOp[]);
+      this.opLog.claimApplied(applied);
+    }
     if (this.identity.peers().length > 0) await this.ensureListening();
   }
 

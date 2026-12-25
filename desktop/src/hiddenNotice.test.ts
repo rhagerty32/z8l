@@ -36,7 +36,7 @@ test("folding is off by default: hidden categories stay out of Inbox", () => {
   assert.equal(inboxHoldsConversation({ mailbox: "inbox", inboxTab: "primary" }, foldedInboxTabs(prefs)), true);
   assert.equal(skipsHiddenCategory({ mailbox: "inbox", inboxTab: "updates" }, parkedInboxTabs(prefs)), true);
   assert.equal(skipsHiddenCategory({ mailbox: "inbox", inboxTab: "primary" }, parkedInboxTabs(prefs)), false);
-  assert.equal(inboxPrefixKey(foldedInboxTabs(prefs)), "box:tab:primary");
+  assert.equal(inboxPrefixKey(foldedInboxTabs(prefs)), "box:inbox");
   assert.deepEqual(hiddenCategoryLabelIds(parkedInboxTabs(prefs)), ["CATEGORY_SOCIAL", "CATEGORY_UPDATES"]);
 });
 
@@ -55,7 +55,7 @@ test("folding on: hidden category mail lands in Inbox, and archived mail does no
   assert.equal(inboxHoldsConversation({ mailbox: "archive", inboxTab: "updates" }, tabs), false);
   assert.equal(skipsHiddenCategory({ mailbox: "inbox", inboxTab: "updates" }, parkedInboxTabs(prefs)), false);
   assert.equal(inboxPrefixKey(tabs), "box:inbox");
-  assert.equal(inboxPrefixKey([]), "box:tab:primary");
+  assert.equal(inboxPrefixKey([]), "box:inbox");
 });
 
 test("the notice badge subtracts parked unread and keeps folded unread", () => {

@@ -196,6 +196,7 @@ test("a fresh code in the same thread re-arms after the first archive", () => {
       preview: "Your verification code is 771204.",
     }),
   ];
+  tick(60 * 60_000); // an hour passes; the fresh code's timestamp is now real
   observe();
   tick(OTP_AUTO_ARCHIVE_DELAY_MS);
   assert.deepEqual(state.archived, ["t1", "t1"]);
@@ -274,4 +275,27 @@ test("an alphanumeric token is copyable but not auto-archived", () => {
     ),
     false,
   );
+});
+
+test("starred, important, and future-dated code mail never arms", () => {
+  assert.equal(isOtpAutoArchiveEligible(candidate({ starred: true })), false);
+  assert.equal(isOtpAutoArchiveEligible(candidate({ important: true })), false);
+  const h = harness();
+  h.state.conversations = [candidate({ lastMessageAt: "2026-12-20T13:00:00.000Z" })]; // 1h future
+  h.scheduler.observe(h.state.conversations, {});
+  h.tick(OTP_AUTO_ARCHIVE_DELAY_MS + OTP_AUTO_ARCHIVE_RECHECK_MS);
+  assert.deepEqual(h.state.archived, []);
+});
+
+test("a human reply after the code does not archive", () => {
+  const h = harness();
+  h.state.messages = {
+    t1: [
+      { body: "Your verification code is 482193" },
+      { body: "Thanks, that worked — see you at lunch" },
+    ],
+  };
+  h.scheduler.observe(h.state.conversations, h.state.messages);
+  h.tick(OTP_AUTO_ARCHIVE_DELAY_MS);
+  assert.deepEqual(h.state.archived, []);
 });

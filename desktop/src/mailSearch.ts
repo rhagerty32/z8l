@@ -20,7 +20,13 @@ import {
   rfcMessageIdMatches,
 } from "./mailSearchOps.ts";
 
+import { claimLegacyStorage, scopedStorageKey, subscribeLocalStateAccount } from "./localStateAccount.ts";
+
 const RECENT_KEY = "z8l.mailSearchRecent";
+
+subscribeLocalStateAccount((account, previous) => {
+  if (account && !previous) claimLegacyStorage(RECENT_KEY);
+});
 
 export const MAIL_SEARCH_RECENT_LIMIT = 5;
 
@@ -76,13 +82,13 @@ const OPERATOR_HINT: Record<MailOperator, string> = {
   rfc822msgid: "RFC Message-ID",
 };
 
-const IS_VALUES = ["unread", "read", "pinned", "starred", "important"] as const;
+const IS_VALUES = ["unread", "read", "pinned", "starred", "important", "snoozed"] as const;
 const IN_VALUES = ["inbox", "sent", "drafts", "archive", "spam", "trash", "snoozed", "anywhere"] as const;
 
 export function readRecentSearches(): string[] {
   if (typeof localStorage === "undefined") return [];
   try {
-    const raw = localStorage.getItem(RECENT_KEY);
+    const raw = localStorage.getItem(scopedStorageKey(RECENT_KEY));
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
@@ -97,7 +103,7 @@ export function rememberRecentSearch(query: string) {
   if (!trimmed || typeof localStorage === "undefined") return;
   const next = [trimmed, ...readRecentSearches().filter((item) => item !== trimmed)].slice(0, MAIL_SEARCH_RECENT_LIMIT);
   try {
-    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    localStorage.setItem(scopedStorageKey(RECENT_KEY), JSON.stringify(next));
   } catch {
     // Storage can be full or blocked. Search still runs.
   }
@@ -492,43 +498,77 @@ function operatorMatches(
   const needle = value.trim().toLowerCase();
   if (!needle) return false;
   if (op === "from") return addressMatch(messages.map((message) => message.from), scope, needle);
-  if (op === "to") return addressMatch(messages.flatMap((message) => message.toEmails ?? message.recipientEmails), scope, needle);
+  if (op === "to") {
+    return addressMatch(
+      messages.flatMap((message) => {
+        if (message.toEmails && message.toEmails.length > 0) return message.toEmails;
+        const ccBcc = new Set([...(message.ccEmails ?? []), ...(message.bccEmails ?? [])].map((e) => e.toLowerCase()));
+        return message.recipientEmails.filter((email) => !ccBcc.has(email.toLowerCase()));
+      }),
+      scope,
+      needle,
+    );
+  }
   if (op === "cc") return addressMatch(messages.flatMap((message) => message.ccEmails ?? []), scope, needle);
   if (op === "bcc") return addressMatch(messages.flatMap((message) => message.bccEmails ?? []), scope, needle);
-  if (op === "before" || op === "after") {
-    const when = parseSearchDate(needle);
-    if (when === null) return false;
-    const at = Date.parse(conversation.lastMessageAt);
-    return op === "before" ? at < when : at >= when;
-  }
-  if (op === "older_than" || op === "newer_than") {
+  if (op === "before" || op === "after" || op === "older_than" || op === "newer_than") {
+    // Gmail date operators are per message: a thread matches when any
+    // (non-draft) message does, not only when its newest message does.
+    const times = messages
+      .filter((message) => !message.isDraft)
+      .map((message) => Date.parse(message.sentAt))
+      .filter((at) => Number.isFinite(at));
+    if (times.length === 0) {
+      const at = Date.parse(conversation.lastMessageAt);
+      if (Number.isFinite(at)) times.push(at);
+    }
+    if (op === "before" || op === "after") {
+      const when = parseSearchDate(needle);
+      if (when === null) return false;
+      return times.some((at) => (op === "before" ? at < when : at >= when));
+    }
     const ageMs = parseSearchAge(needle);
     if (ageMs === null) return false;
-    const at = Date.parse(conversation.lastMessageAt);
-    return op === "older_than" ? Date.now() - at > ageMs : Date.now() - at <= ageMs;
+    const now = Date.now();
+    return times.some((at) => (op === "older_than" ? now - at > ageMs : now - at <= ageMs));
   }
   if (op === "larger" || op === "smaller") {
     const limit = parseSearchSize(needle);
     if (limit === null) return false;
-    const size = messages.reduce(
-      (sum, message) =>
-        sum + message.body.length + message.attachments.reduce((n, file) => n + (file.byteCount ?? 0), 0),
-      0,
+    // Per message, like Gmail's sizeEstimate — not the whole thread summed.
+    // Body bytes are approximated from the loaded text (UTF-8 length).
+    const sizes = messages.map(
+      (message) =>
+        new TextEncoder().encode(message.body).length +
+        message.attachments.reduce((n, file) => n + (file.byteCount ?? 0), 0),
     );
-    return op === "larger" ? size > limit : size < limit;
+    if (sizes.length === 0) return false;
+    return op === "larger" ? sizes.some((size) => size > limit) : sizes.some((size) => size < limit);
   }
   if (op === "subject") {
     return `${conversation.subject} ${conversation.localTitle ?? ""}`.toLowerCase().includes(needle);
   }
   if (op === "label") {
     const names = (conversation.userLabelIDs ?? []).map((id) => scope.labels.find((label) => label.id === id)?.name ?? "");
-    return names.some((name) => name.toLowerCase().includes(needle));
+    // Gmail label: is a name match, not a substring: label:work must not
+    // match "Network". Nested labels match by full path or leaf name, and
+    // spaces/hyphens/underscores are interchangeable in Gmail's syntax.
+    const norm = (value: string) => value.toLowerCase().replace(/[\s_-]+/g, "-");
+    const want = norm(needle);
+    return names.some((name) => {
+      const full = norm(name);
+      const leaf = full.split("/").at(-1) ?? full;
+      return full === want || leaf === want;
+    });
   }
   if (op === "has") return hasMatch(conversation, messages, needle);
   if (op === "list") return messages.some((message) => listIdMatches(message.listId, needle));
   if (op === "category") {
     const category = normalizeCategory(needle);
     if (!category) return false;
+    // Categories only exist in the inbox. Without this, category:primary
+    // matched every archived/sent/trashed thread (inboxTab null -> primary).
+    if (conversation.mailbox !== "inbox") return false;
     return (conversation.inboxTab ?? "primary") === category;
   }
   if (op === "deliveredto") return messages.some((message) => deliveredToMatches(message.deliveredTo, needle));
@@ -538,7 +578,7 @@ function operatorMatches(
     return Boolean(type) && messages.some((message) => message.attachments.some((file) => fileTypeOf(file) === type));
   }
   if (op === "filename") return messages.some((message) => message.attachments.some((file) => file.filename.toLowerCase().includes(needle)));
-  if (op === "is") return isMatch(conversation, needle);
+  if (op === "is") return isMatch(conversation, needle, scope.snoozed);
   return inMatch(conversation, scope.snoozed, needle);
 }
 
@@ -574,8 +614,9 @@ function hasMatch(conversation: Conversation, messages: Message[], needle: strin
   return false;
 }
 
-function isMatch(conversation: Conversation, needle: string): boolean {
+function isMatch(conversation: Conversation, needle: string, snoozed = false): boolean {
   const id = uniquePrefix(IS_VALUES, needle);
+  if (id === "snoozed") return snoozed;
   if (id === "unread") return conversation.unread;
   if (id === "read") return !conversation.unread;
   if (id === "pinned") return Boolean(conversation.pinnedAt);
@@ -596,7 +637,13 @@ function inMatch(conversation: Conversation, snoozed: boolean, needle: string): 
 export function parseSearchDate(value: string): number | null {
   const match = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/.exec(value.trim());
   if (!match) return null;
-  const at = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).getTime();
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+  // Reject rollovers like 2026/02/31 silently becoming March 3.
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
+  const at = date.getTime();
   return Number.isFinite(at) ? at : null;
 }
 

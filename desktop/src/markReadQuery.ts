@@ -8,7 +8,13 @@ export type MarkReadSweep = {
 };
 
 const CATEGORY: Record<string, { query: string; labelId: string }> = {
-  primary: { query: "is:unread category:primary", labelId: "CATEGORY_PERSONAL" },
+  // Primary is inbox minus the other categories. `category:primary` requires
+  // CATEGORY_PERSONAL, which categories-off accounts and uncategorised inbox
+  // mail do not carry — those threads stayed unread in Gmail.
+  primary: {
+    query: "is:unread in:inbox -category:social -category:promotions -category:updates -category:forums",
+    labelId: "CATEGORY_PERSONAL",
+  },
   social: { query: "is:unread category:social", labelId: "CATEGORY_SOCIAL" },
   promotions: { query: "is:unread category:promotions", labelId: "CATEGORY_PROMOTIONS" },
   updates: { query: "is:unread category:updates", labelId: "CATEGORY_UPDATES" },
@@ -25,11 +31,40 @@ const MAILBOX: Record<string, { query: string; labelId: string }> = {
 
 const LABEL_ID = /^Label_[A-Za-z0-9_-]{1,80}$/;
 
+/** A Gmail label as the renderer knows it: id for badges, name for search. */
+export type MarkReadLabel = { id: string; name: string };
+
+/**
+ * Gmail's `label:` operator takes the display name, never the `Label_123` id.
+ * `label:Label_123` matches nothing, so the sweep cleared the badge locally
+ * while Gmail kept every message unread. Same quoting as autoReadFilter.
+ */
+export function labelSearchTerm(name: string): string | null {
+  const cleaned = name.replace(/"/g, "").trim();
+  if (!cleaned || cleaned.length > 225) return null;
+  if (/^[A-Za-z0-9_./+-]+$/.test(cleaned)) return `label:${cleaned}`;
+  return `label:"${cleaned}"`;
+}
+
+function sweepForLabel(id: string, labels: readonly MarkReadLabel[], fallbackName?: string): MarkReadSweep | null {
+  if (!LABEL_ID.test(id)) return null;
+  const name = labels.find((label) => label.id === id)?.name ?? fallbackName;
+  // Without the name there is no Gmail search that matches this label.
+  // Returning null keeps the badge honest instead of zeroing it on a no-op.
+  if (!name) return null;
+  const term = labelSearchTerm(name);
+  return term ? { query: `is:unread ${term}`, labelIds: [id] } : null;
+}
+
 /**
  * The Gmail search for Mark all as read on this row.
  * Snoozed, Scheduled, and Waiting have no Gmail mailbox, so they stay on the threads stored here.
  */
-export function markReadSweep(nav: Nav, todoLabelId: string | null): MarkReadSweep | null {
+export function markReadSweep(
+  nav: Nav,
+  todoLabelId: string | null,
+  labels: readonly MarkReadLabel[] = [],
+): MarkReadSweep | null {
   if (nav.kind === "tab") {
     const row = CATEGORY[nav.tab];
     return row ? { query: row.query, labelIds: [row.labelId] } : null;
@@ -44,11 +79,11 @@ export function markReadSweep(nav: Nav, todoLabelId: string | null): MarkReadSwe
   if (nav.kind === "all" || nav.kind === "unread") {
     return { query: "is:unread -in:spam -in:trash", labelIds: [] };
   }
-  if (nav.kind === "label" && LABEL_ID.test(nav.id)) {
-    return { query: `is:unread label:${nav.id}`, labelIds: [nav.id] };
-  }
-  if (nav.kind === "todo" && todoLabelId && LABEL_ID.test(todoLabelId)) {
-    return { query: `is:unread label:${todoLabelId}`, labelIds: [todoLabelId] };
+  if (nav.kind === "label") return sweepForLabel(nav.id, labels);
+  if (nav.kind === "todo" && todoLabelId) {
+    // The To do backing label's name is fixed (todo.ts TODO_GMAIL_LABEL_NAME),
+    // so this sweep works even before the label list reaches the caller.
+    return sweepForLabel(todoLabelId, labels, "z8l/To do");
   }
   return null;
 }
@@ -61,6 +96,7 @@ export function markReadSweeps(
   nav: Nav,
   todoLabelId: string | null,
   foldTabs: readonly InboxTab[] = [],
+  labels: readonly MarkReadLabel[] = [],
 ): MarkReadSweep[] {
   if (nav.kind === "tab" && nav.tab === "primary" && foldTabs.length > 0) {
     const folded = HIDDEN_NOTICE_TABS.filter((tab) => foldTabs.includes(tab));
@@ -73,6 +109,6 @@ export function markReadSweeps(
       return row ? [{ query: row.query, labelIds: [row.labelId] }] : [];
     });
   }
-  const one = markReadSweep(nav, todoLabelId);
+  const one = markReadSweep(nav, todoLabelId, labels);
   return one ? [one] : [];
 }

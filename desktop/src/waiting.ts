@@ -5,6 +5,12 @@ import { stripQuotedHistory } from "./emailLayout";
 import { normalizeEmail } from "./teamAlignment";
 import { looksLikeNoReplyNote } from "./waitingNote";
 import type { Conversation, Message } from "./types";
+import {
+  claimLegacyStorage,
+  localStateAccount,
+  scopedStorageKey,
+  subscribeLocalStateAccount,
+} from "./localStateAccount.ts";
 
 /** Waiting on a reply older than this is noise unless the thread is pinned. */
 export const WAITING_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
@@ -31,6 +37,8 @@ const CALENDAR_ACK =
 export type WaitingContext = {
   accountEmail?: string | null;
   googleEmail?: string | null;
+  /** Send-as aliases: mail sent from an alias is still waiting on a reply. */
+  selfEmails?: readonly string[] | null;
   messages: Record<string, Message[]>;
   now?: number;
 };
@@ -39,6 +47,9 @@ export function selfEmailSet(ctx: WaitingContext): Set<string> {
   const emails = new Set<string>();
   if (ctx.accountEmail) emails.add(normalizeEmail(ctx.accountEmail));
   if (ctx.googleEmail) emails.add(normalizeEmail(ctx.googleEmail));
+  for (const email of ctx.selfEmails ?? []) {
+    if (email) emails.add(normalizeEmail(email));
+  }
   return emails;
 }
 
@@ -70,7 +81,13 @@ function looksCalendarAck(conversation: Conversation, last: Message): boolean {
 }
 
 function counterparties(conversation: Conversation, last: Message, selves: Set<string>): string[] {
-  const raw = last.recipientEmails.length > 0 ? last.recipientEmails : conversation.participantEmails;
+  // Cc/Bcc recipients are not who owes the reply. Prefer the To header; when
+  // only the merged recipient list is known, subtract the Cc/Bcc addresses.
+  const ccBcc = new Set([...(last.ccEmails ?? []), ...(last.bccEmails ?? [])].map(normalizeEmail));
+  const raw =
+    last.toEmails && last.toEmails.length > 0
+      ? last.toEmails
+      : last.recipientEmails.filter((email) => !ccBcc.has(normalizeEmail(email)));
   const seen = new Set<string>();
   const out: string[] = [];
   for (const email of raw) {
@@ -80,6 +97,9 @@ function counterparties(conversation: Conversation, last: Message, selves: Set<s
     out.push(key);
   }
   if (out.length > 0) return out;
+  // The message named its recipients and none was a To counterparty (Cc-only
+  // or self-only): participants would resurrect the Cc as who owes a reply.
+  if (last.recipientEmails.length > 0 || (last.toEmails?.length ?? 0) > 0 || ccBcc.size > 0) return out;
   for (const email of conversation.participantEmails) {
     const key = normalizeEmail(email);
     if (!key || selves.has(key) || seen.has(key)) continue;
@@ -92,16 +112,23 @@ function counterparties(conversation: Conversation, last: Message, selves: Set<s
 export type WaitingStatus = "waiting" | "dismissed";
 
 function isWaitingCandidate(conversation: Conversation, ctx: WaitingContext): Message | null {
-  if (conversation.mailbox !== "inbox" && conversation.mailbox !== "sent") return null;
+  // Archived threads still wait on a reply; trash/spam/drafts do not.
+  if (conversation.mailbox !== "inbox" && conversation.mailbox !== "sent" && conversation.mailbox !== "archive") {
+    return null;
+  }
   if (isThreadMuted(conversation.id)) return null;
 
   const stored = ctx.messages[conversation.id] ?? [];
-  const last = stored.at(-1) ?? faceMessages(conversation)[0];
+  // A draft or scheduled send on top is not a sent message yet, and a bare
+  // reaction is not the reply that ends the wait.
+  const last =
+    [...stored].reverse().find((message) => !message.isDraft && !message.scheduledAt && !message.scheduleId && !message.reaction?.emoji) ??
+    faceMessages(conversation).find((message) => !message.isDraft && !message.scheduledAt);
   if (!last) return null;
 
   const selves = selfEmailSet(ctx);
-  if (selves.size === 0) return null;
-  if (!selves.has(normalizeEmail(last.from))) return null;
+  if (selves.size === 0 && !last.fromSelf) return null;
+  if (!last.fromSelf && !selves.has(normalizeEmail(last.from))) return null;
   if (looksCalendarAck(conversation, last)) return null;
   if (looksLikeNoReplyNote(stripQuotedHistory(last.body || last.htmlBody || ""))) return null;
 
@@ -111,7 +138,9 @@ function isWaitingCandidate(conversation: Conversation, ctx: WaitingContext): Me
 
   if (conversation.pinnedAt) return last;
   const now = ctx.now ?? Date.now();
-  const lastAt = new Date(conversation.lastMessageAt).getTime();
+  // The wait started when the sent message went out, not when a later draft
+  // autosave bumped the thread date.
+  const lastAt = new Date(last.sentAt || conversation.lastMessageAt).getTime();
   if (!Number.isFinite(lastAt)) return null;
   if (now - lastAt > WAITING_WINDOW_MS) return null;
   return last;
@@ -134,7 +163,7 @@ let dismissedAt: Record<string, number> = loadDismissed();
 
 function loadDismissed(): Record<string, number> {
   try {
-    const raw = localStorage.getItem(DISMISS_KEY);
+    const raw = localStorage.getItem(scopedStorageKey(DISMISS_KEY));
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object") return {};
@@ -149,8 +178,9 @@ function loadDismissed(): Record<string, number> {
 }
 
 function persistDismissed(next: Record<string, number>) {
+  if (!localStateAccount()) return;
   try {
-    localStorage.setItem(DISMISS_KEY, JSON.stringify(next));
+    localStorage.setItem(scopedStorageKey(DISMISS_KEY), JSON.stringify(next));
   } catch {
     /* ignore */
   }
@@ -159,6 +189,12 @@ function persistDismissed(next: Record<string, number>) {
 function emitDismissed() {
   for (const listener of dismissListeners) listener();
 }
+
+subscribeLocalStateAccount((account, previous) => {
+  if (account && !previous) claimLegacyStorage(DISMISS_KEY);
+  dismissedAt = account ? loadDismissed() : {};
+  emitDismissed();
+});
 
 function commitDismissed(next: Record<string, number>) {
   dismissedAt = next;

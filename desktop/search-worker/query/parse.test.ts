@@ -120,3 +120,21 @@ test("list/category/deliveredto/rfc822msgid/has:drive/is:important/around are re
   assert.equal(around.terms.length, 0);
   assert.equal(around.semantic, false);
 });
+
+test("cc/bcc/date/size operators are renderer post-filters, not literal text", () => {
+  for (const q of ["cc:ops", "bcc:audit", "before:2026/01/31", "after:2026/01/01", "older_than:30d", "newer_than:7d", "larger:10M", "smaller:500K", "-from:maya", "-label:work", "is:snoozed"]) {
+    const parsed = parseQuery(q);
+    assert.equal(parsed.impossible, false, q);
+    assert.equal(parsed.empty, false, q);
+    assert.equal(parsed.terms.length, 0, q);
+  }
+  assert.equal(parseQuery("cc:ops").postFilters.rendererMatch, true);
+  assert.equal(parseQuery("-from:maya").postFilters.rendererMatch, true);
+  assert.equal(parseQuery("is:snoozed").postFilters.snoozed, true);
+});
+
+test("OR and brace groups abstain locally instead of matching literally", () => {
+  assert.equal(parseQuery("invoice OR receipt").impossible, true);
+  assert.equal(parseQuery("{from:a from:b}").impossible, true);
+  assert.equal(parseQuery('"this OR that"').impossible, false);
+});

@@ -255,9 +255,15 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
       state.remoteSearch && state.remoteSearch.query === query
         ? { query: state.remoteSearch.query, exhausted: state.remoteSearch.exhausted }
         : null;
-    const request = loadOlderRequest(state.nav, query, remote, foldedInboxTabs(prefs));
+    const request = loadOlderRequest(
+      state.nav,
+      query,
+      remote,
+      foldedInboxTabs(prefs),
+      resolveTodoLabelId(state.gmailLabels),
+    );
     return request ? JSON.stringify(request) : "";
-  }, [state.nav, state.search, state.remoteSearch, prefs.sidebarItems, prefs.foldHiddenCategories]);
+  }, [state.nav, state.search, state.remoteSearch, state.gmailLabels, prefs.sidebarItems, prefs.foldHiddenCategories]);
   const restIndex = useMemo(() => indexById(rest.map((c) => c.id)), [rest]);
   const rowPeople = useMemo<RowPeople>(
     () => ({ account: state.account, google: state.google, people: state.people }),
@@ -455,7 +461,13 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     state.remoteSearch && state.remoteSearch.query === searchQuery
       ? { query: state.remoteSearch.query, exhausted: state.remoteSearch.exhausted }
       : null;
-  const olderRequest = loadOlderRequest(state.nav, searchQuery, remoteForPage, foldedInboxTabs(prefs));
+  const olderRequest = loadOlderRequest(
+    state.nav,
+    searchQuery,
+    remoteForPage,
+    foldedInboxTabs(prefs),
+    resolveTodoLabelId(state.gmailLabels),
+  );
   const searchLoadingRef = useRef(false);
   searchLoadingRef.current = Boolean(state.remoteSearch?.loading);
   const olderRequestRef = useRef(olderRequest);
@@ -545,7 +557,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
     if (!olderKey) return;
     const request = olderRequestRef.current;
     if (!request || request.kind === "search") return;
-    const prefixKey = listPrefixKey(state.nav, foldedInboxTabs(prefs));
+    const prefixKey = listPrefixKey(state.nav, foldedInboxTabs(prefs), resolveTodoLabelId(state.gmailLabels));
     const have = prefixKey ? (state.listPrefixes?.[prefixKey]?.length ?? 0) : 0;
     const times =
       backfill.mode === "days"

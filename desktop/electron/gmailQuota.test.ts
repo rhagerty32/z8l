@@ -408,7 +408,8 @@ test("every call is charged its method cost", async () => {
     if (url.pathname.endsWith("/threads")) return jsonResponse({ threads: [] });
     if (url.pathname.endsWith("/history")) return jsonResponse({ historyId: "5" });
     if (url.pathname.endsWith("/watch")) return jsonResponse({ historyId: "5", expiration: "1" });
-    return jsonResponse({ id: "t1", messages: [] });
+    if (url.pathname.endsWith("/profile")) return jsonResponse({ emailAddress: "a@b.c", historyId: "5" });
+    return jsonResponse({ id: "t1", messages: [{ id: "m1" }] });
   });
   await clock.settle(client.profile()); // 1
   await clock.settle(client.threadPage({ labelIds: ["INBOX"] })); // 10
@@ -421,7 +422,7 @@ test("every call is charged its method cost", async () => {
 });
 
 test("thread metadata asks for the unsubscribe headers and a trimmed field list", async () => {
-  const { clock, calls, client } = clientWith(() => jsonResponse({ id: "t1", messages: [] }));
+  const { clock, calls, client } = clientWith(() => jsonResponse({ id: "t1", messages: [{ id: "m1" }] }));
   await clock.settle(client.thread("t1", "metadata"));
   const url = calls[0]!.url;
   assert.ok(url.searchParams.getAll("metadataHeaders").includes("List-Unsubscribe"));

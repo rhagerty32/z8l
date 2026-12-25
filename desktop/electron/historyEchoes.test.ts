@@ -51,13 +51,16 @@ test("added and removed are tracked separately", () => {
   assert.equal(echoes.isEcho("added", "other", ["SPAM"], 1500), false);
 });
 
-test("trash uses a wildcard, since the exact label changes are not listed", () => {
+test("there is no wildcard: a trash note suppresses nothing it cannot enumerate", () => {
   const echoes = new WriteEchoes();
   echoes.note(["t1"], ["*"], ["*"], 1000);
   const records: GmailHistoryRecord[] = [
     { labelsAdded: [{ message: ref("m1", "t1"), labelIds: ["TRASH"] }], labelsRemoved: [{ message: ref("m1", "t1"), labelIds: ["INBOX", "UNREAD"] }] },
   ];
-  assert.deepEqual(changedThreadIDs(records, echoes, 2000), []);
+  // Re-reading once is the safe failure; swallowing an external move-to-inbox
+  // for the whole TTL was the bug.
+  assert.deepEqual(changedThreadIDs(records, echoes, 2000), ["t1"]);
+  assert.equal(echoes.size, 0);
 });
 
 test("an echo expires, and an entry with no label list is never treated as one", () => {
@@ -138,4 +141,31 @@ test("countReceivedMessages counts only new incoming mail", async () => {
     2,
   );
   assert.equal(countReceivedMessages([]), 0);
+});
+
+test("an echo is consumed by the batch that matched it; the same change later is external", () => {
+  const echoes = new WriteEchoes();
+  echoes.note(["t1"], [], ["INBOX"], 1000);
+  // One write echoes once per message: both records in the batch suppress.
+  const batch = [removed("m1", "t1", ["INBOX"]), removed("m2", "t1", ["INBOX"])];
+  assert.deepEqual(changedThreadIDs(batch, echoes, 2000), []);
+  // A later external archive of the same thread is re-read, not swallowed.
+  assert.deepEqual(changedThreadIDs([removed("m1", "t1", ["INBOX"])], echoes, 3000), ["t1"]);
+});
+
+test("per-message echoes only suppress the messages the write touched", () => {
+  const echoes = new WriteEchoes();
+  echoes.noteMessages("t1", ["m1"], [], ["UNREAD"], 1000);
+  assert.equal(echoes.isEcho("removed", "t1", ["UNREAD"], 1500, "m1"), true);
+  assert.equal(echoes.isEcho("removed", "t1", ["UNREAD"], 1500, "m2"), false);
+  assert.deepEqual(changedThreadIDs([removed("m2", "t1", ["UNREAD"])], echoes, 1500), ["t1"]);
+  assert.deepEqual(changedThreadIDs([removed("m1", "t1", ["UNREAD"])], echoes, 1600), []);
+});
+
+test("consumeEcho removes only the matched labels", () => {
+  const echoes = new WriteEchoes();
+  echoes.note(["t1"], ["STARRED"], ["INBOX"], 1000);
+  assert.equal(echoes.consumeEcho("removed", "t1", ["INBOX"], 1500), true);
+  assert.equal(echoes.isEcho("removed", "t1", ["INBOX"], 1500), false);
+  assert.equal(echoes.isEcho("added", "t1", ["STARRED"], 1500), true);
 });

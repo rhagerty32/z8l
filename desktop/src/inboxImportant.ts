@@ -1,4 +1,5 @@
 export type ImportantSortRow = {
+  id?: string;
   pinnedAt: string | null;
   unread: boolean;
   important?: boolean;
@@ -29,7 +30,10 @@ export function importantInboxBefore<T extends ImportantSortRow>(
   const aBoost = unreadImportant(a);
   const bBoost = unreadImportant(b);
   if (aBoost !== bBoost) return aBoost;
-  return timeOf(a) > timeOf(b);
+  const at = timeOf(a);
+  const bt = timeOf(b);
+  if (at !== bt) return at > bt;
+  return (a.id ?? "").localeCompare(b.id ?? "") < 0;
 }
 
 export function compareImportantInbox<T extends ImportantSortRow>(

@@ -61,8 +61,11 @@ export type { MailboxAddr } from "./mailAddress.js";
 
 export function mailboxFromLabels(labels: Set<string>): Mailbox | null {
   if (labels.has("TRASH")) return "trash";
-  if (labels.has("SPAM")) return "spam";
+  // SPAM+INBOX is in the Inbox in Gmail (and in Spam). Collapsing it to Spam
+  // hid the thread from the Inbox entirely; Inbox wins the single mailbox,
+  // and `inSpam` on the conversation keeps it admitted to the Spam list.
   if (labels.has("INBOX")) return "inbox";
+  if (labels.has("SPAM")) return "spam";
   if (labels.has("SENT")) return "sent";
   if (labels.has("DRAFT")) return "drafts";
   return "archive";
@@ -94,13 +97,18 @@ export function threadMailboxFromMessageLabels(
   return mailboxFromLabels(active);
 }
 
+/**
+ * Tab for an inbox thread, from the labels of its latest INBOX message (the
+ * caller picks that message; a sent reply carries no category and must not
+ * re-tab the thread). No category label means Primary: Gmail's Primary is
+ * inbox-minus-the-other-categories, including accounts with categories off
+ * and mail Gmail never categorised.
+ */
 export function inboxTabFromLatest(labels: Set<string>, mailbox: Mailbox): InboxTab | null {
   if (mailbox !== "inbox") return null;
   const next = new Set(labels);
-  next.add("INBOX");
   if (next.has("TRASH") || next.has("DRAFT")) return null;
-  if (next.has("SPAM")) return null;
-  if (!next.has("INBOX")) return null;
+  // SPAM+INBOX still tabs by its category (usually none -> Primary).
   if (next.has("CATEGORY_SOCIAL")) return "social";
   if (next.has("CATEGORY_PROMOTIONS")) return "promotions";
   if (next.has("CATEGORY_UPDATES")) return "updates";
@@ -163,24 +171,91 @@ export function normalizeRfcMessageID(raw: string | undefined): string | undefin
   return id || undefined;
 }
 
+/** Charset declared on a part (`Content-Type: text/plain; charset=iso-8859-1`), if any. */
+export function partCharset(part: GmailPayload): string | undefined {
+  const contentType = headerMap(part)["content-type"] ?? part.mimeType ?? "";
+  const match = /charset\s*=\s*"?([^";\s]+)"?/i.exec(contentType);
+  return match?.[1]?.trim().toLowerCase() || undefined;
+}
+
+/**
+ * Decode a Gmail part body in its declared charset. Forcing UTF-8 turned
+ * iso-8859-1 / windows-1252 / shift_jis mail into permanent mojibake (the
+ * stored body is marked complete, so it is never refetched). Unknown or
+ * bogus charsets fall back to UTF-8; a BOM, when present, wins via TextDecoder.
+ */
+export function decodePartText(data: string, charset?: string): string {
+  const bytes = decodeBase64Url(data);
+  if (charset && charset !== "utf-8" && charset !== "utf8") {
+    try {
+      return new TextDecoder(charset).decode(bytes);
+    } catch {
+      /* unknown label: fall through to UTF-8 */
+    }
+  }
+  return bytes.toString("utf8");
+}
+
+function isAttachmentPart(part: GmailPayload): boolean {
+  if (part.filename?.trim()) return true;
+  return headerMap(part)["content-disposition"]?.toLowerCase().includes("attachment") ?? false;
+}
+
 function decodeParts(payload?: GmailPayload): { plain?: string; html?: string } {
   if (!payload) return {};
-  let text: string | undefined;
-  let html: string | undefined;
+  const plainParts: string[] = [];
+  const htmlParts: string[] = [];
   const walk = (part: GmailPayload) => {
-    const mime = (part.mimeType ?? "text/plain").toLowerCase();
+    const mime = (part.mimeType ?? "text/plain").toLowerCase().split(";")[0]!.trim();
     if (mime.startsWith("multipart/")) {
       for (const child of part.parts ?? []) walk(child);
       return;
     }
+    if (mime !== "text/plain" && mime !== "text/html") return;
+    // A .txt/.html attachment is a file, not the letter. Taking it as the body
+    // (it often walks first) hid the real message.
+    if (isAttachmentPart(part)) return;
     const data = part.body?.data;
     if (!data) return;
-    const decoded = decodeBase64UrlText(data);
-    if (mime === "text/plain" && text === undefined) text = decoded;
-    else if (mime === "text/html" && html === undefined) html = decoded;
+    const decoded = decodePartText(data, partCharset(part));
+    if (!decoded) return;
+    const bucket = mime === "text/plain" ? plainParts : htmlParts;
+    // Multipart mail can carry the letter in several text segments; keep them
+    // all instead of only the first. Exact repeats (alternative copies) drop.
+    if (!bucket.includes(decoded)) bucket.push(decoded);
   };
   walk(payload);
-  return { plain: text, html };
+  return {
+    plain: plainParts.length ? plainParts.join("\n\n") : undefined,
+    html: htmlParts.length ? htmlParts.join("\n") : undefined,
+  };
+}
+
+/**
+ * True when the letter itself lives behind an attachmentId (Gmail does this
+ * for large bodies) and no inline copy of that mime type arrived. Such a
+ * message must stay partial: stored as complete with an empty body, opening
+ * the thread would never refetch it.
+ */
+export function bodyBehindAttachmentId(payload?: GmailPayload): boolean {
+  if (!payload) return false;
+  const inline = new Set<string>();
+  const behind = new Set<string>();
+  const walk = (part: GmailPayload) => {
+    const mime = (part.mimeType ?? "").toLowerCase().split(";")[0]!.trim();
+    if (mime.startsWith("multipart/")) {
+      for (const child of part.parts ?? []) walk(child);
+      return;
+    }
+    if (mime !== "text/plain" && mime !== "text/html") return;
+    if (isAttachmentPart(part)) return;
+    if (part.body?.data) inline.add(mime);
+    else if (part.body?.attachmentId) behind.add(mime);
+  };
+  walk(payload);
+  // One inline rendition (plain or html) is a readable letter; only a letter
+  // with no inline rendition at all is missing.
+  return behind.size > 0 && inline.size === 0;
 }
 
 function htmlToText(html: string): string {
@@ -781,7 +856,10 @@ export type MappedMail = {
   conversations: Conversation[];
   messages: Record<string, Message[]>;
   people: Person[];
+  /** Threads Gmail returned with no messages: the local copy is a ghost. */
   droppedConversationIDs: string[];
+  /** Gmail thread ids whose mapping threw. Park and retry; do not delete. */
+  failedThreadIDs: string[];
 };
 
 export function mapThreads(
@@ -793,8 +871,28 @@ export function mapThreads(
   const messages: Record<string, Message[]> = {};
   const people = new Map<string, Person>();
   const dropped: string[] = [];
+  const failed: string[] = [];
+  // Duplicate ids in one batch (overlapping pages, a re-listed thread) used to
+  // produce duplicate conversations that disagreed with SQLite until relaunch.
+  // Last copy wins, at the first copy's position.
+  const unique = new Map<string, GmailThread>();
   for (const thread of threads) {
-    const mapped = mapThread(thread, accountEmail, people, isPartial);
+    if (!thread?.id) continue;
+    unique.set(thread.id, thread);
+  }
+  for (const thread of unique.values()) {
+    let mapped: ReturnType<typeof mapThread>;
+    try {
+      mapped = mapThread(thread, accountEmail, people, isPartial);
+    } catch (error) {
+      // One poison thread must not fail the whole poll identically forever.
+      console.log(
+        `[z8l] map: parking unreadable thread ${thread.id}:`,
+        error instanceof Error ? error.message : error,
+      );
+      failed.push(thread.id);
+      continue;
+    }
     if (!mapped) {
       dropped.push(stableUuid("thread", accountEmail, thread.id));
       continue;
@@ -807,11 +905,35 @@ export function mapThreads(
     messages,
     people: [...people.values()],
     droppedConversationIDs: dropped,
+    failedThreadIDs: failed,
   };
 }
 
 function isHubSpotLoggingBccEmail(email: string): boolean {
   return email.trim().toLowerCase().endsWith("@bcc.hubspot.com");
+}
+
+/**
+ * A message's date, isolated from malformed values. A non-numeric or
+ * out-of-range `internalDate` used to throw in `toISOString()` outside any
+ * per-thread guard, failing every poll identically forever. Fall back to the
+ * Date header, then epoch (stable, sorts first) — never "now", which pinned
+ * the thread to the top and moved on every remap.
+ */
+export function messageSentAtMs(
+  gmail: Pick<GmailMessage, "internalDate">,
+  headers?: Record<string, string>,
+  now = Date.now(),
+): number {
+  const raw = Number(gmail.internalDate);
+  if (Number.isFinite(raw) && raw >= 0 && raw <= 8_640_000_000_000_000) {
+    // internalDate is Gmail's receipt time; far-future values are corrupt
+    // and would pin the thread above all real mail.
+    return raw > now + 48 * 60 * 60 * 1000 ? now : raw;
+  }
+  const header = headers?.date ? Date.parse(headers.date) : NaN;
+  if (Number.isFinite(header) && header >= 0) return Math.min(header, now + 48 * 60 * 60 * 1000);
+  return 0;
 }
 
 function mapThread(
@@ -820,15 +942,26 @@ function mapThread(
   people: Map<string, Person>,
   isPartial: boolean,
 ): { conversation: Conversation; messages: Message[] } | null {
-  const gmailMessages = [...(thread.messages ?? [])].sort(
-    (a, b) => Number(a.internalDate ?? "0") - Number(b.internalDate ?? "0"),
+  // Dedupe by message id (last copy wins), then chronological order with a
+  // malformed date sorting first instead of poisoning the comparator.
+  const byMessageId = new Map<string, GmailMessage>();
+  for (const message of thread.messages ?? []) {
+    if (message?.id) byMessageId.set(message.id, message);
+  }
+  const gmailMessages = [...byMessageId.values()].sort(
+    (a, b) => messageSentAtMs(a) - messageSentAtMs(b),
   );
   if (gmailMessages.length === 0) return null;
   const conversationID = stableUuid("thread", accountEmail, thread.id);
   const mapped: Message[] = [];
   const participants = new Set<string>([accountEmail.toLowerCase()]);
   let subject = "";
-  let unread = false;
+  // Labels that describe the live thread. A trashed copy must not resurrect
+  // its user labels / star / importance / unread onto a thread that also has
+  // live messages; when every message is trashed, the trashed union is the
+  // thread (Trash list still shows its labels and unread state).
+  const anyLive = gmailMessages.some((message) => !(message.labelIds ?? []).includes("TRASH"));
+  const liveLabels = new Set<string>();
   const allLabels = new Set<string>();
 
   for (const gmail of gmailMessages) {
@@ -869,11 +1002,11 @@ function mapThread(
       ...(listId ? { listId } : {}),
       ...(deliveredTo ? { deliveredTo } : {}),
     };
-    for (const label of labels) allLabels.add(label);
-    if (labels.has("UNREAD")) unread = true;
-    const sentAt = gmail.internalDate
-      ? new Date(Number(gmail.internalDate)).toISOString()
-      : new Date().toISOString();
+    for (const label of labels) {
+      allLabels.add(label);
+      if (!anyLive || !labels.has("TRASH")) liveLabels.add(label);
+    }
+    const sentAt = new Date(messageSentAtMs(gmail, headers)).toISOString();
     const isDraft = labels.has("DRAFT");
     if (labels.has("SENT") && !isDraft) {
       for (const email of recipients) {
@@ -931,20 +1064,25 @@ function mapThread(
       ? rewriteCidImages(clipped.rawHtml, cidData)
       : { html: "", inlined: new Set<string>() };
     const inlined = new Set([...bubbleRewritten.inlined, ...rawRewritten.inlined]);
+    const missingBody = bodyBehindAttachmentId(gmail.payload);
+    const snippet = decodeHtmlEntities((gmail.snippet ?? "").replaceAll("\n", " ")).trim();
     mapped.push({
       id: stableUuid("msg", accountEmail, gmail.id),
       conversationID,
       from: fromEmail,
       ...nameFields,
       sentAt,
-      body: clipped.body,
+      body: clipped.body || snippet,
       recipientEmails: recipients,
       attachments: collectAttachments(gmail.payload, gmail.id, accountEmail, inlined),
       gmailMessageID: gmail.id,
       rfcMessageID: normalizeRfcMessageID(headers["message-id"]),
       quotedBody: clipped.quoted,
       signatureBody: clipped.signatureBody,
-      isPartial: false,
+      // The letter is behind an attachmentId with no inline rendition: stay
+      // partial so opening the thread refetches instead of showing empty
+      // forever as a "complete" body.
+      isPartial: missingBody,
       htmlBody: bubbleRewritten.html || clipped.htmlBody,
       rawHtmlBody: rawRewritten.html || clipped.rawHtml,
       isDraft: isDraft || undefined,
@@ -982,17 +1120,29 @@ function mapThread(
   const last = mapped.at(-1);
   const mailbox = threadMailboxFromMessageLabels(gmailMessages.map((message) => message.labelIds));
   if (!last || !mailbox) return null;
-  // A reply draft is the newest message and only has the DRAFT label. The Inbox tab stays with the last real message.
-  // Skip trashed messages so a new Inbox reply, not an older trashed one, decides the tab.
+  // The tab comes from the latest INBOX message. Deriving it from the latest
+  // message overall meant a sent reply (no category) re-tabbed a Promotions
+  // thread to Primary, where the Primary prefix then hid it from every tab.
+  // Drafts and trashed copies never decide the tab.
   const tabMessage =
+    [...gmailMessages].reverse().find((message) => {
+      const labels = message.labelIds ?? [];
+      return labels.includes("INBOX") && !labels.includes("DRAFT") && !labels.includes("TRASH");
+    }) ??
     [...gmailMessages].reverse().find((message) => {
       const labels = message.labelIds ?? [];
       return !labels.includes("DRAFT") && !labels.includes("TRASH");
     }) ??
-    [...gmailMessages].reverse().find((message) => !(message.labelIds ?? []).includes("DRAFT")) ??
     gmailMessages.at(-1);
   const latestLabels = new Set(tabMessage?.labelIds ?? []);
-  unread = threadUnreadWithoutReactions(mapped, unread);
+  // Unread from live messages only (all of them, when all are trashed).
+  const liveMapped = mapped.filter(
+    (_message, index) => !anyLive || !(gmailMessages[index]?.labelIds ?? []).includes("TRASH"),
+  );
+  const unread = threadUnreadWithoutReactions(
+    liveMapped,
+    liveMapped.some((message) => message.unread),
+  );
   const lastVisible = [...mapped].reverse().find((message) => !isHiddenReaction(message, mapped)) ?? last;
   const conversation: Conversation = withMessageFace(
     {
@@ -1007,10 +1157,15 @@ function mapThread(
       localTitle: null,
       pinnedAt: null,
       gmailThreadID: thread.id,
-      userLabelIDs: userLabelIDs(allLabels),
-      starred: allLabels.has("STARRED"),
-      important: allLabels.has("IMPORTANT"),
-    },
+      userLabelIDs: userLabelIDs(liveLabels),
+      starred: liveLabels.has("STARRED"),
+      important: liveLabels.has("IMPORTANT"),
+      // Dual-mailbox membership the single `mailbox` cannot express. Runtime
+      // extras (not on Conversation) so admitToPrefixes can also admit the
+      // thread to the Spam/Trash prefixes Gmail lists it under.
+      ...(mailbox !== "spam" && allLabels.has("SPAM") ? { inSpam: true } : {}),
+      ...(mailbox !== "trash" && allLabels.has("TRASH") ? { inTrash: true } : {}),
+    } as Conversation,
     mapped,
   );
   return { conversation, messages: mapped };

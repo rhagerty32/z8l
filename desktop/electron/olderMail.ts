@@ -93,6 +93,14 @@ export const SEARCH_PAGE_SIZE = 30;
 
 const MAX_SEARCH_QUERY = 500;
 
+/**
+ * Primary is inbox minus the other categories — not `CATEGORY_PERSONAL`
+ * membership. Accounts with categories off, and inbox mail Gmail never
+ * categorised, have no CATEGORY_PERSONAL label; requiring it emptied Primary.
+ */
+export const PRIMARY_QUERY =
+  "in:inbox -category:social -category:promotions -category:updates -category:forums";
+
 const TAB_LABEL: Record<InboxTab, string> = {
   primary: "CATEGORY_PERSONAL",
   social: "CATEGORY_SOCIAL",
@@ -144,7 +152,7 @@ export async function listUntilNew(
       seen.add(id);
       ids.push(id);
     }
-    if (nextToken === "" || ids.length >= target) break;
+    if (nextToken === "" || nextToken === token || ids.length >= target) break;
     token = nextToken;
   }
   return { ids, nextToken, exhausted: nextToken === "" };
@@ -166,9 +174,11 @@ export async function contiguousPrefix(
   for (let pages = 0; pages < cap; pages += 1) {
     const page = await list(token);
     if (page.ids.some((id) => !known.has(id))) return { ids, nextToken: token, exhausted: false };
-    ids.push(...page.ids);
+    for (const id of page.ids) if (!ids.includes(id)) ids.push(id);
     onPage?.(ids.slice());
-    if (!page.nextPageToken) return { ids, nextToken: "", exhausted: true };
+    if (!page.nextPageToken || page.nextPageToken === token) {
+      return { ids, nextToken: page.nextPageToken ? token : "", exhausted: !page.nextPageToken };
+    }
     token = page.nextPageToken;
   }
   return { ids, nextToken: token, exhausted: false };
@@ -200,6 +210,10 @@ type ListedThread = {
   userLabelIDs?: string[];
   /** A sent message on a thread that also stays in the inbox. */
   inSent?: boolean;
+  /** A spam message on a thread whose mailbox is elsewhere (SPAM+INBOX). */
+  inSpam?: boolean;
+  /** A trashed message on a thread whose mailbox is elsewhere. */
+  inTrash?: boolean;
 };
 
 /**
@@ -231,6 +245,8 @@ export function admitToPrefixes(
       add(`box:${conversation.mailbox}`, id);
     }
     if (conversation.inSent && conversation.mailbox !== "sent") add("box:sent", id);
+    if (conversation.inSpam && conversation.mailbox !== "spam") add("box:spam", id);
+    if (conversation.inTrash && conversation.mailbox !== "trash") add("box:trash", id);
     if (conversation.mailbox === "inbox" && conversation.inboxTab) add(`box:tab:${conversation.inboxTab}`, id);
     if (conversation.mailbox !== "spam" && conversation.mailbox !== "trash" && conversation.mailbox !== "drafts") {
       add("q:all", id);
@@ -272,6 +288,7 @@ function olderQueryFor(request: unknown): OlderQuery | null {
     if (typeof tab !== "string" || !(tab in TAB_LABEL)) return null;
     const foldTabs = foldTabsOf(request);
     if (tab === "primary" && foldTabs.length > 0) return box("box:inbox", ["INBOX"]);
+    if (tab === "primary") return { key: "box:tab:primary", query: PRIMARY_QUERY, pageSize: PAGE_SIZE };
     return box(`box:tab:${tab}`, ["INBOX", TAB_LABEL[tab as InboxTab]]);
   }
   if (kind === "label") {

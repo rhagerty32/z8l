@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { menuMoveDelta, menuTypeaheadIndex, menuTypeaheadKey } from "./menuTypeahead.ts";
+import { menuItemForHotkey, menuMoveDelta, menuTypeaheadIndex, menuTypeaheadKey } from "./menuTypeahead.ts";
 
 const labels = ["Pin", "Mute notifications", "Archive", "Mark as unread", "Delete"];
 
@@ -14,6 +14,19 @@ test("j and k move, and other letters stay available for typeahead", () => {
   assert.equal(menuTypeaheadKey("j"), null);
   assert.equal(menuTypeaheadKey("P"), "p");
   assert.equal(menuTypeaheadKey("p", { alt: true }), null);
+});
+
+test("menu hotkeys click the matching row and ignore chords", () => {
+  const items = [
+    { dataset: { menuHotkey: "1" }, label: "HTML / formatting" },
+    { dataset: { menuHotkey: "6" }, label: "Other" },
+  ];
+  assert.equal(menuItemForHotkey(items, "1")?.label, "HTML / formatting");
+  assert.equal(menuItemForHotkey(items, "6")?.label, "Other");
+  assert.equal(menuItemForHotkey(items, "3"), null);
+  assert.equal(menuItemForHotkey(items, "1", { meta: true }), null);
+  assert.equal(menuItemForHotkey(items, "1", { shift: true }), null);
+  assert.equal(menuItemForHotkey(items, "Enter"), null);
 });
 
 test("typeahead jumps to the next label with that prefix and wraps", () => {

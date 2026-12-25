@@ -29,6 +29,23 @@ export function menuTypeaheadKey(key: string, mods?: MenuMods): string | null {
   return letter;
 }
 
+/** Unchorded single key advertised on a row as `data-menu-hotkey`. */
+export function menuHotkeyKey(key: string, mods?: MenuMods): string | null {
+  if (chord(mods)) return null;
+  if (key.length !== 1) return null;
+  return key;
+}
+
+export function menuItemForHotkey<T extends { dataset: { menuHotkey?: string } }>(
+  items: readonly T[],
+  key: string,
+  mods?: MenuMods,
+): T | null {
+  const hotkey = menuHotkeyKey(key, mods);
+  if (!hotkey) return null;
+  return items.find((item) => item.dataset.menuHotkey === hotkey) ?? null;
+}
+
 /** Jump to the next menu row whose label starts with the typed buffer. */
 
 export function menuTypeaheadIndex(labels: readonly string[], current: number, buffer: string): number {

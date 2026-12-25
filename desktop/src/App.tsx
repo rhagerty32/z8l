@@ -1,3 +1,4 @@
+import { flushComposers } from "./composerFlush";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
   applyDockBadge,
@@ -365,6 +366,8 @@ export function App() {
 
   useEffect(() => {
     const park = () => {
+      // Land coalesced composer keystrokes before the draft is parked.
+      flushComposers();
       if (getState().composing) actions().minimizeCompose();
     };
     window.addEventListener("pagehide", park);

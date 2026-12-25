@@ -40,19 +40,25 @@ export function preloadLazyViews(): void {
     .catch(() => {});
   const idle =
     window.requestIdleCallback ?? ((callback: () => void) => window.setTimeout(callback, 50));
-  idle(() => {
-    for (const preload of [
-      ComposerHubSpotMenu.preload,
-      RawHtmlViewer.preload,
-      HtmlPreviewModal.preload,
-      ParserFlagModal.preload,
-      SpacesView.preload,
-      ContactPage.preload,
-      preloadSlackSend,
-      preloadAttachmentPreview,
-      preloadInlineImageViewer,
-    ]) {
-      void preload().catch(() => {});
-    }
-  });
+  // One chunk per idle slice, not the whole burst at once: preloading must
+  // never compete with the first interactions after launch.
+  const queue = [
+    ComposerHubSpotMenu.preload,
+    RawHtmlViewer.preload,
+    HtmlPreviewModal.preload,
+    ParserFlagModal.preload,
+    SpacesView.preload,
+    ContactPage.preload,
+    preloadSlackSend,
+    preloadAttachmentPreview,
+    preloadInlineImageViewer,
+  ];
+  const next = () => {
+    const preload = queue.shift();
+    if (!preload) return;
+    void preload()
+      .catch(() => {})
+      .finally(() => idle(next));
+  };
+  idle(next);
 }

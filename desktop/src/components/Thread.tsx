@@ -2,7 +2,7 @@ import { inviteRowTitle } from "../invites/inviteFormat";
 import { esignDocumentTitle, esignInThread, esignSenderName } from "../esign/parse";
 import { SignatureCard } from "../esign/SignatureCard";
 import { partialSnippetText } from "../partialSnippet";
-import { Fragment, createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { Fragment, createContext, memo, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useAttachmentDrop } from "../attachmentDrop";
 import { DRIVE_FILE_LIMIT, driveReaders } from "../driveDrop";
 import { AttachDropOverlay } from "./AttachDropOverlay";
@@ -85,7 +85,8 @@ import {
   selectionIsInsideMessageText,
   selectionTouchesNode,
 } from "../threadCopy";
-import { actions, getState, useAppPick, useAppStable, type StableState } from "../store";
+import { actions, getState, useAppPick, useAppSelector, type AppState } from "../store";
+import { sameShownThreadState, threadPaneStateEqual } from "../threadPaneState";
 import { copyMessageLink } from "../copyLinks";
 import {
   highlightHtmlRoot,
@@ -101,7 +102,6 @@ import {
   runContaining,
   timelineItems,
   type BranchRun,
-  type TimelineItem,
 } from "../timeline";
 import {
   bubbleSenderLabel,
@@ -550,7 +550,39 @@ function headerPeopleLabel(others: Person[]): string {
   return `${others[0]!.name}, ${others[1]!.name} and ${others.length - 2} more`;
 }
 
-function addPerson(people: StableState["people"], source: StableState["people"], email?: string) {
+/**
+ * The store keys this pane reads. It used to subscribe to near-whole store, so
+ * a sync delta in any other thread re-rendered the pane and every bubble.
+ * `threadPaneStateEqual` narrows the big collections further, to this thread
+ * and its forwards. `people` stays whole: the composer autocomplete needs it.
+ */
+type ThreadPaneState = Pick<
+  AppState,
+  | "account"
+  | "people"
+  | "conversations"
+  | "messages"
+  | "google"
+  | "gmailLabels"
+  | "settingsOpen"
+  | "scheduleConfigured"
+  | "draftReplyAvailable"
+  | "draftReplyHelp"
+  | "replyToEmailsByThread"
+  | "replyCcByThread"
+  | "replyBccByThread"
+  | "draftAttachmentsByThread"
+  | "pendingLabelsByThread"
+  | "queuedSendIDs"
+  | "undoSendIDs"
+  | "sendingSendIDs"
+  | "queuedSendUntil"
+  | "justSentSendIDs"
+  | "queueingSendKeys"
+  | "schedulingIDs"
+>;
+
+function addPerson(people: ThreadPaneState["people"], source: ThreadPaneState["people"], email?: string) {
   const key = email?.trim().toLowerCase();
   if (!key || people[key]) return;
   const person = source[key] ?? source[email ?? ""];
@@ -558,17 +590,17 @@ function addPerson(people: StableState["people"], source: StableState["people"],
 }
 
 /** This thread only. A row must not receive the whole mailbox as props. */
-function stateForOpenThread(state: StableState, conversationID: string): StableState {
+function stateForOpenThread(state: ThreadPaneState, conversationID: string): ThreadPaneState {
   const forwards = listForwardThreads(state.conversations, conversationID);
   const conversation = state.conversations.find((item) => item.id === conversationID);
   const conversations = conversation ? [conversation, ...forwards] : forwards;
-  const messages: StableState["messages"] = {};
+  const messages: ThreadPaneState["messages"] = {};
   for (const item of conversations) {
     const list = state.messages[item.id];
     if (list) messages[item.id] = list;
   }
   if (!messages[conversationID] && state.messages[conversationID]) messages[conversationID] = state.messages[conversationID];
-  const people: StableState["people"] = {};
+  const people: ThreadPaneState["people"] = {};
   addPerson(people, state.people, state.account?.email);
   for (const item of conversations) {
     for (const email of item.participantEmails) addPerson(people, state.people, email);
@@ -603,8 +635,46 @@ export function Thread({
   /** Message text is still on the way. The composer stays. The rows are shapes. */
   bodyPending?: boolean;
 }) {
-  const state = useAppStable();
-  const shownState = useMemo(() => stateForOpenThread(state, conversation.id), [state, conversation.id]);
+  const state = useAppSelector(
+    (s): ThreadPaneState => ({
+      account: s.account,
+      people: s.people,
+      conversations: s.conversations,
+      messages: s.messages,
+      google: s.google,
+      gmailLabels: s.gmailLabels,
+      settingsOpen: s.settingsOpen,
+      scheduleConfigured: s.scheduleConfigured,
+      draftReplyAvailable: s.draftReplyAvailable,
+      draftReplyHelp: s.draftReplyHelp,
+      replyToEmailsByThread: s.replyToEmailsByThread,
+      replyCcByThread: s.replyCcByThread,
+      replyBccByThread: s.replyBccByThread,
+      draftAttachmentsByThread: s.draftAttachmentsByThread,
+      pendingLabelsByThread: s.pendingLabelsByThread,
+      queuedSendIDs: s.queuedSendIDs,
+      undoSendIDs: s.undoSendIDs,
+      sendingSendIDs: s.sendingSendIDs,
+      queuedSendUntil: s.queuedSendUntil,
+      justSentSendIDs: s.justSentSendIDs,
+      queueingSendKeys: s.queueingSendKeys,
+      schedulingIDs: s.schedulingIDs,
+    }),
+    (prev, next) => threadPaneStateEqual(prev, next, conversation.id),
+    conversation.id,
+  );
+  const shownStateRaw = useMemo(() => stateForOpenThread(state, conversation.id), [state, conversation.id]);
+  // Keep the previous narrowed object when its entries are identical, so
+  // memoized bubbles see a stable `state` prop across unrelated renders.
+  const shownStateRef = useRef<{ id: string; value: ThreadPaneState } | null>(null);
+  if (
+    !shownStateRef.current ||
+    shownStateRef.current.id !== conversation.id ||
+    !sameShownThreadState(shownStateRef.current.value, shownStateRaw, conversation.id)
+  ) {
+    shownStateRef.current = { id: conversation.id, value: shownStateRaw };
+  }
+  const shownState = shownStateRef.current.value;
   const navState = useAppPick(["nav", "gmailLabels", "search"]);
   const searchQuery = navState.search;
   const prefs = useAppPrefs();
@@ -615,16 +685,20 @@ export function Thread({
   useEffect(() => () => window.clearTimeout(landedTimer.current), []);
   const driveReadersRef = useRef<() => { email: string; name: string }[]>(() => []);
   const splitSource = canDragPane && splitDrag.active && splitDrag.conversationID === conversation.id;
-  const selfEmails = selfEmailSet(state.account);
+  const selfEmails = useMemo(() => selfEmailSet(state.account), [state.account]);
   // Invite threads read like the event ("Fees & Revenue Share · follow-up"), not "Invitation: … @ Thu …".
   const esignTitle = conversation.invite || conversation.localTitle?.trim() ? null : esignDocumentTitle(conversation.subject);
   const title = conversation.invite ? inviteRowTitle(conversation) : esignTitle || conversationTitle(conversation, state.people, selfEmails);
   const rename = useSyncExternalStore(subscribeRenameDialog, getRenameDialog, getRenameDialog);
   const renaming = rename?.id === conversation.id && rename.surface === "thread";
-  const others = conversation.participantEmails
-    .filter((e) => !selfEmails.has(e.toLowerCase()) && !isHubSpotLoggingBccEmail(e))
-    .map((e) => personForEmail(state.people, e) ?? state.people[e.toLowerCase()] ?? state.people[e])
-    .filter((p): p is Person => Boolean(p));
+  const others = useMemo(
+    () =>
+      conversation.participantEmails
+        .filter((e) => !selfEmails.has(e.toLowerCase()) && !isHubSpotLoggingBccEmail(e))
+        .map((e) => personForEmail(state.people, e) ?? state.people[e.toLowerCase()] ?? state.people[e])
+        .filter((p): p is Person => Boolean(p)),
+    [conversation.participantEmails, selfEmails, state.people],
+  );
   const allMessages = state.messages[conversation.id] ?? [];
   // Reaction emails are chips on the message they react to, not bubbles of their own.
   // An unsent draft lives in the composer, including when it is the only message in the thread.
@@ -1230,14 +1304,18 @@ export function Thread({
   const threadFiles = useUniqueThreadFiles(messages);
   const dedupeIndex = useThreadDedupe(messages, isHiddenAttachmentChip);
   const accountEmail = state.account?.email.toLowerCase();
+  // Stable context value: a people-map change elsewhere must not re-render
+  // every bubble through context. The closures read the latest people.
+  const peopleRef = useRef(state.people);
+  peopleRef.current = state.people;
   const dedupeValue = useMemo(
     () => ({
       index: dedupeIndex,
-      firstName: (email: string) => givenNameFrom(personForEmail(state.people, email)?.name ?? email),
+      firstName: (email: string) => givenNameFrom(personForEmail(peopleRef.current, email)?.name ?? email),
       label: (email: string) =>
-        accountEmail === email.toLowerCase() ? "You" : (personForEmail(state.people, email)?.name ?? email),
+        accountEmail === email.toLowerCase() ? "You" : (personForEmail(peopleRef.current, email)?.name ?? email),
     }),
-    [dedupeIndex, state.people, accountEmail],
+    [dedupeIndex, accountEmail],
   );
   const revealIn = useCallback((messageID: string, attachmentID: string) => {
     setThreadView("messages");
@@ -1321,9 +1399,11 @@ export function Thread({
   }, [active, conversation.id, threadFiles.length]);
 
   const peopleList = useMemo(() => Object.values(state.people), [state.people]);
+  // Timeline names only involve this thread's senders/recipients, who are all
+  // in the narrowed people record; an unrelated contact change keeps `items`.
   const names = useMemo(
-    () => namesFromPeople(state.people, selfEmails),
-    [state.people, state.account?.email],
+    () => namesFromPeople(shownState.people, selfEmails),
+    [shownState.people, selfEmails],
   );
   const items = useMemo(
     () =>
@@ -2015,7 +2095,7 @@ export function Thread({
     }
   };
 
-  const toggleBranch = (run: BranchRun) => {
+  const toggleBranch = useCallback((run: BranchRun) => {
     if (run.entries.length < 3) return;
     setExpandedBranchIDs((prev) => {
       const next = new Set(prev);
@@ -2023,25 +2103,65 @@ export function Thread({
       else next.add(run.id);
       return next;
     });
-  };
+  }, []);
 
-  const openHeaderProfile = (person: Person, opener: HTMLElement) => {
+  const openHeaderProfile = useCallback((person: Person, opener: HTMLElement) => {
     const cluster = opener.closest<HTMLElement>(".thread-people") ?? opener;
     const face =
       cluster.querySelector<HTMLElement>(`[data-person-email="${CSS.escape(person.email)}"]`) ?? opener;
     const rect = profileAnchorRect(face);
     if (!rect) return;
     setHeaderProfile({ person, anchor: rect, returnFocus: opener });
-  };
+  }, []);
 
-  const toggleDigest = (id: string) => {
+  const toggleDigest = useCallback((id: string) => {
     setExpandedDigestIDs((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
+  }, []);
+
+  // Stable row callbacks, so memoized TimelineRow/Bubble can actually skip.
+  // The wrappers read the latest closure through a ref where the underlying
+  // action depends on pane state (forward panel, forward child).
+  const openForwardRef = useRef(openForward);
+  openForwardRef.current = openForward;
+  const stableOnForward = useCallback(
+    (message: Message, scope?: "latest" | "thread") => {
+      openForwardRef.current(scope ?? "message", message);
+    },
+    [],
+  );
+  const stableOnViewRaw = useCallback(
+    (message: Message, section: RawSection, returnTo?: HTMLElement | null) => {
+      setRawView({ message, section, returnTo: returnTo ?? null });
+    },
+    [],
+  );
+  const stableOnReply = useCallback(
+    (message: Message, mode: "reply" | "replyAll") => {
+      replyAround(getState().account?.email, conversation.id, message, mode);
+    },
+    [conversation.id],
+  );
+  const stableOnFork = useCallback(
+    (run: BranchRun) => actions().forkBranch(run, conversation.id),
+    [conversation.id],
+  );
+  const forwardReplyRef = useRef<(message: Message, mode: "reply" | "replyAll") => void>(() => {});
+  forwardReplyRef.current = (message, mode) => {
+    if (forwardChild) replyAround(state.account?.email, forwardChild.id, message, mode);
+    else {
+      allowReplyFieldFocus();
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(".composer-editor")?.focus());
+    }
   };
+  const stableForwardReply = useCallback(
+    (message: Message, mode: "reply" | "replyAll") => forwardReplyRef.current(message, mode),
+    [],
+  );
 
   useLayoutEffect(() => {
     threadMotionRuntime()?.flushExpandMotion(scroller.current);
@@ -2364,14 +2484,10 @@ export function Thread({
                 compact={prefs.threadDensity === "compact"}
                 onToggle={toggleBranch}
                 onToggleDigest={toggleDigest}
-                onFork={conversation.forkParentID ? undefined : (run) => actions().forkBranch(run, conversation.id)}
-                onReply={(message, mode) => replyAround(state, conversation, message, mode, items)}
-                onForward={(message, scope) => {
-                  openForward(scope ?? "message", message);
-                }}
-                onViewRaw={(message, section, returnTo) =>
-                  setRawView({ message, section, returnTo: returnTo ?? null })
-                }
+                onFork={conversation.forkParentID ? undefined : stableOnFork}
+                onReply={stableOnReply}
+                onForward={stableOnForward}
+                onViewRaw={stableOnViewRaw}
               />
             ),
             onOpen: showForward,
@@ -2405,16 +2521,8 @@ export function Thread({
               runStyle={prefs.threadRunStyle}
               findQuery={findQueryActive}
               findHit={findOpen ? currentHit : null}
-              onReply={(message, mode) => {
-                if (forwardChild) replyAround(state, forwardChild, message, mode, items);
-                else {
-                  allowReplyFieldFocus();
-                  requestAnimationFrame(() => document.querySelector<HTMLElement>(".composer-editor")?.focus());
-                }
-              }}
-              onViewRaw={(message, section, returnTo) =>
-                setRawView({ message, section, returnTo: returnTo ?? null })
-              }
+              onReply={stableForwardReply}
+              onViewRaw={stableOnViewRaw}
             />
           </div>
           {/* Same composer + peek clearance spacer as the main scroller:
@@ -2747,7 +2855,7 @@ function threadScrolledToEnd(el: HTMLElement) {
   return el.scrollHeight - el.clientHeight - el.scrollTop <= 40;
 }
 
-function personForTyper(state: StableState, typer: { email: string; name: string }): Person {
+function personForTyper(state: ThreadPaneState, typer: { email: string; name: string }): Person {
   const email = typer.email.toLowerCase();
   const known = state.people[email] ?? state.people[typer.email];
   if (known) return known;
@@ -2760,7 +2868,8 @@ function personForTyper(state: StableState, typer: { email: string; name: string
   };
 }
 
-function TypingBubble({
+const TypingBubble = memo(TypingBubbleView);
+function TypingBubbleView({
   person,
   label,
   compact,
@@ -2790,7 +2899,8 @@ function TypingBubble({
   );
 }
 
-function TimelineRow({
+const TimelineRow = memo(TimelineRowView);
+function TimelineRowView({
   item,
   motionKey,
   state,
@@ -2809,7 +2919,7 @@ function TimelineRow({
 }: {
   item: PresentedItem;
   motionKey?: string;
-  state: StableState;
+  state: ThreadPaneState;
   expandedBranchIDs: Set<string>;
   expandedDigestIDs: Set<string>;
   findQuery: string;
@@ -2844,7 +2954,7 @@ function TimelineRow({
         findHit={findHit}
         runStyle={runStyle === "digest" ? "spine" : runStyle}
         compact={compact}
-        onToggle={() => onToggleDigest(item.id)}
+        onToggleDigest={onToggleDigest}
         onReply={onReply}
         onForward={onForward}
         onViewRaw={onViewRaw}
@@ -2977,7 +3087,8 @@ function TimelineRow({
   );
 }
 
-function SenderDigest({
+const SenderDigest = memo(SenderDigestView);
+function SenderDigestView({
   item,
   motionKey,
   state,
@@ -2986,20 +3097,20 @@ function SenderDigest({
   findHit,
   runStyle,
   compact,
-  onToggle,
+  onToggleDigest,
   onReply,
   onForward,
   onViewRaw,
 }: {
   item: SenderDigestItem;
   motionKey?: string;
-  state: StableState;
+  state: ThreadPaneState;
   expanded: boolean;
   findQuery: string;
   findHit: ThreadFindHit | null;
   runStyle: ThreadRunStyle;
   compact: boolean;
-  onToggle: () => void;
+  onToggleDigest: (id: string) => void;
   onReply: (message: Message, mode: "reply" | "replyAll") => void;
   onForward: (message: Message, scope?: "latest" | "thread") => void;
   onViewRaw: (message: Message, section: RawSection, returnTo?: HTMLElement | null) => void;
@@ -3032,7 +3143,7 @@ function SenderDigest({
         data-digest-toggle=""
         data-message-focus=""
         aria-expanded={expanded}
-        onClick={onToggle}
+        onClick={() => onToggleDigest(item.id)}
       >
         <Avatar person={person ?? { name, email: item.from, initials: name.slice(0, 1).toUpperCase(), color: "gray" }} size={22} />
         <span className="sender-digest-title">
@@ -3127,7 +3238,7 @@ function SystemEvent({
 }
 
 async function generateReply(
-  state: StableState,
+  state: ThreadPaneState,
   conversation: Conversation,
   messages: Message[],
   notes: string,
@@ -3240,7 +3351,8 @@ function useHoldHeightOnFill(ref: { current: HTMLElement | null }, partial: bool
   }, [ref, partial, messageID]);
 }
 
-function Bubble({
+const Bubble = memo(BubbleView);
+function BubbleView({
   message,
   motionKey,
   person,
@@ -3275,7 +3387,7 @@ function Bubble({
   /** Chat peel only. Skip the full-email card so signatures and notices stay hidden. */
   forcePeeled?: boolean;
   subject?: string;
-  state: StableState;
+  state: ThreadPaneState;
   onReply: (message: Message, mode: "reply" | "replyAll") => void;
   onForward: (message: Message, scope?: "latest" | "thread") => void;
   onViewRaw: (message: Message, section: RawSection, returnTo?: HTMLElement | null) => void;
@@ -4493,7 +4605,8 @@ function LinkedParts({
 
 const ForwardNotesReady = createContext(true);
 
-function ForwardedNotes({
+const ForwardedNotes = memo(ForwardedNotesView);
+function ForwardedNotesView({
   message,
   people,
   compact,
@@ -4810,7 +4923,7 @@ function quotedBodyFrom(messages: Message[], email: string | null, selfEmail?: s
   return plain || null;
 }
 
-function senderPerson(state: StableState): Person | null {
+function senderPerson(state: ThreadPaneState): Person | null {
   if (!state.account) return null;
   return (
     state.people[state.account.email] ?? {
@@ -4831,16 +4944,14 @@ function replyPlaceholder(others: Person[]): string {
 export type RawSection = "headers" | "plain" | "mime" | "html";
 
 function replyAround(
-  state: StableState,
-  conversation: Conversation,
+  selfEmail: string | undefined,
+  conversationID: string,
   message: Message,
   mode: "reply" | "replyAll",
-  _items: TimelineItem[],
 ) {
-  const selfEmail = state.account?.email;
   const { to, cc } =
     mode === "reply" ? replyFromMessage(message, selfEmail) : replyAllFromMessage(message, selfEmail);
-  actions().setReplyAddressing(conversation.id, { to, cc, bcc: [] });
+  actions().setReplyAddressing(conversationID, { to, cc, bcc: [] });
   allowReplyFieldFocus();
   requestAnimationFrame(() => document.querySelector<HTMLElement>(".composer-editor")?.focus());
 }
@@ -4860,7 +4971,9 @@ function pickForwardMessages(
   return all.slice(-1);
 }
 
-function ForwardMessages({
+const QUIET_FORWARD = () => undefined;
+const ForwardMessages = memo(ForwardMessagesView);
+function ForwardMessagesView({
   parentID,
   sourceIDs,
   childID,
@@ -4875,7 +4988,7 @@ function ForwardMessages({
   parentID: string;
   sourceIDs: string[];
   childID: string | null;
-  state: StableState;
+  state: ThreadPaneState;
   compact: boolean;
   runStyle: ThreadRunStyle;
   findQuery: string;
@@ -4899,7 +5012,6 @@ function ForwardMessages({
       return true;
     })
     .sort((a, b) => (a.sentAt < b.sentAt ? -1 : a.sentAt > b.sentAt ? 1 : 0));
-  const quietForward = () => undefined;
   return (
     <>
       {source.map((message) => (
@@ -4926,7 +5038,7 @@ function ForwardMessages({
             forcePeeled
             subject={conversationSubject(state, message.conversationID)}
             onReply={onReply}
-            onForward={quietForward}
+            onForward={QUIET_FORWARD}
             onViewRaw={onViewRaw}
             state={state}
           />
@@ -4949,7 +5061,7 @@ function ForwardMessages({
           forcePeeled
           subject={conversationSubject(state, message.conversationID)}
           onReply={onReply}
-          onForward={quietForward}
+          onForward={QUIET_FORWARD}
           onViewRaw={onViewRaw}
           state={state}
         />
@@ -4958,7 +5070,7 @@ function ForwardMessages({
   );
 }
 
-function copySenderName(state: StableState, message: Message): string {
+function copySenderName(state: ThreadPaneState, message: Message): string {
   const person = state.people[message.from.toLowerCase()] ?? state.people[message.from];
   if (state.account && isOwnMessage(message, selfEmailSet(state.account)) && !person?.name.trim()) {
     return state.account.displayName;
@@ -4988,7 +5100,7 @@ function fullHtmlBody(message: Message) {
   return "";
 }
 
-function conversationSubject(state: StableState, conversationID: string) {
+function conversationSubject(state: ThreadPaneState, conversationID: string) {
   return state.conversations.find((item) => item.id === conversationID)?.subject ?? "";
 }
 

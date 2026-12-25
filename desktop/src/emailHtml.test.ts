@@ -607,6 +607,26 @@ test("an Outlook receipt bubble keeps the letter and drops the brand footer", ()
   assert.doesNotMatch(bubble, /Cesar Chavez/);
 });
 
+test("a designed invite drops the company-about footer and the street address", () => {
+  const html = `
+    <table role="presentation" width="600">
+      <tr><td><img src="https://cdn.example.test/mark.png" alt="ExampleCo" width="120" height="32"></td></tr>
+      <tr><td>Jordan Lee has invited you to Mockups</td></tr>
+      <tr><td><img src="https://cdn.example.test/file-thumb.png" alt="Mockups thumbnail" width="540" height="280"></td></tr>
+      <tr><td><a href="https://app.example.test/invite/abc">Accept invitation</a></td></tr>
+      <tr><td>ExampleCo is where teams come together to create, test, and ship digital products and experiences.</td></tr>
+      <tr><td>760 Market Street, Floor 10, San Francisco, CA, 94102</td></tr>
+    </table>
+  `;
+  const bubble = emailHtmlForBubble(html);
+  assert.match(bubble, /has invited you to Mockups/);
+  assert.match(bubble, /Accept invitation/);
+  assert.match(bubble, /file-thumb\.png/);
+  assert.doesNotMatch(bubble, /is where teams come together/);
+  assert.doesNotMatch(bubble, /760 Market Street/);
+  assert.doesNotMatch(bubble, /mark\.png/);
+});
+
 test("an MJML login notice stays a rich HTML card even after the logo peels away", () => {
   const html = `
     <!--[if mso]><o:PixelsPerInch>96</o:PixelsPerInch><![endif]-->

@@ -1,6 +1,13 @@
 /** Split Gmail/Outlook quoted history, signatures, and legal banners from bubble HTML. */
 
-import { peelHtmlSignature, peelPlainSignature, promoteAltText, signatureScore } from "../electron/signatureParse.ts";
+import {
+  openTagHasParagraphMargin,
+  peelHtmlSignature,
+  peelPlainSignature,
+  promoteAltText,
+  signatureScore,
+  splitAfterLeadingQuotedBlock,
+} from "../electron/signatureParse.ts";
 import { BoundedCache } from "./boundedCache.ts";
 import { decodeHtmlEntities } from "./htmlEntities.ts";
 
@@ -69,7 +76,7 @@ function marginedLoneLine(html: string, signature: string, hints: PeelHints): bo
   const tag = tagStartBefore(html, start);
   const openEnd = html.indexOf(">", tag);
   const open = openEnd >= tag ? html.slice(tag, openEnd + 1) : "";
-  return /margin/i.test(open);
+  return openTagHasParagraphMargin(open);
 }
 
 function isLoneSenderName(signature: string, senderName: string | undefined): boolean {
@@ -215,7 +222,7 @@ export function splitPlainQuote(text: string): { visible: string; quoted: string
     if (isOriginalMessageLine(cutLine) || isSeparatorLine(cutLine)) {
       return { visible: visibleText, quoted };
     }
-    return { visible: source, quoted: "" };
+    return splitAfterLeadingQuotedBlock(lines, cut) ?? { visible: source, quoted: "" };
   }
   return { visible, quoted };
 }

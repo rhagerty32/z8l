@@ -80,3 +80,42 @@ test("clipMime splits the plain-text quote part when HTML is absent", () => {
   assert.match(clipped.quoted ?? "", /Maya Chen <maya@northline\.co> wrote:/);
   assert.doesNotMatch(clipped.body, /wrote:/);
 });
+
+test("clipMime splits a plaintext reply that starts with the quoted original", () => {
+  const leading = [
+    "On 2026-12-24 11:30, Jordan Lee wrote:",
+    "> Hi Sam, here is the parking software guide we published.",
+    "",
+    "Hi Jordan,",
+    "Thanks for sending this over. I will review the guide this week.",
+  ].join("\n");
+  const clipped = clipMime({
+    mimeType: "text/plain",
+    body: { size: leading.length, data: b64(leading) },
+  });
+  assert.match(clipped.body, /Hi Jordan/);
+  assert.match(clipped.body, /review the guide/);
+  assert.doesNotMatch(clipped.body, /wrote:/);
+  assert.match(clipped.quoted ?? "", /On 2026-12-24 11:30, Jordan Lee wrote:/);
+  assert.match(clipped.quoted ?? "", /parking software guide/);
+});
+
+test("clipMime keeps heading credentials off the next signature line", () => {
+  const html = [
+    "<div>See you Thursday.</div>",
+    '<div class="gmail_signature">',
+    "<h2>Jordan Lee, PEC</h2>",
+    "<p>CRO</p>",
+    '<p><a href="mailto:jordan@northline.test">jordan@northline.test</a></p>',
+    "</div>",
+  ].join("");
+  const clipped = clipMime(
+    { mimeType: "text/html", body: { size: html.length, data: b64(html) } },
+    { senderName: "Jordan Lee", senderEmail: "jordan@northline.test" },
+  );
+  assert.match(clipped.body, /See you Thursday/);
+  assert.doesNotMatch(clipped.body, /PEC/);
+  assert.doesNotMatch(clipped.signatureBody ?? "", /PECCRO/);
+  assert.match(clipped.signatureBody ?? "", /PEC/);
+  assert.match(clipped.signatureBody ?? "", /CRO/);
+});

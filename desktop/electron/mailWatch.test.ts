@@ -5,6 +5,7 @@ import {
   mailWatchCatchUpMessageIDs,
   mailWatchExpiryPlan,
   mailWatchHistoryExpired,
+  newestBannerIDs,
   parseFrom,
   parseMailWatchPrefs,
   senderMuted,
@@ -106,4 +107,16 @@ test("only a live z8l window counts as the app being open", () => {
   assert.equal(uiProcessIsRunning("99", "/z8l.app/Contents/MacOS/Electron .", 99), false);
   assert.equal(uiProcessIsRunning("42", "/usr/bin/ssh", 99), false);
   assert.equal(uiProcessIsRunning("nope", "/z8l.app/Contents/MacOS/Electron", 99), false);
+});
+
+test("filter-archived and already-read mail do not banner", () => {
+  assert.equal(shouldSkipLabels(["UNREAD", "Label_1"]), true, "no INBOX");
+  assert.equal(shouldSkipLabels(["INBOX"]), true, "already read elsewhere");
+  assert.equal(shouldSkipLabels(["INBOX", "UNREAD"]), false);
+  assert.equal(shouldSkipLabels(undefined), true);
+});
+
+test("a burst banners newest first, and too-large history reseeds", () => {
+  assert.deepEqual(newestBannerIDs(["a", "b", "c", "d"], 2), ["d", "c"]);
+  assert.equal(mailWatchHistoryExpired({ name: "GmailHistoryTooLargeError" }), true);
 });

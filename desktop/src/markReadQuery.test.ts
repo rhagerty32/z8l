@@ -12,7 +12,7 @@ test("Mark all as read searches the row, and a hidden count is not required", ()
     labelIds: ["SPAM"],
   });
   assert.deepEqual(markReadSweep({ kind: "todo" }, "Label_todo"), {
-    query: "is:unread label:Label_todo",
+    query: 'is:unread label:"z8l/To do"',
     labelIds: ["Label_todo"],
   });
   assert.equal(markReadSweep({ kind: "waiting" }, null), null);
@@ -22,10 +22,10 @@ test("Mark all as read searches the row, and a hidden count is not required", ()
 
 test("Inbox mark-all-as-read includes folded categories and not archived mail", () => {
   assert.deepEqual(markReadSweeps({ kind: "tab", tab: "primary" }, null, []), [
-    { query: "is:unread category:primary", labelIds: ["CATEGORY_PERSONAL"] },
+    { query: "is:unread in:inbox -category:social -category:promotions -category:updates -category:forums", labelIds: ["CATEGORY_PERSONAL"] },
   ]);
   assert.deepEqual(markReadSweeps({ kind: "tab", tab: "primary" }, null, ["updates"]), [
-    { query: "is:unread category:primary", labelIds: ["CATEGORY_PERSONAL"] },
+    { query: "is:unread in:inbox -category:social -category:promotions -category:updates -category:forums", labelIds: ["CATEGORY_PERSONAL"] },
     { query: "is:unread category:updates", labelIds: ["CATEGORY_UPDATES"] },
   ]);
   assert.deepEqual(
@@ -35,4 +35,17 @@ test("Inbox mark-all-as-read includes folded categories and not archived mail", 
   assert.deepEqual(markReadSweeps({ kind: "tab", tab: "updates" }, null, ["updates"]), [
     { query: "is:unread category:updates", labelIds: ["CATEGORY_UPDATES"] },
   ]);
+});
+
+
+test("label sweeps search by display name, and refuse when the name is unknown", () => {
+  assert.deepEqual(
+    markReadSweep({ kind: "label", id: "Label_42" }, null, [{ id: "Label_42", name: "Clients/EPGS" }]),
+    { query: "is:unread label:Clients/EPGS", labelIds: ["Label_42"] },
+  );
+  assert.deepEqual(
+    markReadSweep({ kind: "label", id: "Label_42" }, null, [{ id: "Label_42", name: "My Label" }]),
+    { query: 'is:unread label:"My Label"', labelIds: ["Label_42"] },
+  );
+  assert.equal(markReadSweep({ kind: "label", id: "Label_42" }, null), null);
 });

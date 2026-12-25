@@ -34,15 +34,41 @@ export function redistributeForks(cache: {
   for (const fork of forks) {
     const parentID = fork.forkParentID;
     if (!parentID) continue;
+    const parent = conversations.find((conversation) => conversation.id === parentID);
+    if (!parent) {
+      // The parent is gone (deleted, or its account was cleared). Promote
+      // the fork to a standalone thread instead of leaving it pointing at
+      // a missing parent, where list logic can hide it everywhere.
+      conversations = conversations.map((conversation) =>
+        conversation.id === fork.id
+          ? { ...conversation, forkParentID: undefined, forkMessageIDs: undefined }
+          : conversation,
+      );
+      continue;
+    }
+    const parentMessages = messages[parentID];
+    const forkLoaded = messages[fork.id];
+    if (!parentMessages?.length && !forkLoaded?.length) {
+      // Both sides are cold (spilled to SQLite). Redistributing from no
+      // messages used to erase the fork: claimed ids and the audience were
+      // overwritten empty, and it could never re-claim its messages. Only
+      // the parent's mailbox state propagates while cold.
+      conversations = conversations.map((conversation) =>
+        conversation.id === fork.id
+          ? { ...conversation, mailbox: parent.mailbox, inboxTab: parent.inboxTab }
+          : conversation,
+      );
+      continue;
+    }
     const audience = new Set(fork.participantEmails.map((email) => email.toLowerCase()));
     const claimed = new Set(fork.forkMessageIDs ?? []);
-    for (const message of messages[fork.id] ?? []) claimed.add(message.id);
-    for (const message of messages[parentID] ?? []) {
+    for (const message of forkLoaded ?? []) claimed.add(message.id);
+    for (const message of parentMessages ?? []) {
       if (messageFitsFork(message, audience)) claimed.add(message.id);
     }
 
     const byID = new Map<string, Message>();
-    for (const message of [...(messages[parentID] ?? []), ...(messages[fork.id] ?? [])]) {
+    for (const message of [...(parentMessages ?? []), ...(forkLoaded ?? [])]) {
       byID.set(message.id, message);
     }
 
@@ -54,25 +80,54 @@ export function redistributeForks(cache: {
     }
     forkMessages.sort((a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime());
 
-    const nextParent = (messages[parentID] ?? [])
+    const nextParent = (parentMessages ?? [])
       .filter((message) => !claimed.has(message.id))
       .map((message) => ({ ...message, conversationID: parentID }));
+    const removedFromParent = (parentMessages?.length ?? 0) - nextParent.length;
+
+    // Claimed ids whose messages are not loaded may be spilled, not
+    // deleted. Keep them unless both sides are provably fully loaded
+    // (loaded count reaches the stamped messageCount), in which case a
+    // missing claimed message really is gone and must not resurrect.
+    const fullyLoaded =
+      typeof parent.messageCount === "number" &&
+      (parentMessages?.length ?? 0) + forkMessages.length >= parent.messageCount &&
+      (typeof fork.messageCount !== "number" || (forkLoaded?.length ?? 0) >= fork.messageCount);
+    const forkMessageIDs = fullyLoaded
+      ? forkMessages.map((message) => message.id)
+      : [...new Set([...forkMessages.map((message) => message.id), ...claimed])];
 
     messages[fork.id] = forkMessages;
-    messages[parentID] = nextParent;
+    if (parentMessages) messages[parentID] = nextParent;
 
     conversations = conversations.map((conversation) => {
       if (conversation.id === fork.id) {
+        const last = forkMessages.at(-1);
         return {
           ...conversation,
-          forkMessageIDs: forkMessages.map((message) => message.id),
-          lastMessageAt: forkMessages.at(-1)?.sentAt ?? conversation.lastMessageAt,
-          participantEmails: uniqueEmails(
-            forkMessages.flatMap((message) => [message.from, ...message.recipientEmails]),
-          ),
+          // A fork lives where its parent lives: archiving/trashing the
+          // parent must not leave the fork behind in the inbox.
+          mailbox: parent.mailbox,
+          inboxTab: parent.inboxTab,
+          forkMessageIDs,
+          lastMessageAt: last?.sentAt ?? conversation.lastMessageAt,
+          // The audience is the fork's identity. Recomputing it from the
+          // claimed messages lets it creep (a cc'd address joins, then
+          // future mail to that address is claimed too).
+          participantEmails:
+            conversation.participantEmails.length > 0
+              ? uniqueEmails(conversation.participantEmails)
+              : uniqueEmails(forkMessages.flatMap((message) => [message.from, ...message.recipientEmails])),
+          ...(forkMessages.length > 0
+            ? {
+                unread: forkMessages.some((message) => message.unread && !message.isDraft),
+                messageCount: forkMessageIDs.length,
+                lastFrom: last?.from ?? conversation.lastFrom,
+              }
+            : {}),
         };
       }
-      if (conversation.id === parentID && nextParent.at(-1)) {
+      if (conversation.id === parentID && removedFromParent > 0 && nextParent.at(-1)) {
         return { ...conversation, lastMessageAt: nextParent.at(-1)!.sentAt };
       }
       return conversation;

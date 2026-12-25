@@ -14,7 +14,7 @@ import {
   type PriorityValue,
 } from "./gmailQuota.js";
 import { accountUnreadThreads } from "./unreadAccount.js";
-import { fetchWithTimeout, gmailTimeoutMs } from "./fetchTimeout.js";
+import { fetchTextWithTimeout, gmailTimeoutMs, type FetchedText } from "./fetchTimeout.js";
 import type { GmailLabel } from "./types.js";
 
 /** A Gmail settings filter. Criteria and action stay open so we can tell ours from the user's. */
@@ -52,8 +52,15 @@ export type VacationSettings = {
   endTime?: string;
 };
 
-const QUOTA_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded"]);
-const QUOTA_MESSAGE = /quota exceeded|units per minute|rate.?limit/i;
+const QUOTA_REASONS = new Set([
+  "rateLimitExceeded",
+  "userRateLimitExceeded",
+  "quotaExceeded",
+  // The daily cap. Missing it here read as an auth/permission failure: no
+  // backoff, and every poll hammered Gmail for the rest of the day.
+  "dailyLimitExceeded",
+]);
+const QUOTA_MESSAGE = /quota exceeded|units per minute|rate.?limit|daily limit exceeded/i;
 
 /** One limiter per Google user, shared by every client instance and every access token. */
 const limiters = new Map<string, GmailLimiter>();
@@ -313,6 +320,42 @@ export class GmailHistoryTooLargeError extends Error {
   }
 }
 
+/**
+ * True when Gmail rejected a page token as stale/invalid (400). The message
+ * arrives in several shapes — "Invalid page token", "pageToken is invalid",
+ * "Invalid value for page_token" — and matching only /page\s*token/ missed
+ * the underscore/camel forms, leaving search/Space walks replaying a dead
+ * token forever.
+ */
+export function isStalePageTokenError(error: unknown): boolean {
+  if (!(error instanceof GmailAPIError) || error.status !== 400) return false;
+  return /page[_ ]?token|invalid[^.]*\btoken\b|\btoken\b[^.]*invalid/i.test(error.message);
+}
+
+/** Largest Gmail history id among the candidates (numeric, never regresses). */
+export function maxHistoryId(...ids: readonly (string | undefined)[]): string | undefined {
+  let best: string | undefined;
+  let bestValue = -1n;
+  for (const id of ids) {
+    if (!id || !/^\d+$/.test(id)) continue;
+    const value = BigInt(id);
+    if (value > bestValue) {
+      bestValue = value;
+      best = id;
+    }
+  }
+  return best;
+}
+
+/** A 200 whose body is not the shape the endpoint promises. Never a valid empty result. */
+export function malformedGmailResponse(path: string, detail: string): GmailAPIError {
+  return new GmailAPIError(0, `Gmail returned a malformed response for ${path}: ${detail}`);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export type GmailClientOptions = {
   /** Which Google user's quota this client spends. Defaults to the one signed-in account. */
   userKey?: string;
@@ -364,7 +407,9 @@ export class GmailAPIClient {
   }
 
   profile(): Promise<GmailProfile> {
-    return this.get("users/me/profile", fields(FIELDS.profile), gmailUnits("getProfile"));
+    return this.get("users/me/profile", fields(FIELDS.profile), gmailUnits("getProfile"), (value) =>
+      value.emailAddress || value.historyId ? null : "profile has neither emailAddress nor historyId",
+    );
   }
 
   async threadPage(args: {
@@ -386,9 +431,10 @@ export class GmailAPIClient {
       "users/me/threads",
       items,
       gmailUnits("threads.list"),
+      (value) => (value.threads === undefined || Array.isArray(value.threads) ? null : "threads is not a list"),
     );
     return {
-      ids: page.threads?.map((t) => t.id) ?? [],
+      ids: (page.threads ?? []).map((t) => t?.id).filter((id): id is string => typeof id === "string" && id.length > 0),
       nextPageToken: page.nextPageToken,
       resultSizeEstimate: typeof page.resultSizeEstimate === "number" && page.resultSizeEstimate > 0 ? page.resultSizeEstimate : undefined,
     };
@@ -416,6 +462,7 @@ export class GmailAPIClient {
       "users/me/messages",
       items,
       gmailUnits("messages.list"),
+      (value) => (value.messages === undefined || Array.isArray(value.messages) ? null : "messages is not a list"),
     );
     const ids: string[] = [];
     const seen = new Set<string>();
@@ -444,11 +491,15 @@ export class GmailAPIClient {
       items.set("maxResults", String(Math.min(100, limit - messageIDs.length)));
       items.set("q", query);
       if (pageToken) items.set("pageToken", pageToken);
+      // Without this, `in:spam` / `in:trash` sweeps (mark-all-read, filter
+      // apply/count) match nothing: Gmail omits spam/trash unless asked.
+      if (queryNeedsSpamTrash(query)) items.set("includeSpamTrash", "true");
       items.set("fields", "messages(id,threadId),nextPageToken");
       const body = await this.get<{ messages?: { id: string; threadId?: string }[]; nextPageToken?: string }>(
         "users/me/messages",
         items,
         gmailUnits("messages.list"),
+        (value) => (value.messages === undefined || Array.isArray(value.messages) ? null : "messages is not a list"),
       );
       for (const message of body.messages ?? []) {
         if (message.id && !seenMessages.has(message.id)) {
@@ -470,20 +521,28 @@ export class GmailAPIClient {
   thread(id: string, detail: GmailThreadDetail = "full"): Promise<GmailThread> {
     const items = new URLSearchParams();
     const path = `users/me/threads/${encodeURIComponent(id)}`;
+    // An empty/glitchy 200 here used to count as success: the thread mapped
+    // to nothing, was dropped, and the history cursor advanced past it.
+    const validate = (value: GmailThread): string | null => {
+      if (value.id !== id) return `thread id ${String(value.id)} does not match ${id}`;
+      if (!Array.isArray(value.messages) || value.messages.length === 0) return "thread has no messages";
+      if (value.messages.some((message) => !message?.id)) return "a message has no id";
+      return null;
+    };
     if (detail === "full") {
       items.set("format", "full");
-      return this.get(path, items, gmailUnits("threads.get", "full"));
+      return this.get(path, items, gmailUnits("threads.get", "full"), validate);
     }
     if (detail === "files") {
       // format=metadata never returns parts, so this is format=full trimmed by the field mask to part names and ids.
       items.set("format", "full");
       items.set("fields", FIELDS.threadFiles);
-      return this.get(path, items, gmailUnits("threads.get", "full"));
+      return this.get(path, items, gmailUnits("threads.get", "full"), validate);
     }
     items.set("format", "metadata");
     for (const header of METADATA_HEADERS) items.append("metadataHeaders", header);
     items.set("fields", FIELDS.threadMetadata);
-    return this.get(path, items, gmailUnits("threads.get", "metadata"));
+    return this.get(path, items, gmailUnits("threads.get", "metadata"), validate);
   }
 
   /**
@@ -532,7 +591,9 @@ export class GmailAPIClient {
     const items = new URLSearchParams();
     items.set("format", "full");
     items.set("fields", FIELDS.messageParts);
-    return this.get(`users/me/messages/${encodeURIComponent(gmailMessageID)}`, items, gmailUnits("messages.get", "full"));
+    return this.get(`users/me/messages/${encodeURIComponent(gmailMessageID)}`, items, gmailUnits("messages.get", "full"), (value) =>
+      value.id ? null : "message has no id",
+    );
   }
 
   /**
@@ -544,6 +605,7 @@ export class GmailAPIClient {
     items.set("maxResults", String(Math.min(100, Math.max(1, args.maxResults ?? 100))));
     items.set("q", args.query);
     if (args.pageToken) items.set("pageToken", args.pageToken);
+    if (queryNeedsSpamTrash(args.query)) items.set("includeSpamTrash", "true");
     items.set("fields", "messages(id,threadId),nextPageToken");
     const page = await this.get<{ messages?: { id: string; threadId?: string }[]; nextPageToken?: string }>(
       "users/me/messages",
@@ -591,10 +653,18 @@ export class GmailAPIClient {
         history?: GmailHistoryRecord[];
         nextPageToken?: string;
         historyId?: string;
-      }>("users/me/history", items, gmailUnits("history.list"));
+      }>("users/me/history", items, gmailUnits("history.list"), (value) => {
+        if (!value.historyId) return "history response has no historyId";
+        if (value.history !== undefined && !Array.isArray(value.history)) return "history is not a list";
+        return null;
+      });
       pages += 1;
       records.push(...(page.history ?? []));
-      if (page.historyId) latest = page.historyId;
+      // Cursor is the max id seen — start, every page's historyId, and every
+      // record id — never the last page's alone, which can regress or sit
+      // behind records already replayed.
+      latest =
+        maxHistoryId(latest, page.historyId, ...(page.history ?? []).map((record) => record.id)) ?? latest;
       pageToken = page.nextPageToken;
       if (!pageToken) break;
       if (pages >= maxPages) throw new GmailHistoryTooLargeError();
@@ -710,6 +780,12 @@ export class GmailAPIClient {
       `users/me/labels/${encodeURIComponent(safe)}`,
       fields("threadsUnread,threadsTotal,messagesUnread"),
       gmailUnits("labels.get"),
+      (value) =>
+        [value.threadsUnread, value.threadsTotal, value.messagesUnread].some(
+          (count) => typeof count === "number",
+        )
+          ? null
+          : "label counts are missing",
     );
     return {
       threadsUnread: nonNegativeInt(label.threadsUnread),
@@ -847,6 +923,21 @@ export class GmailAPIClient {
    * Delete one user label. Gmail removes it from every thread. A 404 means it is already gone.
    * System labels (INBOX, and the rest) are not accepted here.
    */
+  /** Delete a thread forever (threads.delete). Irreversible in Gmail. */
+  async deleteThread(id: string): Promise<void> {
+    await this.del(`users/me/threads/${encodeURIComponent(id)}`, gmailUnits("threads.delete"));
+  }
+
+  /** Delete one message forever (messages.delete). Irreversible in Gmail. */
+  async deleteMessage(id: string): Promise<void> {
+    await this.del(`users/me/messages/${encodeURIComponent(id)}`, gmailUnits("messages.delete"));
+  }
+
+  /** Move one message to Trash (messages.trash). */
+  async trashMessage(id: string): Promise<void> {
+    await this.post(`users/me/messages/${encodeURIComponent(id)}/trash`, {}, gmailUnits("messages.trash"));
+  }
+
   async deleteUserLabel(id: string): Promise<void> {
     const safe = id.trim();
     if (!/^Label_[A-Za-z0-9_-]{1,80}$/.test(safe)) {
@@ -939,18 +1030,30 @@ export class GmailAPIClient {
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
   }
 
-  sendMessage(rfc822: Buffer, threadId?: string): Promise<GmailSentMessage> {
+  async sendMessage(rfc822: Buffer, threadId?: string): Promise<GmailSentMessage> {
     const body: { raw: string; threadId?: string } = { raw: encodeBase64Url(rfc822) };
     const id = threadId?.trim();
     if (id) body.threadId = id;
-    return this.post<GmailSentMessage>("users/me/messages/send", body, gmailUnits("messages.send"));
+    const sent = await this.post<GmailSentMessage>("users/me/messages/send", body, gmailUnits("messages.send"));
+    if (!sent?.id) {
+      throw new GmailAPIError(0, "Gmail did not return the sent message. Check Sent before resending.", {
+        ambiguous: true,
+      });
+    }
+    return sent;
   }
 
-  createDraft(rfc822: Buffer, threadId?: string): Promise<GmailDraft> {
+  async createDraft(rfc822: Buffer, threadId?: string): Promise<GmailDraft> {
     const message: { raw: string; threadId?: string } = { raw: encodeBase64Url(rfc822) };
     const id = threadId?.trim();
     if (id) message.threadId = id;
-    return this.post<GmailDraft>("users/me/drafts", { message }, gmailUnits("drafts.create"));
+    const draft = await this.post<GmailDraft>("users/me/drafts", { message }, gmailUnits("drafts.create"));
+    if (!draft?.id) {
+      throw new GmailAPIError(0, "Gmail did not return the new draft. Check Drafts before retrying.", {
+        ambiguous: true,
+      });
+    }
+    return draft;
   }
 
   updateDraft(draftId: string, rfc822: Buffer, threadId?: string): Promise<GmailDraft> {
@@ -1012,12 +1115,60 @@ export class GmailAPIClient {
     return found.get(messageId.trim()) ?? null;
   }
 
-  private async get<T>(path: string, items: URLSearchParams | undefined, cost: number): Promise<T> {
-    const text = await this.execute({ method: "GET", path, query: items, cost });
-    // A fields mask that matches nothing (an empty Drafts, Trash, or Spam list) comes back
-    // as a 200 with no body. That is an empty object, not a broken response.
-    if (!text.trim()) return {} as T;
-    return JSON.parse(text) as T;
+  /**
+   * GET with shape validation. A fields mask that matches nothing (an empty
+   * Drafts, Trash, or Spam list) comes back as a 200 with no body — that is
+   * an empty object, valid only where the caller's validator accepts it.
+   * Endpoints that must return something (profile, a thread, history) pass a
+   * validator: an empty/glitchy 200 is retried once, then thrown as malformed
+   * instead of poisoning cursors or advancing past mail. Unparseable JSON
+   * gets the same treatment instead of escaping the retry loop as a raw
+   * SyntaxError.
+   */
+  private async get<T>(
+    path: string,
+    items: URLSearchParams | undefined,
+    cost: number,
+    validate?: (value: T) => string | null,
+  ): Promise<T> {
+    let lastMalformed: GmailAPIError | null = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const text = await this.execute({ method: "GET", path, query: items, cost });
+      let value: unknown;
+      if (!text.trim()) {
+        value = {};
+      } else {
+        try {
+          value = JSON.parse(text) as unknown;
+        } catch {
+          lastMalformed = malformedGmailResponse(path, "body is not JSON");
+          continue;
+        }
+      }
+      if (!isPlainObject(value)) {
+        lastMalformed = malformedGmailResponse(path, "body is not an object");
+        continue;
+      }
+      const problem = validate?.(value as T) ?? null;
+      if (problem) {
+        lastMalformed = malformedGmailResponse(path, problem);
+        continue;
+      }
+      return value as T;
+    }
+    throw lastMalformed ?? malformedGmailResponse(path, "unreadable response");
+  }
+
+  private parseWriteResponse<T>(path: string, text: string): T {
+    if (!text.trim()) return undefined as T;
+    let value: unknown;
+    try {
+      value = JSON.parse(text) as unknown;
+    } catch {
+      throw malformedGmailResponse(path, "body is not JSON");
+    }
+    if (!isPlainObject(value)) throw malformedGmailResponse(path, "body is not an object");
+    return value as T;
   }
 
   private async del(path: string, cost: number): Promise<void> {
@@ -1026,20 +1177,17 @@ export class GmailAPIClient {
 
   private async patch<T = void>(path: string, body: unknown, cost: number): Promise<T> {
     const text = await this.execute({ method: "PATCH", path, body, cost });
-    if (!text) return undefined as T;
-    return JSON.parse(text) as T;
+    return this.parseWriteResponse<T>(path, text);
   }
 
   private async put<T = void>(path: string, body: unknown, cost: number): Promise<T> {
     const text = await this.execute({ method: "PUT", path, body, cost });
-    if (!text) return undefined as T;
-    return JSON.parse(text) as T;
+    return this.parseWriteResponse<T>(path, text);
   }
 
   private async post<T = void>(path: string, body: unknown, cost: number): Promise<T> {
     const text = await this.execute({ method: "POST", path, body, cost });
-    if (!text) return undefined as T;
-    return JSON.parse(text) as T;
+    return this.parseWriteResponse<T>(path, text);
   }
 
   /**
@@ -1065,11 +1213,13 @@ export class GmailAPIClient {
     const idempotent = isIdempotentGmailRequest(spec.method, spec.path);
     let attempt = 0;
     while (true) {
-      let response: Response;
+      let response: FetchedText;
       try {
+        // The body is read inside the limiter slot and inside the deadline:
+        // headers alone do not finish the call.
         response = await this.limiter.run(
           spec.cost,
-          () => fetchWithTimeout(this.fetchImpl, url, { method: spec.method, headers, body }, gmailTimeoutMs(spec.method, spec.path), "Gmail"),
+          () => fetchTextWithTimeout(this.fetchImpl, url, { method: spec.method, headers, body }, gmailTimeoutMs(spec.method, spec.path), "Gmail"),
           this.priorityRef?.current ?? this.priority,
           gmailCallLabel(spec.path, spec.query?.get("format") ?? null),
           this.quotaKey,
@@ -1094,11 +1244,11 @@ export class GmailAPIClient {
         }
         throw error;
       }
-      const text = await response.text();
+      const text = response.text;
       if (response.ok) return text;
       const parsed = parseGoogleError(text, response.status);
       const retryAfterMs =
-        parseRetryAfterMs(response) ?? retryAfterFromMessage(parsed.message, this.limiter.now());
+        parseRetryAfterMs(response.headers) ?? retryAfterFromMessage(parsed.message, this.limiter.now());
       if (shouldRetry(response.status, parsed, attempt, retryAfterMs, idempotent)) {
         attempt += 1;
         const delay = backoffDelayMs(attempt, retryAfterMs, this.random);
@@ -1138,7 +1288,9 @@ function fields(value: string): URLSearchParams {
 /** Trash, Spam, and `in:anywhere` lists are omitted unless this flag is set. */
 export function queryNeedsSpamTrash(query: string | undefined): boolean {
   if (!query) return false;
-  return /(^|\s)in:(trash|spam|anywhere)(\s|$)/i.test(query);
+  // Brace/paren/OR forms count (`{in:spam in:trash}`, `(in:spam)`); a negated
+  // `-in:spam` does not ask for spam and must not flip the flag on its own.
+  return /(?:^|[\s({])in:(?:trash|spam|anywhere)(?=[\s)}]|$)/i.test(query);
 }
 
 function nonNegativeInt(value: unknown): number {
@@ -1178,8 +1330,8 @@ function parseGoogleError(text: string, status: number): { message: string; reas
   return { message, reason };
 }
 
-function parseRetryAfterMs(response: Response): number | undefined {
-  const raw = response.headers.get("retry-after")?.trim();
+function parseRetryAfterMs(headers: Headers): number | undefined {
+  const raw = headers.get("retry-after")?.trim();
   if (!raw) return undefined;
   const seconds = Number(raw);
   if (Number.isFinite(seconds) && seconds >= 0) return Math.round(seconds * 1000);

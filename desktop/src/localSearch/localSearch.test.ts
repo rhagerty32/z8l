@@ -118,8 +118,9 @@ test("toLocalMail drops cached rendererMatch hits that fail mailMatches when the
   const conversations = [starred, plain];
   const hits = [hit("a"), hit("b"), hit("x")];
   const messages: Record<string, Message[]> = { a: [], b: [] };
+  // Without the matcher input, rendererMatch hits are unvalidated and dropped.
   const kept = toLocalMail(conversations, hits, { rendererMatch: true }, () => false);
-  assert.deepEqual(kept.conversations.map((e) => e.conversation.id), ["a", "b"]);
+  assert.deepEqual(kept.conversations.map((e) => e.conversation.id), []);
   assert.deepEqual(kept.uncached, ["g-x"]);
   const filtered = toLocalMail(conversations, hits, { rendererMatch: true }, () => false, {
     query: "is:starred",

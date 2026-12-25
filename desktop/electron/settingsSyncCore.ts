@@ -27,6 +27,8 @@ export type LocalKeyState = { updatedAt: string; dirty: boolean };
 
 export type SyncState = {
   deviceId: string;
+  /** Account this state belongs to. A different account resets it. */
+  accountEmail?: string;
   cursorSettings: string;
   cursorPlugins: string;
   keys: Record<string, LocalKeyState>;
@@ -130,7 +132,18 @@ export function mergeListValues(local: unknown, remote: unknown): ListValue {
 export function mergeSchedulePresets(local: unknown, remote: unknown): { custom: unknown[]; default?: string } {
   const a = asObject(local) ?? {};
   const b = asObject(remote) ?? {};
-  const custom = Array.isArray(a.custom) ? a.custom : Array.isArray(b.custom) ? b.custom : [];
+  const localCustom = Array.isArray(a.custom) ? a.custom : [];
+  const remoteCustom = Array.isArray(b.custom) ? b.custom : [];
+  // Union, never let an empty local array wipe the other device's presets.
+  const seen = new Set<string>();
+  const custom: unknown[] = [];
+  for (const item of [...localCustom, ...remoteCustom]) {
+    const obj = asObject(item);
+    const key = typeof obj?.id === "string" ? `id:${obj.id}` : typeof obj?.name === "string" ? `name:${obj.name}` : JSON.stringify(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    custom.push(item);
+  }
   const def = a.default ?? b.default;
   return typeof def === "string" ? { custom, default: def } : { custom };
 }

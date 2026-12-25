@@ -64,10 +64,16 @@ test("bootstrap reads the local mailbox and does not refresh auth or call Gmail"
 test("restore opens the window from disk and leaves network sync for later", () => {
   const main = read("../electron/main.ts");
   const readyAt = main.indexOf("app.whenReady()");
-  const ready = main.slice(readyAt, main.indexOf("setNotificationOpenHandler", readyAt));
+  const ready = main.slice(readyAt, main.indexOf("let apnsQuietSent", readyAt));
   assert.match(ready, /syncWorker\.restore\(\)/);
   assert.match(ready, /createWindow\(\)/);
-  assert.ok(ready.indexOf("syncWorker.restore()") < ready.indexOf("createWindow()"));
+  // IPC is registered before the window loads, the window is created early so
+  // the renderer parses in parallel, and restore still runs in the same
+  // whenReady turn — before any bootstrap IPC can be handled and before the
+  // deferred services.
+  assert.ok(ready.indexOf("registerIpc()") < ready.indexOf("createWindow()"));
+  assert.ok(ready.indexOf("createWindow()") < ready.indexOf("syncWorker.restore()"));
+  assert.ok(ready.indexOf("syncWorker.restore()") < ready.indexOf("setImmediate("));
   const worker = read("../electron/syncWorker.ts");
   const restore = worker.slice(worker.indexOf("restore(): void"), worker.indexOf("bootstrap(): Bootstrap"));
   assert.match(restore, /deferRestoreWork|setImmediate|queueMicrotask/);

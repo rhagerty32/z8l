@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isOtpCode, otpCodeInNotice, otpCopiedBody } from "./otpNotice.js";
+import { isOtpCode, otpCodeForThread, otpCodeInNotice, otpCopiedBody } from "./otpNotice.js";
 
 test("a code next to a sign-in word is kept", () => {
   assert.equal(otpCodeInNotice("Your verification code is 482913"), "482913");
@@ -66,4 +66,16 @@ test("sign-in context still matches without the word code", () => {
   assert.equal(otpCodeInNotice("Enter this code to sign in: 482913"), "482913");
   assert.equal(otpCodeInNotice("Your temporary password is 482913"), "482913");
   assert.equal(otpCodeInNotice("Confirm your identity with 482913"), "482913");
+});
+
+test("thread code comes from the newest message only", () => {
+  const code = { body: "Your verification code is 482913" };
+  const human = { body: "Thanks, see you at lunch" };
+  assert.equal(otpCodeForThread("Code", [code]), "482913");
+  // A human reply after the code: the old code must not copy/archive.
+  assert.equal(otpCodeForThread("Code", [code, human]), null);
+  // The user's own reply also ends it; a draft does not.
+  assert.equal(otpCodeForThread("Code", [code, { body: "ok", fromSelf: true }]), null);
+  assert.equal(otpCodeForThread("Code", [code, { body: "draft", isDraft: true }]), "482913");
+  assert.equal(otpCodeForThread("Code", [human, code]), "482913");
 });

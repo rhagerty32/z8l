@@ -45,6 +45,10 @@ export function createSelectorReader<S, T>(
   const stats = { selected: 0, kept: 0 };
   return {
     stats,
+    /** Forget the cached snapshot: the selector now means something else (a different thread). */
+    reset(): void {
+      cache = null;
+    },
     read(): T {
       const current = getState();
       if (cache && cache.state === current) return cache.value;

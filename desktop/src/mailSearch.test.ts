@@ -346,3 +346,31 @@ test("around N matches words within distance on subject and body", () => {
   );
   assert.ok(mailMatches(conversation, [{ ...messages[0]!, body: "the happy holiday is near the new year party" }], scope, '"happy holiday" around 5 "new year"'));
 });
+
+test("category: only matches inbox threads; label: is a name, not a substring", () => {
+  assert.equal(mailMatches({ ...conversation, mailbox: "archive", inboxTab: null }, messages, scope, "category:primary"), null);
+  assert.equal(mailMatches({ ...conversation, mailbox: "trash", inboxTab: null }, messages, scope, "category:primary"), null);
+  assert.ok(mailMatches(conversation, messages, scope, "label:Work"));
+  assert.equal(mailMatches(conversation, messages, scope, "label:or"), null);
+});
+
+test("date and size operators are per message; invalid dates match nothing", () => {
+  const old: Message = { ...messages[0]!, id: "old", sentAt: "2020-01-01T12:00:00.000Z" };
+  assert.ok(mailMatches(conversation, [old, ...messages], scope, "before:2021/01/01"));
+  assert.equal(mailMatches(conversation, messages, scope, "before:2026/02/31"), null);
+  const small: Message = { ...messages[0]!, id: "small", body: "hi", attachments: [] };
+  const big: Message = {
+    ...messages[0]!,
+    id: "big",
+    attachments: [{ id: "f2", filename: "big.zip", byteCount: 12_000_000, kind: "file" }],
+  };
+  assert.ok(mailMatches(conversation, [small, big], scope, "smaller:1K"));
+  assert.ok(mailMatches(conversation, [small, big], scope, "larger:10M"));
+  // Two 6M messages are not one 12M message.
+  const six = (id: string): Message => ({
+    ...messages[0]!,
+    id,
+    attachments: [{ id, filename: "x.zip", byteCount: 6_000_000, kind: "file" }],
+  });
+  assert.equal(mailMatches(conversation, [six("a"), six("b")], scope, "larger:10M"), null);
+});

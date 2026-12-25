@@ -55,7 +55,16 @@ function stringList(value: unknown): string[] {
 export function shouldSkipLabels(labels: readonly string[] | undefined, skipLabelIds: readonly string[] = []): boolean {
   const set = new Set(labels ?? []);
   if (set.has("SENT") || set.has("DRAFT") || set.has("SPAM") || set.has("TRASH")) return true;
+  // A banner is for new inbox mail the reader has not seen. Filter-archived
+  // mail (no INBOX) and mail already read on another device (no UNREAD)
+  // must not banner, and must not overwrite the clipboard with a stale code.
+  if (!set.has("INBOX") || !set.has("UNREAD")) return true;
   return skipLabelIds.some((id) => set.has(id));
+}
+
+/** Newest first, capped: a burst banners its newest mail, not its oldest. */
+export function newestBannerIDs(ids: readonly string[], cap: number): string[] {
+  return [...ids].reverse().slice(0, Math.max(0, cap));
 }
 
 export function addedMessageIDs(records: readonly GmailHistoryRecord[]): string[] {
@@ -122,8 +131,14 @@ export function appBundleFromExecutable(execPath: string): string | null {
 }
 
 /** Gmail drops a history cursor after about a week, or answers 400 when the id is unusable. */
-export function mailWatchHistoryExpired(error: { isNotFound?: boolean; status?: number } | null | undefined): boolean {
+export function mailWatchHistoryExpired(
+  error: { isNotFound?: boolean; status?: number; name?: string } | null | undefined,
+): boolean {
   if (!error) return false;
+  // A history delta too large to page through is expiry by another name:
+  // without reseeding, the watcher replays the same oversized delta every
+  // poll and never banners again.
+  if (error.name === "GmailHistoryTooLargeError") return true;
   return error.isNotFound === true || error.status === 400 || error.status === 404;
 }
 

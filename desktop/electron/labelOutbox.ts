@@ -130,6 +130,8 @@ export const MAX_HARD_FAILURES = 8;
 const BACKOFF_BASE_MS = 1_000;
 const BACKOFF_MAX_MS = 60_000;
 const OFFLINE_BACKOFF_MAX_MS = 20_000;
+/** A server Retry-After beyond this is not honored literally; the intent would park for hours. */
+export const MAX_RETRY_AFTER_MS = 15 * 60_000;
 
 export function backoffMs(attempt: number, offline: boolean): number {
   const cap = offline ? OFFLINE_BACKOFF_MAX_MS : BACKOFF_MAX_MS;
@@ -217,7 +219,8 @@ export function knownFromMessages(
 
 export class LabelOutbox {
   private intents = new Map<string, ArchiveIntent>();
-  private inflight = new Set<string>();
+  /** key -> seqs currently being sent. Settlement must only release its own seq. */
+  private inflight = new Map<string, Set<number>>();
   private seq = 0;
 
   constructor(
@@ -284,6 +287,18 @@ export class LabelOutbox {
       hardFailures: 0,
       nextAttemptAt: now,
     };
+    if (input.kind === "labels" && existing && !existing.confirmedAt) {
+      // Merge label deltas instead of replacing: add A, then remove B
+      // before either sends must not lose A (a crash made that permanent).
+      const oldAdd = new Set(existing.add ?? []);
+      const oldRemove = new Set(existing.remove ?? []);
+      const newAdd = new Set(input.add ?? []);
+      const newRemove = new Set(input.remove ?? []);
+      intent.add = [...new Set([...oldAdd].filter((id) => !newRemove.has(id)).concat([...newAdd].filter((id) => !oldRemove.has(id))))];
+      intent.remove = [...new Set([...oldRemove].filter((id) => !newAdd.has(id)).concat([...newRemove].filter((id) => !oldAdd.has(id))))];
+      if (intent.add.length === 0) intent.add = undefined;
+      if (intent.remove.length === 0) intent.remove = undefined;
+    }
     this.intents.set(key, intent);
     this.save();
     this.onEnqueue?.(intent);
@@ -328,18 +343,35 @@ export class LabelOutbox {
   }
 
   begin(intent: ArchiveIntent): void {
-    this.inflight.add(this.keyOf(intent));
+    const key = this.keyOf(intent);
+    const seqs = this.inflight.get(key) ?? new Set<number>();
+    seqs.add(intent.seq);
+    this.inflight.set(key, seqs);
   }
 
   /** Release a claim taken by begin() without settling (batcher owns the write). */
   release(intent: ArchiveIntent): void {
-    this.inflight.delete(this.keyOf(intent));
+    this.releaseSeq(intent.threadID, intent.kind, intent.seq);
+  }
+
+  /**
+   * Release only this seq's inflight claim. A stale settlement (an older
+   * intent replaced by a newer one in the same group) used to delete the
+   * newer intent's claim via a fallback "archive" key, letting the runner
+   * and batcher double-send it.
+   */
+  private releaseSeq(threadID: string, kind: IntentKind | undefined, seq: number): void {
+    for (const [key, seqs] of this.inflight) {
+      if (!key.startsWith(`${threadID}\0`)) continue;
+      if (kind && key !== intentKey(threadID, kind)) continue;
+      if (seqs.delete(seq) && seqs.size === 0) this.inflight.delete(key);
+    }
   }
 
   /** Gmail accepted the write. Ignored if the thread has a newer intent. */
   succeeded(threadID: string, seq: number): void {
     const current = this.bySeq(threadID, seq);
-    this.inflight.delete(intentKey(threadID, current?.kind ?? "archive"));
+    this.releaseSeq(threadID, current?.kind, seq);
     if (!current) return;
     current.confirmedAt = this.clock.now();
     this.save();
@@ -348,7 +380,7 @@ export class LabelOutbox {
   /** The thread is gone from Gmail. Nothing to write and nothing to guard. */
   dropped(threadID: string, seq: number): void {
     const current = this.bySeq(threadID, seq);
-    this.inflight.delete(intentKey(threadID, current?.kind ?? "archive"));
+    this.releaseSeq(threadID, current?.kind, seq);
     if (current) {
       this.intents.delete(this.keyOf(current));
       this.save();
@@ -358,17 +390,18 @@ export class LabelOutbox {
   /** A retryable failure. Returns "give-up" when the intent has run out of attempts. */
   failed(threadID: string, seq: number, kind: "offline" | "transient" | "auth", retryAfterMs?: number): "retry" | "give-up" | "stale" {
     const current = this.bySeq(threadID, seq);
-    this.inflight.delete(intentKey(threadID, current?.kind ?? "archive"));
+    this.releaseSeq(threadID, current?.kind, seq);
     if (!current) return "stale";
     const now = this.clock.now();
     current.attempts += 1;
     if (kind === "transient" || (kind === "auth" && current.attempts > 1)) current.hardFailures += 1;
     if (now - current.createdAt > MAX_PENDING_AGE_MS || current.hardFailures >= MAX_HARD_FAILURES) return "give-up";
     // An auth failure retries at once, with a fresh token; a second one in a row is treated as transient.
+    const retryAfter = Number.isFinite(retryAfterMs) ? Math.min(Math.max(retryAfterMs ?? 0, 0), MAX_RETRY_AFTER_MS) : 0;
     const wait =
       kind === "auth" && current.attempts === 1
         ? 0
-        : Math.max(retryAfterMs ?? 0, backoffMs(current.attempts, kind === "offline"));
+        : Math.max(retryAfter, backoffMs(current.attempts, kind === "offline"));
     current.nextAttemptAt = now + wait;
     this.save();
     return "retry";
@@ -534,7 +567,10 @@ function overrideConversation(conversation: Conversation, intent: ArchiveIntent)
 }
 
 function hasNewInboundMessage(cache: MailCache, conversation: Conversation, intent: ArchiveIntent): boolean {
-  if (intent.kind !== "archive" && intent.kind !== "trash") return false;
+  // Archive/trash release as before. Read and spam also release: a reply
+  // that arrived after the click was never seen, so it must not be
+  // marked read or filed as spam by an intent that predates it.
+  if (intent.kind !== "archive" && intent.kind !== "trash" && intent.kind !== "read" && intent.kind !== "spam") return false;
   const known = new Set(intent.knownMessageIDs);
   const live = cache.messages[conversation.id];
   if (live?.some((message) => isInboundMessage(message) && !known.has(message.gmailMessageID as string))) {
@@ -591,7 +627,7 @@ export class OutboxRunner {
         do {
           this.again = false;
           for (const expired of this.outbox.prune()) {
-            this.outbox.cancel(expired.threadID);
+            this.outbox.cancel(expired.threadID, expired.kind);
             this.deps.onGaveUp(expired, "Gmail stayed unreachable for a week");
           }
           for (;;) {

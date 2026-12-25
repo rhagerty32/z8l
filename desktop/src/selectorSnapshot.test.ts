@@ -86,3 +86,19 @@ test("sign-out still reaches the shell while Settings is open", () => {
   const next = { settingsOpen: true, google: null, conversations: ["a"] };
   assert.equal(holdShellPickEqual(held, next, true), false);
 });
+
+test("reset drops a snapshot kept equal for a previous selector meaning", () => {
+  const store = makeStore();
+  let wanted = "a";
+  const reader = createSelectorReader(
+    store.get,
+    () => (s: S) => ({ id: wanted, messages: s.messages[wanted] }),
+    () => (prev, next) => prev.messages === next.messages,
+  );
+  assert.equal(reader.read().id, "a");
+  store.set({ messages: { b: [1] } });
+  wanted = "b";
+  // Without a reset the reader would keep serving the "a" snapshot.
+  reader.reset();
+  assert.deepEqual(reader.read(), { id: "b", messages: [1] });
+});

@@ -30,6 +30,7 @@ async function desktopNotificationsAllowed(): Promise<boolean> {
 }
 
 let primed = false;
+let primedAccount: string | null = null;
 const knownIDs = new Set<string>();
 
 function messageIdentity(message: Message): string {
@@ -92,7 +93,21 @@ export function personAvatarDataURL(person: Person, size = 128): string | undefi
 
 export function resetMailNotifications() {
   primed = false;
+  primedAccount = null;
   knownIDs.clear();
+}
+
+/** Re-prime (no banners) when the account changes under us. */
+function accountChanged(accountEmail: string | null): boolean {
+  const account = accountEmail?.toLowerCase() ?? null;
+  if (!primed) {
+    primedAccount = account;
+    return false;
+  }
+  if (account === primedAccount) return false;
+  primedAccount = account;
+  knownIDs.clear();
+  return true;
 }
 
 export function ingestMailSnapshot(input: {
@@ -107,13 +122,18 @@ export function ingestMailSnapshot(input: {
     return;
   }
   const nextKnown = collectIdentities(input.messages);
-  if (!primed) {
+  if (accountChanged(input.accountEmail) || !primed) {
     primed = true;
+    knownIDs.clear();
     for (const id of nextKnown) knownIDs.add(id);
     return;
   }
+  // Capture what was known BEFORE this snapshot. notifyNewMail awaits IPC
+  // before filtering; reading the live knownIDs there always found the new
+  // ids already added below, so no banner (or OTP copy) ever fired.
+  const previouslyKnown = new Set(knownIDs);
   if (getAppPrefs().desktopNotificationsEnabled) {
-    void notifyNewMail(input, nextKnown);
+    void notifyNewMail(input, nextKnown, previouslyKnown);
   }
   knownIDs.clear();
   for (const id of nextKnown) knownIDs.add(id);
@@ -130,13 +150,15 @@ export function ingestMailDelta(input: {
   messages: Record<string, Message[]>;
 }) {
   const changedKnown = collectIdentities(input.messages);
-  if (!primed) {
+  if (accountChanged(input.accountEmail) || !primed) {
     primed = true;
+    knownIDs.clear();
     for (const id of changedKnown) knownIDs.add(id);
     return;
   }
+  const previouslyKnown = new Set(knownIDs);
   if (getAppPrefs().desktopNotificationsEnabled) {
-    void notifyNewMail(input, changedKnown);
+    void notifyNewMail(input, changedKnown, previouslyKnown);
   }
   for (const id of changedKnown) knownIDs.add(id);
 }
@@ -169,6 +191,7 @@ async function notifyNewMail(
     messages: Record<string, Message[]>;
   },
   nextKnown: Set<string>,
+  previouslyKnown: ReadonlySet<string>,
 ) {
   const policy = (await desktopAPI()?.notificationPolicy?.()) ?? null;
   const windowFocused = typeof document !== "undefined" && document.hasFocus();
@@ -184,6 +207,7 @@ async function notifyNewMail(
     if (conversation.mailbox === "drafts" || conversation.mailbox === "trash" || conversation.mailbox === "spam") {
       continue;
     }
+    if (!conversation.unread) continue;
     if (isThreadMuted(conversation.id)) continue;
     const prefs = getAppPrefs();
     if (skipsHiddenCategory(conversation, parkedInboxTabs(prefs))) continue;
@@ -199,7 +223,7 @@ async function notifyNewMail(
       const id = messageIdentity(message);
       return (
         nextKnown.has(id) &&
-        !knownIDs.has(id) &&
+        !previouslyKnown.has(id) &&
         message.from.toLowerCase() !== self &&
         !isSenderMuted(message.from)
       );

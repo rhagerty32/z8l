@@ -73,15 +73,37 @@ export function redistributeForks(
   for (const fork of forks) {
     const parentID = fork.forkParentID;
     if (!parentID) continue;
+    const parent = nextConversations.find((conversation) => conversation.id === parentID);
+    if (!parent) {
+      // Parent gone: promote the fork so it stays visible as its own thread.
+      nextConversations = nextConversations.map((conversation) =>
+        conversation.id === fork.id
+          ? { ...conversation, forkParentID: undefined, forkMessageIDs: undefined }
+          : conversation,
+      );
+      continue;
+    }
+    const parentMessages = nextMessages[parentID];
+    const forkLoaded = nextMessages[fork.id];
+    if (!parentMessages?.length && !forkLoaded?.length) {
+      // Both sides cold: never erase claimed ids/audience from no data.
+      // Only the parent's mailbox state propagates.
+      nextConversations = nextConversations.map((conversation) =>
+        conversation.id === fork.id
+          ? { ...conversation, mailbox: parent.mailbox, inboxTab: parent.inboxTab }
+          : conversation,
+      );
+      continue;
+    }
     const audience = new Set(fork.participantEmails.map((email) => email.toLowerCase()));
     const claimed = new Set(fork.forkMessageIDs ?? []);
-    for (const message of nextMessages[fork.id] ?? []) claimed.add(message.id);
-    for (const message of nextMessages[parentID] ?? []) {
+    for (const message of forkLoaded ?? []) claimed.add(message.id);
+    for (const message of parentMessages ?? []) {
       if (messageFitsFork(message, audience)) claimed.add(message.id);
     }
 
     const byID = new Map<string, Message>();
-    for (const message of [...(nextMessages[parentID] ?? []), ...(nextMessages[fork.id] ?? [])]) {
+    for (const message of [...(parentMessages ?? []), ...(forkLoaded ?? [])]) {
       byID.set(message.id, message);
     }
 
@@ -93,25 +115,45 @@ export function redistributeForks(
     }
     forkMessages.sort((a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime());
 
-    const nextParent = (nextMessages[parentID] ?? [])
+    const nextParent = (parentMessages ?? [])
       .filter((message) => !claimed.has(message.id))
       .map((message) => ({ ...message, conversationID: parentID }));
+    const removedFromParent = (parentMessages?.length ?? 0) - nextParent.length;
+
+    const fullyLoaded =
+      typeof parent.messageCount === "number" &&
+      (parentMessages?.length ?? 0) + forkMessages.length >= parent.messageCount &&
+      (typeof fork.messageCount !== "number" || (forkLoaded?.length ?? 0) >= fork.messageCount);
+    const forkMessageIDs = fullyLoaded
+      ? forkMessages.map((message) => message.id)
+      : [...new Set([...forkMessages.map((message) => message.id), ...claimed])];
 
     nextMessages[fork.id] = forkMessages;
-    nextMessages[parentID] = nextParent;
+    if (parentMessages) nextMessages[parentID] = nextParent;
 
     nextConversations = nextConversations.map((conversation) => {
       if (conversation.id === fork.id) {
+        const last = forkMessages.at(-1);
         return {
           ...conversation,
-          forkMessageIDs: forkMessages.map((message) => message.id),
-          lastMessageAt: forkMessages.at(-1)?.sentAt ?? conversation.lastMessageAt,
-          participantEmails: uniqueEmails(
-            forkMessages.flatMap((message) => [message.from, ...message.recipientEmails]),
-          ),
+          mailbox: parent.mailbox,
+          inboxTab: parent.inboxTab,
+          forkMessageIDs,
+          lastMessageAt: last?.sentAt ?? conversation.lastMessageAt,
+          participantEmails:
+            conversation.participantEmails.length > 0
+              ? uniqueEmails(conversation.participantEmails)
+              : uniqueEmails(forkMessages.flatMap((message) => [message.from, ...message.recipientEmails])),
+          ...(forkMessages.length > 0
+            ? {
+                unread: forkMessages.some((message) => message.unread && !message.isDraft),
+                messageCount: forkMessageIDs.length,
+                lastFrom: last?.from ?? conversation.lastFrom,
+              }
+            : {}),
         };
       }
-      if (conversation.id === parentID && nextParent.at(-1)) {
+      if (conversation.id === parentID && removedFromParent > 0 && nextParent.at(-1)) {
         return { ...conversation, lastMessageAt: nextParent.at(-1)!.sentAt };
       }
       return conversation;

@@ -62,8 +62,8 @@
   --conv-row-height: 52px;
   --scrim: rgb(0 0 0 / 0.28);
   --focus-accent: #8dbe9f;
-  /* No focus stroke. Keyboard focus still moves; it does not draw a ring. */
-  --focus-ring: none;
+  /* Keyboard focus ring, drawn inside the control so overflow cannot clip it. */
+  --focus-ring: inset 0 0 0 1.5px var(--focus-accent);
   --type-kicker: 11px;
   --type-caption: 12px;
   --type-body: 13px;
@@ -141,9 +141,10 @@
     --text: #1f2124;
     --select-archive: #6d28d9;
     --select-delete: #d1242f;
+    --danger: #d1242f;
     --text-1: var(--text);
     --text-2: #62665f;
-    --text-3: #8a8e86;
+    --text-3: #6b6f66;
     --accent: #3d7a59;
     --action: #3d7a59;
     --action-hover: #35694d;
@@ -228,9 +229,10 @@
   --text: #1f2124;
   --select-archive: #6d28d9;
   --select-delete: #d1242f;
+  --danger: #d1242f;
   --text-1: var(--text);
   --text-2: #62665f;
-  --text-3: #8a8e86;
+  --text-3: #6b6f66;
   --accent: #3d7a59;
   --action: #3d7a59;
   --action-hover: #35694d;
@@ -2009,6 +2011,23 @@ html[data-traffic-lights="true"] [data-slot="sidebar-header"].sidebar-chrome-hea
 
 .sidebar-pulse-caught {
   color: var(--text-3);
+}
+
+.sidebar-pulse-stale {
+  color: var(--danger);
+  white-space: nowrap;
+}
+
+.sidebar-pulse-retry {
+  margin-inline-start: 0.5em;
+  color: var(--text-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.sidebar-pulse-retry:hover {
+  color: var(--text);
 }
 
 .push-health {
@@ -15497,6 +15516,13 @@ a.person-popover-row:hover span {
   position: relative;
 }
 
+/* No focus ring inside the composer (Ryan, Dec 24 2026). Controls keep their
+   hover/active fills; the ring stays everywhere else in the app. */
+.composer-wrap,
+.compose-new {
+  --focus-ring: none;
+}
+
 /* Same width and center as the message column. The dock is in the column, under the scroller. */
 .thread-pane > .composer-dock {
   position: absolute;
@@ -28363,7 +28389,7 @@ a.linear-success-id:hover {
   outline: none;
   color: var(--text);
   background: color-mix(in srgb, var(--unread-accent, #8dbe9f) 16%, transparent);
-  box-shadow: inset 3px 0 0 var(--focus-accent);
+  box-shadow: none;
 }
 
 .composer-confirm {

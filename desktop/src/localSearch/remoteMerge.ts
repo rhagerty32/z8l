@@ -34,8 +34,11 @@ export async function localFirstIds(
     rendererMatch ? { query, ...rendererMatch } : undefined,
   );
   cacheUncachedThreads(mail.uncached);
-  // Uncached hits keep their place: the list shows them as soon as their metadata arrives.
+  // Uncached hits keep their place: the list shows them as soon as their
+  // metadata arrives — except rendererMatch hits, which are unvalidated
+  // until that metadata lands and mailMatches can run. Those are fetched
+  // above but not shown; Gmail's own results include them if they truly match.
   const keep = new Set(mail.conversations.map((entry) => entry.conversation.id));
-  const uncached = new Set(mail.uncached);
+  const uncached = result.postFilters?.rendererMatch ? new Set<string>() : new Set(mail.uncached);
   return result.hits.filter((hit) => keep.has(hit.conversationId) || uncached.has(hit.gmailThreadId)).map((hit) => hit.conversationId);
 }

@@ -201,18 +201,22 @@ export function parseHello(raw: unknown): HelloMessage | null {
   };
 }
 
+/** Absolute lamport ceiling: a forged/buggy huge clock must not win LWW forever. */
+export const MAX_LAMPORT = 1_000_000_000;
+
 export function sanitizeOp(raw: unknown): SyncOp | null {
   if (!raw || typeof raw !== "object") return null;
   const op = raw as Record<string, unknown>;
   if (typeof op.id !== "string" || !op.id || op.id.length > 64) return null;
   if (typeof op.device !== "string" || !op.device || op.device.length > 128) return null;
-  if (typeof op.lamport !== "number" || !Number.isInteger(op.lamport) || op.lamport < 0) return null;
+  if (typeof op.lamport !== "number" || !Number.isInteger(op.lamport) || op.lamport < 0 || op.lamport > MAX_LAMPORT) return null;
   if (typeof op.type !== "string" || !OP_TYPES.includes(op.type as OpType)) return null;
   if (typeof op.target !== "string" || !op.target || op.target.length > 512) return null;
   const payload =
     op.payload && typeof op.payload === "object" && !Array.isArray(op.payload)
       ? (op.payload as Record<string, unknown>)
       : {};
+  if (JSON.stringify(payload).length > 65_536) return null;
   return {
     id: op.id,
     device: op.device,

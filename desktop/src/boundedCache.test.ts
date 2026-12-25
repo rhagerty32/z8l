@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BoundedCache } from "./boundedCache.ts";
+import { BoundedCache, cachedPromise } from "./boundedCache.ts";
 
 test("evicts the least recently used entry", () => {
   const cache = new BoundedCache<string, number>(2);
@@ -33,4 +33,50 @@ test("memo reuses a valid entry and recomputes a stale one", () => {
   assert.notEqual(edited, first);
   assert.equal(runs, 2);
   assert.deepEqual({ hits: cache.hits, misses: cache.misses }, { hits: 1, misses: 2 });
+});
+
+test("cachedPromise shares one in-flight promise and bounds the cache", async () => {
+  const cache = new BoundedCache<string, Promise<number>>(8);
+  let runs = 0;
+  const load = (key: string) =>
+    cachedPromise(cache, key, async () => {
+      runs += 1;
+      return runs;
+    });
+  assert.equal(load("a"), load("a"));
+  assert.equal(await load("a"), 1);
+  for (let i = 0; i < 10; i++) await load(`k${i}`);
+  assert.equal(cache.size, 8);
+  assert.equal(cache.get("a"), undefined);
+});
+
+test("a rejected cachedPromise evicts itself so the next call retries", async () => {
+  const cache = new BoundedCache<string, Promise<number>>(8);
+  let runs = 0;
+  const load = () =>
+    cachedPromise(cache, "a", async () => {
+      runs += 1;
+      if (runs === 1) throw new Error("boom");
+      return runs;
+    });
+  await assert.rejects(load(), /boom/);
+  assert.equal(cache.size, 0);
+  assert.equal(await load(), 2);
+});
+
+test("a late rejection does not evict the entry that replaced it", async () => {
+  const cache = new BoundedCache<string, Promise<number>>(1);
+  let rejectFirst!: (error: Error) => void;
+  const first = cachedPromise(
+    cache,
+    "a",
+    () => new Promise<number>((_resolve, reject) => (rejectFirst = reject)),
+  );
+  // Evict "a" (limit 1), then cache a fresh value under the same key.
+  await cachedPromise(cache, "b", async () => 2);
+  const replacement = cachedPromise(cache, "a", async () => 3);
+  rejectFirst(new Error("late failure"));
+  await assert.rejects(first, /late failure/);
+  assert.equal(cache.get("a"), replacement);
+  assert.equal(await replacement, 3);
 });

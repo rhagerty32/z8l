@@ -10,13 +10,52 @@ function keepFullBody(prev: Message | undefined, next: Message): Message {
     return keepResolvedInlineHtml(prev, full);
   }
   if (prev.isPartial) return keepKnownFiles(prev, next);
+  // The body stays; every flag/header a metadata read can see still updates.
+  // Returning `prev` untouched here is what used to drop read-state changes —
+  // and, at thread level, whole new replies (see mergeMessages).
   return {
     ...prev,
     unread: next.unread,
     isDraft: next.isDraft,
     recipientEmails: next.recipientEmails.length ? next.recipientEmails : prev.recipientEmails,
+    ...(next.toEmails?.length ? { toEmails: next.toEmails } : {}),
+    ...(next.ccEmails?.length ? { ccEmails: next.ccEmails } : {}),
+    ...(next.bccEmails?.length ? { bccEmails: next.bccEmails } : {}),
+    ...(next.replyTo?.length ? { replyTo: next.replyTo } : {}),
+    ...(next.fromName ? { fromName: next.fromName } : {}),
+    ...(next.rfcMessageID ? { rfcMessageID: next.rfcMessageID } : {}),
+    ...(next.listId ? { listId: next.listId } : {}),
+    ...(next.deliveredTo ? { deliveredTo: next.deliveredTo } : {}),
+    ...(next.unsubscribe ? { unsubscribe: next.unsubscribe } : {}),
+    // A repaired date (malformed internalDate on an earlier read) wins over epoch.
+    ...(Date.parse(prev.sentAt) > 0 || !(Date.parse(next.sentAt) > 0) ? {} : { sentAt: next.sentAt }),
     ...(next.invite && !prev.invite ? { invite: next.invite } : {}),
   };
+}
+
+/** Merge one incoming message with its stored copy, whichever is fuller. */
+function mergeOne(prev: Message | undefined, next: Message): Message {
+  return keepKnownFiles(prev, keepFullBody(prev, next));
+}
+
+/** Last copy of each id wins; first-seen position is kept. */
+function dedupeById(messages: readonly Message[]): Message[] {
+  const byId = new Map<string, Message>();
+  for (const message of messages) byId.set(message.id, message);
+  return [...byId.values()];
+}
+
+function sentAtMs(message: Message): number {
+  const at = Date.parse(message.sentAt);
+  return Number.isFinite(at) ? at : 0;
+}
+
+/** Stable chronological order; equal/invalid dates keep their relative order. */
+function bySentAt(messages: Message[]): Message[] {
+  return messages
+    .map((message, index) => ({ message, index }))
+    .sort((a, b) => sentAtMs(a.message) - sentAtMs(b.message) || a.index - b.index)
+    .map((row) => row.message);
 }
 
 /**
@@ -43,17 +82,6 @@ function pendingSendsToKeep(
   return pendingSendsUncovered(existing, incoming, selfForMerge(existing, incoming, selfEmails));
 }
 
-/** A later partial read must not keep a local send that the full thread already replaced. */
-function dropCoveredPending(existing: Message[], selfEmails?: Iterable<string>): Message[] {
-  const matched = matchPendingSendsToGmail(
-    existing,
-    existing,
-    selfForMerge(existing, existing, selfEmails),
-  );
-  if (matched.size === 0) return existing;
-  return existing.filter((message) => !matched.has(message.id));
-}
-
 function withPendingSends(
   existing: Message[] | undefined,
   incoming: Message[],
@@ -61,34 +89,41 @@ function withPendingSends(
 ): Message[] {
   const extra = pendingSendsToKeep(existing, incoming, selfEmails);
   if (extra.length === 0) return incoming;
-  return [...incoming, ...extra].sort((a, b) => Date.parse(a.sentAt) - Date.parse(b.sentAt));
+  return bySentAt([...incoming, ...extra]);
 }
 
+/**
+ * Merge a fetched thread into the stored one, message by message.
+ *
+ * `replace` is a snapshot: the incoming list is the whole thread (minus local
+ * optimistic sends Gmail has not copied yet), so messages absent from it are
+ * gone. Without `replace` this is an upsert: incoming messages merge with
+ * their stored copies (a metadata copy never downgrades a full body, and its
+ * flags still land), new messages are added, and stored messages the fetch
+ * did not mention are kept. The old shortcut — all-partial incoming plus any
+ * full stored message returned the stored list unchanged — silently dropped
+ * every new reply a full sync or peek brought in on a thread already opened.
+ */
 export function mergeMessages(
   existing: Message[] | undefined,
   incoming: Message[],
   replace = false,
   selfEmails?: Iterable<string>,
 ): Message[] {
-  if (!incoming.length) return replace ? [] : (existing ?? []);
-  if (!existing?.length) return incoming;
-  if (replace) {
-    const prevById = new Map(existing.map((message) => [message.id, message]));
-    return withPendingSends(
-      existing,
-      incoming.map((next) => keepFullBody(prevById.get(next.id), next)),
-      selfEmails,
-    );
-  }
-  const incomingPartial = incoming.every((m) => m.isPartial);
-  const existingFull = existing.some((m) => !m.isPartial);
-  if (incomingPartial && existingFull) return dropCoveredPending(existing, selfEmails);
-  const prevById = new Map(existing.map((message) => [message.id, message]));
-  return withPendingSends(
-    existing,
-    incoming.map((next) => keepKnownFiles(prevById.get(next.id), next)),
-    selfEmails,
-  );
+  const next = dedupeById(incoming);
+  if (!next.length) return replace ? [] : dedupeById(existing ?? []);
+  if (!existing?.length) return next;
+  const prev = dedupeById(existing);
+  const prevById = new Map(prev.map((message) => [message.id, message]));
+  const merged = next.map((message) => mergeOne(prevById.get(message.id), message));
+  if (replace) return withPendingSends(prev, merged, selfEmails);
+  const incomingIds = new Set(next.map((message) => message.id));
+  // A local optimistic send Gmail now covers must not survive as a duplicate;
+  // every other stored message the fetch did not mention stays.
+  const covered = matchPendingSendsToGmail(prev, next, selfForMerge(prev, next, selfEmails));
+  const kept = prev.filter((message) => !incomingIds.has(message.id) && !covered.has(message.id));
+  if (kept.length === 0) return merged;
+  return bySentAt([...merged, ...kept]);
 }
 
 /**

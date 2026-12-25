@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { isSqliteCorruption, quarantineSqliteFile, sqliteCorruptionError, sqliteIntegrityOk } from "./sqliteRecovery.js";
 
 /**
  * Space metadata on this Mac: rules, pins, the private note, backfill cursors, and the Calendar
@@ -42,12 +43,38 @@ function isSpaceLike(value: unknown): value is { id: string } {
 
 export class SpacesDb {
   private db: DatabaseSync;
+  /** Set when the constructor quarantined a corrupt file and rebuilt empty. */
+  recoveredFromCorruption: string | null = null;
 
   constructor(file: string) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    this.db = new DatabaseSync(file);
-    this.db.exec("PRAGMA journal_mode = WAL;");
-    this.db.exec(SCHEMA);
+    try {
+      this.db = SpacesDb.openOnce(file);
+    } catch (error) {
+      if (!isSqliteCorruption(error)) throw error;
+      // A corrupt spaces.sqlite used to throw on every launch forever.
+      // Quarantine it (never delete) and rebuild empty; cloud sync can
+      // restore Space config, and the quarantined file keeps the rest.
+      const quarantined = quarantineSqliteFile(file);
+      console.log(`[z8l] spaces.sqlite was corrupt; moved to ${quarantined} and rebuilding`);
+      this.db = SpacesDb.openOnce(file);
+      this.recoveredFromCorruption = quarantined;
+    }
+  }
+
+  private static openOnce(file: string): DatabaseSync {
+    const db = new DatabaseSync(file);
+    try {
+      db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+      if (fs.existsSync(file) && fs.statSync(file).size > 0 && !sqliteIntegrityOk(db)) {
+        throw sqliteCorruptionError("integrity_check failed");
+      }
+      db.exec(SCHEMA);
+      return db;
+    } catch (error) {
+      try { db.close(); } catch { /* already closed */ }
+      throw error;
+    }
   }
 
   load(): SpacesSnapshot {
@@ -56,7 +83,11 @@ export class SpacesDb {
       try {
         spaces.push(JSON.parse(row.json));
       } catch {
-        // A bad row is skipped, not fatal.
+        // Not skipped silently: the renderer persists whatever load
+        // returns, so returning the rest would delete this row on the
+        // next save. Throwing routes to the load-error path, which
+        // blocks saves until a load succeeds.
+        throw new Error("a stored Space is corrupt");
       }
     }
     const events: unknown[] = [];
@@ -80,7 +111,9 @@ export class SpacesDb {
   /** Replace the Space list. Rows not in `spaces` are deleted, so a deleted Space leaves nothing behind. */
   saveSpaces(spaces: unknown): number {
     if (!Array.isArray(spaces)) throw new Error("spaces must be a list");
-    const list = spaces.filter(isSpaceLike).slice(0, MAX_SPACES);
+    const byId = new Map<string, { id: string }>();
+    for (const space of spaces.filter(isSpaceLike)) byId.set(space.id, space);
+    const list = [...byId.values()].slice(0, MAX_SPACES);
     const rows = list.map((space, pos) => ({ id: space.id, pos, json: JSON.stringify(space) }));
     if (rows.some((row) => row.json.length > MAX_SPACE_JSON)) throw new Error("A Space is too large to save.");
     this.db.exec("BEGIN");

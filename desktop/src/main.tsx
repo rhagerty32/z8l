@@ -24,6 +24,7 @@ import { installUnclaimedOsFileDrop } from "./attachmentDrop";
 import { installOsFileDragGuard } from "./localFileDrop";
 import { installProfile } from "./profile";
 import { installGridPinch } from "./gridPinch";
+import { startupMark } from "./startupMarks";
 
 initScrollFade();
 installOsFileDragGuard();
@@ -38,6 +39,7 @@ startShortcutBridge();
 startDisplayPortrait();
 startSettingsSyncClient();
 
+startupMark("first-render");
 createRoot(document.getElementById("root")!).render(
   <ErrorBoundary>
     <TooltipProvider>

@@ -304,3 +304,267 @@ test("corrupt rows are counted for repair, and clear resets the diff baseline", 
     reopened.close();
   }
 });
+
+test("changesets carry only changed rows: unchanged 0, one message 1, meta-only 1", { skip: sqliteOk ? false : "node:sqlite is not in this Node" }, async () => {
+  const { MailDatabase, MailWriteBaseline, changesetRowCount } = await import("./mailDb.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "z8l-mail-changeset-"));
+  const db = MailDatabase.open(path.join(dir, "mail.sqlite"));
+  try {
+    const baseline = new MailWriteBaseline();
+    const original = cache();
+
+    // First write has no baseline, so it is a full apply.
+    const first = baseline.prepare(original);
+    assert.equal(first.kind, "full");
+    if (first.kind === "full") db.apply(structuredClone(first.cache), { byValue: true });
+
+    // Unchanged cache: 0 rows cross, 0 rows written.
+    const unchanged = baseline.prepare(original);
+    assert.equal(unchanged.kind, "changeset");
+    if (unchanged.kind === "changeset") {
+      assert.equal(changesetRowCount(unchanged.changeset), 0);
+      assert.deepEqual(db.applyChangeset(structuredClone(unchanged.changeset)), { written: 0, deleted: 0 });
+    }
+
+    // A thread dropped from memory (spilled/unloaded) is not a deletion.
+    const unloaded = { ...original, messages: { t1: original.messages.t1! } };
+    const unloadedWrite = baseline.prepare(unloaded);
+    assert.equal(unloadedWrite.kind, "changeset");
+    if (unloadedWrite.kind === "changeset") assert.equal(changesetRowCount(unloadedWrite.changeset), 0);
+    // The baseline forgets unloaded threads (holding their rows would defeat
+    // the spill), so a reload that bypasses adoptThread resends them — one
+    // row here — while the adopt path (covered below) makes it free.
+    const reloadedWrite = baseline.prepare(original);
+    assert.equal(reloadedWrite.kind, "changeset");
+    if (reloadedWrite.kind === "changeset") {
+      assert.equal(changesetRowCount(reloadedWrite.changeset), 1);
+      db.applyChangeset(structuredClone(reloadedWrite.changeset));
+    }
+
+    // One changed message in one thread: exactly 1 row.
+    const edited: MailCache = {
+      ...original,
+      messages: {
+        ...original.messages,
+        t1: [{ ...original.messages.t1![0]!, body: "changed" }, original.messages.t1![1]!],
+      },
+    };
+    const editWrite = baseline.prepare(edited);
+    assert.equal(editWrite.kind, "changeset");
+    if (editWrite.kind === "changeset") {
+      assert.equal(changesetRowCount(editWrite.changeset), 1);
+      assert.equal(editWrite.changeset.messages.length, 1);
+      assert.deepEqual(db.applyChangeset(structuredClone(editWrite.changeset)), { written: 1, deleted: 0 });
+    }
+    assert.equal(db.readThread("t1")[0]?.body, "changed");
+
+    // Meta-only change: 1 meta row, nothing else.
+    const metaOnly = { ...edited, historyID: "51" };
+    const metaWrite = baseline.prepare(metaOnly);
+    assert.equal(metaWrite.kind, "changeset");
+    if (metaWrite.kind === "changeset") {
+      assert.equal(changesetRowCount(metaWrite.changeset), 1);
+      assert.deepEqual(metaWrite.changeset.meta, [{ key: "historyID", value: "51" }]);
+      assert.deepEqual(db.applyChangeset(structuredClone(metaWrite.changeset)), { written: 1, deleted: 0 });
+    }
+    assert.equal(db.load().historyID, "51");
+
+    // Reordering messages sends position moves, not bodies.
+    const swapped: MailCache = {
+      ...metaOnly,
+      messages: { ...metaOnly.messages, t1: [metaOnly.messages.t1![1]!, metaOnly.messages.t1![0]!] },
+    };
+    const swapWrite = baseline.prepare(swapped);
+    assert.equal(swapWrite.kind, "changeset");
+    if (swapWrite.kind === "changeset") {
+      assert.equal(swapWrite.changeset.messages.length, 0);
+      assert.equal(swapWrite.changeset.messagePos.length, 2);
+      assert.deepEqual(db.applyChangeset(structuredClone(swapWrite.changeset)), { written: 2, deleted: 0 });
+    }
+    assert.deepEqual(db.readThread("t1").map((item) => item.id), ["m2", "m1"]);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("changeset deletions: person, message, conversation, and orphan thread", { skip: sqliteOk ? false : "node:sqlite is not in this Node" }, async () => {
+  const { MailDatabase, MailWriteBaseline, changesetRowCount } = await import("./mailDb.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "z8l-mail-changeset-del-"));
+  const db = MailDatabase.open(path.join(dir, "mail.sqlite"));
+  try {
+    const baseline = new MailWriteBaseline();
+    const original = cache();
+    const first = baseline.prepare(original);
+    if (first.kind === "full") db.apply(structuredClone(first.cache), { byValue: true });
+
+    // An orphan message thread (rows with no conversation) is dropped whole.
+    const withOrphan: MailCache = {
+      ...original,
+      messages: { ...original.messages, orphan: [message("mo", "orphan")] },
+    };
+    const orphanAdd = baseline.prepare(withOrphan);
+    if (orphanAdd.kind === "changeset") db.applyChangeset(structuredClone(orphanAdd.changeset));
+    assert.equal(db.readThread("orphan").length, 1);
+    const orphanDrop = baseline.prepare(original);
+    assert.equal(orphanDrop.kind, "changeset");
+    if (orphanDrop.kind === "changeset") {
+      assert.deepEqual(orphanDrop.changeset.deleteMessageThreads, ["orphan"]);
+      assert.deepEqual(db.applyChangeset(structuredClone(orphanDrop.changeset)), { written: 0, deleted: 1 });
+    }
+    assert.equal(db.readThread("orphan").length, 0);
+
+    // Delete a person, one message, and a whole conversation (with order).
+    const removed: MailCache = {
+      ...original,
+      people: {},
+      conversations: original.conversations.filter((item) => item.id !== "t2"),
+      messages: { t1: [original.messages.t1![0]!] },
+    };
+    const deleteWrite = baseline.prepare(removed);
+    assert.equal(deleteWrite.kind, "changeset");
+    if (deleteWrite.kind === "changeset") {
+      assert.deepEqual(deleteWrite.changeset.deletePeople, ["a@x.com"]);
+      assert.deepEqual(deleteWrite.changeset.deleteConversations, ["t2"]);
+      assert.deepEqual(deleteWrite.changeset.deleteMessages, [{ conversationID: "t1", id: "m2" }]);
+      assert.deepEqual(deleteWrite.changeset.order, ["t1"]);
+      assert.equal(changesetRowCount(deleteWrite.changeset), 4);
+      // Deleted on disk: person + m2 + (t2 conversation + its message m3).
+      assert.deepEqual(db.applyChangeset(structuredClone(deleteWrite.changeset)), { written: 1, deleted: 4 });
+    }
+    const loaded = db.load();
+    assert.deepEqual(loaded.conversations.map((item) => item.id), ["t1"]);
+    assert.deepEqual(Object.keys(loaded.people), []);
+    assert.deepEqual(db.readThread("t1").map((item) => item.id), ["m1"]);
+    assert.equal(db.readThread("t2").length, 0);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("baseline reset forces a full write; spill/adopt patch the baseline", { skip: sqliteOk ? false : "node:sqlite is not in this Node" }, async () => {
+  const { MailDatabase, MailWriteBaseline, changesetRowCount } = await import("./mailDb.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "z8l-mail-baseline-"));
+  const db = MailDatabase.open(path.join(dir, "mail.sqlite"));
+  try {
+    const baseline = new MailWriteBaseline();
+    const original = cache();
+    assert.equal(baseline.known, false);
+    const first = baseline.prepare(original);
+    assert.equal(first.kind, "full");
+    if (first.kind === "full") db.apply(structuredClone(first.cache), { byValue: true });
+    assert.equal(baseline.known, true);
+
+    // After clear/failure/refresh the baseline is unknown: full again, even
+    // for a cache identical to the one before the reset.
+    baseline.invalidate();
+    assert.equal(baseline.known, false);
+    const afterReset = baseline.prepare(original);
+    assert.equal(afterReset.kind, "full");
+    if (afterReset.kind === "full") db.apply(structuredClone(afterReset.cache), { byValue: true });
+
+    // A fallback full write re-baselines without going through prepare().
+    baseline.invalidate();
+    db.apply(structuredClone(original), { byValue: true });
+    baseline.noteFullWrite(original);
+    const afterFallback = baseline.prepare(original);
+    assert.equal(afterFallback.kind, "changeset");
+    if (afterFallback.kind === "changeset") assert.equal(changesetRowCount(afterFallback.changeset), 0);
+
+    // Spill: rows written outside a cache apply are not resent.
+    const spilled = [message("m1", "t1", "spilled"), original.messages.t1![1]!];
+    db.writeThread("t1", spilled);
+    baseline.adoptThread("t1", spilled);
+    const afterSpill = baseline.prepare({ ...original, messages: { ...original.messages, t1: spilled } });
+    assert.equal(afterSpill.kind, "changeset");
+    if (afterSpill.kind === "changeset") assert.equal(changesetRowCount(afterSpill.changeset), 0);
+
+    // Adopt from disk: only edits on top of the stored rows are sent.
+    const stored = db.readThread("t2");
+    baseline.adoptThread("t2", stored);
+    const adopted = baseline.prepare({
+      ...original,
+      messages: { t1: spilled, t2: [{ ...stored[0]!, body: "edited after adopt" }] },
+    });
+    assert.equal(adopted.kind, "changeset");
+    if (adopted.kind === "changeset") {
+      assert.equal(changesetRowCount(adopted.changeset), 1);
+      db.applyChangeset(structuredClone(adopted.changeset));
+    }
+    assert.equal(db.readThread("t2")[0]?.body, "edited after adopt");
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a full apply after changesets diffs against disk, not a stale snapshot", { skip: sqliteOk ? false : "node:sqlite is not in this Node" }, async () => {
+  const { MailDatabase, MailWriteBaseline } = await import("./mailDb.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "z8l-mail-changeset-full-"));
+  const db = MailDatabase.open(path.join(dir, "mail.sqlite"));
+  try {
+    const baseline = new MailWriteBaseline();
+    const original = cache();
+    const first = baseline.prepare(original);
+    if (first.kind === "full") db.apply(structuredClone(first.cache), { byValue: true });
+
+    const edited: MailCache = {
+      ...original,
+      historyID: "99",
+      messages: { ...original.messages, t1: [{ ...original.messages.t1![0]!, body: "v2" }, original.messages.t1![1]!] },
+    };
+    const editWrite = baseline.prepare(edited);
+    if (editWrite.kind === "changeset") db.applyChangeset(structuredClone(editWrite.changeset));
+    assert.equal(db.readThread("t1")[0]?.body, "v2");
+
+    // Full apply of the edited state writes nothing: the changeset already
+    // landed and the worker baseline knows it.
+    assert.equal(db.apply(structuredClone(edited), { byValue: true }).written, 0);
+
+    // Full apply reverting to the original must rewrite the message and the
+    // history id, not skip them as "already stored" from before the changeset.
+    const reverted = db.apply(structuredClone(original), { byValue: true });
+    assert.equal(reverted.written, 2);
+    assert.equal(db.readThread("t1")[0]?.body, "hello");
+    assert.equal(db.load().historyID, "50");
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("one changed row in a large mailbox is a one-row changeset", { skip: sqliteOk ? false : "node:sqlite is not in this Node" }, async () => {
+  const { MailWriteBaseline, changesetRowCount } = await import("./mailDb.js");
+  const conversations: Conversation[] = [];
+  const messages: MailCache["messages"] = {};
+  const people: MailCache["people"] = {};
+  for (let i = 0; i < 200; i += 1) {
+    const id = `t${i}`;
+    conversations.push(conversation(id));
+    messages[id] = Array.from({ length: 5 }, (_, j) => message(`m${i}-${j}`, id, `body ${i} ${j}`));
+    people[`p${i}@x.com`] = person(`p${i}@x.com`);
+  }
+  const large: MailCache = { ...cache(), conversations, messages, people };
+  const baseline = new MailWriteBaseline();
+  assert.equal(baseline.prepare(large).kind, "full");
+
+  const unchanged = baseline.prepare(large);
+  assert.equal(unchanged.kind, "changeset");
+  if (unchanged.kind === "changeset") assert.equal(changesetRowCount(unchanged.changeset), 0);
+
+  const edited: MailCache = {
+    ...large,
+    messages: {
+      ...large.messages,
+      t137: large.messages.t137!.map((item, index) => (index === 2 ? { ...item, body: "edited" } : item)),
+    },
+  };
+  const editWrite = baseline.prepare(edited);
+  assert.equal(editWrite.kind, "changeset");
+  if (editWrite.kind === "changeset") {
+    // 200 conversations + 1,000 messages + 200 people on disk; 1 row crosses.
+    assert.equal(changesetRowCount(editWrite.changeset), 1);
+    assert.equal(editWrite.changeset.messages[0]?.message.body, "edited");
+  }
+});

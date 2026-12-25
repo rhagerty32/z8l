@@ -282,7 +282,6 @@ const BASE = "https://gmail.googleapis.com/gmail/v1/";
 /** Every field list trims the response only. Quota units are charged per method, not per byte. */
 const FIELDS = {
   profile: "emailAddress,historyId",
-  threadPage: "threads/id,nextPageToken,resultSizeEstimate",
   draftPage: "drafts(id,message(id,threadId)),nextPageToken",
   threadMetadata: "id,messages(id,threadId,labelIds,snippet,internalDate,payload(mimeType,headers))",
   /** Four levels of parts covers mixed > alternative > related and a forwarded message. No body data. */
@@ -412,67 +411,77 @@ export class GmailAPIClient {
     );
   }
 
-  async threadPage(args: {
+  /**
+   * Messages matching `q` / `labelIds`, collapsed to thread ids in Gmail's order.
+   * Message search is what the API actually indexes. `threads.list` misses
+   * mail the website still shows, so every list path goes through here.
+   *
+   * `maxResults` is messages per request (5 quota units, flat). Collapsing
+   * can leave fewer threads than that, so a caller that wants a thread
+   * target passes `minThreads`: extra pages are walked (bounded) until the
+   * target is met or Gmail runs out. Ids are never truncated to the target —
+   * the returned token sits after the last message consumed, and dropping
+   * ids between the target and that token would skip mail. Without
+   * `minThreads` this is exactly one request, as before.
+   */
+  async messageThreadPage(args: {
     query?: string;
     labelIds?: string[];
     maxResults?: number;
     pageToken?: string;
     includeSpamTrash?: boolean;
+    /** Keep paging until at least this many distinct threads are collected. */
+    minThreads?: number;
   }): Promise<GmailThreadPage> {
-    const items = new URLSearchParams();
-    items.set("maxResults", String(Math.min(100, Math.max(1, args.maxResults ?? 50))));
     const query = args.query?.trim();
-    if (query) items.set("q", query);
-    for (const label of args.labelIds ?? []) items.append("labelIds", label);
-    if (args.pageToken) items.set("pageToken", args.pageToken);
-    if (args.includeSpamTrash ?? queryNeedsSpamTrash(query)) items.set("includeSpamTrash", "true");
-    items.set("fields", FIELDS.threadPage);
-    const page = await this.get<{ threads?: { id: string }[]; nextPageToken?: string; resultSizeEstimate?: number }>(
-      "users/me/threads",
-      items,
-      gmailUnits("threads.list"),
-      (value) => (value.threads === undefined || Array.isArray(value.threads) ? null : "threads is not a list"),
-    );
-    return {
-      ids: (page.threads ?? []).map((t) => t?.id).filter((id): id is string => typeof id === "string" && id.length > 0),
-      nextPageToken: page.nextPageToken,
-      resultSizeEstimate: typeof page.resultSizeEstimate === "number" && page.resultSizeEstimate > 0 ? page.resultSizeEstimate : undefined,
-    };
-  }
-
-  /**
-   * Messages matching `q`, collapsed to thread ids in Gmail's order.
-   * Message search is what the API actually indexes. `threads.list` misses
-   * mail the website still shows.
-   */
-  async messageThreadPage(args: {
-    query?: string;
-    maxResults?: number;
-    pageToken?: string;
-    includeSpamTrash?: boolean;
-  }): Promise<GmailThreadPage> {
-    const items = new URLSearchParams();
-    items.set("maxResults", String(Math.min(100, Math.max(1, args.maxResults ?? 30))));
-    const query = args.query?.trim();
-    if (query) items.set("q", query);
-    if (args.pageToken) items.set("pageToken", args.pageToken);
-    if (args.includeSpamTrash ?? queryNeedsSpamTrash(query)) items.set("includeSpamTrash", "true");
-    items.set("fields", "messages(id,threadId),nextPageToken");
-    const page = await this.get<{ messages?: { id: string; threadId?: string }[]; nextPageToken?: string }>(
-      "users/me/messages",
-      items,
-      gmailUnits("messages.list"),
-      (value) => (value.messages === undefined || Array.isArray(value.messages) ? null : "messages is not a list"),
-    );
+    const labelIds = args.labelIds ?? [];
+    // An explicit SPAM/TRASH label is a request for that mail; without the
+    // flag Gmail omits it from messages.list results.
+    const includeSpamTrash =
+      args.includeSpamTrash ?? (queryNeedsSpamTrash(query) || labelIds.some((label) => label === "SPAM" || label === "TRASH"));
+    const target = Math.max(0, Math.floor(args.minThreads ?? 0));
     const ids: string[] = [];
     const seen = new Set<string>();
-    for (const message of page.messages ?? []) {
-      const threadID = message.threadId || message.id;
-      if (!threadID || seen.has(threadID)) continue;
-      seen.add(threadID);
-      ids.push(threadID);
+    let pageToken = args.pageToken;
+    let nextPageToken: string | undefined;
+    let resultSizeEstimate: number | undefined;
+    // One request normally; the fill walk is capped so a single chatty
+    // thread cannot turn one list page into an unbounded scan. The caller
+    // resumes from the returned token either way.
+    const maxPages = target > 0 ? 4 : 1;
+    for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
+      const deficit = target - ids.length;
+      const wanted =
+        pageIndex === 0
+          ? (args.maxResults ?? 30)
+          : Math.min(100, Math.max(5, Math.ceil(deficit * 1.5)));
+      const items = new URLSearchParams();
+      items.set("maxResults", String(Math.min(100, Math.max(1, wanted))));
+      if (query) items.set("q", query);
+      for (const label of labelIds) items.append("labelIds", label);
+      if (pageToken) items.set("pageToken", pageToken);
+      if (includeSpamTrash) items.set("includeSpamTrash", "true");
+      items.set("fields", "messages(id,threadId),nextPageToken,resultSizeEstimate");
+      const page = await this.get<{ messages?: { id: string; threadId?: string }[]; nextPageToken?: string; resultSizeEstimate?: number }>(
+        "users/me/messages",
+        items,
+        gmailUnits("messages.list"),
+        (value) => (value.messages === undefined || Array.isArray(value.messages) ? null : "messages is not a list"),
+      );
+      if (pageIndex === 0 && typeof page.resultSizeEstimate === "number" && page.resultSizeEstimate > 0) {
+        resultSizeEstimate = page.resultSizeEstimate;
+      }
+      for (const message of page.messages ?? []) {
+        const threadID = message.threadId || message.id;
+        if (!threadID || seen.has(threadID)) continue;
+        seen.add(threadID);
+        ids.push(threadID);
+      }
+      nextPageToken = page.nextPageToken;
+      if (ids.length >= target || !nextPageToken || nextPageToken === pageToken) break;
+      pageToken = nextPageToken;
     }
-    return { ids, nextPageToken: page.nextPageToken };
+    return { ids, nextPageToken, resultSizeEstimate };
   }
 
   /**

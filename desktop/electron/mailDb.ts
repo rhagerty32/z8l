@@ -23,6 +23,13 @@ import type { Account, Conversation, GmailLabel, GmailLabelColor, MailCache, Mes
  *
  * Identity is the in-memory object from the last load or save. Callers that edit a
  * message replace the object (see applyCidDataToMessages) instead of mutating it.
+ *
+ * The writer-thread path is incremental: the main side diffs the newest cache
+ * against a snapshot of the last dispatched cache by reference (diffMailCache)
+ * and sends only the changed rows (MailChangeset) to the worker, which applies
+ * them in one transaction (applyChangeset). A full-cache apply is the fallback
+ * whenever that baseline is unknown: first write, after clear, after a failed
+ * write, or after the baseline is refreshed from disk.
  */
 
 const SCHEMA = `
@@ -98,6 +105,49 @@ type Snap = {
   accountUnread: number | null;
   labelCountsJson: string;
 };
+
+/** Reference index of one dispatched cache; the baseline a changeset diffs against. */
+export type MailCacheSnapshot = Snap;
+
+/**
+ * Only the rows that changed since the baseline snapshot. Plain data, so it
+ * structured-clones to the writer thread without carrying the whole mailbox.
+ * A deleted conversation also drops its messages, invites, and summaries in
+ * the worker, so its message rows are not listed separately. `order` is the
+ * full conversation id sequence, present only when it changed. `meta` carries
+ * the changed meta keys (account, history id, cursors, labels, ...) already
+ * serialized, exactly as a full apply would store them.
+ */
+export type MailChangeset = {
+  people: { email: string; person: Person }[];
+  deletePeople: string[];
+  conversations: Conversation[];
+  deleteConversations: string[];
+  order?: string[];
+  messages: { conversationID: string; pos: number; message: Message }[];
+  /** Position-only moves; the body already on disk is untouched. */
+  messagePos: { conversationID: string; id: string; pos: number }[];
+  deleteMessages: { conversationID: string; id: string }[];
+  /** Whole message threads to drop (orphans with no conversation row). */
+  deleteMessageThreads: string[];
+  meta: { key: string; value: string }[];
+};
+
+/** Rows a changeset carries across the thread boundary (and writes/deletes). */
+export function changesetRowCount(changeset: MailChangeset): number {
+  return (
+    changeset.people.length +
+    changeset.deletePeople.length +
+    changeset.conversations.length +
+    changeset.deleteConversations.length +
+    (changeset.order ? 1 : 0) +
+    changeset.messages.length +
+    changeset.messagePos.length +
+    changeset.deleteMessages.length +
+    changeset.deleteMessageThreads.length +
+    changeset.meta.length
+  );
+}
 
 const SOURCE = "source";
 const CONFIRM_LEGACY = "confirmLegacy";
@@ -236,6 +286,170 @@ function sameSnap(prev: unknown, next: unknown, byValue: boolean): boolean {
   if (prev === next) return true;
   if (!byValue || prev === undefined) return false;
   return JSON.stringify(prev) === JSON.stringify(next);
+}
+
+/** Index a cache by row identity. Pointer work only; no row is serialized. */
+export function snapshotMailCache(cache: MailCache): MailCacheSnapshot {
+  return indexCache(cache);
+}
+
+/**
+ * Point a baseline at rows that reached disk outside a cache apply: a thread
+ * spill (writeThread) or a thread adopted from disk (adoptThread). Without
+ * this the next changeset would resend the whole thread. The snapshot holds
+ * the row references until the next dispatched cache replaces it.
+ */
+export function adoptThreadInSnapshot(
+  snapshot: MailCacheSnapshot,
+  conversationID: string,
+  messages: Message[],
+): void {
+  const inner = new Map<string, MsgSnap>();
+  messages.forEach((message, pos) => inner.set(message.id, { ref: message, pos }));
+  snapshot.messages.set(conversationID, inner);
+}
+
+/** Changed meta keys (labels included), serialized as stored. Shared by apply and diff. */
+function metaChanges(snap: Snap, cache: MailCache): { key: string; value: string }[] {
+  const changes: { key: string; value: string }[] = [];
+  const labelsJson = JSON.stringify(cache.gmailLabels);
+  if (labelsJson !== snap.labelsJson) changes.push({ key: "gmailLabels", value: labelsJson });
+  const accountJson = JSON.stringify(cache.account);
+  if (accountJson !== snap.accountJson) changes.push({ key: "account", value: accountJson });
+  if (cache.historyID !== snap.historyID) changes.push({ key: "historyID", value: cache.historyID });
+  const pendingJson = JSON.stringify(cache.pendingThreadIDs ?? []);
+  if (pendingJson !== snap.pendingJson) changes.push({ key: "pendingThreadIDs", value: pendingJson });
+  const catchUpJson = JSON.stringify(cache.catchUpTokens ?? {});
+  if (catchUpJson !== snap.catchUpJson) changes.push({ key: "catchUpTokens", value: catchUpJson });
+  const pageCursorsJson = JSON.stringify(cache.pageCursors);
+  if (pageCursorsJson !== snap.pageCursorsJson) changes.push({ key: "pageCursors", value: pageCursorsJson });
+  const listPrefixesJson = JSON.stringify(cache.listPrefixes ?? {});
+  if (listPrefixesJson !== snap.listPrefixesJson) changes.push({ key: "listPrefixes", value: listPrefixesJson });
+  const last = cache.lastSyncedAt === null ? "" : String(cache.lastSyncedAt);
+  const prevLast = snap.lastSyncedAt === null ? "" : String(snap.lastSyncedAt);
+  if (last !== prevLast) changes.push({ key: "lastSyncedAt", value: last });
+  const accountUnread = normalizeAccountUnread(cache.accountUnread);
+  if (accountUnread !== snap.accountUnread) {
+    changes.push({ key: "accountUnread", value: accountUnread === null ? "" : String(accountUnread) });
+  }
+  const labelCountsJson = JSON.stringify(normalizeLabelCounts(cache.labelCounts));
+  if (labelCountsJson !== snap.labelCountsJson) changes.push({ key: "labelCounts", value: labelCountsJson });
+  return changes;
+}
+
+/**
+ * Rows in `cache` that differ from the baseline snapshot, by object identity.
+ * Mirrors the full-apply diff exactly, including the unloaded-thread rule: a
+ * thread absent from cache.messages whose conversation is still present was
+ * never loaded (or was spilled), so its rows on disk are left alone.
+ */
+export function diffMailCache(prev: MailCacheSnapshot, cache: MailCache): MailChangeset {
+  const changeset: MailChangeset = {
+    people: [],
+    deletePeople: [],
+    conversations: [],
+    deleteConversations: [],
+    messages: [],
+    messagePos: [],
+    deleteMessages: [],
+    deleteMessageThreads: [],
+    meta: metaChanges(prev, cache),
+  };
+
+  for (const [email, person] of Object.entries(cache.people)) {
+    if (prev.people.get(email) !== person) changeset.people.push({ email, person });
+  }
+  for (const email of prev.people.keys()) {
+    if (!Object.hasOwn(cache.people, email)) changeset.deletePeople.push(email);
+  }
+
+  const conversationIDs = new Set<string>();
+  for (const conversation of cache.conversations) {
+    conversationIDs.add(conversation.id);
+    if (prev.conversations.get(conversation.id) !== conversation) changeset.conversations.push(conversation);
+  }
+  for (const id of prev.conversations.keys()) {
+    if (!conversationIDs.has(id)) changeset.deleteConversations.push(id);
+  }
+  const prevOrder = [...prev.conversations.keys()];
+  const orderChanged =
+    prevOrder.length !== cache.conversations.length ||
+    cache.conversations.some((conversation, index) => conversation.id !== prevOrder[index]);
+  if (orderChanged) changeset.order = cache.conversations.map((conversation) => conversation.id);
+
+  const seenThreads = new Set<string>();
+  for (const [conversationID, list] of Object.entries(cache.messages)) {
+    seenThreads.add(conversationID);
+    const prior = prev.messages.get(conversationID);
+    const seen = new Set<string>();
+    list.forEach((message, pos) => {
+      seen.add(message.id);
+      const before = prior?.get(message.id);
+      if (!before || before.ref !== message) {
+        changeset.messages.push({ conversationID, pos, message });
+      } else if (before.pos !== pos) {
+        changeset.messagePos.push({ conversationID, id: message.id, pos });
+      }
+    });
+    if (!prior) continue;
+    for (const id of prior.keys()) {
+      if (!seen.has(id)) changeset.deleteMessages.push({ conversationID, id });
+    }
+  }
+  for (const conversationID of prev.messages.keys()) {
+    if (seenThreads.has(conversationID)) continue;
+    // Messages for this thread were not loaded. Leave the rows on disk.
+    if (conversationIDs.has(conversationID)) continue;
+    // The conversation deletion drops its messages with it.
+    if (prev.conversations.has(conversationID)) continue;
+    changeset.deleteMessageThreads.push(conversationID);
+  }
+
+  return changeset;
+}
+
+export type PreparedMailWrite =
+  | { kind: "full"; cache: MailCache }
+  | { kind: "changeset"; changeset: MailChangeset };
+
+/**
+ * The main side's record of what the writer was last told to store. prepare()
+ * diffs against it and advances it at dispatch time, so dispatch order is
+ * diff order and the worker's serial queue applies each changeset onto the
+ * state the previous one left. If a dispatched write fails, the caller must
+ * invalidate(): disk no longer provably matches the baseline, so the next
+ * write is a full apply. noteFullWrite() re-baselines after a fallback full
+ * write that bypassed prepare().
+ */
+export class MailWriteBaseline {
+  private snap: MailCacheSnapshot | null = null;
+
+  get known(): boolean {
+    return this.snap !== null;
+  }
+
+  prepare(cache: MailCache): PreparedMailWrite {
+    if (!this.snap) {
+      this.snap = snapshotMailCache(cache);
+      return { kind: "full", cache };
+    }
+    const changeset = diffMailCache(this.snap, cache);
+    this.snap = snapshotMailCache(cache);
+    return { kind: "changeset", changeset };
+  }
+
+  noteFullWrite(cache: MailCache): void {
+    this.snap = snapshotMailCache(cache);
+  }
+
+  invalidate(): void {
+    this.snap = null;
+  }
+
+  /** A spill or disk adopt wrote this thread outside a cache apply. */
+  adoptThread(conversationID: string, messages: Message[]): void {
+    if (this.snap) adoptThreadInSnapshot(this.snap, conversationID, messages);
+  }
 }
 
 function restrict(file: string) {
@@ -773,8 +987,10 @@ export class MailDatabase {
       this.diffPeople(cache, stats, byValue);
       this.diffConversations(cache, stats, byValue);
       this.diffMessages(cache, stats, byValue);
-      this.diffLabels(cache, stats);
-      this.diffMeta(cache, stats);
+      for (const { key, value } of metaChanges(this.snap, cache)) {
+        this.setMeta(key, value);
+        stats.written += 1;
+      }
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -783,6 +999,131 @@ export class MailDatabase {
     this.snap = indexCache(cache);
     restrict(this.filePath);
     return stats;
+  }
+
+  /**
+   * Apply one incremental changeset in a single transaction. The diff
+   * baseline is maintained row by row, so a later full apply (the fallback
+   * after a clear or failure) still diffs against what is actually on disk
+   * instead of a stale pre-changeset snapshot.
+   */
+  applyChangeset(changeset: MailChangeset): MailWriteStats {
+    const stats: MailWriteStats = { written: 0, deleted: 0 };
+    if (changesetRowCount(changeset) === 0) return stats;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const { email, person } of changeset.people) {
+        this.upsertPerson.run(email, JSON.stringify(person));
+        stats.written += 1;
+      }
+      for (const email of changeset.deletePeople) {
+        this.deletePerson.run(email);
+        stats.deleted += 1;
+      }
+      for (const conversation of changeset.conversations) {
+        this.upsertConversation.run(conversation.id, JSON.stringify(conversation));
+        stats.written += 1;
+      }
+      for (const { conversationID, pos, message } of changeset.messages) {
+        this.upsertMessage.run(conversationID, message.id, pos, JSON.stringify(message));
+        stats.written += 1;
+      }
+      for (const { conversationID, id, pos } of changeset.messagePos) {
+        this.updateMessagePos.run(pos, conversationID, id);
+        stats.written += 1;
+      }
+      for (const { conversationID, id } of changeset.deleteMessages) {
+        this.deleteMessage.run(conversationID, id);
+        stats.deleted += 1;
+      }
+      for (const conversationID of changeset.deleteMessageThreads) {
+        stats.deleted += this.messageCount(conversationID);
+        this.deleteMessagesFor.run(conversationID);
+      }
+      // Conversation deletions last, so they also drop any message rows the
+      // same changeset touched for a thread that no longer exists.
+      for (const id of changeset.deleteConversations) {
+        stats.deleted += 1 + this.messageCount(id);
+        this.deleteMessagesFor.run(id);
+        this.deleteConversation.run(id);
+        this.invites.dropConversation(id);
+        this.summaries.dropConversation(id);
+      }
+      if (changeset.order) {
+        this.setMeta("conversationOrder", JSON.stringify(changeset.order));
+        stats.written += 1;
+      }
+      for (const { key, value } of changeset.meta) {
+        this.setMeta(key, value);
+        stats.written += 1;
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    this.adoptChangeset(changeset);
+    restrict(this.filePath);
+    return stats;
+  }
+
+  private messageCount(conversationID: string): number {
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ?`)
+      .get(conversationID) as { n: number | bigint };
+    return Number(row.n);
+  }
+
+  /** Fold an applied changeset into the diff baseline. */
+  private adoptChangeset(changeset: MailChangeset): void {
+    for (const { email, person } of changeset.people) this.snap.people.set(email, person);
+    for (const email of changeset.deletePeople) this.snap.people.delete(email);
+    for (const conversation of changeset.conversations) this.snap.conversations.set(conversation.id, conversation);
+    for (const { conversationID, pos, message } of changeset.messages) {
+      let inner = this.snap.messages.get(conversationID);
+      if (!inner) {
+        inner = new Map<string, MsgSnap>();
+        this.snap.messages.set(conversationID, inner);
+      }
+      inner.set(message.id, { ref: message, pos });
+    }
+    for (const { conversationID, id, pos } of changeset.messagePos) {
+      const prior = this.snap.messages.get(conversationID)?.get(id);
+      if (prior) prior.pos = pos;
+    }
+    for (const { conversationID, id } of changeset.deleteMessages) {
+      this.snap.messages.get(conversationID)?.delete(id);
+    }
+    for (const conversationID of changeset.deleteMessageThreads) this.snap.messages.delete(conversationID);
+    for (const id of changeset.deleteConversations) {
+      this.snap.conversations.delete(id);
+      this.snap.messages.delete(id);
+    }
+    if (changeset.order) {
+      // Rebuild in stored order; a full apply compares order by sequence.
+      const ordered = new Map<string, Conversation>();
+      for (const id of changeset.order) {
+        const conversation = this.snap.conversations.get(id);
+        if (conversation) ordered.set(id, conversation);
+      }
+      for (const [id, conversation] of this.snap.conversations) {
+        if (!ordered.has(id)) ordered.set(id, conversation);
+      }
+      this.snap.conversations = ordered;
+      this.snap.orderKey = changeset.order.join("\0");
+    }
+    for (const { key, value } of changeset.meta) {
+      if (key === "gmailLabels") this.snap.labelsJson = value;
+      else if (key === "account") this.snap.accountJson = value;
+      else if (key === "historyID") this.snap.historyID = value;
+      else if (key === "pendingThreadIDs") this.snap.pendingJson = value;
+      else if (key === "catchUpTokens") this.snap.catchUpJson = value;
+      else if (key === "pageCursors") this.snap.pageCursorsJson = value;
+      else if (key === "listPrefixes") this.snap.listPrefixesJson = value;
+      else if (key === "lastSyncedAt") this.snap.lastSyncedAt = value === "" ? null : Number(value);
+      else if (key === "accountUnread") this.snap.accountUnread = value === "" ? null : Number(value);
+      else if (key === "labelCounts") this.snap.labelCountsJson = value;
+    }
   }
 
   /** Remember the content hash of one attachment part. Written when its bytes are fetched, never during sync. */
@@ -1042,61 +1383,6 @@ export class MailDatabase {
       const prev = this.snap.messages.get(conversationID);
       this.deleteMessagesFor.run(conversationID);
       stats.deleted += prev?.size ?? 0;
-    }
-  }
-
-  private diffLabels(cache: MailCache, stats: MailWriteStats) {
-    const next = JSON.stringify(cache.gmailLabels);
-    if (next === this.snap.labelsJson) return;
-    this.setMeta("gmailLabels", next);
-    stats.written += 1;
-  }
-
-  private diffMeta(cache: MailCache, stats: MailWriteStats) {
-    const accountJson = JSON.stringify(cache.account);
-    if (accountJson !== this.snap.accountJson) {
-      this.setMeta("account", accountJson);
-      stats.written += 1;
-    }
-    if (cache.historyID !== this.snap.historyID) {
-      this.setMeta("historyID", cache.historyID);
-      stats.written += 1;
-    }
-    const pendingJson = JSON.stringify(cache.pendingThreadIDs ?? []);
-    if (pendingJson !== this.snap.pendingJson) {
-      this.setMeta("pendingThreadIDs", pendingJson);
-      stats.written += 1;
-    }
-    const catchUpJson = JSON.stringify(cache.catchUpTokens ?? {});
-    if (catchUpJson !== this.snap.catchUpJson) {
-      this.setMeta("catchUpTokens", catchUpJson);
-      stats.written += 1;
-    }
-    const pageCursorsJson = JSON.stringify(cache.pageCursors);
-    if (pageCursorsJson !== this.snap.pageCursorsJson) {
-      this.setMeta("pageCursors", pageCursorsJson);
-      stats.written += 1;
-    }
-    const listPrefixesJson = JSON.stringify(cache.listPrefixes ?? {});
-    if (listPrefixesJson !== this.snap.listPrefixesJson) {
-      this.setMeta("listPrefixes", listPrefixesJson);
-      stats.written += 1;
-    }
-    const last = cache.lastSyncedAt === null ? "" : String(cache.lastSyncedAt);
-    const prev = this.snap.lastSyncedAt === null ? "" : String(this.snap.lastSyncedAt);
-    if (last !== prev) {
-      this.setMeta("lastSyncedAt", last);
-      stats.written += 1;
-    }
-    const accountUnread = normalizeAccountUnread(cache.accountUnread);
-    if (accountUnread !== this.snap.accountUnread) {
-      this.setMeta("accountUnread", accountUnread === null ? "" : String(accountUnread));
-      stats.written += 1;
-    }
-    const labelCountsJson = JSON.stringify(normalizeLabelCounts(cache.labelCounts));
-    if (labelCountsJson !== this.snap.labelCountsJson) {
-      this.setMeta("labelCounts", labelCountsJson);
-      stats.written += 1;
     }
   }
 

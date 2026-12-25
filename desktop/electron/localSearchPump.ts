@@ -51,7 +51,8 @@ export type PumpIn =
   | { type: "state"; values: PumpState };
 
 export type PumpGmail = {
-  threadPage(args: { query?: string; maxResults?: number; pageToken?: string }): Promise<GmailThreadPage>;
+  /** `messages.list` collapsed to thread ids. `threads.list` misses mail the website shows. */
+  messageThreadPage(args: { query?: string; maxResults?: number; pageToken?: string }): Promise<GmailThreadPage>;
   threadIfExists(id: string, detail?: "full"): Promise<GmailThread | null>;
   history(startHistoryId: string, options?: { maxPages?: number }): Promise<{ records: GmailHistoryRecord[]; historyId: string }>;
   profile(): Promise<{ historyId?: string }>;
@@ -381,10 +382,10 @@ export class LocalSearchPump {
       return;
     }
     const token = this.state.backfill_page_token || undefined;
-    await this.spend(gmailUnits("threads.list"));
+    await this.spend(gmailUnits("messages.list"));
     let page: GmailThreadPage;
     try {
-      page = await (await this.deps.gmail()).threadPage({ query: PASS_QUERY[phase], maxResults: 100, pageToken: token });
+      page = await (await this.deps.gmail()).messageThreadPage({ query: PASS_QUERY[phase], maxResults: 100, pageToken: token });
     } catch (error) {
       if (error instanceof GmailAPIError && (error.status === 400 || error.isNotFound) && token) {
         // A stale page token after a restart: start the pass over. Indexed threads are skipped cheaply.
@@ -540,11 +541,18 @@ export class LocalSearchPump {
       const gmail = await this.deps.gmail();
       const profile = await gmail.profile();
       const ids: string[] = [];
+      // A thread reappears on a later page through an older message; the
+      // live set must name it once.
+      const seen = new Set<string>();
       let pageToken: string | undefined;
       do {
-        await this.spend(gmailUnits("threads.list"));
-        const page = await (await this.deps.gmail()).threadPage({ query: "in:anywhere", maxResults: 100, pageToken });
-        ids.push(...page.ids);
+        await this.spend(gmailUnits("messages.list"));
+        const page = await (await this.deps.gmail()).messageThreadPage({ query: "in:anywhere", maxResults: 100, pageToken });
+        for (const id of page.ids) {
+          if (seen.has(id)) continue;
+          seen.add(id);
+          ids.push(id);
+        }
         pageToken = page.nextPageToken;
       } while (pageToken && this.running);
       if (!this.running) return;

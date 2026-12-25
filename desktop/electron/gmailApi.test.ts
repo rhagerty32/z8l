@@ -12,11 +12,11 @@ import {
 } from "./gmailApi.js";
 import { GmailLimiter } from "./gmailQuota.js";
 
-test("an empty 200 from a field-masked thread list is an empty page", async () => {
+test("an empty 200 from a field-masked message list is an empty page", async () => {
   const client = new GmailAPIClient("token", {
     fetchImpl: async () => new Response("", { status: 200 }),
   });
-  const page = await client.threadPage({ labelIds: ["DRAFT"], maxResults: 5 });
+  const page = await client.messageThreadPage({ labelIds: ["DRAFT"], maxResults: 5 });
   assert.deepEqual(page.ids, []);
   assert.equal(page.nextPageToken, undefined);
 });
@@ -353,12 +353,12 @@ test("queryNeedsSpamTrash is true for in:trash, in:spam, and in:anywhere", () =>
   assert.equal(queryNeedsSpamTrash(undefined), false);
 });
 
-test("messageThreadPage and threadPage send includeSpamTrash for trash/spam/anywhere and when asked", async () => {
+test("messageThreadPage sends includeSpamTrash for trash/spam/anywhere labels and queries, and when asked", async () => {
   const seen: URL[] = [];
   const client = new GmailAPIClient("token", {
     fetchImpl: async (input) => {
       seen.push(new URL(String(input)));
-      return new Response(JSON.stringify({ messages: [], threads: [] }), { status: 200 });
+      return new Response(JSON.stringify({ messages: [] }), { status: 200 });
     },
   });
   await client.messageThreadPage({ query: "invoice" });
@@ -367,10 +367,117 @@ test("messageThreadPage and threadPage send includeSpamTrash for trash/spam/anyw
   assert.equal(seen[1]!.searchParams.get("includeSpamTrash"), "true");
   await client.messageThreadPage({ query: "in:trash invoice" });
   assert.equal(seen[2]!.searchParams.get("includeSpamTrash"), "true");
-  await client.threadPage({ query: "in:anywhere", maxResults: 10 });
+  await client.messageThreadPage({ query: "in:anywhere", maxResults: 10 });
   assert.equal(seen[3]!.searchParams.get("includeSpamTrash"), "true");
-  await client.threadPage({ labelIds: ["INBOX"], maxResults: 10 });
+  await client.messageThreadPage({ labelIds: ["INBOX"], maxResults: 10 });
   assert.equal(seen[4]!.searchParams.get("includeSpamTrash"), null);
+  // A negated query does not ask for spam/trash.
+  await client.messageThreadPage({ query: "-in:spam -in:trash", maxResults: 10 });
+  assert.equal(seen[5]!.searchParams.get("includeSpamTrash"), null);
+  // Explicit SPAM/TRASH labels do, or Gmail omits that mail entirely.
+  await client.messageThreadPage({ labelIds: ["TRASH"], maxResults: 10 });
+  assert.equal(seen[6]!.searchParams.get("includeSpamTrash"), "true");
+  await client.messageThreadPage({ labelIds: ["SPAM"], maxResults: 10 });
+  assert.equal(seen[7]!.searchParams.get("includeSpamTrash"), "true");
+  // An explicit false wins over the label heuristic.
+  await client.messageThreadPage({ labelIds: ["TRASH"], maxResults: 10, includeSpamTrash: false });
+  assert.equal(seen[8]!.searchParams.get("includeSpamTrash"), null);
+  for (const url of seen) assert.ok(url.pathname.endsWith("/users/me/messages"), url.pathname);
+});
+
+test("messageThreadPage passes labelIds and query through together", async () => {
+  const seen: URL[] = [];
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async (input) => {
+      seen.push(new URL(String(input)));
+      return new Response(JSON.stringify({ messages: [{ id: "m1", threadId: "t1" }] }), { status: 200 });
+    },
+  });
+  const page = await client.messageThreadPage({ labelIds: ["INBOX", "CATEGORY_SOCIAL"], query: "is:unread", maxResults: 50, pageToken: "tok" });
+  assert.deepEqual(page.ids, ["t1"]);
+  assert.deepEqual(seen[0]!.searchParams.getAll("labelIds"), ["INBOX", "CATEGORY_SOCIAL"]);
+  assert.equal(seen[0]!.searchParams.get("q"), "is:unread");
+  assert.equal(seen[0]!.searchParams.get("maxResults"), "50");
+  assert.equal(seen[0]!.searchParams.get("pageToken"), "tok");
+});
+
+test("messageThreadPage with minThreads walks pages until the thread target is filled", async () => {
+  const seen: URL[] = [];
+  const pages: Record<string, unknown> = {
+    "": {
+      // Three messages, two threads: collapse leaves the page short.
+      messages: [
+        { id: "m1", threadId: "t1" },
+        { id: "m2", threadId: "t1" },
+        { id: "m3", threadId: "t2" },
+      ],
+      nextPageToken: "p2",
+    },
+    p2: {
+      // t1 again through an older message, plus two new threads.
+      messages: [
+        { id: "m0", threadId: "t1" },
+        { id: "m4", threadId: "t3" },
+        { id: "m5", threadId: "t4" },
+      ],
+      nextPageToken: "p3",
+    },
+  };
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async (input) => {
+      const url = new URL(String(input));
+      seen.push(url);
+      return new Response(JSON.stringify(pages[url.searchParams.get("pageToken") ?? ""]), { status: 200 });
+    },
+  });
+  const page = await client.messageThreadPage({ labelIds: ["INBOX"], maxResults: 3, minThreads: 3 });
+  assert.deepEqual(page.ids, ["t1", "t2", "t3", "t4"], "filled past the target, never truncated, no repeats");
+  assert.equal(page.nextPageToken, "p3", "token sits after the last message consumed");
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1]!.searchParams.get("pageToken"), "p2");
+  assert.deepEqual(seen[1]!.searchParams.getAll("labelIds"), ["INBOX"], "fill pages keep the same list scope");
+});
+
+test("messageThreadPage fill stops when Gmail runs out or the page cap is hit", async () => {
+  const exhausted = new GmailAPIClient("token", {
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ messages: [{ id: "m1", threadId: "t1" }, { id: "m2", threadId: "t1" }] }), { status: 200 }),
+  });
+  const done = await exhausted.messageThreadPage({ labelIds: ["INBOX"], maxResults: 50, minThreads: 50 });
+  assert.deepEqual(done.ids, ["t1"]);
+  assert.equal(done.nextPageToken, undefined);
+
+  let calls = 0;
+  const chatty = new GmailAPIClient("token", {
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({ messages: [{ id: `m${calls}`, threadId: "t1" }], nextPageToken: `p${calls}` }),
+        { status: 200 },
+      );
+    },
+  });
+  const capped = await chatty.messageThreadPage({ labelIds: ["INBOX"], maxResults: 50, minThreads: 50 });
+  assert.deepEqual(capped.ids, ["t1"]);
+  assert.equal(calls, 4, "one chatty thread cannot turn a list page into an unbounded scan");
+  assert.equal(capped.nextPageToken, "p4", "the caller can resume from the returned token");
+});
+
+test("messageThreadPage without minThreads is exactly one request", async () => {
+  let calls = 0;
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({ messages: [{ id: "m1", threadId: "t1" }, { id: "m2", threadId: "t1" }], nextPageToken: "p2" }),
+        { status: 200 },
+      );
+    },
+  });
+  const page = await client.messageThreadPage({ query: "in:sent", maxResults: 30 });
+  assert.deepEqual(page.ids, ["t1"]);
+  assert.equal(page.nextPageToken, "p2");
+  assert.equal(calls, 1);
 });
 
 test("the limiter slot is held until the Gmail body has been read", async () => {

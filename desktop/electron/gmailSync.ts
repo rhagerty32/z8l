@@ -194,19 +194,23 @@ export class GmailPartialFetchError extends Error {
   }
 }
 
-/** Sent uses `messages.list` (`in:sent`). `threads.list` skips mail the Sent folder still shows. */
+/**
+ * Every list uses `messages.list`, collapsed to threads. `threads.list`
+ * skips mail the Gmail website still shows (Sent was the first case found).
+ * `pageSize` is a thread target: collapsing may need extra message pages,
+ * which `minThreads` walks. The token returned is after the last message
+ * consumed, so storing it never skips or repeats a thread.
+ */
 export function listMailboxPage(
   client: GmailAPIClient,
-  query: Pick<OlderQuery, "labelIds" | "query" | "pageSize" | "useMessages">,
+  query: Pick<OlderQuery, "labelIds" | "query" | "pageSize">,
   pageToken?: string,
 ) {
-  if (query.useMessages) {
-    return client.messageThreadPage({ query: query.query, maxResults: query.pageSize, pageToken });
-  }
-  return client.threadPage({
+  return client.messageThreadPage({
     labelIds: query.labelIds,
     query: query.query,
     maxResults: query.pageSize,
+    minThreads: query.pageSize,
     pageToken,
   });
 }
@@ -289,11 +293,11 @@ export const GmailSync = {
     // after a change the lists had already missed, jumping the cursor over
     // that change forever. Cursor-before-snapshot only replays overlap.
     const profile = await client.profile();
-    const inboxPageTask = client.threadPage({ labelIds: ["INBOX"], maxResults: this.inboxLimit });
-    const sentPageTask = client.messageThreadPage({ query: "in:sent", maxResults: this.sentLimit });
-    const draftsPageTask = client.threadPage({ labelIds: ["DRAFT"], maxResults: this.draftsLimit });
-    const trashPageTask = client.threadPage({ labelIds: ["TRASH"], maxResults: this.trashLimit });
-    const spamPageTask = client.threadPage({ labelIds: ["SPAM"], maxResults: this.spamLimit });
+    const inboxPageTask = client.messageThreadPage({ labelIds: ["INBOX"], maxResults: this.inboxLimit, minThreads: this.inboxLimit });
+    const sentPageTask = client.messageThreadPage({ query: "in:sent", maxResults: this.sentLimit, minThreads: this.sentLimit });
+    const draftsPageTask = client.messageThreadPage({ labelIds: ["DRAFT"], maxResults: this.draftsLimit, minThreads: this.draftsLimit });
+    const trashPageTask = client.messageThreadPage({ labelIds: ["TRASH"], maxResults: this.trashLimit, minThreads: this.trashLimit });
+    const spamPageTask = client.messageThreadPage({ labelIds: ["SPAM"], maxResults: this.spamLimit, minThreads: this.spamLimit });
 
     const orderedIDs: string[] = [];
     const failedThreadIDs: string[] = [];
@@ -544,8 +548,8 @@ export const GmailSync = {
     const left: { inbox?: string; sent?: string } = {};
     const stopAt = overlap ?? knownThreadIDs;
     const lists = [
-      { key: "inbox" as const, messages: false },
-      { key: "sent" as const, messages: true },
+      { key: "inbox" as const, labelIds: ["INBOX"], query: undefined },
+      { key: "sent" as const, labelIds: undefined, query: "in:sent" },
     ];
     for (const list of lists) {
       let token = restart ? undefined : cursors?.[list.key];
@@ -560,9 +564,13 @@ export const GmailSync = {
       for (let page = 0; page < CATCH_UP_PAGES; page += 1) {
         let result;
         try {
-          result = list.messages
-            ? await client.messageThreadPage({ query: "in:sent", maxResults: CATCH_UP_PAGE, pageToken: token })
-            : await client.threadPage({ labelIds: ["INBOX"], maxResults: CATCH_UP_PAGE, pageToken: token });
+          result = await client.messageThreadPage({
+            labelIds: list.labelIds,
+            query: list.query,
+            maxResults: CATCH_UP_PAGE,
+            minThreads: CATCH_UP_PAGE,
+            pageToken: token,
+          });
         } catch (error) {
           if (!token || !isStalePageTokenError(error)) throw error;
           token = undefined;
@@ -669,10 +677,10 @@ export const GmailSync = {
         orderedIDs.push(id);
       }
     };
-    const inboxPage = await client.threadPage({ labelIds: ["INBOX"], maxResults: 20 });
+    const inboxPage = await client.messageThreadPage({ labelIds: ["INBOX"], maxResults: 20, minThreads: 20 });
     take(inboxPage);
-    take(await client.messageThreadPage({ query: "in:sent", maxResults: 20 }));
-    take(await client.threadPage({ labelIds: ["DRAFT"], maxResults: this.draftsLimit }));
+    take(await client.messageThreadPage({ query: "in:sent", maxResults: 20, minThreads: 20 }));
+    take(await client.messageThreadPage({ labelIds: ["DRAFT"], maxResults: this.draftsLimit, minThreads: this.draftsLimit }));
     const inboxListed = new Set(inboxPage.ids);
     const fresh = orderedIDs.filter((id) => {
       if (!knownThreadIDs.has(id)) return true;
@@ -704,9 +712,10 @@ export const GmailSync = {
     let pageToken: string | undefined;
     let more = false;
     while (fetchIds.length < this.draftSyncCap) {
-      const page = await client.threadPage({
+      const page = await client.messageThreadPage({
         labelIds: ["DRAFT"],
         maxResults: 50,
+        minThreads: 50,
         pageToken,
       });
       let capped = false;

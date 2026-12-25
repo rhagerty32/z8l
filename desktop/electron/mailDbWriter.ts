@@ -1,10 +1,11 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { MailDatabase } from "./mailDb.js";
 import type { MailCache, Message } from "./types.js";
-import type { AttachmentHashRow } from "./mailDb.js";
+import type { AttachmentHashRow, MailChangeset } from "./mailDb.js";
 
 export type MailDbWriterRequest =
   | { id: number; type: "apply"; cache: MailCache; seq: number; sab?: SharedArrayBuffer }
+  | { id: number; type: "applyChangeset"; changeset: MailChangeset; seq: number; sab?: SharedArrayBuffer }
   | { id: number; type: "writeThread"; conversationID: string; messages: Message[]; sab?: SharedArrayBuffer }
   | { id: number; type: "putAttachmentHash"; row: AttachmentHashRow; sab?: SharedArrayBuffer }
   | { id: number; type: "clear"; sab?: SharedArrayBuffer }
@@ -36,13 +37,16 @@ function reply(message: MailDbWriterResponse, sab?: SharedArrayBuffer): void {
 workerPort.on("message", (raw: MailDbWriterRequest) => {
   const id = raw?.id ?? 0;
   try {
-    if (raw.type === "apply") {
+    if (raw.type === "apply" || raw.type === "applyChangeset") {
+      // One sequence across full and incremental writes: a stale write of
+      // either kind must never land after a newer one.
       if (raw.seq < lastApplySeq) {
         reply({ id, ok: true }, raw.sab);
         return;
       }
       lastApplySeq = raw.seq;
-      db.apply(raw.cache, { byValue: true });
+      if (raw.type === "apply") db.apply(raw.cache, { byValue: true });
+      else db.applyChangeset(raw.changeset);
     }
     else if (raw.type === "writeThread") db.writeThread(raw.conversationID, raw.messages);
     else if (raw.type === "putAttachmentHash") db.putAttachmentHash(raw.row);

@@ -25,8 +25,19 @@ export function decidePoll(input: {
   return "run";
 }
 
-export function fallbackPollMs(focused: boolean): number {
-  return focused ? FALLBACK_POLL_FOCUSED_MS : FALLBACK_POLL_BACKGROUND_MS;
+/** Ceiling for failure backoff: even offline, check again at least this often. */
+export const FALLBACK_POLL_MAX_MS = 15 * 60_000;
+
+/**
+ * Fallback poll interval. Consecutive sync failures double it (30s -> 60s ->
+ * 120s ... focused) up to the ceiling, so an offline app stops hammering a
+ * dead network every 30s; the first success restores the base interval.
+ * Push, focus, wake, and online polls are not gated by this.
+ */
+export function fallbackPollMs(focused: boolean, consecutiveFailures = 0): number {
+  const base = focused ? FALLBACK_POLL_FOCUSED_MS : FALLBACK_POLL_BACKGROUND_MS;
+  if (consecutiveFailures <= 0) return base;
+  return Math.min(FALLBACK_POLL_MAX_MS, base * 2 ** Math.min(consecutiveFailures, 5));
 }
 
 export type IncrementalWork = {

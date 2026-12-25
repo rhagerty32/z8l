@@ -4,12 +4,15 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
+  IMAGE_CACHE_MAX_ENTRIES,
+  IMAGE_CACHE_MAX_FILE_BYTES,
   IMAGE_CACHE_SCHEME,
   createImageDiskCache,
   imageCacheRequestURL,
   isAllowedImageMime,
   isCacheableImageURL,
   parseImageCacheRequest,
+  readCappedBytes,
 } from "./imageDiskCache.js";
 
 const PNG = Buffer.from(
@@ -100,4 +103,107 @@ test("a non-image response is rejected and never stored", async () => {
   assert.equal(await cache.load("https://cdn.example/not-an-image"), null);
   assert.equal(cache.has("https://cdn.example/not-an-image"), false);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("the caps are 8 MiB per image and 2048 entries", () => {
+  assert.equal(IMAGE_CACHE_MAX_FILE_BYTES, 8 * 1024 * 1024);
+  assert.equal(IMAGE_CACHE_MAX_ENTRIES, 2048);
+});
+
+test("concurrent loads of one URL share a single fetch", async () => {
+  const dir = tempDir();
+  let fetches = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const cache = createImageDiskCache({
+    dir,
+    fetch: async () => {
+      fetches += 1;
+      await gate;
+      return { bytes: PNG, mime: "image/png" };
+    },
+  });
+  const url = "https://cdn.example/shared.png";
+  const loads = [cache.load(url), cache.load(url), cache.load(url)];
+  release();
+  const results = await Promise.all(loads);
+  assert.equal(fetches, 1);
+  assert.ok(results.every((r) => r?.file === results[0]?.file));
+  // A later load is a plain cache hit, still no new fetch.
+  await cache.load(url);
+  assert.equal(fetches, 1);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a failed fetch clears the in-flight entry so a retry can run", async () => {
+  const dir = tempDir();
+  let fetches = 0;
+  const cache = createImageDiskCache({
+    dir,
+    fetch: async () => {
+      fetches += 1;
+      if (fetches === 1) throw new Error("network down");
+      return { bytes: PNG, mime: "image/png" };
+    },
+  });
+  const url = "https://cdn.example/flaky.png";
+  await assert.rejects(cache.load(url), /network down/);
+  assert.equal((await cache.load(url))?.mime, "image/png");
+  assert.equal(fetches, 2);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("the entry cap evicts the least recently used image", async () => {
+  const dir = tempDir();
+  const cache = createImageDiskCache({
+    dir,
+    maxEntries: 2,
+    fetch: async () => ({ bytes: PNG, mime: "image/png" }),
+  });
+  await cache.load("https://cdn.example/a.png");
+  await cache.load("https://cdn.example/b.png");
+  await cache.load("https://cdn.example/a.png"); // touch a: b is now oldest
+  await cache.load("https://cdn.example/c.png");
+  assert.equal(cache.has("https://cdn.example/a.png"), true);
+  assert.equal(cache.has("https://cdn.example/b.png"), false);
+  assert.equal(cache.has("https://cdn.example/c.png"), true);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("readCappedBytes stops and cancels a stream that crosses the cap", async () => {
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(6));
+      controller.enqueue(new Uint8Array(6));
+      // Never closes: only the cap can end this read.
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const bytes = await readCappedBytes(new Response(body), 8);
+  assert.equal(bytes, null);
+  assert.equal(cancelled, true);
+});
+
+test("readCappedBytes rejects an over-cap Content-Length without reading", async () => {
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(4));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const response = new Response(body, { headers: { "content-length": String(IMAGE_CACHE_MAX_FILE_BYTES + 1) } });
+  assert.equal(await readCappedBytes(response, IMAGE_CACHE_MAX_FILE_BYTES), null);
+  assert.equal(cancelled, true);
+});
+
+test("readCappedBytes returns a body that fits, byte for byte", async () => {
+  const response = new Response(PNG, { headers: { "content-length": String(PNG.length) } });
+  const bytes = await readCappedBytes(response, IMAGE_CACHE_MAX_FILE_BYTES);
+  assert.deepEqual(bytes, PNG);
 });

@@ -14,7 +14,7 @@ import {
   type PriorityValue,
 } from "./gmailQuota.js";
 import { accountUnreadThreads } from "./unreadAccount.js";
-import { fetchWithTimeout, gmailTimeoutMs } from "./fetchTimeout.js";
+import { fetchTextWithTimeout, gmailTimeoutMs, type FetchedText } from "./fetchTimeout.js";
 import type { GmailLabel } from "./types.js";
 
 /** A Gmail settings filter. Criteria and action stay open so we can tell ours from the user's. */
@@ -1065,11 +1065,13 @@ export class GmailAPIClient {
     const idempotent = isIdempotentGmailRequest(spec.method, spec.path);
     let attempt = 0;
     while (true) {
-      let response: Response;
+      let response: FetchedText;
       try {
+        // The body is read inside the limiter slot and inside the deadline:
+        // headers alone do not finish the call.
         response = await this.limiter.run(
           spec.cost,
-          () => fetchWithTimeout(this.fetchImpl, url, { method: spec.method, headers, body }, gmailTimeoutMs(spec.method, spec.path), "Gmail"),
+          () => fetchTextWithTimeout(this.fetchImpl, url, { method: spec.method, headers, body }, gmailTimeoutMs(spec.method, spec.path), "Gmail"),
           this.priorityRef?.current ?? this.priority,
           gmailCallLabel(spec.path, spec.query?.get("format") ?? null),
           this.quotaKey,
@@ -1094,11 +1096,11 @@ export class GmailAPIClient {
         }
         throw error;
       }
-      const text = await response.text();
+      const text = response.text;
       if (response.ok) return text;
       const parsed = parseGoogleError(text, response.status);
       const retryAfterMs =
-        parseRetryAfterMs(response) ?? retryAfterFromMessage(parsed.message, this.limiter.now());
+        parseRetryAfterMs(response.headers) ?? retryAfterFromMessage(parsed.message, this.limiter.now());
       if (shouldRetry(response.status, parsed, attempt, retryAfterMs, idempotent)) {
         attempt += 1;
         const delay = backoffDelayMs(attempt, retryAfterMs, this.random);
@@ -1178,8 +1180,8 @@ function parseGoogleError(text: string, status: number): { message: string; reas
   return { message, reason };
 }
 
-function parseRetryAfterMs(response: Response): number | undefined {
-  const raw = response.headers.get("retry-after")?.trim();
+function parseRetryAfterMs(headers: Headers): number | undefined {
+  const raw = headers.get("retry-after")?.trim();
   if (!raw) return undefined;
   const seconds = Number(raw);
   if (Number.isFinite(seconds) && seconds >= 0) return Math.round(seconds * 1000);

@@ -154,6 +154,13 @@ export type AppUpdateStatus = {
   message?: string;
 };
 
+/** Outcome of the last completed mail sync. Mirrors electron/syncHealth.ts. */
+export type SyncHealth = {
+  status: "unknown" | "healthy" | "offline" | "error";
+  consecutiveFailures: number;
+  lastFailureAt: number | null;
+};
+
 export type Bootstrap = {
   uiPreview?: boolean;
   oauthConfigured: boolean;
@@ -164,6 +171,10 @@ export type Bootstrap = {
   authError: string | null;
   syncFraction: number;
   syncLabel: string;
+  /** Last completed sync's outcome; drives the stale/offline pulse segment. */
+  syncHealth?: SyncHealth;
+  /** When mail last synced successfully. Failures and partial ingests never advance it. */
+  lastSyncedAt?: number | null;
   /** A sync is running and the account has never finished one (see SyncProgress). */
   firstSync: boolean;
   /** This launch quarantined a corrupt mail.sqlite and is rebuilding from Gmail. */

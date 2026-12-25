@@ -5,6 +5,7 @@ import {
   fallbackPollMs,
   FALLBACK_POLL_BACKGROUND_MS,
   FALLBACK_POLL_FOCUSED_MS,
+  FALLBACK_POLL_MAX_MS,
   FOCUS_POLL_DEBOUNCE_MS,
   historyExpiredRecovery,
   incrementalSyncWork,
@@ -140,4 +141,16 @@ test("newly arrived Inbox threads prefetch before older background warming", () 
     ),
     ["fresh-a", "fresh-b"],
   );
+});
+
+test("consecutive failures back the fallback poll off to a ceiling", () => {
+  assert.equal(fallbackPollMs(true, 0), 30_000);
+  assert.equal(fallbackPollMs(true, 1), 60_000);
+  assert.equal(fallbackPollMs(true, 2), 120_000);
+  assert.equal(fallbackPollMs(true, 3), 240_000);
+  assert.equal(fallbackPollMs(true, 4), 480_000);
+  assert.equal(fallbackPollMs(true, 5), FALLBACK_POLL_MAX_MS);
+  assert.equal(fallbackPollMs(true, 50), FALLBACK_POLL_MAX_MS);
+  assert.equal(fallbackPollMs(false, 1), 240_000);
+  assert.equal(fallbackPollMs(false, 3), FALLBACK_POLL_MAX_MS);
 });

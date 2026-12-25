@@ -90,9 +90,9 @@ globalThis.fetch = async (input, init) => {
       ] } });
     }
     if (/^users\/[^/]+\/profile$/.test(p)) return json({ emailAddress: "cooper@example.com", historyId: "1000" });
-    if (/^users\/[^/]+\/threads$/.test(p)) {
+    if (/^users\/[^/]+\/messages$/.test(p)) {
       const labels = u.searchParams.getAll("labelIds");
-      return json(labels.length === 0 || labels.includes("INBOX") ? { threads: ids.map((id) => ({ id })) } : {});
+      return json(labels.includes("INBOX") ? { messages: ids.map((id) => ({ id: id + "m", threadId: id })) } : { messages: [] });
     }
     const m = p.match(/^users\/[^/]+\/threads\/([^/]+)$/);
     if (m) return json(thread(m[1]));

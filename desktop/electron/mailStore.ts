@@ -6,7 +6,7 @@ import { redistributeForks } from "./forks.js";
 import { hashedColor, initialsFrom } from "./gmailMap.js";
 import { applyDirectoryNames, mergeIncomingPeople } from "./peopleMerge.js";
 import { mergeMessages } from "./messageMerge.js";
-import { MailDatabase, normalizeMailCache, type AttachmentHashRow } from "./mailDb.js";
+import { MailDatabase, MailWriteBaseline, normalizeMailCache, type AttachmentHashRow } from "./mailDb.js";
 import { MailDbWriterHost } from "./mailDbWriterHost.js";
 import { applySentStamps } from "./recentRecipients.js";
 import { mailDbPath, mailPath, prefsPath, quotaBackoffPath } from "./paths.js";
@@ -151,8 +151,11 @@ export const quotaBackoffStore = {
 
 /**
  * Mail persistence. `schedule` remembers the newest cache and, after a short quiet
- * period, writes the changed rows to mail.sqlite on a worker thread. Quit and
- * sign-out call `flushSync`. Reads stay on the main-process connection.
+ * period, writes it to mail.sqlite on a worker thread. Only rows changed since
+ * the last dispatched cache cross to the worker (see MailWriteBaseline); a full
+ * cache is sent when that baseline is unknown — first write, after clear, after
+ * a failed write, or after a load/refresh re-reads disk. Quit and sign-out call
+ * `flushSync`. Reads stay on the main-process connection.
  */
 const WRITE_DELAY_MS = 1500;
 const WRITE_MAX_WAIT_MS = 10_000;
@@ -167,6 +170,8 @@ let firstDirtyAt = 0;
 let inflightWrite: Promise<void> = Promise.resolve();
 /** Bumped by clear(): a write queued before a clear must never land after it. */
 let writeGeneration = 0;
+/** What the writer was last told to store; diffs each dispatched cache against it. */
+const writeBaseline = new MailWriteBaseline();
 let lastCorruptRows = 0;
 
 function databaseOrOpen(): MailDatabase {
@@ -188,21 +193,60 @@ function writerOrOpen(): MailDbWriterHost | null {
   }
 }
 
+/**
+ * Full write on the main connection, for when the writer failed or is gone.
+ * The baseline is refreshed from disk first (the writer owned the writes, so
+ * this connection's snapshot is stale) and the changeset baseline is dropped
+ * until this write lands: after it, disk provably equals `cache`.
+ */
+function fallbackFullWrite(cache: MailCache): void {
+  const db = databaseOrOpen();
+  db.refreshBaseline();
+  writeBaseline.invalidate();
+  db.apply(cache);
+  writeBaseline.noteFullWrite(cache);
+}
+
 function applyCache(cache: MailCache): Promise<void> {
   const host = writerOrOpen();
   if (!host) {
-    const db = databaseOrOpen();
-    if (writerFailed) db.refreshBaseline();
-    db.apply(cache);
+    fallbackFullWrite(cache);
     return Promise.resolve();
   }
-  return host.apply(cache).catch((error) => {
+  // prepare() advances the baseline at dispatch; dispatch order is the
+  // worker's queue order, so each changeset diffs against the state the
+  // previous dispatched write leaves behind.
+  const prepared = writeBaseline.prepare(cache);
+  const sent =
+    prepared.kind === "changeset" ? host.applyChangeset(prepared.changeset) : host.apply(prepared.cache);
+  return sent.catch((error) => {
     writerFailed = true;
     writeError(error);
-    const db = databaseOrOpen();
-    db.refreshBaseline();
-    db.apply(cache);
+    fallbackFullWrite(cache);
   });
+}
+
+/**
+ * Write `cache` now: through the writer when it is up (changeset when the
+ * baseline is known), otherwise a full write on the main connection. Throws
+ * only when the main-connection write also fails.
+ */
+function writeCacheSync(cache: MailCache): void {
+  const host = writerOrOpen();
+  if (host) {
+    const prepared = writeBaseline.prepare(cache);
+    try {
+      if (prepared.kind === "changeset") host.applyChangesetSync(prepared.changeset);
+      else host.applySync(prepared.cache);
+      return;
+    } catch (error) {
+      // The host kills a timed-out worker, so no queued stale apply
+      // can land after the fallback write below.
+      writerFailed = true;
+      writeError(error);
+    }
+  }
+  fallbackFullWrite(cache);
 }
 
 function clearWriteTimer() {
@@ -298,6 +342,9 @@ export const mailStore = {
   },
 
   load(): MailCache {
+    // Disk was just re-read; until the next dispatched write lands, there is
+    // no baseline to diff against, so that write is a full apply.
+    writeBaseline.invalidate();
     const stored = loadStoredCache();
     lastCorruptRows = databaseOrOpen().takeCorruptRows();
     const stamped = stampMissingFaces(stampEmailedPeople(stored));
@@ -333,33 +380,8 @@ export const mailStore = {
     if (dirty && pending) {
       const cache = pending;
       dirty = false;
-      const host = writerOrOpen();
-      if (host) {
-        try {
-          host.applySync(cache);
-        } catch (error) {
-          // The host kills a timed-out worker, so no queued stale apply
-          // can land after this fallback write.
-          writerFailed = true;
-          writeError(error);
-          const db = databaseOrOpen();
-          db.refreshBaseline();
-          try {
-            db.apply(cache);
-          } catch (fallback) {
-            if (!dirty) {
-              dirty = true;
-              pending = cache;
-            }
-            writeError(fallback);
-          }
-        }
-        return;
-      }
       try {
-        const db = databaseOrOpen();
-        if (writerFailed) db.refreshBaseline();
-        db.apply(cache);
+        writeCacheSync(cache);
       } catch (error) {
         if (!dirty) {
           dirty = true;
@@ -461,6 +483,11 @@ export const mailStore = {
   },
 
   writeThread(conversationID: string, messages: Message[]): void {
+    // The spill writes these rows outside a cache apply; point the baseline
+    // at them now (dispatch order is queue order) so the next changeset does
+    // not resend the thread. The caller's cache must hold this same list, or
+    // no list for the thread, or the next diff would send its older rows back.
+    writeBaseline.adoptThread(conversationID, messages);
     const host = writerOrOpen();
     if (host) {
       void host.writeThread(conversationID, messages).catch((error) => {
@@ -468,28 +495,49 @@ export const mailStore = {
         try {
           databaseOrOpen().writeThread(conversationID, messages);
         } catch (fallback) {
+          // Rows the baseline claims are stored never landed; the next
+          // cache write must be a full apply.
+          writeBaseline.invalidate();
           console.log("[z8l] message spill failed:", fallback instanceof Error ? fallback.message : fallback);
         }
       });
       return;
     }
-    databaseOrOpen().writeThread(conversationID, messages);
+    try {
+      databaseOrOpen().writeThread(conversationID, messages);
+    } catch (error) {
+      writeBaseline.invalidate();
+      throw error;
+    }
   },
 
   /** Same as `writeThread`, and resolves when the worker (or the fallback) has written. */
   writeThreadAsync(conversationID: string, messages: Message[]): Promise<void> {
+    writeBaseline.adoptThread(conversationID, messages);
     const host = writerOrOpen();
     if (host) {
       return host.writeThread(conversationID, messages).catch((error) => {
         writeError(error);
-        databaseOrOpen().writeThread(conversationID, messages);
+        try {
+          databaseOrOpen().writeThread(conversationID, messages);
+        } catch (fallback) {
+          writeBaseline.invalidate();
+          throw fallback;
+        }
       });
     }
-    databaseOrOpen().writeThread(conversationID, messages);
+    try {
+      databaseOrOpen().writeThread(conversationID, messages);
+    } catch (error) {
+      writeBaseline.invalidate();
+      throw error;
+    }
     return Promise.resolve();
   },
 
   adoptThread(conversationID: string, messages: Message[]): void {
+    // These rows came from disk; only edits on top of them need writing.
+    writeBaseline.adoptThread(conversationID, messages);
     databaseOrOpen().adoptThread(conversationID, messages);
   },
 
@@ -508,22 +556,8 @@ export const mailStore = {
   /** Immediate write of this cache. Cancels a pending debounced write. */
   save(cache: MailCache): void {
     clearWriteTimer();
-    const host = writerOrOpen();
-    if (host) {
-      try {
-        host.applySync(cache);
-        dirty = false;
-        pending = undefined;
-        return;
-      } catch (error) {
-        writerFailed = true;
-        writeError(error);
-      }
-    }
     try {
-      const db = databaseOrOpen();
-      if (writerFailed) db.refreshBaseline();
-      db.apply(cache);
+      writeCacheSync(cache);
       dirty = false;
       pending = undefined;
     } catch (error) {
@@ -540,6 +574,9 @@ export const mailStore = {
     writeGeneration += 1;
     dirty = false;
     pending = undefined;
+    // Rows are going away; the next write re-establishes the baseline with
+    // a full apply instead of diffing against pre-clear state.
+    writeBaseline.invalidate();
     const host = writerOrOpen();
     if (host) {
       try {
@@ -572,6 +609,7 @@ export const mailStore = {
     writer?.closeSync();
     writer = null;
     writerFailed = false;
+    writeBaseline.invalidate();
     try {
       database?.close();
     } catch {

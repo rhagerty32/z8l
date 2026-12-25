@@ -28,6 +28,7 @@ import { showsMail } from "./signedOut";
 import { anchorMessageForReply, recipientsForSend } from "./replyRecipients";
 import { noteDraftSaveFailed, noteDraftSaveIdle, noteDraftSaved, noteDraftSaving } from "./draftSaveStatus";
 import { dropOpenDraftLocally, getState, subscribe } from "./store";
+import { draftSyncSlicesOf, draftSyncWork } from "./draftSyncGate.ts";
 import type { ComposeDraft, Message } from "./types";
 
 const OPEN_COMPOSE = "compose:open";
@@ -53,15 +54,23 @@ export function startGmailDraftSync() {
     noteReplyEmptied(id);
     schedule(id);
   });
+  // Gate each pass on the slices it reads. This used to run the
+  // O(conversations) reply scans on every store emit, including every
+  // keystroke in the new-message composer.
+  let previousSlices = draftSyncSlicesOf(getState());
   subscribe(() => {
-    watchCompose();
-    watchUnsavedReplies();
-    const selected = getState().selectedID;
+    const state = getState();
+    const slices = draftSyncSlicesOf(state);
+    const work = draftSyncWork(previousSlices, slices);
+    previousSlices = slices;
+    if (work.compose) watchCompose();
+    if (work.unsavedReplies) watchUnsavedReplies();
+    const selected = state.selectedID;
     const left = previousSelectedID;
     previousSelectedID = selected;
     if (left && left !== selected) void dropEmptyReplyDraft(left);
-    const selectedNow = getState().selectedID;
-    if (selectedNow) adoptRemoteReplyDrafts(selectedNow);
+    if ((work.adopt || work.selectionChanged) && selected) adoptRemoteReplyDrafts(selected);
+    if (!work.adopt) return;
     if (adoptTimer) clearTimeout(adoptTimer);
     adoptTimer = setTimeout(() => {
       adoptTimer = null;
@@ -195,10 +204,11 @@ function watchCompose() {
 function watchUnsavedReplies() {
   const state = getState();
   if (!showsMail(state) || state.uiPreview) return;
+  const byID = new Map(state.conversations.map((item) => [item.id, item]));
   for (const conversation of state.conversations) {
     if (gmailDraftPaused(conversation.id)) continue;
     if (!replyBodyShouldSync(replyDrafts.get(conversation.id), replyFiles(conversation.id).length)) continue;
-    const parent = state.conversations.find((item) => item.id === conversation.forkParentID);
+    const parent = conversation.forkParentID ? byID.get(conversation.forkParentID) : undefined;
     if (!(conversation.gmailThreadID ?? parent?.gmailThreadID)) continue;
     const link = peekGmailDraftLink(conversation.id);
     if (link?.draftId || link?.gmailMessageID) continue;
@@ -221,8 +231,9 @@ function rebindOpenCompose() {
 function adoptRemoteReplyDrafts(onlyId?: string) {
   const state = getState();
   if (!showsMail(state)) return;
-  for (const conversation of state.conversations) {
-    if (onlyId && conversation.id !== onlyId) continue;
+  const only = onlyId ? state.conversations.find((item) => item.id === onlyId) : undefined;
+  const conversations = onlyId ? (only ? [only] : []) : state.conversations;
+  for (const conversation of conversations) {
     if (gmailDraftPaused(conversation.id) || replyBodyShouldSync(replyDrafts.get(conversation.id), replyFiles(conversation.id).length)) continue;
     const messages = state.messages[conversation.id] ?? [];
     const blocked = droppingReplies.get(conversation.id);

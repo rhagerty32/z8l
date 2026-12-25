@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createCoalescedCall, type CoalescedCall } from "../coalesce";
+import { registerComposerFlush } from "../composerFlush";
 import { createPortal } from "react-dom";
 import {
   AlignLeft,
@@ -443,7 +445,8 @@ export function scheduleHelpFor(state: { google: unknown; scheduleConfigured: bo
   return null;
 }
 
-export function Composer({
+export const Composer = memo(ComposerView);
+function ComposerView({
   placeholder,
   value,
   onChange,
@@ -615,6 +618,7 @@ export function Composer({
     ...(replyToEmails ?? []),
   ]);
   const lastValue = useRef<string | null>(null);
+  const pendingEmitRef = useRef<CoalescedCall | null>(null);
   const history = useRef(createComposerHistory());
   const acceptedSuggestion = useRef(false);
   const lineScroll = useRef<number | null>(null);
@@ -702,6 +706,8 @@ export function Composer({
     setSizedImage(null);
     setAttachWarn(false);
     history.current = createComposerHistory();
+    // A pending coalesced edit belonged to the previous session's draft.
+    pendingEmitRef.current?.cancel();
     lastValue.current = null;
     acceptedSuggestion.current = false;
   }
@@ -851,13 +857,49 @@ export function Composer({
     setFormatState(readEditorFormatState());
   };
 
+  // Typing used to serialize the whole editor (innerHTML + normalize), emit
+  // to the parent/store, and force a resize layout read on every keystroke.
+  // The emit is now coalesced (100ms trailing, 500ms max wait); discrete
+  // actions (paste, format, slash/mention insert) still emit immediately,
+  // and send/schedule/blur/discard/minimize/pagehide flush first.
+  const lastEmittedHasContent = useRef(editorHasContent(value));
+  const emitHtmlChangeRef = useRef<() => void>(() => {});
+  if (!pendingEmitRef.current) {
+    pendingEmitRef.current = createCoalescedCall(() => emitHtmlChangeRef.current(), {
+      delayMs: 100,
+      maxWaitMs: 500,
+    });
+  }
+  const flushPendingEmit = (): string => {
+    pendingEmitRef.current?.flush();
+    return lastValue.current ?? value;
+  };
+  const flushPendingEmitRef = useRef(flushPendingEmit);
+  flushPendingEmitRef.current = flushPendingEmit;
+  useEffect(() => {
+    const entry = {
+      flush: () => flushPendingEmitRef.current(),
+      cancel: () => pendingEmitRef.current?.cancel(),
+    };
+    const unregister = registerComposerFlush(entry);
+    const onPageHide = () => entry.flush();
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      unregister();
+      entry.flush();
+    };
+  }, []);
+
   const emitHtmlChange = () => {
+    pendingEmitRef.current?.cancel();
     const el = ref.current;
     if (!el) return;
     if (noticeKey) clearComposerSendFailure(noticeKey);
     const html = normalizeHtml(el.innerHTML);
     const previous = lastValue.current;
     lastValue.current = html;
+    lastEmittedHasContent.current = editorHasContent(html);
     onChange(html);
     if (mentionDropCc && addressing && onAddressingChange && previous != null) {
       const next = ccAfterMentionEdit(addressing, previous, html);
@@ -865,6 +907,7 @@ export function Composer({
     }
     resize();
   };
+  emitHtmlChangeRef.current = emitHtmlChange;
 
   const captureSelection = () => {
     const root = ref.current;
@@ -1023,8 +1066,10 @@ export function Composer({
     const el = ref.current;
     if (!el) return;
     if (value !== lastValue.current && el.innerHTML !== value) {
+      pendingEmitRef.current?.cancel();
       el.innerHTML = value || "";
       lastValue.current = value;
+      lastEmittedHasContent.current = editorHasContent(value);
       history.current.reset(el);
     }
     if (acceptedSuggestion.current) {
@@ -1089,6 +1134,33 @@ export function Composer({
 
   const emitChange = () => {
     emitHtmlChange();
+    syncFormatState();
+    refreshSlash();
+    refreshMention();
+  };
+
+  // Resize reads layout (scrollHeight / bounding rect). Coalesce it to one
+  // pre-paint pass per frame instead of forcing reflow in the input handler.
+  const resizeFrame = useRef(0);
+  const scheduleResize = () => {
+    if (resizeFrame.current) return;
+    resizeFrame.current = window.requestAnimationFrame(() => {
+      resizeFrame.current = 0;
+      resize();
+    });
+  };
+
+  /** Typing path: coalesce the serialize/emit, keep caret-adjacent UI live. */
+  const emitTypingChange = () => {
+    const root = ref.current;
+    const hasContent = Boolean(root && (root.textContent?.trim() || root.querySelector("img")));
+    if (hasContent !== lastEmittedHasContent.current) {
+      // Empty <-> non-empty flips drive send/discard/suggestion state: now.
+      emitChange();
+      return;
+    }
+    pendingEmitRef.current?.schedule();
+    scheduleResize();
     syncFormatState();
     refreshSlash();
     refreshMention();
@@ -1809,10 +1881,12 @@ export function Composer({
   };
 
   const deliver = () => {
+    // The draft the send reads must include the last coalesced keystrokes.
+    const flushed = flushPendingEmit();
     if (!sendReady) return;
     dictation.stop();
     collapseExpanded();
-    handoffSource.current = value;
+    handoffSource.current = flushed;
     const followUp = followUpRef.current;
     followUpRef.current = undefined;
     if (followUp) onSend(followUp);
@@ -1825,12 +1899,14 @@ export function Composer({
     if (noticeKey) clearComposerSendFailure(noticeKey);
     commitPendingRecipients();
     setPendingToLocal("");
+    const flushed = flushPendingEmit();
+    const hasBodyNow = sendWithoutBody || editorCanSend(flushed, pendingAttachments.length);
     const readyNow =
       !scheduling &&
       !queueing &&
       !composerSendBlockReason({
         hasTo: hasRecipient(addressing, pendingTo),
-        hasBody,
+        hasBody: hasBodyNow,
         oversized,
       });
     if (!readyNow) {
@@ -1838,14 +1914,14 @@ export function Composer({
       if (!hasRecipient(addressing, pendingTo)) {
         wrapRef.current?.querySelector<HTMLElement>("[data-recipient-key='to']")?.focus();
         document.querySelector<HTMLElement>(".compose-new [data-recipient-key='to']")?.focus();
-      } else if (!hasBody) {
+      } else if (!hasBodyNow) {
         ref.current?.focus();
       }
       return;
     }
     if (
       pendingAttachments.length === 0 &&
-      shouldWarnForgottenAttachment(editorPlainText(value).trim()) &&
+      shouldWarnForgottenAttachment(editorPlainText(flushed).trim()) &&
       !attachOverride.current
     ) {
       if (attachWarn) {
@@ -1862,6 +1938,7 @@ export function Composer({
   const sendAnyway = () => {
     attachOverride.current = true;
     setAttachWarn(false);
+    flushPendingEmit();
     if (sendReady) deliver();
   };
 
@@ -1929,7 +2006,8 @@ export function Composer({
     const send = onSendReviewedRef.current;
     if (!key || !account || !send) return;
     commitPendingRecipients();
-    const bodyReady = sendWithoutBody || editorCanSend(value, pendingAttachments.length);
+    const bodyReady =
+      sendWithoutBody || editorCanSend(flushPendingEmitRef.current(), pendingAttachments.length);
     if (!bodyReady || !hasRecipient(addressing, pendingTo) || oversized || scheduling) return;
     const current = composerReview(key, account);
     if (!reviewReady(account, current)) return;
@@ -1967,6 +2045,7 @@ export function Composer({
       if (name === "discard") {
         setParked(false);
         if (!canDiscardRef.current) {
+          pendingEmitRef.current?.cancel();
           if (dock === "new") onDiscardRef.current?.();
           else {
             setParked(true);
@@ -1979,6 +2058,7 @@ export function Composer({
         return;
       }
       if (name === "minimize") {
+        flushPendingEmitRef.current();
         if (discardOpenRef.current) {
           setDiscardOpen(false);
           ref.current?.focus();
@@ -2240,6 +2320,7 @@ export function Composer({
               className="composer-confirm-discard"
               onClick={() => {
                 setDiscardOpen(false);
+                pendingEmitRef.current?.cancel();
                 onDiscard?.();
                 if (dock === "reply") {
                   setParked(true);
@@ -2730,7 +2811,12 @@ export function Composer({
             }}
             onInput={() => {
               const root = ref.current;
-              if (root && isEmptyHtml(root.innerHTML)) {
+              // DOM check, not innerHTML serialize + parse, on every keystroke.
+              if (
+                root &&
+                !(root.textContent ?? "").replace(/\u00a0/g, " ").trim() &&
+                !root.querySelector("img")
+              ) {
                 root.innerHTML = "";
                 if (!paintLocked.current) {
                   rememberTyping({ ...emptyInlineFlags });
@@ -2744,8 +2830,11 @@ export function Composer({
                 lineScroll.current = null;
                 return;
               }
-              emitChange();
+              emitTypingChange();
               if (lineScroll.current != null) finishLineScroll();
+            }}
+            onBlur={() => {
+              flushPendingEmit();
             }}
             onFocus={(event) => {
               const fromPointer = pointerFocus.current;
@@ -3407,6 +3496,7 @@ export function Composer({
                         unavailable={scheduleHelp}
                         onSchedule={(sendAt) => {
                           commitPendingRecipients();
+                          flushPendingEmit();
                           collapseExpanded();
                           onScheduleLater(sendAt);
                         }}

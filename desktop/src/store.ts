@@ -1,4 +1,5 @@
 import { startTransition, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { startupMark, startupMeasure } from "./startupMarks.ts";
 import { forwardChildrenByParent } from "./components/ForwardPanel";
 import { forwardSendAttachments } from "./forwardAttachments";
 import { forwardChildSortTimes } from "./forwardUnreadSort.ts";
@@ -378,44 +379,6 @@ export type RemoteSearch = {
 };
 
 export type ListState = CountState & Pick<AppState, "people" | "gmailLabels" | "nav" | "search" | "remoteSearch" | "listPrefixes">;
-
-/** Fields that change while the user types, moves the list cursor or syncs. Panels that don't show them should not subscribe to them. */
-type VolatileKey =
-  | "search"
-  | "remoteSearch"
-  | "nav"
-  | "selectedID"
-  | "composing"
-  | "composeReturnId"
-  | "compose"
-  | "syncFraction"
-  | "syncLabel"
-  | "firstSync"
-  | "listFill"
-  | "settingsSection"
-  | "spacesOpen"
-  | "contactPageEmail"
-  | "threadLayout";
-
-export type StableState = Omit<AppState, VolatileKey>;
-
-const VOLATILE_KEYS: ReadonlySet<string> = new Set<VolatileKey>([
-  "search",
-  "remoteSearch",
-  "nav",
-  "selectedID",
-  "composing",
-  "composeReturnId",
-  "compose",
-  "syncFraction",
-  "syncLabel",
-  "firstSync",
-  "listFill",
-  "settingsSection",
-  "spacesOpen",
-  "contactPageEmail",
-  "threadLayout",
-]);
 
 function composeHasContent(draft: ComposeDraft): boolean {
   return composeBodyShouldSync(draft);
@@ -1075,6 +1038,8 @@ export function isShellReady(): boolean {
 function markShellReady() {
   if (shellReady) return;
   shellReady = true;
+  startupMark("shell-ready");
+  startupMeasure("boot-to-shell", "boot-start", "shell-ready");
   emit();
 }
 
@@ -1591,12 +1556,23 @@ export { shallowEqual };
  * Subscribe to a slice. The component re-renders only when `isEqual(previous, next)` is false.
  * The selector may return a new object each call as long as `isEqual` says it is the same.
  */
-export function useAppSelector<T>(selector: (s: AppState) => T, isEqual: (a: T, b: T) => boolean = Object.is): T {
+export function useAppSelector<T>(
+  selector: (s: AppState) => T,
+  isEqual: (a: T, b: T) => boolean = Object.is,
+  // When the selector's meaning changes (the pane switched threads), the cached
+  // snapshot was kept equal for the old meaning and may be stale for the new one.
+  selectorKey?: string,
+): T {
   const selectorRef = useRef(selector);
   const equalRef = useRef(isEqual);
   selectorRef.current = selector;
   equalRef.current = isEqual;
   const reader = useRef<ReturnType<typeof createSelectorReader<AppState, T>> | null>(null);
+  const readerKey = useRef(selectorKey);
+  if (reader.current && readerKey.current !== selectorKey) {
+    readerKey.current = selectorKey;
+    reader.current.reset();
+  }
   if (!reader.current) {
     reader.current = createSelectorReader<AppState, T>(
       () => state,
@@ -1678,15 +1654,6 @@ export function useDeferredAppPick<K extends keyof AppState>(keys: readonly K[])
 let externalListVersion = 0;
 
 /** Bumps when snoozes, waiting dismissals or app prefs change: inputs to list and count results that live outside `state`. */
-/** The whole store minus the fast-changing fields in `VolatileKey`. */
-export function useAppStable(): StableState {
-  return useAppSelector((s) => {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(s)) if (!VOLATILE_KEYS.has(key)) out[key] = s[key as keyof AppState];
-    return out as StableState;
-  }, (prev, next) => holdShellPickEqual(prev, next, state.settingsOpen));
-}
-
 export function useListInputsVersion(): number {
   return useSyncExternalStore(subscribe, () => externalListVersion, () => externalListVersion);
 }
@@ -3824,8 +3791,11 @@ export async function boot() {
   });
   api.onOpenConversation?.((id) => requestOpenNotifiedConversation(id));
   api.onNotificationDismiss?.((payload) => applyRemoteNotificationDismiss(payload));
+  // Independent of the mailbox snapshot: fetch in parallel, apply after it.
+  const draftStatusReady = api.draftStatus?.().catch(() => null);
   try {
     const snapshot = await api.bootstrap();
+    startupMark("bootstrap");
     applySnapshot(snapshot, true);
     markShellReady();
     void syncContactOverridesWithDisk();
@@ -3885,7 +3855,7 @@ export async function boot() {
       actions().openSpaces();
       if (settingsWasOpen) set({ settingsOpen: true });
     }
-    void api.draftStatus?.().then((status) => {
+    void draftStatusReady?.then((status) => {
       if (status) set({ draftReplyAvailable: status.available, draftReplyHelp: status.help });
     });
   } catch (error) {

@@ -15571,6 +15571,13 @@ a.person-popover-row:hover span {
   position: relative;
 }
 
+/* No focus ring inside the composer (Ryan, Dec 24 2026). Controls keep their
+   hover/active fills; the ring stays everywhere else in the app. */
+.composer-wrap,
+.compose-new {
+  --focus-ring: none;
+}
+
 /* Same width and center as the message column. The dock is in the column, under the scroller. */
 .thread-pane > .composer-dock {
   position: absolute;
@@ -28437,7 +28444,7 @@ a.linear-success-id:hover {
   outline: none;
   color: var(--text);
   background: color-mix(in srgb, var(--unread-accent, #8dbe9f) 16%, transparent);
-  box-shadow: inset 3px 0 0 var(--focus-accent);
+  box-shadow: none;
 }
 
 .composer-confirm {

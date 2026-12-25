@@ -103,7 +103,10 @@ test("focus outlines sit inside the box (non-positive offset)", () => {
 
 test("the shared focus token draws a visible inset ring", () => {
   assert.match(css, /--focus-ring:\s*inset 0 0 0 1\.5px var\(--focus-accent\)/);
-  assert.doesNotMatch(css, /--focus-ring:\s*none/);
+});
+
+test("the composer opts out of the focus ring", () => {
+  assert.match(css, /\.composer-wrap,\s*\.compose-new \{\s*--focus-ring: none;/);
 });
 
 /**

@@ -54,14 +54,61 @@ const SKIP_HOSTS = [
   "outlook.com", "hotmail.com", "yahoo.com", "icloud.com",
 ];
 
+/** HubSpot contact-card icons use camelCase alts that are not readable labels. */
+const ICON_ALTS = /^(?:mobilePhone|emailAddress|website|linkedin|facebook|twitter|instagram|youTube|youtube)$/i;
+
 /** Turn an image alt into text so a logo name can count as a signature line. */
 export function promoteAltText(html: string): string {
   return html.replace(/<img\b([^>]*)>/gi, (_tag, attrs: string) => {
     const alt = /alt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
     const text = (alt?.[1] ?? alt?.[2] ?? alt?.[3] ?? "").trim();
-    if (text.length < 2 || /^image\d|^logo$|^icon$|^signature$/i.test(text)) return " ";
+    if (text.length < 2 || /^image\d|^logo$|^icon$|^signature$/i.test(text) || ICON_ALTS.test(text)) return " ";
     return ` ${text} `;
   });
+}
+
+/** `margin:0` is a CSS reset (HubSpot), not a paragraph. A real indent keeps a lone closing in the letter. */
+export function openTagHasParagraphMargin(open: string): boolean {
+  const re = /margin(?:-(?:top|bottom))?\s*:\s*([^;}]+)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(open))) {
+    if (!cssMarginIsZero(match[1] ?? "")) return true;
+  }
+  return false;
+}
+
+function cssMarginIsZero(value: string): boolean {
+  const parts = value.trim().split(/\s+/).filter(Boolean);
+  return parts.length > 0 && parts.every((part) => /^0+(?:\.0+)?(?:px|pt|em|rem|in|%)?$/i.test(part));
+}
+
+/**
+ * Some plaintext parts put the quoted original first (`On … wrote:` plus `>` lines),
+ * then the reply. Skip that block instead of treating an empty cut as "no quote".
+ */
+export function splitAfterLeadingQuotedBlock(lines: string[], cut: number): { visible: string; quoted: string } | null {
+  if (cut < 0 || cut >= lines.length) return null;
+  const header = (lines[cut] ?? "").trim();
+  const isWrote = /^On .{8,240}wrote:\s*$/i.test(header);
+  if (!isWrote && !header.startsWith(">")) return null;
+  let index = cut + (isWrote ? 1 : 0);
+  let sawQuoted = header.startsWith(">");
+  while (index < lines.length) {
+    const trimmed = (lines[index] ?? "").trim();
+    if (!trimmed || trimmed.startsWith(">")) {
+      if (trimmed.startsWith(">")) sawQuoted = true;
+      index += 1;
+      continue;
+    }
+    break;
+  }
+  if (!sawQuoted) return null;
+  const visible = lines.slice(index).join("\n").trim();
+  const quoted = lines.slice(0, index).join("\n").trim();
+  if (visible.length < MIN_VISIBLE) return null;
+  const replyLines = visible.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (replyLines.length && replyLines.every((line) => line.startsWith(">"))) return null;
+  return { visible, quoted };
 }
 
 export function peelHtmlSignature(
@@ -372,10 +419,66 @@ function markerCut(html: string): { visible: string; signature: string } | null 
   }
   if (earliest < 0) return null;
   earliest = includeLeadingSignOff(html, earliest);
-  const visible = html.slice(0, earliest);
-  const signature = html.slice(earliest);
+  let visible = html.slice(0, earliest);
+  let signature = html.slice(earliest);
+  const recovered = recoverWrappedMessage(signature);
+  if (recovered) {
+    visible += recovered.visible;
+    signature = recovered.signature;
+  }
   if (plainLength(visible) < MIN_VISIBLE && !/z8l-signature/i.test(signature)) return null;
   return { visible, signature };
+}
+
+/**
+ * Outlook often wraps the reply plus the card in `#Signature`. Keep the prose;
+ * peel from the contact table (or from a closing + name) onward.
+ */
+function recoverWrappedMessage(signatureHtml: string): { visible: string; signature: string } | null {
+  const re = /<table\b[^>]*>[\s\S]*?<\/table>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(signatureHtml))) {
+    const block = match[0];
+    const text = htmlToPlain(block);
+    if (tableLooksLikeMessage(text) || tableLooksLikeDialIn(text)) continue;
+    const scored = signatureScore(text, "", "");
+    if (!/mailto:|tel:/i.test(block) && !scored.pass) continue;
+    const start = match.index;
+    const before = signatureHtml.slice(0, start);
+    if (plainLength(before) < MIN_VISIBLE) continue;
+    if (!looksLikeRecoveredMessage(htmlToPlain(before))) continue;
+    return { visible: before, signature: signatureHtml.slice(start) };
+  }
+  return recoverWrappedAtClosing(signatureHtml);
+}
+
+function recoverWrappedAtClosing(html: string): { visible: string; signature: string } | null {
+  const peeled = peelPlainSignature(htmlToPlain(html));
+  if (!peeled.signature || peeled.body.trim().length < MIN_VISIBLE) return null;
+  if (!looksLikeRecoveredMessage(peeled.body)) return null;
+  const needle = peeled.signature.split("\n").map((line) => line.trim()).find((line) => line.length >= 3);
+  if (!needle) return null;
+  const idx = lastIndexOfCompact(compactForMatch(needle), html);
+  if (idx < 0) return null;
+  const start = tagStartBefore(html, idx);
+  if (plainLength(html.slice(0, start)) < MIN_VISIBLE) return null;
+  return { visible: html.slice(0, start), signature: html.slice(start) };
+}
+
+function looksLikeRecoveredMessage(text: string): boolean {
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (!lines.length) return false;
+  if (lines.every((line) => isClosing(line) || /^--\s*$/.test(line))) return false;
+  const joined = lines.join(" ");
+  if (isBoilerplate(joined) || isLegalContinuation(joined)) return false;
+  const words = joined.split(/\s+/).filter(Boolean);
+  if (words.length < 10) return false;
+  const conversational =
+    /\b(?:you|your|we|please|confirm|thanks for|thank you for|following up|as discussed|let me know)\b/i.test(
+      joined,
+    );
+  const sentences = lines.filter((line) => looksLikeProse(line) || looksLikeSentence(line));
+  return conversational || sentences.length >= 2 || words.length >= 18;
 }
 
 /** "Best," sits in its own line above the signature div. Take that sign-off with the block. */
@@ -402,8 +505,8 @@ function includeLeadingSignOff(html: string, marker: number): number {
   const tag = tagStartBefore(before, start);
   const openEnd = before.indexOf(">", tag);
   const open = openEnd >= tag ? before.slice(tag, openEnd + 1) : "";
-  // A closing with its own margin is a paragraph of the message, not the sign-off.
-  if (/margin/i.test(open)) return marker;
+  // A closing with its own (non-zero) margin is a paragraph of the message, not the sign-off.
+  if (openTagHasParagraphMargin(open)) return marker;
   const between = htmlToPlain(before.slice(tag, start)).trim();
   const cut = between ? start : tag;
   if (plainLength(html.slice(0, cut)) < MIN_VISIBLE) return marker;
@@ -891,7 +994,8 @@ function trailingBoilerplate(lines: string[], senderName: string, senderEmail: s
       isLegalContinuation(trimmed) ||
       isTicketFooter(trimmed) ||
       isHtmlCommentJunk(trimmed) ||
-      isOptOut(trimmed)
+      isOptOut(trimmed) ||
+      isCompanyBoast(trimmed)
     ) {
       marking = true;
       for (const item of pending) marked.add(item);
@@ -937,6 +1041,17 @@ function isGreeting(line: string): boolean {
 function isLegalContinuation(line: string): boolean {
   if (isGreeting(line) || line.includes("?")) return false;
   return /recipient|privileged|confidential|attachment|delete the|without delay|prohibited|not the intended|virus|malware|disclaimer|this communication|in its receipt|notify us/i.test(line);
+}
+
+/** Trailing "cited in 50,000+ AI answers" marketing lines sit under a real card. */
+function isCompanyBoast(line: string): boolean {
+  if (line.length < 40 || line.length > 280) return false;
+  if (isGreeting(line) || line.includes("?")) return false;
+  if (!looksLikeSentence(line) && !looksLikeProse(line)) return false;
+  if (/\b(?:cited in|featured in|trusted by|used by|serving)\b/i.test(line) && /\d/.test(line)) return true;
+  if (/\d[\d,]*\+?\s+(?:ai answers|customers|companies|businesses|users|pages|listings)/i.test(line)) return true;
+  if (/\b(?:chatgpt|perplexity|google ai|ahrefs|g2|capterra)\b/i.test(line) && /\d/.test(line)) return true;
+  return false;
 }
 
 function isBoilerplate(line: string): boolean {
@@ -1406,6 +1521,7 @@ function htmlToPlain(html: string): string {
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/p>/gi, "\n")
     .replace(/<\/div>/gi, "\n")
+    .replace(/<\/h[1-6]>/gi, "\n")
     .replace(/<\/t[dh]>/gi, "\n")
     .replace(/<\/tr>/gi, "\n")
     .replace(/<\/li>/gi, "\n")

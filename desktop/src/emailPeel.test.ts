@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { htmlToText, peelEmail, presentQuoted, splitHtmlQuote } from "./emailPeel.ts";
+import { htmlToText, peelEmail, presentQuoted, splitHtmlQuote, splitPlainQuote } from "./emailPeel.ts";
 import { decodeHtmlEntities } from "./htmlEntities.ts";
 
 test("plain peelEmail decodes Gmail entities without treating them as HTML", () => {
@@ -587,4 +587,59 @@ test("an email address inside a sentence is not peeled as a signature", () => {
   assert.doesNotMatch(peeled.signature, /jlee@example\.com/);
   assert.match(peeled.signature, /Thank you/);
   assert.match(peeled.signature, /Jordan/);
+});
+
+test("a plaintext reply after a leading On-wrote quote keeps only the new text", () => {
+  const plain = [
+    "On 2026-12-24 11:30, Jordan Lee wrote:",
+    "> Hi Sam, here is the parking software guide we published.",
+    "> Happy to take a look at a listing if it is a fit.",
+    "",
+    "Hi Jordan,",
+    "Thanks for sending this over. I will review the guide this week.",
+  ].join("\n");
+  const split = splitPlainQuote(plain);
+  assert.match(split.visible, /Hi Jordan/);
+  assert.match(split.visible, /review the guide/);
+  assert.doesNotMatch(split.visible, /^On 2026-12-24/);
+  assert.doesNotMatch(split.visible, /> Hi Sam/);
+  assert.match(split.quoted, /On 2026-12-24 11:30, Jordan Lee wrote:/);
+  assert.match(split.quoted, /> Hi Sam/);
+
+  const peeled = peelEmail(plain, { senderName: "Sam Ortiz", senderEmail: "sam@northline.test" });
+  assert.match(peeled.visibleText, /Hi Jordan/);
+  assert.doesNotMatch(peeled.visibleText, /wrote:/);
+  assert.match(peeled.quotedText, /parking software guide/);
+});
+
+test("a quote-only plaintext part is not dropped when there is no reply after it", () => {
+  const plain = ["On 2026-12-24 11:30, Jordan Lee wrote:", "> Can you send the deck?"].join("\n");
+  const split = splitPlainQuote(plain);
+  assert.match(split.visible, /On 2026-12-24/);
+  assert.equal(split.quoted, "");
+});
+
+test("a HubSpot zero-margin Thanks peels with the card, not as a paragraph", () => {
+  const html = [
+    '<div dir="ltr">',
+    '<p style="margin:0px;">Hi Jordan, the integration is on the roadmap for Q2.</p>',
+    '<p style="margin:0px;">Thanks,</p>',
+    "</div>",
+  ].join("");
+  const peeled = peelEmail(html, { senderName: "Alex Rivera", senderEmail: "alex@payarc.test" });
+  assert.match(peeled.visibleText, /integration is on the roadmap/);
+  assert.doesNotMatch(peeled.visibleText, /Thanks,/);
+  assert.match(peeled.signature, /Thanks,/);
+});
+
+test("a real paragraph margin still keeps Thank you in the letter", () => {
+  const html = [
+    "<div>Could you update the invoice?</div>",
+    '<div style="margin-top: 1em; margin-bottom: 1em">Thank you!</div>',
+    '<div id="Signature"><p>Alex Rivera</p><p>Project Manager</p><p>Mobile: (773) 555-0100</p></div>',
+  ].join("");
+  const peeled = peelEmail(html, { senderName: "Alex Rivera", senderEmail: "alex@northline.test" });
+  assert.match(peeled.visibleText, /Could you update the invoice/);
+  assert.match(peeled.visibleText, /Thank you!/);
+  assert.doesNotMatch(peeled.visibleText, /555-0100/);
 });

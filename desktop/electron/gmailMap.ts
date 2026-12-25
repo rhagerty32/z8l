@@ -6,7 +6,14 @@ import { calendarParts, looksLikeInvite } from "./inviteDetect.js";
 import { parseIcs } from "./inviteParse.js";
 import { smartCardFields } from "./smartCardParse.js";
 import { applyingProfile, parseProfile } from "./personProfile.js";
-import { peelHtmlSignature, peelPlainSignature, promoteAltText, signatureScore, type PeelHints } from "./signatureParse.js";
+import {
+  peelHtmlSignature,
+  peelPlainSignature,
+  promoteAltText,
+  signatureScore,
+  splitAfterLeadingQuotedBlock,
+  type PeelHints,
+} from "./signatureParse.js";
 import { noteEmailed } from "./recentRecipients.js";
 import type { GmailMessage, GmailPayload, GmailThread } from "./gmailApi.js";
 import { parseList, parseSender, withoutVia } from "./mailAddress.js";
@@ -183,6 +190,7 @@ function htmlToText(html: string): string {
       .replace(/<br\s*\/?>/gi, "\n")
       .replace(/<\/p>/gi, "\n")
       .replace(/<\/div>/gi, "\n")
+      .replace(/<\/h[1-6]>/gi, "\n")
       .replace(/<\/t[dh]>/gi, "\n")
       .replace(/<\/tr>/gi, "\n")
       .replace(/<\/li>/gi, "\n")
@@ -322,7 +330,7 @@ function splitPlainQuote(plain: string): { visible: string; quoted: string } {
   }
   const visible = lines.slice(0, cut).join("\n").trim();
   const quoted = lines.slice(cut).join("\n").trim();
-  if (!visible) return { visible: plain, quoted: "" };
+  if (!visible) return splitAfterLeadingQuotedBlock(lines, cut) ?? { visible: plain, quoted: "" };
   return { visible, quoted };
 }
 

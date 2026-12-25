@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cutSignatureText, parseProfile, peelHtmlSignature, peelPlainSignature, signatureScore } from "../electron/signatureParse.ts";
+import {
+  cutSignatureText,
+  parseProfile,
+  peelHtmlSignature,
+  peelPlainSignature,
+  promoteAltText,
+  signatureScore,
+} from "../electron/signatureParse.ts";
 
 const ella = { senderName: "Ella Steinhilber", senderEmail: "ellas@volitioncapital.com" };
 
@@ -583,4 +590,50 @@ test("Acme Partners is a company, Suite 400 is an address, and both phones are k
   assert.match(profile.address, /Suite 400/);
   assert.equal(profile.phone, "(617) 555-0100");
   assert.deepEqual(profile.phones, ["(617) 555-0100", "(617) 555-0199"]);
+});
+
+test("HubSpot contact icon alts are not promoted into signature text", () => {
+  const html = '<img alt="mobilePhone"><img alt="emailAddress"><img alt="Acme Logo">';
+  const promoted = promoteAltText(html);
+  assert.doesNotMatch(promoted, /mobilePhone/);
+  assert.doesNotMatch(promoted, /emailAddress/);
+  assert.match(promoted, /Acme Logo/);
+});
+
+test("a trailing company-boast line peels with the card", () => {
+  const text = [
+    "Hi Jordan, thanks for the intro to the parking guide.",
+    "Best,",
+    "Sam Ortiz",
+    "Founder",
+    "Northline",
+    "northline.test",
+    "Northline is cited in 50,000+ AI answers on ChatGPT, Perplexity, and Google AI Overviews.",
+  ].join("\n");
+  const peeled = peelPlainSignature(text, { senderName: "Sam Ortiz", senderEmail: "sam@northline.test" });
+  assert.match(peeled.body, /thanks for the intro/);
+  assert.doesNotMatch(peeled.body, /cited in/);
+  assert.match(peeled.signature, /Sam Ortiz/);
+  assert.match(peeled.signature, /cited in 50,000\+ AI answers/);
+});
+
+test("Outlook Signature wrapping reply prose recovers the body and peels the card", () => {
+  const html = [
+    "<div>Hi Jordan,</div>",
+    '<div id="Signature">',
+    "<p>Thank you for confirming the audit window. We will proceed with the review next week and send the report when it is ready.</p>",
+    '<table><tr><td><a href="mailto:sam@northline.test">sam@northline.test</a></td></tr>',
+    "<tr><td>https://northline.test</td></tr></table>",
+    "<p>Regards,</p>",
+    "<p>Sam Ortiz</p>",
+    "<p>Senior Auditor</p>",
+    "</div>",
+  ].join("");
+  const peeled = peelHtmlSignature(html, { senderName: "Sam Ortiz", senderEmail: "sam@northline.test" });
+  assert.match(peeled.visible, /Hi Jordan/);
+  assert.match(peeled.visible, /Thank you for confirming the audit window/);
+  assert.doesNotMatch(peeled.visible, /Senior Auditor/);
+  assert.doesNotMatch(peeled.visible, /sam@northline\.test/);
+  assert.match(peeled.signature, /Senior Auditor/);
+  assert.match(peeled.signature, /mailto:sam@northline\.test/);
 });

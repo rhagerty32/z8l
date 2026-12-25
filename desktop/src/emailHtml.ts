@@ -916,15 +916,20 @@ function dropMarketingChrome(doc: Document) {
     if (logo) removeImageNode(img as HTMLImageElement);
   }
   const footer = /unsubscribe|manage your (email )?preferences|privacy policy|produced and distributed|all rights reserved|copyright\s*©|©\s*\d{4}|this email was sent to|do you want to stop receiving|turn off .+ notifications|^hubspot, inc\b/i;
-  let strippedFooter = false;
+  let strippedHeroFooter = false;
   for (const el of [...root.querySelectorAll("p, div, td, li")]) {
     if (!el.isConnected || el.querySelector("h1, h2, h3")) continue;
     const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
-    if (!text || text.length > 420 || !footer.test(text)) continue;
+    if (!text || text.length > 420) continue;
+    const marketing = footer.test(text);
+    const chrome = isMailingAddressFooter(text) || isProductAboutFooter(text);
+    if (!marketing && !chrome) continue;
+    // Address/tagline matches must be the cell itself. A wrapper that also holds the invite would match.
+    if (!marketing && el.querySelector("table, a, p, div, td, li, img")) continue;
     el.remove();
-    strippedFooter = true;
+    if (marketing) strippedHeroFooter = true;
   }
-  if (!strippedFooter) return;
+  if (!strippedHeroFooter) return;
   for (const img of [...root.querySelectorAll("img")]) {
     if (img.tagName !== "IMG" || !img.isConnected) continue;
     const src = img.getAttribute("src") ?? "";
@@ -932,6 +937,27 @@ function dropMarketingChrome(doc: Document) {
     const width = parseDim(img.getAttribute("width"));
     if (width !== null && width >= 300) removeImageNode(img as HTMLImageElement);
   }
+}
+
+/** Company HQ line: "760 Market Street, Floor 10, San Francisco, CA, 94102". Not "meet me at …". */
+function isMailingAddressFooter(text: string): boolean {
+  const folded = text.replace(/\s+/g, " ").trim();
+  if (folded.length < 20 || folded.length > 160) return false;
+  return /^\d{1,5}\s+\S(?:[^?]{8,140})\b(?:street|st\.?|avenue|ave\.?|boulevard|blvd\.?|road|rd\.?|lane|ln\.?|drive|dr\.?|way|floor|suite|ste\.?)\b[^?]*,\s*[A-Z]{2},?\s*\d{5}(?:-\d{4})?$/i.test(
+    folded,
+  );
+}
+
+/** Trailing product-about copy, not a sentence the sender wrote. */
+function isProductAboutFooter(text: string): boolean {
+  const folded = text.replace(/\s+/g, " ").trim();
+  if (folded.length < 70 || folded.length > 400) return false;
+  if (folded.includes("?")) return false;
+  if (/\b(?:invited you|accept invitation|view the file)\b/i.test(folded)) return false;
+  return (
+    /\bis where (?:teams|people|designers|we|you)\b/i.test(folded) ||
+    /\bfull-stack for (?:creating|building|collaborating)\b/i.test(folded)
+  );
 }
 
 function dropMeetingNoteChrome(doc: Document) {

@@ -20,7 +20,7 @@ import {
 import { SEND_CHECK_MS, SEND_UNDO_MS } from "./sendMotion";
 import { buildThreadEml, buildThreadPrintHtml, exportFilename } from "./threadExport";
 import { clearReplyReminder, setReplyReminder, takeDueReplyReminders } from "./remindIfNoReply";
-import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type QueuedSendRecord, type SendMailPayload, type SendResultEvent, type SyncPart, type WriteFailure, type WriteFailureOp } from "./desktopApi";
+import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type QueuedSendRecord, type SendMailPayload, type SendResultEvent, type SyncHealth, type SyncPart, type WriteFailure, type WriteFailureOp } from "./desktopApi";
 import { profileEnabled, profileGmailSwitch, profileNote } from "./profile";
 import { track } from "./analytics";
 import { applyDockBadge, beginSearchResultsLayout, endSearchResultsLayout, getAppPrefs, isThreadMuted, setThreadMuted, subscribeAppPrefs } from "./appPrefs";
@@ -323,6 +323,10 @@ export type AppState = {
   authError: string | null;
   syncFraction: number;
   syncLabel: string;
+  /** Outcome of the last completed mail sync (stale/offline pulse segment). */
+  syncHealth: SyncHealth;
+  /** When mail last synced successfully; failures never advance it. */
+  lastSyncedAt: number | null;
   firstSync: boolean;
   /** Unread threads in the whole account, excluding spam and trash. Null before Gmail has answered. */
   accountUnread: number | null;
@@ -390,6 +394,8 @@ type VolatileKey =
   | "compose"
   | "syncFraction"
   | "syncLabel"
+  | "syncHealth"
+  | "lastSyncedAt"
   | "firstSync"
   | "listFill"
   | "settingsSection"
@@ -409,6 +415,8 @@ const VOLATILE_KEYS: ReadonlySet<string> = new Set<VolatileKey>([
   "compose",
   "syncFraction",
   "syncLabel",
+  "syncHealth",
+  "lastSyncedAt",
   "firstSync",
   "listFill",
   "settingsSection",
@@ -463,6 +471,8 @@ let state: AppState = {
   authError: null,
   syncFraction: 0,
   syncLabel: "",
+  syncHealth: { status: "unknown", consecutiveFailures: 0, lastFailureAt: null },
+  lastSyncedAt: null,
   firstSync: false,
   accountUnread: null,
   labelCounts: null,
@@ -2790,6 +2800,8 @@ function snapshotFlags(boot: BootstrapFlags): Partial<AppState> {
     authError: boot.authError,
     syncFraction: boot.syncFraction,
     syncLabel: boot.syncLabel,
+    syncHealth: boot.syncHealth ?? { status: "unknown", consecutiveFailures: 0, lastFailureAt: null },
+    lastSyncedAt: boot.lastSyncedAt ?? null,
     firstSync: boot.firstSync,
     accountUnread: boot.accountUnread ?? null,
     labelCounts: boot.labelCounts ?? null,

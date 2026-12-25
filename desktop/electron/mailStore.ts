@@ -723,7 +723,9 @@ export function upsertCache(
     people,
     historyID: incoming.historyID && incoming.historyID.length > 0 ? incoming.historyID : cache.historyID,
     pageCursors,
-    lastSyncedAt: Date.now(),
+    // lastSyncedAt is inherited from the cache: ingesting threads (a hydrate,
+    // a search page, half a sync) is not a successful sync. SyncWorker
+    // advances it only when a whole mail sync completes.
   };
 }
 

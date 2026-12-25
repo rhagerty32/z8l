@@ -101,6 +101,7 @@ import { withMessageFace } from "./conversationFace.js";
 import { esignDocumentTitle } from "./esignParse.js";
 import { InviteSync, type InviteDayResult, type InviteRsvpResult } from "./inviteSync.js";
 import { BackgroundSyncs, combineSyncIndicator, type BackgroundSync } from "./syncActivity.js";
+import { classifySyncFailure, SyncHealthTracker, UNKNOWN_SYNC_HEALTH } from "./syncHealth.js";
 import type { ConversationInvite } from "./types.js";
 import { isNewerThanSynced, type PushLike, type PushStatus } from "./gmailPush.js";
 import { createGmailPush } from "./gmailPushRuntime.js";
@@ -383,6 +384,10 @@ class SyncWorker {
   }
   private signingIn = false;
   private authError: string | null = null;
+  /** Last completed mail sync's outcome; lastSyncedAt lives on the cache. */
+  private readonly syncHealth = new SyncHealthTracker();
+  /** lastSyncedAt value the renderer was last sent, so idle successes can refresh it before it looks stale. */
+  private lastPushedSyncedAt: number | null = null;
   private syncFraction = 0;
   private syncLabel = "";
   /** Calendar fetch and invite backfill, shown under the same syncing indicator once Gmail's pull is done. */
@@ -534,6 +539,7 @@ class SyncWorker {
       this.syncFraction = 0;
       this.syncLabel = "";
       this.authError = null;
+      this.syncHealth.reset();
       return;
     }
     // Load the saved mailbox from SQLite before the window asks for it.
@@ -592,6 +598,7 @@ class SyncWorker {
     const live = flags.google !== null;
     this.mirror.reset(live ? this.cache : EMPTY_CACHE);
     this.lastFlagsKey = JSON.stringify(flags);
+    this.lastPushedSyncedAt = flags.lastSyncedAt ?? null;
     return {
       ...flags,
       seq: ++this.seq,
@@ -618,6 +625,8 @@ class SyncWorker {
       authError: uiPreview ? null : this.authError,
       syncFraction: uiPreview ? 0 : this.indicator().fraction,
       syncLabel: uiPreview ? "" : this.indicator().label,
+      syncHealth: uiPreview ? { ...UNKNOWN_SYNC_HEALTH } : this.syncHealth.snapshot(),
+      lastSyncedAt: uiPreview || !session ? null : this.cache.lastSyncedAt,
       firstSync: uiPreview ? false : this.firstSync,
       mailDbRecovered: uiPreview ? false : mailStore.recoveredFromCorruption(),
       accountUnread: uiPreview ? null : (this.cache.accountUnread ?? null),
@@ -731,6 +740,8 @@ class SyncWorker {
     mailStore.clear();
     this.cache = emptyMail();
     this.authError = null;
+    this.syncHealth.reset();
+    this.lastPushedSyncedAt = null;
     this.clearQuotaBackoff();
     this.syncFraction = 0;
     this.syncLabel = "";
@@ -3579,7 +3590,7 @@ class SyncWorker {
       clearTimeout(this.liveTimer);
       this.liveTimer = null;
     }
-    const wait = fallbackPollMs(this.windowFocused);
+    const wait = fallbackPollMs(this.windowFocused, this.syncHealth.snapshot().consecutiveFailures);
     this.liveTimer = setTimeout(() => {
       void this.poll("timer");
       this.armLiveTimer();
@@ -3613,11 +3624,12 @@ class SyncWorker {
     if (this.syncing) return true;
     this.syncing = true;
     const authErrorBefore = this.authError;
+    const healthBefore = JSON.stringify(this.syncHealth.snapshot());
     if (userVisible) this.showSyncStep("Syncing labels…", 0.08);
     try {
       try {
         await this.runSync(kind, userVisible, false);
-        this.authError = null;
+        this.markSyncSuccess();
         this.clearQuotaBackoff();
         this.outboxOnline();
         return true;
@@ -3625,7 +3637,7 @@ class SyncWorker {
         if (error instanceof GmailAPIError && error.isUnauthorized) {
           console.log("[z8l] Gmail 401, forcing token refresh");
           await this.runSync(kind, userVisible, true);
-          this.authError = null;
+          this.markSyncSuccess();
           this.clearQuotaBackoff();
           this.outboxOnline();
           return true;
@@ -3643,9 +3655,17 @@ class SyncWorker {
         this.syncLabel = "";
         this.pushProgress();
       }
-      // Every step above that changed mail already pushed. Only say more when the
-      // visible sync state moved, so an idle poll sends nothing.
-      if (userVisible || this.authError !== authErrorBefore) this.push();
+      // Every step above that changed mail already pushed. Say more when the
+      // visible sync state moved: a health transition (healthy <-> offline,
+      // another failure) always pushes so the stale segment appears/clears at
+      // once. A steady-state success only pushes when the renderer's
+      // lastSyncedAt is old enough that its age could read as stale.
+      const healthMoved = JSON.stringify(this.syncHealth.snapshot()) !== healthBefore;
+      const syncedAt = this.cache.lastSyncedAt;
+      const syncedAtStaleForRenderer =
+        syncedAt !== null &&
+        (this.lastPushedSyncedAt === null || syncedAt - this.lastPushedSyncedAt >= 120_000);
+      if (userVisible || healthMoved || syncedAtStaleForRenderer || this.authError !== authErrorBefore) this.push();
       if (this.pollQueued) {
         this.pollQueued = false;
         void this.poll("timer");
@@ -3763,6 +3783,7 @@ class SyncWorker {
       }
       this.showSyncStep("Checking for mail…", 0.2);
       await this.syncMailboxChanges(session.email, token, true);
+      this.markSyncSuccess();
     } catch (error) {
       if (!isCanceled(error)) this.recordFailure(error, true);
     } finally {
@@ -4911,8 +4932,32 @@ class SyncWorker {
     this.scheduleQuotaResume();
   }
 
+  /**
+   * A whole mail sync completed: this is the only place lastSyncedAt
+   * advances. Partial ingests, hydrates, and failed attempts never move it.
+   */
+  private markSyncSuccess(): void {
+    this.authError = null;
+    const transition = this.syncHealth.noteSuccess();
+    const now = Date.now();
+    const previous = this.cache.lastSyncedAt;
+    this.cache = { ...this.cache, lastSyncedAt: now };
+    // Persisting diffs the whole cache in the writer; the in-memory value is
+    // what flags carry, so only write it through on a transition or when the
+    // stored value is minutes old (restart staleness needs no finer grain).
+    if (transition || previous === null || now - previous >= 300_000) this.persist();
+    if (transition) this.rearmLiveTimer();
+  }
+
+  /** Re-time the fallback poll after health changed its interval (backoff on, or off). */
+  private rearmLiveTimer(): void {
+    if (this.liveTimer) this.armLiveTimer();
+  }
+
   private recordFailure(error: unknown, userVisible: boolean): void {
     const root = error instanceof GmailPartialFetchError ? error.failure : error;
+    this.syncHealth.noteFailure(classifySyncFailure(root), Date.now());
+    this.rearmLiveTimer();
     if (isGmailQuotaError(root)) {
       this.noteQuota(root);
       return;
@@ -5160,6 +5205,7 @@ class SyncWorker {
     const flagsKey = JSON.stringify(flags);
     if (!focus && isEmptyDiff(diff) && flagsKey === this.lastFlagsKey) return;
     this.lastFlagsKey = flagsKey;
+    this.lastPushedSyncedAt = flags.lastSyncedAt ?? null;
     const baseSeq = this.seq;
     this.seq += 1;
     broadcastToWindows("z8l:delta", {

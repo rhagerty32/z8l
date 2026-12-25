@@ -9,9 +9,12 @@ export type OlderQuery = {
   key: string;
   labelIds?: string[];
   query?: string;
+  /**
+   * Threads wanted per page. Every list is `messages.list` collapsed to
+   * threads (`threads.list` skips mail the website shows), so a page may
+   * walk extra message pages to reach this many threads.
+   */
   pageSize: number;
-  /** `messages.list` instead of `threads.list`. Sent needs this. The thread list skips mail. */
-  useMessages?: boolean;
 };
 
 export type ThreadIdPage = {
@@ -127,7 +130,7 @@ const MAILBOX_LABEL: Record<Exclude<Mailbox, "archive">, string> = {
 };
 
 /**
- * Walk `threads.list` until `target` new ids are collected, the list ends, or
+ * Walk list pages until `target` new ids are collected, the list ends, or
  * `cap` pages have been read. The returned token is the page after the one we
  * stopped on; store it so the next scroll does not repeat.
  */
@@ -276,7 +279,7 @@ function olderQueryFor(request: unknown): OlderQuery | null {
     if (mailbox === "archive") {
       return { key: "box:archive", query: "-in:inbox -in:sent -in:draft -in:spam -in:trash", pageSize: PAGE_SIZE };
     }
-    if (mailbox === "sent") return { key: "box:sent", query: "in:sent", pageSize: PAGE_SIZE, useMessages: true };
+    if (mailbox === "sent") return { key: "box:sent", query: "in:sent", pageSize: PAGE_SIZE };
     if (typeof mailbox === "string" && mailbox in MAILBOX_LABEL) {
       const label = MAILBOX_LABEL[mailbox as Exclude<Mailbox, "archive">];
       return box(`box:${mailbox}`, [label]);
@@ -355,7 +358,7 @@ function gmailFileType(value: string): string | null {
 /**
  * What we send as Gmail `q`. The API parses operators, quotes, and `OR`
  * itself. Rewriting a sentence does not reach the website's "Most relevant"
- * set — that ranking is not on `messages.list` or `threads.list`.
+ * set — that ranking is not on `messages.list`.
  * The one rewrite is z8l's own `type:` operator, which Gmail does not know.
  */
 export function gmailSearchText(query: string): string {

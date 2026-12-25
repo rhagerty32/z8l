@@ -14,6 +14,7 @@ import {
   GmailAPIError,
   isGmailQuotaError,
   isGmailQuotaWaitMessage,
+  isStalePageTokenError,
   limiterFor,
   MAX_BATCH_MODIFY_IDS,
 } from "./gmailApi.js";
@@ -47,6 +48,15 @@ import {
 import { buildReactionRfc822 } from "./emailReaction.js";
 import { gapReconcileCandidates, GmailPartialFetchError, GmailSync, GmailSyncError, isStaleInboxThread, listMailboxPage, mergeListPrefixes } from "./gmailSync.js";
 import { sentThreadOrder, threadsMissingSentMessages } from "./sentReconcile.js";
+import {
+  reconcileCandidates,
+  reconcileDue,
+  RECONCILE_LISTS,
+  RECONCILE_PAGE_THREADS,
+  RECONCILE_SUPPRESS_MS,
+  type FreshMailboxList,
+  type ReconcileMailbox,
+} from "./reconcileSync.js";
 import {
   autoReadChanges,
   autoReadStatus,
@@ -608,6 +618,15 @@ class SyncWorker {
   /** Creates a list in flight would miss. Kept until labels.list returns the id. */
   private pendingCreated: GmailLabel[] = [];
   private peekedAt = 0;
+  /**
+   * Periodic reconciliation state, in-memory only. Null lastReconcileAt =
+   * not yet this launch (see reconcileDue for when the first pass runs;
+   * a full sync stamps it). recentlyReconciled suppresses re-queueing a
+   * candidate whose disagreement does not converge on re-fetch.
+   */
+  private lastReconcileAt: number | null = null;
+  private reconcileLaunchedAt = Date.now();
+  private readonly recentlyReconciled = new Map<string, number>();
   private sentHeadAt = 0;
   /** Short Sent reads of one message. Past the cap we stop asking Gmail for that id. */
   private sentGapTries = new Map<string, number>();
@@ -705,6 +724,9 @@ class SyncWorker {
     this.backgroundSyncs.clear();
     this.calendarWarm = null;
     this.peekedAt = 0;
+    this.lastReconcileAt = null;
+    this.reconcileLaunchedAt = Date.now();
+    this.recentlyReconciled.clear();
     this.sentHeadAt = 0;
     this.sentGapTries.clear();
     this.deletedLabelIDs.clear();
@@ -2412,13 +2434,10 @@ class SyncWorker {
         priority,
       );
     } catch (error) {
-      const message = error instanceof Error ? error.message : "";
-      const tokenRejected =
-        !rebuilt &&
-        Boolean(before) &&
-        error instanceof GmailAPIError &&
-        error.status === 400 &&
-        /page\s*token/i.test(message);
+      // isStalePageTokenError covers page_token/pageToken spellings the
+      // old /page\s*token/ check missed, which left a dead cursor
+      // replaying forever instead of rebuilding the prefix.
+      const tokenRejected = !rebuilt && Boolean(before) && isStalePageTokenError(error);
       if (!tokenRejected) {
         if (shown > 0) this.persist();
         throw error;
@@ -4158,6 +4177,22 @@ class SyncWorker {
         console.log("[z8l] sent head refresh failed:", messageOf(error));
       });
       if (work.peek) await this.isolatedSyncStep("peek", () => this.runPeekNew(email, token));
+      // Periodic reconciliation, after history/catch-up/peek have had
+      // their chance so it only queues what they missed. A full sync
+      // already listed every mailbox and gap-reconciled, so this runs
+      // on the incremental path only; quota backoff defers it without
+      // consuming the interval.
+      if (
+        !this.inQuotaBackoff() &&
+        reconcileDue({
+          now: Date.now(),
+          lastReconcileAt: this.lastReconcileAt,
+          launchedAt: this.reconcileLaunchedAt,
+          lastSyncedAt: this.cache.lastSyncedAt,
+        })
+      ) {
+        await this.isolatedSyncStep("reconcile", () => this.runReconcile(email, token));
+      }
       if (work.refreshLabelCounts) {
         if (userVisible) this.showSyncStep("Updating label counts…", 0.92);
         await this.refreshLabelCounts(token, userVisible ? Priority.interactive : Priority.background);
@@ -4169,6 +4204,54 @@ class SyncWorker {
   private peekIsDue(): boolean {
     const peekEvery = this.gmailPush?.active ? PEEK_EVERY_WITH_PUSH_MS : PEEK_EVERY_MS;
     return Date.now() - this.peekedAt >= peekEvery;
+  }
+
+  /**
+   * One reconciliation pass: list the first page of every mailbox, diff
+   * against the cache, and re-fetch disagreements through the pending
+   * drain (absence never evicts; the fetched labels re-file the thread).
+   *
+   * lastReconcileAt stamps on attempt, not success: a persistently
+   * failing pass retries next interval instead of on every poll, and a
+   * quota/auth failure still propagates through isolatedSyncStep. Other
+   * errors are isolated there, so a failed pass never fails the sync.
+   * Listing is sequential and all-or-nothing — a partial set of lists
+   * would manufacture absent/moved candidates from missing data.
+   */
+  private async runReconcile(email: string, token: string): Promise<void> {
+    this.lastReconcileAt = Date.now();
+    const client = new GmailAPIClient(token, { priority: Priority.background });
+    const fresh: Partial<Record<ReconcileMailbox, FreshMailboxList>> = {};
+    for (const list of RECONCILE_LISTS) {
+      const page = await client.messageThreadPage({
+        labelIds: list.labelIds,
+        query: list.query,
+        maxResults: RECONCILE_PAGE_THREADS,
+        minThreads: RECONCILE_PAGE_THREADS,
+      });
+      fresh[list.mailbox] = { ids: page.ids, exhausted: !page.nextPageToken };
+    }
+    this.assertSyncCurrent();
+    const now = Date.now();
+    for (const [id, queuedAt] of this.recentlyReconciled) {
+      if (now - queuedAt >= RECONCILE_SUPPRESS_MS) this.recentlyReconciled.delete(id);
+    }
+    const result = reconcileCandidates({
+      local: this.cache.conversations,
+      fresh,
+      pendingIDs: new Set(this.cache.pendingThreadIDs ?? []),
+      suppressIDs: new Set(this.recentlyReconciled.keys()),
+    });
+    const { counts } = result;
+    console.log(
+      `[z8l] reconcile ${email}: ${counts.freshThreads} fresh, ${counts.unknown} unknown, ` +
+        `${counts.moved} moved, ${counts.absent} absent, queueing ${result.gmailThreadIDs.length}` +
+        (counts.cappedOut > 0 ? ` (${counts.cappedOut} over cap)` : ""),
+    );
+    if (result.gmailThreadIDs.length === 0) return;
+    for (const id of result.gmailThreadIDs) this.recentlyReconciled.set(id, now);
+    this.rememberPending(result.gmailThreadIDs);
+    await this.drainPending(email, token);
   }
 
   /** One menu choice. `all` stays on the normal sync path. */
@@ -4315,6 +4398,9 @@ class SyncWorker {
       }
     }
     this.parkFailed(mail);
+    // A full sync just listed every mailbox and gap-reconciled above;
+    // the periodic pass is not due again for a full interval.
+    this.lastReconcileAt = Date.now();
     if (!this.cache.account) {
       this.cache.account = accountFromProfile(email, tokenStore.load()?.name ?? email);
     }

@@ -1,5 +1,5 @@
 import { Worker } from "node:worker_threads";
-import type { AttachmentHashRow } from "./mailDb.js";
+import type { AttachmentHashRow, MailChangeset } from "./mailDb.js";
 import type { MailCache, Message } from "./types.js";
 import type { MailDbWriterRequest, MailDbWriterResponse } from "./mailDbWriter.js";
 
@@ -44,6 +44,11 @@ export class MailDbWriterHost {
     return this.send({ type: "apply", cache, seq: ++this.applySeq });
   }
 
+  /** Incremental write: only the changed rows cross to the worker. */
+  applyChangeset(changeset: MailChangeset): Promise<void> {
+    return this.send({ type: "applyChangeset", changeset, seq: ++this.applySeq });
+  }
+
   writeThread(conversationID: string, messages: Message[]): Promise<void> {
     return this.send({ type: "writeThread", conversationID, messages });
   }
@@ -75,6 +80,10 @@ export class MailDbWriterHost {
 
   applySync(cache: MailCache, timeoutMs = 10_000): void {
     this.sendSync({ type: "apply", cache, seq: ++this.applySeq }, timeoutMs);
+  }
+
+  applyChangesetSync(changeset: MailChangeset, timeoutMs = 10_000): void {
+    this.sendSync({ type: "applyChangeset", changeset, seq: ++this.applySeq }, timeoutMs);
   }
 
   /**

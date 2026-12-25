@@ -90,7 +90,6 @@ test("mailbox, tab, and label lists map to a cursor key", () => {
     key: "box:sent",
     query: "in:sent",
     pageSize: 50,
-    useMessages: true,
   });
   assert.deepEqual(olderQuery({ kind: "unread" }), {
     key: "q:unread",

@@ -22,7 +22,7 @@ type Calls = { pages: { query?: string; pageToken?: string }[]; threads: string[
 function fakeGmail(pages: Record<string, { ids: string[]; next?: string }>, overrides: Partial<PumpGmail> = {}) {
   const calls: Calls = { pages: [], threads: [], attachments: [], history: 0, profile: 0 };
   const gmail: PumpGmail = {
-    async threadPage(args) {
+    async messageThreadPage(args) {
       calls.pages.push({ query: args.query, pageToken: args.pageToken });
       const page = pages[`${args.query}|${args.pageToken ?? ""}`] ?? { ids: [] };
       return { ids: page.ids, nextPageToken: page.next };
@@ -102,7 +102,7 @@ test("a restart resumes from the saved page token; a stale token restarts the pa
   assert.equal(h.calls.pages.find((page) => page.pageToken === "p7")?.pageToken, "p7");
 
   const stale = harness({}, {
-    async threadPage(args) {
+    async messageThreadPage(args) {
       if (args.pageToken === "old") throw new GmailAPIError(400, "Invalid pageToken");
       return { ids: [] };
     },

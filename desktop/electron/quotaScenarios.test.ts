@@ -62,13 +62,10 @@ function setup() {
     const path = url.pathname.replace("/gmail/v1/users/me/", "");
     calls.push({ method: init.method ?? "GET", path, at: clock.now() });
     if (path === "profile") return jsonResponse({ emailAddress: "me@example.com", historyId: "1000" });
-    if (path === "threads") {
-      const label = url.searchParams.get("labelIds") ?? "INBOX";
-      return jsonResponse({ threads: (labelThreads[label] ?? []).map((id) => ({ id })) });
-    }
     if (path === "messages") {
       const query = url.searchParams.get("q") ?? "";
-      const ids = query === "in:sent" ? labelThreads.SENT : [];
+      const label = url.searchParams.get("labelIds");
+      const ids = query === "in:sent" ? labelThreads.SENT : label ? (labelThreads[label] ?? []) : [];
       return jsonResponse({ messages: ids.map((id) => ({ id: `m-${id}`, threadId: id })) });
     }
     if (path === "messages/batchModify") return new Response(null, { status: 204 });
@@ -118,8 +115,8 @@ test("scenario: initial sync (inbox 50, sent 25, drafts 10, trash 10, spam 25)",
     const mail = await h.clock.settle(GmailSync.pull("me@example.com", "token", () => {}));
     assert.equal(mail.conversations.length, 120);
     const row = record("initial sync", h, t0);
-    // 4 thread lists (10) + sent messages.list (5) + profile (1) + 120 metadata thread reads (40).
-    assert.equal(row.totalUnits, 4 * 10 + 5 + 1 + 120 * 40);
+    // 5 messages.list pages (5 each) + profile (1) + 120 metadata thread reads (40).
+    assert.equal(row.totalUnits, 5 * 5 + 1 + 120 * 40);
   } finally {
     h.restore();
   }
@@ -131,9 +128,9 @@ test("scenario: idle hour, 2s poll before vs fallback poll vs push (no new mail)
     // Before: history.list every 2s, peek (inbox + sent lists) every 30s, labels every 5 min.
     const before = { calls: 1800 + 120 * 2 + 12, units: 1800 * 2 + 120 * 2 * 10 + 12 };
     // After, push not configured: history.list every 60s, peek every 10 min, labels every 5 min.
-    const fallback = { calls: 60 + 6 * 2 + 12, units: 60 * 2 + 6 * 2 * 10 + 12 };
+    const fallback = { calls: 60 + 6 * 2 + 12, units: 60 * 2 + 6 * 2 * 5 + 12 };
     // After, push active: history every 120s, peek every 30 min, labels every 5 min, one watch renewal.
-    const push = { calls: 30 + 2 * 2 + 12 + 1, units: 30 * 2 + 2 * (10 + 5) + 12 + 100 };
+    const push = { calls: 30 + 2 * 2 + 12 + 1, units: 30 * 2 + 2 * (5 + 5) + 12 + 100 };
 
     // Run the "push active" hour through the real client so the numbers are measured, not just added up.
     const client = new GmailAPIClient("token", { limiter: h.limiter });
@@ -143,7 +140,7 @@ test("scenario: idle hour, 2s poll before vs fallback poll vs push (no new mail)
       for (let minute = 0; minute < 60; minute += 1) {
         if (minute % 2 === 0) await client.history("1000");
         if (minute % 30 === 0) {
-          await client.threadPage({ labelIds: ["INBOX"], maxResults: 20 });
+          await client.messageThreadPage({ labelIds: ["INBOX"], maxResults: 20 });
           await client.messageThreadPage({ query: "in:sent", maxResults: 20 });
         }
         if (minute % 5 === 0) await client.listUserLabels();

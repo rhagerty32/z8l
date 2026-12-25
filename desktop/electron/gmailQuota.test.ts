@@ -405,20 +405,20 @@ test("one rate-limit response pauses requests made afterwards, not just the fail
 
 test("every call is charged its method cost", async () => {
   const { clock, limiter, client } = clientWith((_call, url) => {
-    if (url.pathname.endsWith("/threads")) return jsonResponse({ threads: [] });
+    if (url.pathname.endsWith("/messages")) return jsonResponse({ messages: [] });
     if (url.pathname.endsWith("/history")) return jsonResponse({ historyId: "5" });
     if (url.pathname.endsWith("/watch")) return jsonResponse({ historyId: "5", expiration: "1" });
     if (url.pathname.endsWith("/profile")) return jsonResponse({ emailAddress: "a@b.c", historyId: "5" });
     return jsonResponse({ id: "t1", messages: [{ id: "m1" }] });
   });
   await clock.settle(client.profile()); // 1
-  await clock.settle(client.threadPage({ labelIds: ["INBOX"] })); // 10
+  await clock.settle(client.messageThreadPage({ labelIds: ["INBOX"] })); // 5
   await clock.settle(client.thread("t1", "metadata")); // 40
   await clock.settle(client.thread("t1", "full")); // 120
   await clock.settle(client.history("1")); // 2
   await clock.settle(client.modifyThread("t1", [], ["INBOX"])); // 10
   await clock.settle(client.watch("projects/p/topics/t")); // 100
-  assert.equal(limiter.totalUnits(), 1 + 10 + 40 + 120 + 2 + 10 + 100);
+  assert.equal(limiter.totalUnits(), 1 + 5 + 40 + 120 + 2 + 10 + 100);
 });
 
 test("thread metadata asks for the unsubscribe headers and a trimmed field list", async () => {

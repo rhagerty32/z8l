@@ -56,14 +56,12 @@ test("catchUpNew re-fetches a known archived thread that Gmail's Inbox list retu
   globalThis.fetch = (async (input: URL | string) => {
     const url = new URL(String(input));
     const path = url.pathname.replace("/gmail/v1/users/me/", "");
-    if (path === "threads") {
-      const label = url.searchParams.get("labelIds") ?? "INBOX";
-      if (label === "INBOX") {
-        return jsonResponse({ threads: [{ id: "t-known" }, { id: "t-archived" }] });
+    if (path === "messages") {
+      if (url.searchParams.get("labelIds") === "INBOX") {
+        return jsonResponse({ messages: [{ id: "m1", threadId: "t-known" }, { id: "m2", threadId: "t-archived" }] });
       }
-      return jsonResponse({ threads: [] });
+      return jsonResponse({ messages: [] });
     }
-    if (path === "messages") return jsonResponse({ messages: [] });
     if (path.startsWith("threads/")) {
       const id = path.slice("threads/".length);
       fetched.push(id);
@@ -90,10 +88,12 @@ test("catchUpNew does not re-fetch a known Inbox thread, even when it sits next 
   globalThis.fetch = (async (input: URL | string) => {
     const url = new URL(String(input));
     const path = url.pathname.replace("/gmail/v1/users/me/", "");
-    if (path === "threads") {
-      return jsonResponse({ threads: [{ id: "t-known" }, { id: "t-archived" }] });
+    if (path === "messages") {
+      if (url.searchParams.get("labelIds") === "INBOX") {
+        return jsonResponse({ messages: [{ id: "m1", threadId: "t-known" }, { id: "m2", threadId: "t-archived" }] });
+      }
+      return jsonResponse({ messages: [] });
     }
-    if (path === "messages") return jsonResponse({ messages: [] });
     if (path.startsWith("threads/")) {
       const id = path.slice("threads/".length);
       fetched.push(id);
@@ -116,12 +116,12 @@ test("catchUpNew re-fetches a known trashed thread Gmail listed in Inbox as mixe
   globalThis.fetch = (async (input: URL | string) => {
     const url = new URL(String(input));
     const path = url.pathname.replace("/gmail/v1/users/me/", "");
-    if (path === "threads") {
-      const label = url.searchParams.get("labelIds") ?? "INBOX";
-      if (label === "INBOX") return jsonResponse({ threads: [{ id: "t-trashed" }] });
-      return jsonResponse({ threads: [] });
+    if (path === "messages") {
+      if (url.searchParams.get("labelIds") === "INBOX") {
+        return jsonResponse({ messages: [{ id: "m-new", threadId: "t-trashed" }] });
+      }
+      return jsonResponse({ messages: [] });
     }
-    if (path === "messages") return jsonResponse({ messages: [] });
     if (path.startsWith("threads/")) {
       fetched.push(path.slice("threads/".length));
       return jsonResponse({
@@ -180,13 +180,12 @@ test("peekNewThreads re-fetches a known archived thread listed in Inbox", async 
   globalThis.fetch = (async (input: URL | string) => {
     const url = new URL(String(input));
     const path = url.pathname.replace("/gmail/v1/users/me/", "");
-    if (path === "threads") {
-      const label = url.searchParams.get("labelIds") ?? "";
-      if (label === "INBOX") return jsonResponse({ threads: [{ id: "t-archived" }, { id: "t-known" }] });
-      if (label === "DRAFT") return jsonResponse({ threads: [] });
-      return jsonResponse({ threads: [] });
+    if (path === "messages") {
+      if (url.searchParams.get("labelIds") === "INBOX") {
+        return jsonResponse({ messages: [{ id: "m1", threadId: "t-archived" }, { id: "m2", threadId: "t-known" }] });
+      }
+      return jsonResponse({ messages: [] });
     }
-    if (path === "messages") return jsonResponse({ messages: [] });
     if (path.startsWith("threads/")) {
       const id = path.slice("threads/".length);
       fetched.push(id);
@@ -211,17 +210,17 @@ test("catchUpNew continues past a page whose only refreshes are stale-inbox thre
   globalThis.fetch = (async (input: URL | string) => {
     const url = new URL(String(input));
     const path = url.pathname.replace("/gmail/v1/users/me/", "");
-    if (path === "threads") {
+    if (path === "messages") {
+      if (url.searchParams.get("labelIds") !== "INBOX") return jsonResponse({ messages: [] });
       const pageToken = url.searchParams.get("pageToken");
       listed.push(pageToken);
       if (!pageToken) {
         // Page 1: all known, one stale (archived locally, back in Inbox).
-        return jsonResponse({ threads: [{ id: "t-known" }, { id: "t-stale-1" }], nextPageToken: "p2" });
+        return jsonResponse({ messages: [{ id: "m1", threadId: "t-known" }, { id: "m2", threadId: "t-stale-1" }], nextPageToken: "p2" });
       }
       // Page 2: another stale thread deeper in the gap, then overlap.
-      return jsonResponse({ threads: [{ id: "t-stale-2" }, { id: "t-known-2" }] });
+      return jsonResponse({ messages: [{ id: "m3", threadId: "t-stale-2" }, { id: "m4", threadId: "t-known-2" }] });
     }
-    if (path === "messages") return jsonResponse({ messages: [] });
     if (path.startsWith("threads/")) {
       const id = path.slice("threads/".length);
       fetched.push(id);

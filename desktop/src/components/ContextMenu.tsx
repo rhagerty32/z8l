@@ -15,7 +15,7 @@ import {
 import { createPortal } from "react-dom";
 import { Icon } from "../icons";
 import { EmptyState } from "./EmptyState";
-import { menuMoveDelta, menuTypeaheadIndex, menuTypeaheadKey } from "../menuTypeahead";
+import { menuItemForHotkey, menuMoveDelta, menuTypeaheadIndex, menuTypeaheadKey } from "../menuTypeahead";
 import { aimApex, boxContains, bridgeContains, type MenuBox, type MenuPoint } from "../submenuTriangle";
 import { isOverflowMenuTrigger } from "../overflowMenu";
 
@@ -397,6 +397,15 @@ function onMenuKey(event: KeyboardEvent) {
     return;
   }
 
+  const hot = menuItemForHotkey(items, key, mods);
+  if (hot) {
+    event.preventDefault();
+    event.stopPropagation();
+    typeBuffer = "";
+    hot.click();
+    return;
+  }
+
   const typed = menuTypeaheadKey(key, mods);
   if (typed) {
     event.preventDefault();
@@ -714,6 +723,7 @@ export function MenuEmpty({ title, detail }: { title: string; detail?: string })
 export function MenuItem({
   icon,
   hint,
+  hotkey,
   checked,
   danger,
   disabled,
@@ -724,6 +734,8 @@ export function MenuItem({
 }: {
   icon?: ReactNode;
   hint?: ReactNode;
+  /** Unchorded key that clicks this row while its menu is the top layer (`1`–`6` on Flag parsing issue). */
+  hotkey?: string;
   checked?: boolean;
   danger?: boolean;
   disabled?: boolean;
@@ -741,9 +753,11 @@ export function MenuItem({
       role="menuitem"
       data-menu-item=""
       data-menu-id={id}
+      data-menu-hotkey={hotkey || undefined}
       tabIndex={nav ? (active ? 0 : -1) : undefined}
       disabled={disabled}
       title={title}
+      aria-keyshortcuts={hotkey || undefined}
       aria-checked={checked || undefined}
       className={
         [

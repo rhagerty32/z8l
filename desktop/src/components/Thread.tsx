@@ -31,7 +31,7 @@ import { ReviewNoticeCard } from "./ReviewNoticeCard";
 import { supportTicketInThread } from "../supportTicket";
 import { SupportTicketView } from "./SupportTicketView";
 import { decodeHtmlEntities } from "../htmlEntities.ts";
-import { HtmlPreviewModal, ParserFlagModal, RawHtmlViewer } from "./lazyViews";
+import { HtmlPreviewModal, RawHtmlViewer } from "./lazyViews";
 import { editorPlainText } from "../editorSettings";
 import { allowReplyFieldFocus } from "../replyFocus";
 import { accountAvatarPerson, conversationTitle, dateSeparator, messageTime, personForEmail, sameClockMinute, snippet, withAccountPhoto } from "../format";
@@ -51,7 +51,7 @@ import { richPreviewBodyCap } from "../htmlFrameSize";
 import { reportTyping, typerLabel, useThreadTypers } from "../typingStore";
 import { sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
-import { ArrowLeft, Check, ChevronUp, Copy, FileCode, Flag, Forward, Hash, Quote, Reply, ReplyAll } from "lucide-react";
+import { ArrowLeft, Check, ChevronUp, Copy, FileCode, Forward, Hash, Quote, Reply, ReplyAll } from "lucide-react";
 import { mailboxBackLabel } from "../inboxSort";
 import { headerMenuPoint, registerHeaderConversationMenu, THREAD_COMMAND, type ThreadCommand } from "../conversationActions";
 import { openThreadPicker } from "../threadPicker";
@@ -175,7 +175,9 @@ import {
   type ReactionViewer,
 } from "../reactionRules";
 import { pushActionToast } from "../actionToast";
-import { captureParserFlagSnapshot, type ParserFlagSnapshot } from "../parserFlagCapture";
+import { ParserFlagMenuItems, ParserFlagOtherPrompt } from "./ParserFlagMenu";
+import { commitParserFlag, parserFlagNeedsNote } from "../parserFlagMenu";
+import { captureParserFlagSnapshot, type ParserFlagCategory, type ParserFlagSnapshot } from "../parserFlagCapture";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
 import { isHubSpotLoggingBccEmail } from "../hubspotStore";
 import { replyAllFromMessage, replyFromMessage, replyTargetsAreNoReply } from "../replyRecipients";
@@ -3368,8 +3370,11 @@ function Bubble({
   });
   const [htmlPreviewOpen, setHtmlPreviewOpen] = useState(false);
   const htmlOpenerRef = useRef<HTMLButtonElement>(null);
-  const [flagOpen, setFlagOpen] = useState(false);
-  const [flagSnapshot, setFlagSnapshot] = useState<ParserFlagSnapshot | null>(null);
+  const [flagOther, setFlagOther] = useState<{
+    snapshot: ParserFlagSnapshot;
+    x: number;
+    y: number;
+  } | null>(null);
   const signatureSource = who.signatureLocked
     ? [message.body, message.signatureBody].filter(Boolean).join("\n")
     : message.body;
@@ -3557,20 +3562,25 @@ function Bubble({
   };
 
   const close = () => setMenu(null);
-  const openParserFlag = () => {
-    setFlagSnapshot(
-      captureParserFlagSnapshot({
-        message,
-        bubbleMessage,
-        subject: subject ?? null,
-        hints: bodyHints,
-        isRichLayout: richLayout,
-        hasSmartCard: Boolean(liveCard || message.smartCard),
-        hasInvite: Boolean(message.invite || message.inviteHint),
-      }),
-    );
-    setFlagOpen(true);
+  const captureFlagSnapshot = () =>
+    captureParserFlagSnapshot({
+      message,
+      bubbleMessage,
+      subject: subject ?? null,
+      hints: bodyHints,
+      isRichLayout: richLayout,
+      hasSmartCard: Boolean(liveCard || message.smartCard),
+      hasInvite: Boolean(message.invite || message.inviteHint),
+    });
+  const flagParsingIssue = (category: ParserFlagCategory) => {
+    const snapshot = captureFlagSnapshot();
+    const origin = menu ? { x: menu.x, y: menu.y } : { x: 0, y: 0 };
     close();
+    if (parserFlagNeedsNote(category)) {
+      setFlagOther({ snapshot, ...origin });
+      return;
+    }
+    void commitParserFlag(snapshot, category, null);
   };
 
   const openMenu = (x: number, y: number, returnTo: HTMLElement | null) => {
@@ -4072,14 +4082,13 @@ function Bubble({
             reviewReply={{ conversationID: message.conversationID, to: message.from }}
           />
         ) : null}
-        {flagOpen && flagSnapshot ? (
-          <ParserFlagModal
-            snapshot={flagSnapshot}
+        {flagOther ? (
+          <ParserFlagOtherPrompt
+            snapshot={flagOther.snapshot}
+            x={flagOther.x}
+            y={flagOther.y}
             returnFocus={bubbleRef.current}
-            onClose={() => {
-              setFlagOpen(false);
-              setFlagSnapshot(null);
-            }}
+            onClose={() => setFlagOther(null)}
           />
         ) : null}
       </div>
@@ -4210,14 +4219,7 @@ function Bubble({
           >
             View HTML
           </MenuItem>
-          <MenuItem
-            icon={<Flag size={14} strokeWidth={1.75} />}
-            onClick={() => {
-              openParserFlag();
-            }}
-          >
-            Flag parsing issue…
-          </MenuItem>
+          <ParserFlagMenuItems onPick={flagParsingIssue} />
           <MenuDivider />
           {scheduled ? (
             <MenuItem

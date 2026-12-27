@@ -96,8 +96,8 @@ test("a step change updates the toast and announces; a count tick stays quiet", 
   assert.equal(getToastAnnouncement(), "Loading inbox 1 of 50….");
 });
 
-test("action confirmation toasts last two seconds", () => {
-  assert.equal(TOAST_MS, 2_000);
+test("action confirmation toasts last a second and a half", () => {
+  assert.equal(TOAST_MS, 1_500);
   resetActionToasts();
   pushActionToast({ id: "archived", verb: "Archived" }, 0);
   pushActionToast({ id: "trashed", verb: "Trashed" }, 0);

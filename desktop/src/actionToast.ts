@@ -2,8 +2,8 @@ import { useSyncExternalStore } from "react";
 
 /** Visible stack. Newest stays, older toasts drop off the top. */
 export const TOAST_CAP = 3;
-/** Auto-dismiss. Two seconds is enough to hit Undo; ⌘Z still works after it leaves. */
-export const TOAST_MS = 2_000;
+/** Auto-dismiss. A second and a half is enough to hit Undo; ⌘Z still works after it leaves. */
+export const TOAST_MS = 1_500;
 /** Failures give you time to read and retry. */
 export const ERROR_TOAST_MS = 10_000;
 

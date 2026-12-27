@@ -6472,7 +6472,7 @@ button.theme-color-swatch:focus-visible {
 }
 
 .general-mute-link.is-settings-hit {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  background: color-mix(in srgb, var(--selected) 90%, var(--bg-elev));
 }
 
 .general-mute-link-copy {
@@ -29333,10 +29333,65 @@ a.linear-success-id:hover {
   padding-bottom: 7px;
 }
 
+/* Settings search hit. A quiet selected wash + inset ring — not the conversation-list
+   left bar. That bar is `inset 3px 0 0`; with border-radius it draws a clipped "("
+   against flush wells that have no inline padding. */
+[data-settings-find] {
+  transition:
+    background-color 0.28s var(--ease-out),
+    box-shadow 0.28s var(--ease-out),
+    border-color 0.28s var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-settings-find] {
+    transition: none;
+  }
+}
+
 .is-settings-hit {
   border-radius: 10px;
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 72%, var(--text));
+  background: color-mix(in srgb, var(--selected) 90%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, var(--border));
+}
+
+/* Flush settings wells sit on 0 inline padding. Outset the wash with matching
+   negative margin so copy and controls keep their place. */
+.general-settings-well.is-settings-hit,
+.appearance-settings-well.is-settings-hit,
+.account-settings-well.is-settings-hit,
+.label-settings-well.is-settings-hit,
+.settings-pane .plugin-settings-well.is-settings-hit,
+.tl-section-head.is-settings-hit,
+.mail-filter-toolbar.is-settings-hit,
+.sp-acc-perms-block.is-settings-hit {
+  margin-inline: -12px;
+  padding-inline: 12px;
+  border-top-color: transparent;
+}
+
+.settings-body > .general-settings-well:first-child.is-settings-hit,
+.settings-body > .appearance-settings-well:first-child.is-settings-hit,
+.tl-column > .general-settings-well:first-child.is-settings-hit,
+.settings-pane .plugin-settings-well:first-child.is-settings-hit,
+.account-settings-well.is-settings-hit,
+.label-settings-well.is-settings-hit {
+  margin-block-start: -8px;
+  padding-block-start: 12px;
+}
+
+.tl-section-head.is-settings-hit {
+  margin-block: 16px 2px;
+  padding-block: 8px;
+}
+
+.mail-filter-toolbar.is-settings-hit {
+  margin-block: -6px;
+  padding-block: 6px;
+}
+
+.general-list-row.is-settings-hit {
+  border-radius: 0;
 }
 
 .review-field-menu button {

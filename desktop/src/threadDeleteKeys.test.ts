@@ -33,17 +33,44 @@ test("two D presses in a short window match, a single D does not", () => {
   let state = null;
   const first = matchRepeatKey({ key: "d" }, "d", state, 1000);
   assert.equal(first.match, false);
+  assert.deepEqual(first.next, { key: "d", at: 1000 });
   const second = matchRepeatKey({ key: "d" }, "d", first.next, 1200);
   assert.equal(second.match, true);
+  assert.equal(second.next, null);
   const late = matchRepeatKey({ key: "d" }, "d", first.next, 2000);
   assert.equal(late.match, false);
+  assert.deepEqual(late.next, { key: "d", at: 2000 });
+});
+
+test("a D at the 500ms window edge still matches, one millisecond later does not", () => {
+  const pending = matchRepeatKey({ key: "d" }, "d", null, 1000).next;
+  assert.equal(matchRepeatKey({ key: "d" }, "d", pending, 1500).match, true);
+  assert.equal(matchRepeatKey({ key: "d" }, "d", pending, 1501).match, false);
+});
+
+test("uppercase D matches the same as d", () => {
+  const first = matchRepeatKey({ key: "D" }, "d", null, 1000);
+  assert.equal(first.match, false);
+  assert.equal(matchRepeatKey({ key: "D" }, "d", first.next, 1100).match, true);
+});
+
+test("auto-repeat of the first D does not fire and does not clear the pending tap", () => {
+  const first = matchRepeatKey({ key: "d" }, "d", null, 1000);
+  const held = matchRepeatKey({ key: "d", repeat: true }, "d", first.next, 1050);
+  assert.equal(held.match, false);
+  assert.equal(held.next, first.next);
+  assert.equal(matchRepeatKey({ key: "d" }, "d", held.next, 1200).match, true);
 });
 
 test("a different key or a modifier cancels the pending D", () => {
   const pending = matchRepeatKey({ key: "d" }, "d", null, 1000).next;
   assert.equal(matchRepeatKey({ key: "e" }, "d", pending, 1100).match, false);
+  assert.equal(matchRepeatKey({ key: "e" }, "d", pending, 1100).next, null);
   assert.equal(matchRepeatKey({ key: "d", metaKey: true }, "d", pending, 1100).match, false);
+  assert.equal(matchRepeatKey({ key: "d", metaKey: true }, "d", pending, 1100).next, null);
   assert.equal(matchRepeatKey({ key: "d", shiftKey: true }, "d", pending, 1100).next, null);
+  assert.equal(matchRepeatKey({ key: "d", ctrlKey: true }, "d", pending, 1100).next, null);
+  assert.equal(matchRepeatKey({ key: "d", altKey: true }, "d", pending, 1100).next, null);
 });
 
 test("eventMatchesVimTrash fires on the second D", () => {
@@ -54,6 +81,14 @@ test("eventMatchesVimTrash fires on the second D", () => {
   assert.equal(eventMatchesVimTrash(key({ key: "d" }), 2000), false);
   assert.equal(eventMatchesVimTrash(key({ key: "e" }), 2100), false);
   assert.equal(eventMatchesVimTrash(key({ key: "d" }), 2200), false);
+});
+
+test("a mismatch after the first D means the next D starts a new sequence", () => {
+  resetVimTrashTap();
+  assert.equal(eventMatchesVimTrash(key({ key: "d" }), 1000), false);
+  assert.equal(eventMatchesVimTrash(key({ key: "i" }), 1100), false);
+  assert.equal(eventMatchesVimTrash(key({ key: "d" }), 1200), false);
+  assert.equal(eventMatchesVimTrash(key({ key: "d" }), 1300), true);
 });
 
 test("Delete always deletes; Backspace does only on Mac", () => {

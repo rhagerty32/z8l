@@ -1967,6 +1967,33 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   return false;
 }
 
+const SHORTCUT_OVERLAY_SELECTOR =
+  "[data-z8l-menu], [data-z8l-snooze], [data-z8l-picker], [role='dialog'], [role='alertdialog']";
+
+/** Hidden keep-alive shells (Settings after first open) stay in the DOM but do not own the keyboard. */
+function isLiveShortcutOverlay(el: Element): boolean {
+  if (el.closest(".settings-keepalive")) return false;
+  let node: Element | null = el;
+  while (node) {
+    if (node.hasAttribute("inert")) return false;
+    if (node.getAttribute("aria-hidden") === "true") return false;
+    if (node.hasAttribute("hidden")) return false;
+    node = node.parentElement;
+  }
+  return true;
+}
+
+/**
+ * True when a live menu, picker, or dialog owns the keyboard.
+ * A closed Settings keep-alive must not count, even if a dialog role is left in the tree.
+ */
+export function isShortcutOverlayOpen(root: ParentNode = document): boolean {
+  for (const el of root.querySelectorAll(SHORTCUT_OVERLAY_SELECTOR)) {
+    if (isLiveShortcutOverlay(el)) return true;
+  }
+  return false;
+}
+
 /** Set on the synthetic keydown that an app-menu click sends. It matches only the action it names. */
 export const MENU_ACTION_FLAG = "z8lAction";
 
@@ -2022,7 +2049,7 @@ export function matchesAnyShortcut(e: KeyboardEvent | { nativeEvent: KeyboardEve
   return ids.some((id) => eventMatchesShortcut(e, id));
 }
 
-const VIM_TRASH_MS = 500;
+export const REPEAT_KEY_MS = 500;
 
 export type RepeatKeyState = { key: string; at: number } | null;
 
@@ -2032,12 +2059,16 @@ export function matchRepeatKey(
   want: string,
   prev: RepeatKeyState,
   now: number,
-  windowMs = VIM_TRASH_MS,
+  windowMs = REPEAT_KEY_MS,
 ): { match: boolean; next: RepeatKeyState } {
-  if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
     return { match: false, next: null };
   }
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  if (event.repeat) {
+    // Holding the first tap auto-repeats. That must not fire the action or forget the pending tap.
+    return { match: false, next: key === want ? prev : null };
+  }
   if (key !== want) return { match: false, next: null };
   if (prev && prev.key === want && now - prev.at <= windowMs) {
     return { match: true, next: null };

@@ -691,6 +691,121 @@ test("a usage table stays a grid, including the data row under a support footer"
   assert.doesNotMatch(bubble, /800-555-0100/);
 });
 
+test("a designed billing receipt stays a rich HTML card, including Outlook xmlns", () => {
+  const preheader = `Your receipt from ExampleCo #1001-2345${"\u034F".repeat(24)}${"\u00AD".repeat(24)}`;
+  const html = `
+    <html xmlns="http://www.w3.org/1999/xhtml" xmlns:w="urn:schemas-microsoft-com:office:word">
+      <head><title>Your receipt from ExampleCo #1001-2345</title></head>
+      <body>
+        <div style="display:none;max-height:0;overflow:hidden;mso-hide:all">${preheader}</div>
+        <table class="st-Background" bgcolor="#151515" width="100%">
+          <tr><td>
+            <table class="st-Wrapper" width="480" bgcolor="#1a1a1a" align="center">
+              <tr><td>
+                <table width="480">
+                  <tr><td>ExampleCo</td></tr>
+                  <tr><td>Receipt from ExampleCo</td></tr>
+                  <tr><td>$42.00</td></tr>
+                  <tr><td>Paid on January 2, 2026 with Mastercard - 4242</td></tr>
+                </table>
+                <table width="480">
+                  <tr><td>Receipt #1001-2345</td></tr>
+                  <tr><td>Cloud credits · Qty 10 · $4.00 each</td></tr>
+                  <tr><td>Total $42.00</td></tr>
+                </table>
+                <table width="480">
+                  <tr><td><a href="https://pay.example.test/receipt/1001-2345">Download receipt</a></td></tr>
+                </table>
+              </td></tr>
+            </table>
+          </td></tr>
+        </table>
+      </body>
+    </html>
+  `;
+  const message = {
+    id: "designed-receipt",
+    from: "invoice+statements@pay.example.test",
+    body: "Receipt from ExampleCo $42.00 Paid on January 2, 2026 Receipt #1001-2345",
+    htmlBody: html,
+    rawHtmlBody: html,
+  } as Message;
+  assert.equal(
+    isRichLayoutEmail(html, { subject: "Your receipt from ExampleCo #1001-2345", plainBody: message.body, from: message.from }),
+    true,
+  );
+  assert.equal(messageUsesRichPreview(message, "Your receipt from ExampleCo #1001-2345"), true);
+  const bubble = messageBubbleHtml(message, { hideSignature: true, senderName: "ExampleCo" });
+  assert.match(bubble, /Receipt from ExampleCo/);
+  assert.match(bubble, /\$42\.00/);
+  assert.doesNotMatch(bubble, /\u034F/);
+  assert.doesNotMatch(bubble, /\u00AD{4,}/);
+});
+
+test("a designed account notice with a footer unsubscribe stays a rich HTML card", () => {
+  const html = `
+    <html xmlns="http://www.w3.org/1999/xhtml">
+      <body>
+        <div style="display:none;max-height:0;overflow:hidden">${"Complete these requirements" + "\u034F".repeat(20)}</div>
+        <table class="st-Background" bgcolor="#f6f9fc" width="100%">
+          <tr><td class="st-Spacer" height="24">&nbsp;</td></tr>
+          <tr><td>
+            <table class="st-Wrapper" width="600" bgcolor="#ffffff" align="center">
+              <tr><td>
+                <table width="600">
+                  <tr><td><img src="https://cdn.example.test/mark.png" alt="Example" width="70" height="29"></td></tr>
+                  <tr><td>Hello,</td></tr>
+                  <tr><td>To avoid restrictions to Example Parking LLC, these requirements must be completed before they’re due.</td></tr>
+                  <tr><td><a href="https://dashboard.example.test/accounts/acct_example">View account</a></td></tr>
+                </table>
+                <table width="600" bgcolor="#f6f9fc">
+                  <tr><td>
+                    <table width="560">
+                      <tr><td>Provide proof of bank account ownership</td></tr>
+                      <tr><td>Update the account and upload a verification document.</td></tr>
+                      <tr><td>Due January 6, 2027</td></tr>
+                    </table>
+                  </td></tr>
+                </table>
+                <table width="600">
+                  <tr><td>Thanks,</td></tr>
+                  <tr><td>The Example team</td></tr>
+                  <tr><td>This email relates to your Example account.</td></tr>
+                  <tr><td>Account ID: acct_example</td></tr>
+                  <tr><td>You’re subscribed to connected account alerts. <a href="https://example.test/unsub">unsubscribe</a></td></tr>
+                </table>
+              </td></tr>
+            </table>
+          </td></tr>
+        </table>
+      </body>
+    </html>
+  `;
+  const message = {
+    id: "account-restriction",
+    from: "notifications@pay.example.test",
+    body: "Hello, To avoid restrictions to Example Parking LLC, these requirements must be completed before they’re due. View account",
+    htmlBody: html,
+    rawHtmlBody: html,
+  } as Message;
+  const hints = {
+    hideSignature: true,
+    senderName: "Example",
+    knownSignature: "Thanks,\nThe Example team\nThis email relates to your Example account.\nAccount ID: acct_example",
+  };
+  assert.equal(
+    isRichLayoutEmail(html, { subject: "Example Parking LLC will be restricted soon", plainBody: message.body, from: message.from }),
+    true,
+  );
+  assert.equal(messageUsesRichPreview(message, "Example Parking LLC will be restricted soon"), true);
+  const bubble = messageBubbleHtml(message, hints);
+  assert.match(bubble, /To avoid restrictions/);
+  assert.match(bubble, /View account/);
+  assert.match(bubble, /Provide proof of bank account ownership/);
+  assert.doesNotMatch(bubble, /unsubscribe/i);
+  assert.doesNotMatch(bubble, /\u034F/);
+});
+
 test("plain shared text drops the signature and the extra outlook breaks", () => {
   const plain = messageBubblePlain(
     {

@@ -129,7 +129,7 @@ import { isCalendarAttachment } from "../invites/inviteAttachments";
 import { HiddenInviteFileNote, MessageInviteCard, PendingInviteCard } from "../invites/MessageInviteCard";
 import { parseSmartCard } from "../../electron/smartCardParse.ts";
 import { MessageSmartCardBlock } from "../smartCards/MessageSmartCard";
-import { smartCardBodyPlan } from "../smartCards/smartCardBody";
+import { extractedDocumentCard, smartCardBlocksRichLayout, smartCardBodyPlan } from "../smartCards/smartCardBody";
 import {
   attachPreview,
   attachPreviewOpener,
@@ -3421,11 +3421,8 @@ function Bubble({
   const inviteNote = invitePlan.note;
   const inviteLike = invitePlan.card !== "none";
   const inviteCoversBody = inviteLike && inviteNote == null;
-  const smartCoversBody = smartPlan.card === "show" && smartPlan.plainOnly;
   const reviewNotice = useMemo(() => (supportTicket ? null : parseReviewNotice(fullHtml || "")), [supportTicket, fullHtml]);
   const otpCode = useMemo(() => (reviewNotice ? null : otpCodeInNotice(subject, message.body)), [reviewNotice, subject, message.body]);
-  const templateCoversBody = inviteCoversBody || smartCoversBody;
-  const stripTemplateHtml = invitePlan.plainOnly || smartPlan.plainOnly;
   const richLayout = useMemo(
     () =>
       !reviewNotice &&
@@ -3433,12 +3430,14 @@ function Bubble({
       !forcePeeled &&
       !message.invite &&
       !holdForInvite &&
-      !message.smartCard &&
-      liveCard?.kind !== "notes" &&
       !esign &&
+      !smartCardBlocksRichLayout({ stored: message.smartCard, live: liveCard }) &&
       messageUsesRichPreview(message, subject),
     [reviewNotice, supportTicket, forcePeeled, message, subject, holdForInvite, esign, liveCard],
   );
+  const smartCoversBody = smartPlan.card === "show" && smartPlan.plainOnly && !richLayout;
+  const templateCoversBody = inviteCoversBody || smartCoversBody;
+  const stripTemplateHtml = (invitePlan.plainOnly || smartPlan.plainOnly) && !richLayout;
   const shownFiles = useMemo(() => {
     const siblingFiles = [...esignView.siblingIds, ...(supportTicket?.hiddenIds ?? [])].flatMap(
       (id) => threadMessages.find((item) => item.id === id)?.attachments ?? [],
@@ -3929,7 +3928,7 @@ function Bubble({
           <MessageInviteCard message={message} threadMessages={threadMessages} />
         ) : invitePlan.card === "pending" ? (
           <PendingInviteCard />
-        ) : liveCard ? (
+        ) : liveCard && !(richLayout && extractedDocumentCard(liveCard)) ? (
           <MessageSmartCardBlock message={{ ...message, smartCard: liveCard }} />
         ) : null}
         <div

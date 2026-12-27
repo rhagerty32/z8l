@@ -135,7 +135,8 @@ export function looksLikeHtml(value: string): boolean {
  * card even when the only image was a header logo the bubble would drop.
  */
 export function messageUsesRichPreview(message: Message, subject?: string): boolean {
-  const html = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
+  const html =
+    message.rawHtmlBody?.trim() || message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
   if (!html) return false;
   const hints = { subject, plainBody: message.body, from: message.from };
   if (!isRichLayoutEmail(html, hints)) return false;
@@ -144,9 +145,9 @@ export function messageUsesRichPreview(message: Message, subject?: string): bool
   if (/<img[\s>/]/i.test(peeled)) return true;
   // A data table stays in the note. It does not put the note on a card.
   if (/z8l-grid/.test(peeled)) return false;
-  // Marketing letters peel to text. Designed notifications keep the card.
+  // Newsletters peel to text. One unsubscribe in a designed notice is still a card.
   const haystack = `${subject ?? ""}\n${hints.plainBody ?? ""}\n${htmlToText(html)}`;
-  if (marketingHitCount(haystack) >= 1) return false;
+  if (marketingHitCount(haystack) >= 2) return false;
   return true;
 }
 

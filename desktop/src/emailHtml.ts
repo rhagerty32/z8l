@@ -2,7 +2,7 @@ import { BoundedCache } from "./boundedCache.ts";
 import { remoteImagesAllowed } from "./remoteImages.ts";
 import { editorPlainText } from "./editorSettings.ts";
 import { isMentionLink, mentionAddress, MENTION_CLASS } from "./mentions.ts";
-import { isRichLayoutEmail, marketingHitCount, type RichLayoutHints } from "./emailLayout.ts";
+import { isRichLayoutEmail, type RichLayoutHints } from "./emailLayout.ts";
 import { htmlToText, peelDisplayChrome, peelEmail, peelPlainSignature, type PeelHints } from "./emailPeel.ts";
 import type { Message } from "./types.ts";
 
@@ -133,6 +133,7 @@ export function looksLikeHtml(value: string): boolean {
  * Designed posters stay cards. A mail that peels to a data table sits in a
  * normal bubble. Transactional templates (login notices, receipts) keep the
  * card even when the only image was a header logo the bubble would drop.
+ * An unsubscribe footer is not a reason to flatten a designed letter.
  */
 export function messageUsesRichPreview(message: Message, subject?: string): boolean {
   const html =
@@ -145,9 +146,8 @@ export function messageUsesRichPreview(message: Message, subject?: string): bool
   if (/<img[\s>/]/i.test(peeled)) return true;
   // A data table stays in the note. It does not put the note on a card.
   if (/z8l-grid/.test(peeled)) return false;
-  // Newsletters peel to text. One unsubscribe in a designed notice is still a card.
-  const haystack = `${subject ?? ""}\n${hints.plainBody ?? ""}\n${htmlToText(html)}`;
-  if (marketingHitCount(haystack) >= 2) return false;
+  // An unsubscribe footer is a designed-mail signal, not a reason to flatten
+  // the letter. The in-thread card renders the original HTML.
   return true;
 }
 

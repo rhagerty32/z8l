@@ -68,7 +68,9 @@ export function captureParserFlagSnapshot(input: {
   hasInvite: boolean;
 }): ParserFlagSnapshot {
   const { message, bubbleMessage, hints } = input;
-  const parsedHtml = messageBubbleHtml(bubbleMessage, hints);
+  const parsedHtml = input.isRichLayout
+    ? (input.message.rawHtmlBody?.trim() || input.message.htmlBody?.trim() || messageBubbleHtml(bubbleMessage, hints))
+    : messageBubbleHtml(bubbleMessage, hints);
   const parsedPlain = messageBubblePlain(bubbleMessage, hints);
   return {
     gmail_message_id: message.gmailMessageID ?? null,

@@ -65,7 +65,7 @@ test("captureParserFlagSnapshot freezes bodies, hints, and parsed_html from the 
   assert.equal(snap.plain_text, msg.body);
   assert.equal(snap.quoted_body, "> old");
   assert.equal(snap.signature_body, "--\nJane");
-  assert.equal(snap.parsed_html, messageBubbleHtml(msg, hints) || null);
+  assert.equal(snap.parsed_html, msg.rawHtmlBody);
   assert.equal(snap.parsed_meta.isRichLayout, true);
   assert.equal(snap.parsed_meta.from, "jane@acme.com");
   assert.equal(snap.parsed_meta.fromName, "Jane Doe");

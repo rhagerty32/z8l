@@ -3452,7 +3452,8 @@ function Bubble({
     }
     return withFiles;
   }, [message, invitePlan.hideCalendarFiles, esignView.siblingIds, supportTicket, threadMessages]);
-  const filling = useShowAfter(Boolean(message.isPartial));
+  const [htmlPending, setHtmlPending] = useState(false);
+  const filling = useShowAfter(Boolean(message.isPartial) || htmlPending);
   const showName = (!grouped || Boolean(esign)) && !supportTicket;
   const scheduled = Boolean(message.scheduledAt);
   const scheduleRecord = scheduledSendForMessage(message.id);
@@ -3938,7 +3939,7 @@ function Bubble({
           data-raw-opener=""
           data-raw-html={htmlAvailable ? "1" : "0"}
           role="group"
-          aria-busy={Boolean(message.isPartial)}
+          aria-busy={Boolean(message.isPartial) || htmlPending}
           aria-label={`Message from ${bubbleSenderLabel(outgoing, who.name)}`}
           className={[
             "bubble",
@@ -4011,6 +4012,7 @@ function Bubble({
               exactSignature={bodyHints.exactSignature}
               clamped={clamped}
               richLayout={richLayout}
+              onHtmlPending={setHtmlPending}
             />
           )}
           {richLayout && fullHtml ? (
@@ -4257,6 +4259,7 @@ function MessageBody({
   exactSignature,
   clamped = false,
   richLayout = false,
+  onHtmlPending,
 }: {
   message: Message;
   findQuery: string;
@@ -4267,11 +4270,28 @@ function MessageBody({
   exactSignature?: boolean;
   clamped?: boolean;
   richLayout?: boolean;
+  onHtmlPending?: (pending: boolean) => void;
 }) {
   const fade = clamped ? <div className="bubble-clamp-fade" /> : null;
   const searchTerms = useSearchTerms();
   const prefs = useAppPrefs();
   const wrapClass = richLayout ? "bubble-rich-mail" : "message-clamp";
+  if (richLayout) {
+    const full = fullHtmlBody(message);
+    if (full) {
+      return (
+        <div className="bubble-rich-mail">
+          <RawHtmlViewer
+            html={full}
+            variant="inline"
+            onPendingChange={onHtmlPending}
+            reviewReply={{ conversationID: message.conversationID, to: message.from }}
+          />
+          {fade}
+        </div>
+      );
+    }
+  }
   const quote = (
     <ThreadQuoteBlock quoted={quotedText(message)} style={prefs.threadQuoteStyle} />
   );

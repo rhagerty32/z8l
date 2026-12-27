@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Window } from "happy-dom";
-import { isRichLayoutEmail } from "./emailLayout.ts";
+import { isRichLayoutEmail, marketingHitCount } from "./emailLayout.ts";
 
 const win = new Window();
 Object.assign(globalThis, {
@@ -91,6 +91,18 @@ test("an MJML login notice is a designed HTML email", () => {
     isRichLayoutEmail(html, { subject: "New login to your Example Account", from: "noreply@example.test" }),
     true,
   );
+});
+
+test("one unsubscribe copied into body and HTML still counts as one marketing phrase", () => {
+  const footer = "You’re subscribed to alerts. Manage your communication preferences or unsubscribe.";
+  assert.equal(marketingHitCount(footer), 1);
+  assert.equal(marketingHitCount(`${footer}\n${footer}`), 1);
+  assert.equal(marketingHitCount(`${footer}\nPlease unsubscribe here or manage your preferences.`), 2);
+});
+
+test("a person who mentions unsubscribe stays a chat bubble", () => {
+  const html = `<p>Please unsubscribe me from that vendor list when you get a chance. I already emailed them twice this week.</p>`;
+  assert.equal(isRichLayoutEmail(html, { subject: "Vendor list", from: "ryan@hagerty.com" }), false);
 });
 
 test("an Outlook Word xmlns on a designed notice is not compose chrome", () => {

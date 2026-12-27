@@ -96,6 +96,36 @@ test("a step change updates the toast and announces; a count tick stays quiet", 
   assert.equal(getToastAnnouncement(), "Loading inbox 1 of 50….");
 });
 
+test("action confirmation toasts last two seconds", () => {
+  assert.equal(TOAST_MS, 2_000);
+  resetActionToasts();
+  pushActionToast({ id: "archived", verb: "Archived" }, 0);
+  pushActionToast({ id: "trashed", verb: "Trashed" }, 0);
+  assert.equal(sweepActionToasts(TOAST_MS - 1), false);
+  assert.equal(getActionToasts().length, 2);
+  assert.equal(sweepActionToasts(TOAST_MS), true);
+  assert.deepEqual(getActionToasts(), []);
+});
+
+test("a custom ttl keeps undo-send on its own countdown", () => {
+  resetActionToasts();
+  pushActionToast({ id: "sent", verb: "Sent", ttlMs: 5_000 }, 0);
+  assert.equal(sweepActionToasts(TOAST_MS + 1), false);
+  assert.deepEqual(getActionToasts().map((toast) => toast.id), ["sent"]);
+  assert.equal(sweepActionToasts(5_000), true);
+  assert.deepEqual(getActionToasts(), []);
+});
+
+test("dismissing the last toast drops a stuck hover pause", () => {
+  resetActionToasts();
+  pushActionToast({ id: "a", verb: "Archived" }, 0);
+  pauseActionToasts(100);
+  dismissActionToast("a");
+  pushActionToast({ id: "b", verb: "Trashed" }, 1_000);
+  assert.equal(sweepActionToasts(1_000 + TOAST_MS), true);
+  assert.deepEqual(getActionToasts(), []);
+});
+
 test("a push announces on the live region after the current turn", async () => {
   resetActionToasts();
   pushActionToast({ verb: "Pinned", count: 4 }, 0);

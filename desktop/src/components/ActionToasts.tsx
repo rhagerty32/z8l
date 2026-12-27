@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { createPortal } from "react-dom";
 import {
   dismissActionToast,
   toastCopy,
@@ -12,9 +11,13 @@ import {
 import { Icon } from "../icons";
 import { getBinding, shortcutKeyParts, useShortcutBindings } from "../shortcuts";
 import { actions } from "../store";
-import { popThreadQuery } from "../popThread";
-import { useAppPrefs } from "../appPrefs";
 import { Keycaps } from "./ShortcutHint";
+import {
+  TOAST_CORNER_GAP_PX,
+  TOAST_OBSTACLE_SELECTOR,
+  toastCornerStyle,
+  type Box,
+} from "../toastPlacement";
 
 let returnTo: HTMLElement | null = null;
 
@@ -44,58 +47,47 @@ export function focusLatestActionToast(): boolean {
 
 const LEAVE_MS = 320;
 
-type ToastFrame = { left: number; width: number };
-
-/** The list card, not the grid track. The track includes the gutter beside the thread. */
-function listToastFrame(): ToastFrame | null {
-  const pane = document.querySelector<HTMLElement>(".list-pane");
-  if (!pane || pane.getClientRects().length === 0) return null;
-  const rect = pane.getBoundingClientRect();
-  if (rect.width < 40) return null;
-  return { left: rect.left, width: rect.width };
+function obstacleBoxes(): Box[] {
+  const boxes: Box[] = [];
+  for (const el of document.querySelectorAll<HTMLElement>(TOAST_OBSTACLE_SELECTOR)) {
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 8 || rect.height < 8) continue;
+    boxes.push({ top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left });
+  }
+  return boxes;
 }
 
-function useListToastFrame(active: boolean): ToastFrame | null {
-  const [frame, setFrame] = useState<ToastFrame | null>(null);
+/** Lower-right of the window, lifted above a composer or jump pill when they share that corner. */
+function useToastCorner(active: boolean): { right: number; bottom: number } {
+  const [corner, setCorner] = useState({ right: TOAST_CORNER_GAP_PX, bottom: TOAST_CORNER_GAP_PX });
 
   useLayoutEffect(() => {
-    if (!active) return;
-    let pane: HTMLElement | null = null;
+    if (!active) {
+      setCorner({ right: TOAST_CORNER_GAP_PX, bottom: TOAST_CORNER_GAP_PX });
+      return;
+    }
     const measure = () => {
-      const next = document.querySelector<HTMLElement>(".list-pane");
-      if (next !== pane) {
-        if (pane) observer.unobserve(pane);
-        pane = next;
-        if (pane) observer.observe(pane);
-      }
-      const nextFrame = listToastFrame();
-      setFrame((prev) => {
-        if (!nextFrame && !prev) return prev;
-        if (
-          nextFrame &&
-          prev &&
-          Math.abs(prev.left - nextFrame.left) < 0.5 &&
-          Math.abs(prev.width - nextFrame.width) < 0.5
-        ) {
-          return prev;
-        }
-        return nextFrame;
-      });
+      const next = toastCornerStyle(obstacleBoxes(), { width: window.innerWidth, height: window.innerHeight });
+      setCorner((prev) => (prev.right === next.right && prev.bottom === next.bottom ? prev : next));
     };
-    const observer = new ResizeObserver(measure);
-    const shell = document.querySelector(".shell");
-    const gap = document.querySelector('[data-slot="sidebar-gap"]');
-    if (shell) observer.observe(shell);
-    if (gap) observer.observe(gap);
+    const resize = new ResizeObserver(measure);
+    resize.observe(document.documentElement);
+    const mutate = new MutationObserver(measure);
+    for (const el of document.querySelectorAll(".thread-pane, .thread-workspace, .mail-main, .compose-new")) {
+      mutate.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"] });
+      resize.observe(el);
+    }
+    for (const el of document.querySelectorAll(TOAST_OBSTACLE_SELECTOR)) resize.observe(el);
     measure();
     window.addEventListener("resize", measure);
     return () => {
-      observer.disconnect();
+      resize.disconnect();
+      mutate.disconnect();
       window.removeEventListener("resize", measure);
     };
   }, [active]);
 
-  return frame;
+  return corner;
 }
 
 function ToastSpinner() {
@@ -128,20 +120,10 @@ export function ActionToasts() {
   const live = useActionToasts();
   const [shown, setShown] = useState<ShownToast[]>([]);
   const announcement = useToastAnnouncement();
-  const prefs = useAppPrefs();
-  const [sidebarAnchor, setSidebarAnchor] = useState<HTMLElement | null>(null);
   useShortcutBindings();
   const hoverRef = useRef(false);
   const focusRef = useRef(false);
-  const listFrame = useListToastFrame(prefs.layoutMode !== "single" && shown.length > 0);
-
-  useLayoutEffect(() => {
-    if (prefs.layoutMode !== "single" || !prefs.sidebarOpen || popThreadQuery()) {
-      setSidebarAnchor(null);
-      return;
-    }
-    setSidebarAnchor(document.querySelector<HTMLElement>(".sidebar-toast-anchor"));
-  }, [prefs.layoutMode, prefs.sidebarOpen]);
+  const corner = useToastCorner(shown.length > 0);
 
   const syncPause = () => {
     if (hoverRef.current || focusRef.current) pauseActionToasts();
@@ -175,6 +157,13 @@ export function ActionToasts() {
   }, [live]);
 
   useEffect(() => {
+    if (shown.length > 0) return;
+    hoverRef.current = false;
+    focusRef.current = false;
+    resumeActionToasts();
+  }, [shown.length]);
+
+  useEffect(() => {
     const leaving = shown.filter((item) => item.leaving).map((item) => item.toast.id);
     if (leaving.length === 0) return;
     const timer = window.setTimeout(() => {
@@ -185,14 +174,12 @@ export function ActionToasts() {
 
   const pile = shown.length === 0 ? null : (
     <div
-      className={sidebarAnchor ? "action-toasts is-sidebar-dock" : "action-toasts"}
+      className="action-toasts"
       style={
-        !sidebarAnchor && listFrame
-          ? ({
-              "--toast-left": `${listFrame.left}px`,
-              "--toast-width": `${listFrame.width}px`,
-            } as CSSProperties)
-          : undefined
+        {
+          "--toast-right": `${corner.right}px`,
+          "--toast-bottom": `${corner.bottom}px`,
+        } as CSSProperties
       }
     >
       <div
@@ -334,8 +321,6 @@ export function ActionToasts() {
               className={["action-toast-undo", "action-toast-button", toast.action.label === "Undo" ? "" : "is-link"].filter(Boolean).join(" ")}
               data-toast-retry=""
               disabled={toast.action.disabled}
-              aria-label={sidebarAnchor && toast.action.label === "Undo" ? toast.action.label : undefined}
-              title={sidebarAnchor && toast.action.label === "Undo" ? toast.action.label : undefined}
               onClick={(event) => {
                 event.stopPropagation();
                 if (toast.action?.disabled) return;
@@ -344,8 +329,8 @@ export function ActionToasts() {
                 toast.action?.run();
               }}
             >
-              {sidebarAnchor && toast.action.label === "Undo" ? <Icon name="undo" size={13} /> : toast.action.label}
-              {toast.layout === "todo-removed" && !sidebarAnchor ? (
+              {toast.action.label}
+              {toast.layout === "todo-removed" ? (
                 <Keycaps parts={shortcutKeyParts(getBinding("undo"))} />
               ) : null}
             </button>
@@ -354,15 +339,13 @@ export function ActionToasts() {
               type="button"
               className="action-toast-undo action-toast-button"
               data-toast-undo=""
-              aria-label={sidebarAnchor ? "Undo" : undefined}
-              title={sidebarAnchor ? "Undo" : undefined}
               onClick={(event) => {
                 event.stopPropagation();
                 returnTo = null;
                 actions().undoToast(toast.id);
               }}
             >
-              {sidebarAnchor ? <Icon name="undo" size={13} /> : "Undo"}
+              Undo
             </button>
           ) : null}
           {toast.progress === "indeterminate" ? (
@@ -381,7 +364,7 @@ export function ActionToasts() {
       <p className="sr-only" aria-live="polite" aria-atomic="true">
         {announcement}
       </p>
-      {pile && sidebarAnchor ? createPortal(pile, sidebarAnchor) : pile}
+      {pile}
     </>
   );
 }

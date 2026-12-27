@@ -19,6 +19,8 @@ test("settings modal keep-alive hides without marker classes and unmounts pollin
   assert.match(modal, /settings-keepalive/);
   assert.match(modal, /settingsSection: "general" as const/);
   assert.match(modal, /aria-hidden=\{!open\}/);
+  assert.match(modal, /role=\{open \? "dialog" : undefined\}/);
+  assert.doesNotMatch(modal, /role="dialog"/);
   const host = read("./lazyViews.tsx");
   assert.match(host, /everOpened/);
   assert.match(host, /SettingsModalView\.preload\(\)/);

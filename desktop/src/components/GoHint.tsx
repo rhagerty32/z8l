@@ -117,6 +117,13 @@ export function GoHint({
       if (hint && event.target instanceof Node && hint.contains(event.target)) return;
       close(true);
     };
+    window.addEventListener("pointerdown", onPointer, true);
+    return () => window.removeEventListener("pointerdown", onPointer, true);
+  }, []);
+
+  // Layout, not effect: the second key of G-then-I can arrive before paint. A
+  // post-paint listener misses sequential chords after a heavy commit (Settings keep-alive).
+  useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.key === "Process") return;
       if (event.metaKey || event.ctrlKey || event.altKey) {
@@ -150,12 +157,8 @@ export function GoHint({
       if (matched) activate(matched);
       else close(true);
     };
-    window.addEventListener("pointerdown", onPointer, true);
     window.addEventListener("keydown", onKey, true);
-    return () => {
-      window.removeEventListener("pointerdown", onPointer, true);
-      window.removeEventListener("keydown", onKey, true);
-    };
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [activeIndex, ctx.inboxSortMode, ctx.legacySentMailbox, ctx.waitingEnabled, targets.length]);
 
 

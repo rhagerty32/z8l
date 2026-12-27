@@ -52,6 +52,8 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsFindsMatching("auto-fill")[0]?.label, "On-device AI");
   assert.equal(settingsFindsMatching("dark mode")[0]?.label, "Color mode");
   assert.equal(settingsFindsMatching("signature")[0]?.section, "compose");
+  assert.equal(settingsFindsMatching("short")[0]?.label, "Send shortcut");
+  assert.equal(settingsFindsMatching("short")[0]?.section, "compose");
   assert.equal(settingsFindsMatching("integrations").length > 0, true);
   assert.equal(settingsFindsMatching("recovery")[0]?.label, "Sync plugin keys");
   assert.equal(settingsFindsMatching("recovery")[0]?.section, "integrations");

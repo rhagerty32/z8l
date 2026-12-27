@@ -92,3 +92,35 @@ test("an MJML login notice is a designed HTML email", () => {
     true,
   );
 });
+
+test("an Outlook Word xmlns on a designed notice is not compose chrome", () => {
+  const html = `
+    <html xmlns:w="urn:schemas-microsoft-com:office:word">
+      <table bgcolor="#f6f9fc" width="100%">
+        <tr><td>
+          <table width="600" bgcolor="#ffffff" align="center">
+            <tr><td>
+              <table width="600">
+                <tr><td>Hello,</td></tr>
+                <tr><td>To avoid restrictions, finish these requirements.</td></tr>
+                <tr><td><a href="https://example.test/account">View account</a></td></tr>
+              </table>
+              <table width="600" bgcolor="#eef">
+                <tr><td>
+                  <table width="560">
+                    <tr><td>Provide a document</td></tr>
+                    <tr><td>Due next week</td></tr>
+                  </table>
+                </td></tr>
+              </table>
+            </td></tr>
+          </table>
+        </td></tr>
+      </table>
+    </html>
+  `;
+  assert.equal(
+    isRichLayoutEmail(html, { subject: "Example Parking LLC will be restricted soon", from: "notifications@example.test" }),
+    true,
+  );
+});

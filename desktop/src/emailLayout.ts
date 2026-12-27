@@ -34,8 +34,9 @@ const GMAIL_WROTE = new RegExp(
 const ROLE_LOCAL =
   /^(info|hello|hi|hey|team|news|newsletter|support|help|billing|invoices?|receipts?|orders?|shipping|shipment|noreply|no-?reply|notifications?|notify|mailer|updates?|digest|contact|sales|marketing|promo|offers?|alerts?|mail|email|feedback|success|bookings?|calendar|invites?|robot|bots?|daemon|bounce|postmaster|do-?not-?reply|payments?|tracking)$/i;
 
-const OUTLOOK_COMPOSE =
-  /WordSection|MsoNormal|class=["']?Mso|urn:schemas-microsoft-com:office:word/i;
+/** Word/Outlook compose chrome. The xmlns:w office:word namespace is also used by designed
+ * transactional templates, so it is not a compose signal on its own. */
+const OUTLOOK_COMPOSE = /WordSection|MsoNormal|class=["']?Mso/i;
 
 /**
  * True when HTML is a designed layout (invoice, receipt, marketing) that should

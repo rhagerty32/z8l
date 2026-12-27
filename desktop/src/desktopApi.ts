@@ -740,6 +740,8 @@ export type SendAsWire = { email: string; name: string; isDefault: boolean; isPr
 
 export type DesktopAPI = {
   platform: string;
+  /** True for a local unpackaged build. */
+  devBuild?: boolean;
   bootstrap: () => Promise<Bootstrap>;
   googleSignIn: () => Promise<Bootstrap>;
   googleSignOut: () => Promise<Bootstrap>;
@@ -1074,6 +1076,10 @@ export type DesktopAPI = {
     | { ok: true; uiSettings: Record<string, string> }
     | { ok: false; canceled?: boolean; error?: string }
   >;
+  /** Restore preference defaults. Sign-in stays put. */
+  resetSettings?: () => Promise<{ ok: true } | { ok: false; canceled?: boolean; error?: string }>;
+  /** Reload the mailbox window after imported settings land in localStorage. */
+  reloadApp?: () => Promise<{ ok: true } | { ok: false; error?: string }>;
   /** Settings mirror in prefs.json. Empty when nothing has been saved there yet. */
   loadUiSettings?: () => Promise<Record<string, string>>;
   saveUiSettings?: (settings: Record<string, string>, rev: number) => Promise<Record<string, string>>;

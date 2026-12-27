@@ -1,12 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { app } from "electron";
+import { desktopDataFolder, isDevBuild } from "./devBuild.js";
 
 let resolved: string | null = null;
 
 export function userDataDir(): string {
   if (resolved) return resolved;
-  const dir = path.join(app.getPath("appData"), "z8l-desktop");
+  const dev = isDevBuild({ isPackaged: app.isPackaged, defaultApp: process.defaultApp });
+  const dir = path.join(app.getPath("appData"), desktopDataFolder(dev));
   fs.mkdirSync(dir, { recursive: true });
   resolved = dir;
   return dir;

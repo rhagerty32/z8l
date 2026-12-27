@@ -1110,7 +1110,6 @@ export function App() {
   }
 
   // Signed out (desktop app, nobody signed in with Google): the signed-out screen instead of the mail shell.
-  // SignedOutScreen is a placeholder until Brynn's designed screen is approved; swap its body then.
   if (isSignedOut(state)) {
     return (
       <>

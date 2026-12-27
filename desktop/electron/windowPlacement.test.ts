@@ -7,6 +7,7 @@ import {
   DEFAULT_WINDOW_HEIGHT,
   DEFAULT_WINDOW_WIDTH,
   capturePlacement,
+  filledWorkArea,
   launchFrame,
   parseWindowPlacement,
   readWindowPlacement,
@@ -112,6 +113,11 @@ test("a zoomed window dragged to another monitor is saved on that monitor", () =
   const frame = launchFrame(placement, [laptop, external]);
   assert.equal(frame.x, external.workArea.x);
   assert.equal(frame.maximized, true);
+});
+
+test("filling the screen uses the work area, not the full display", () => {
+  assert.deepEqual(filledWorkArea(laptop.workArea), laptop.workArea);
+  assert.notEqual(filledWorkArea(laptop.workArea).height, laptop.bounds.height);
 });
 
 test("prefs.json keeps the window and the other keys", () => {

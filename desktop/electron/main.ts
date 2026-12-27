@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, type IpcMainInvokeEvent, type NativeImage, type WebContents } from "electron";
+import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, type NativeImage, type WebContents } from "electron";
 import fs from "node:fs";
 import os from "node:os";
 import { AttachmentFileDragStore, decodeAttachmentDataURL } from "./attachmentFileDrag.js";
@@ -14,6 +14,7 @@ import { pathToFileURL } from "node:url";
 import { preferHybridTlsKeyExchange } from "./tlsHybrid.js";
 import { appIconPersists, applyDockIcon, applyDockIconAtLaunch, deviceIsDark, isAppIconStyle, loadAppIcon, setAppIconStyle } from "./appIcon.js";
 import { appIconArg } from "./appIconChoice.js";
+import { chromiumDataFolder, DEV_BUILD_ARG, isDevBuild } from "./devBuild.js";
 import {
   appUpdateInfo,
   bindAppUpdater,
@@ -187,19 +188,23 @@ import { createPosthogBatcher, purgePosthogQueue, sanitizeAnalyticsEvent, type P
 import { clearUsageCounters, countUsage, flushUsageStats, USAGE_PLUGINS, type UsageStatsDeps } from "./usageStats.js";
 import {
   capturePlacement,
+  filledWorkArea,
   launchFrame,
   readWindowPlacement,
   writeWindowPlacement,
   type DisplayBox,
 } from "./windowPlacement.js";
 import type { MailWatchPrefs } from "./mailWatch.js";
-import { groupMenuItems, sanitizeMenuItems, type MenuGroup } from "./shortcutPrefs.js";
+import { EMPTY_SHORTCUT_PREFS, groupMenuItems, sanitizeMenuItems, type MenuGroup } from "./shortcutPrefs.js";
 import type { UnsubscribePayload } from "./unsubscribeRuntime.js";
 import type { FetchAttachmentPayload, GmailDraftSave, ScheduleMailPayload, SendMailPayload, SendReactionPayload } from "./types.js";
 
 const APP_NAME = "z8l";
 app.setName(APP_NAME);
 app.setAboutPanelOptions({ applicationName: APP_NAME });
+if (isDevBuild({ isPackaged: app.isPackaged, defaultApp: process.defaultApp })) {
+  app.setPath("userData", path.join(app.getPath("appData"), chromiumDataFolder(true)));
+}
 if (process.platform === "win32") app.setAppUserModelId("app.z8l.desktop");
 process.title = APP_NAME;
 if (process.argv.includes("--mailwatch") && process.platform === "darwin") {
@@ -256,7 +261,22 @@ function chromeBackground() {
   return nativeTheme.shouldUseDarkColors ? "#09090A" : "#F4F2ED";
 }
 
-function windowFrom(event: IpcMainInvokeEvent) {
+/** Match the window chrome to the saved appearance before the first paint. Default is dark. */
+function applySavedTheme() {
+  try {
+    const value = prefsStore.loadUiSettingsRaw()["z8l-theme"];
+    nativeTheme.themeSource = value === "light" || value === "system" || value === "dark" ? value : "dark";
+  } catch {
+    nativeTheme.themeSource = "dark";
+  }
+}
+
+function showMainWindowWhenReady(win: BrowserWindow) {
+  if (win.isDestroyed() || win.isVisible()) return;
+  win.show();
+}
+
+function windowFrom(event: { sender: WebContents }) {
   return BrowserWindow.fromWebContents(event.sender);
 }
 
@@ -326,7 +346,10 @@ function rendererWebPreferences() {
     nodeIntegration: false,
     sandbox: true,
     // Settings draws the saved app icon choice on first paint from this.
-    additionalArguments: [appIconArg(prefsStore.load().appIcon)],
+    additionalArguments: [
+      appIconArg(prefsStore.load().appIcon),
+      ...(isDevBuild({ isPackaged: app.isPackaged, defaultApp: process.defaultApp }) ? [DEV_BUILD_ARG] : []),
+    ],
     scrollBounce: true,
     spellcheck: true,
   };
@@ -367,6 +390,64 @@ function loadRenderer(win: BrowserWindow, search?: Record<string, string>) {
     return;
   }
   void win.loadFile(path.join(desktopRoot, "dist/index.html"), search ? { query: search } : undefined);
+}
+
+const rendererLoadRetries = new WeakMap<BrowserWindow, number>();
+
+/** Reload the mailbox window after settings import, and recover if that load fails. */
+function reloadRenderer(win: BrowserWindow) {
+  if (win.isDestroyed()) return;
+  rendererLoadRetries.set(win, 0);
+  loadRenderer(win);
+}
+
+function reloadRendererAndWait(win: BrowserWindow): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (win.isDestroyed()) return Promise.resolve({ ok: false, error: "Could not reload." });
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: { ok: true } | { ok: false; error: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      win.webContents.removeListener("did-finish-load", onOk);
+      resolve(result);
+    };
+    const onOk = () => {
+      if (rendererLoadedApp(win)) finish({ ok: true });
+    };
+    const timer = setTimeout(() => {
+      finish(rendererLoadedApp(win) ? { ok: true } : { ok: false, error: "Could not reload." });
+    }, 8_000);
+    win.webContents.on("did-finish-load", onOk);
+    reloadRenderer(win);
+  });
+}
+
+function retryRendererLoad(win: BrowserWindow) {
+  if (win.isDestroyed()) return;
+  const attempt = (rendererLoadRetries.get(win) ?? 0) + 1;
+  if (attempt > 8) return;
+  rendererLoadRetries.set(win, attempt);
+  setTimeout(() => {
+    if (!win.isDestroyed()) loadRenderer(win);
+  }, Math.min(1_000, 150 * attempt));
+}
+
+function rendererLoadedApp(win: BrowserWindow): boolean {
+  if (win.isDestroyed()) return false;
+  const url = win.webContents.getURL();
+  if (devUrl) return url.startsWith(devUrl);
+  return url.startsWith("file:");
+}
+
+async function rendererReachable(): Promise<boolean> {
+  if (!devUrl) return true;
+  try {
+    const res = await fetch(devUrl, { method: "GET" });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 /** The mailbox window. Thread pop-outs are separate and never take banner opens. */
@@ -433,6 +514,15 @@ function currentDisplays(): DisplayBox[] {
     bounds: display.bounds,
     workArea: display.workArea,
   }));
+}
+
+/** Grow the welcome window to the usable screen. Stays a normal window, not fullscreen or zoom. */
+function fillMainWindowToWorkArea() {
+  const win = liveMainWindow();
+  if (!win || win.isDestroyed() || win.isFullScreen()) return;
+  if (win.isMaximized()) win.unmaximize();
+  const display = screen.getDisplayMatching(win.getBounds());
+  win.setBounds(filledWorkArea(display.workArea), true);
 }
 
 function saveMainWindowPlacement() {
@@ -751,7 +841,10 @@ function createWindow() {
   mainWindow = win;
   if (frame.fullscreen) win.setFullScreen(true);
   else if (frame.maximized) win.maximize();
-  win.once("ready-to-show", () => win.show());
+  win.once("ready-to-show", () => {
+    win.setBackgroundColor(chromeBackground());
+    showMainWindowWhenReady(win);
+  });
   // A load or reload drops the renderer's listeners. It says when it is listening again.
   // Only a main-frame document load counts; email iframes and in-page navigations do not.
   win.webContents.on("did-start-navigation", (details) => {
@@ -781,8 +874,13 @@ function createWindow() {
   attachHistorySwipe(win);
   attachEditorKeyBridge(win);
 
-  win.webContents.once("did-fail-load", () => {
-    if (!win.isDestroyed() && !win.isVisible()) win.show();
+  win.webContents.on("did-fail-load", (_event, code, _desc, _url, isMainFrame) => {
+    if (!isMainFrame || win.isDestroyed() || code === -3) return;
+    if (!win.isVisible()) win.show();
+    retryRendererLoad(win);
+  });
+  win.webContents.on("did-finish-load", () => {
+    if (rendererLoadedApp(win)) rendererLoadRetries.set(win, 0);
   });
   loadRenderer(win);
 }
@@ -1562,23 +1660,15 @@ function registerIpc() {
     if (picked.canceled || !filePath) return { ok: false, canceled: true };
     try {
       const archive = parseSettingsArchive(fs.readFileSync(filePath, "utf8"));
-      const confirm = win
-        ? await dialog.showMessageBox(win, {
-            type: "question",
-            buttons: ["Cancel", "Import"],
-            defaultId: 1,
-            cancelId: 0,
-            message: "Replace settings on this Mac?",
-            detail: "Appearance, shortcuts, signatures, and other preferences will match the file. Sign-in stays as it is.",
-          })
-        : await dialog.showMessageBox({
-            type: "question",
-            buttons: ["Cancel", "Import"],
-            defaultId: 1,
-            cancelId: 0,
-            message: "Replace settings on this Mac?",
-            detail: "Appearance, shortcuts, signatures, and other preferences will match the file. Sign-in stays as it is.",
-          });
+      const confirmOptions = {
+        type: "question" as const,
+        buttons: ["Cancel", "Import"],
+        defaultId: 1,
+        cancelId: 0,
+        message: "Import these settings?",
+        detail: "Your current settings will be replaced. You'll stay signed in.",
+      };
+      const confirm = win ? await dialog.showMessageBox(win, confirmOptions) : await dialog.showMessageBox(confirmOptions);
       if (confirm.response !== 1) return { ok: false, canceled: true };
       prefsStore.save({ uiSettings: archive.uiSettings, appIcon: archive.appIcon });
       if (archive.shortcuts) prefsStore.saveShortcuts(archive.shortcuts);
@@ -1589,6 +1679,33 @@ function registerIpc() {
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : "Could not import settings." };
     }
+  });
+  ipcMain.handle("z8l:reset-settings", async (event) => {
+    const win = windowFrom(event);
+    const confirmOptions = {
+      type: "question" as const,
+      buttons: ["Cancel", "Reset"],
+      defaultId: 1,
+      cancelId: 0,
+      message: "Reset settings",
+      detail: "You'll stay signed in.",
+    };
+    const confirm = win ? await dialog.showMessageBox(win, confirmOptions) : await dialog.showMessageBox(confirmOptions);
+    if (confirm.response !== 1) return { ok: false, canceled: true };
+    try {
+      prefsStore.save({ uiSettings: {}, appIcon: "system", downloadDir: null });
+      prefsStore.saveShortcuts(EMPTY_SHORTCUT_PREFS);
+      setAppIconStyle("system");
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Could not reset settings." };
+    }
+  });
+  ipcMain.handle("z8l:reload-app", async (event) => {
+    const win = windowFrom(event) ?? liveMainWindow();
+    if (!win) return { ok: false, error: "Could not reload." };
+    if (!(await rendererReachable())) return { ok: false, error: "Could not reload." };
+    return reloadRendererAndWait(win);
   });
   ipcMain.handle("z8l:ui-settings", () => prefsStore.loadUiSettings());
   ipcMain.handle("z8l:set-ui-settings", (_event, settings: unknown, rev: unknown) =>
@@ -1631,7 +1748,11 @@ function registerIpc() {
     remote: apnsRegistered(),
   }));
   ipcMain.on("z8l:renderer-ready", (event) => {
-    if (event.sender === liveMainWindow()?.webContents) notificationOpens.markRendererReady();
+    if (event.sender === liveMainWindow()?.webContents) {
+      notificationOpens.markRendererReady();
+      const win = liveMainWindow();
+      if (win) showMainWindowWhenReady(win);
+    }
   });
   ipcMain.on("z8l:opened-conversation", (event, id: unknown) => {
     if (event.sender === liveMainWindow()?.webContents && typeof id === "string") notificationOpens.acknowledge(id);
@@ -1896,6 +2017,7 @@ app.whenReady().then(() => {
   // Same image as the pre-ready call, so no visible change; covers the case
   // where macOS ignored the Dock update before launch finished.
   applyDockIcon(undefined, { force: true });
+  applySavedTheme();
   writeAppPresence();
   syncMailWatchAgent(readMailWatchPrefs().enabled);
   preloadFileDragIcons(path.join(app.getPath("temp"), "z8l-drag-icons"));
@@ -1925,6 +2047,7 @@ app.whenReady().then(() => {
   setContactNotesPath(contactNotesPath);
   migratePluginSecrets();
   registerIpc();
+  syncWorker.onGoogleConnected = () => fillMainWindowToWorkArea();
   startTelemetry();
   primeNotificationCenter();
   primeScheduledNotifications(notificationActivationPath(), () => {

@@ -1,12 +1,10 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { Calendar, Check, ChevronDown, CircleUser } from "lucide-react";
-import { spacesActions, useSpaces } from "../spaces/spacesStore";
-import "./spaces/spaces.css";
-import { stepPersonItem } from "../personPopoverNav";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { createPortal } from "react-dom";
+import { CircleUser } from "lucide-react";
+import { spacesActions } from "../spaces/spacesStore";
 import { patchAppPrefs, useAppPrefs } from "../appPrefs";
 import { desktopAPI } from "../desktopApi";
 import { DriveFolderPickDialog } from "./DriveFolderBrowser";
-import { CalendarMark, DriveMark, GmailMark } from "./DriveMark";
 import { missingGoogleClientMessage } from "../oauthSetupCopy";
 import { actions, type AppState } from "../store";
 import { settingsFindId } from "../settingsKeyboard";
@@ -17,7 +15,6 @@ import { EmptyState } from "./EmptyState";
 import { SettingsBackfill } from "./SettingsBackfill";
 import { DownloadFolderSetting, LocalSearchSetting } from "./SettingsGeneral";
 import { SettingsTransfer } from "./SettingsTransfer";
-import { InfoTip } from "./InfoTip";
 import { SettingsMailbox } from "./SettingsMailbox";
 import {
   ACCOUNT_PREVIEW_SCOPES,
@@ -25,8 +22,32 @@ import {
   accountPermissionSummary,
   type AccountPermissionId,
 } from "../accountPermissions";
+import statusDot from "../assets/account/status-dot.svg";
+import refreshIcon from "../assets/account/refresh.svg";
+import checkIcon from "../assets/account/check.svg";
+import gmailIcon from "../assets/account/gmail.svg";
+import filtersIcon from "../assets/account/filters.svg";
+import contactsIcon from "../assets/account/contacts.svg";
+import calendarIcon from "../assets/account/calendar.svg";
+import driveIcon from "../assets/account/drive.svg";
+import folderIcon from "../assets/account/folder.svg";
+import folderIconDark from "../assets/account/folder-dark.svg";
+import chevronIcon from "../assets/account/chevron.svg";
+import chevronIconDark from "../assets/account/chevron-dark.svg";
+import menuCheckIcon from "../assets/account/menu-check.svg";
+import menuCheckIconDark from "../assets/account/menu-check-dark.svg";
 
 type AccountAction = "connect" | "cancel" | "disconnect" | "resync";
+
+const PERMISSION_ICONS: Record<AccountPermissionId, string> = {
+  mail: gmailIcon,
+  filters: filtersIcon,
+  contacts: contactsIcon,
+  calendar: calendarIcon,
+  drive: driveIcon,
+};
+
+const GOOGLE_PERMISSIONS_URL = "https://myaccount.google.com/permissions";
 
 function googleAccountPerson(state: AppState, google: NonNullable<AppState["google"]>) {
   const account =
@@ -87,7 +108,7 @@ export function SettingsAccounts({ state }: { state: AppState }) {
       | AccountAction
       | undefined;
     const current = currentId ? actionIds.indexOf(currentId) : -1;
-    focusAction(actionIds[stepPersonItem(actionIds.length, current, event.key)]);
+    focusAction(actionIds[stepAccountAction(actionIds.length, current, event.key)]);
   };
 
   const bindAction = (id: AccountAction) => ({
@@ -98,32 +119,6 @@ export function SettingsAccounts({ state }: { state: AppState }) {
     },
     onFocus: () => setFocused(id),
   });
-
-  const tone = preview
-    ? "off"
-    : signing
-      ? "partial"
-      : google
-        ? state.syncLabel
-          ? "partial"
-          : "connected"
-        : state.electron && !state.oauthConfigured
-          ? "partial"
-          : "off";
-  const statusLabel = preview
-    ? "Preview"
-    : signing
-      ? "Connecting"
-      : google
-        ? state.syncLabel
-          ? "Syncing"
-          : "Connected"
-        : state.electron && !state.oauthConfigured
-          ? "Setup"
-          : "Off";
-  const googleInfo = !preview && !state.electron
-    ? "Tokens stay in the OS keychain. Sign-in and sync need the desktop app."
-    : "Tokens stay in the OS keychain.";
 
   return (
     <div
@@ -136,26 +131,17 @@ export function SettingsAccounts({ state }: { state: AppState }) {
         setFocused(null);
       }}
     >
-      <header className="settings-header">
+      <header className="settings-header account-page-header">
         <div>
           <h2>Account</h2>
         </div>
       </header>
       <div className="settings-body settings-accounts-body">
-        <section className={preview || google ? "account-settings-well sp-account" : "account-settings-well"} data-settings-find={settingsFindId("Google")}>
-            {preview || google ? null : <div className="account-settings-section-head is-split">
-              <div>
-                <h3 className="account-settings-kicker">
-                  Google
-                  <InfoTip text={googleInfo} />
-                </h3>
-              </div>
-              <span className={`account-status-chip is-${tone}`}>{statusLabel}</span>
-            </div>}
-
-            {preview || google ? (
-              <GoogleAccountCard state={state} focused={focused} bindAction={bindAction} />
-            ) : signing ? (
+        {preview || google ? (
+          <GoogleAccountCard state={state} focused={focused} bindAction={bindAction} />
+        ) : (
+          <section className="account-settings-well" data-settings-find={settingsFindId("Google")}>
+            {signing ? (
               <div className={focused === "cancel" ? "account-identity is-selected" : "account-identity"}>
                 <span className="account-mark" aria-hidden>
                   <CircleUser size={18} strokeWidth={1.6} />
@@ -184,18 +170,20 @@ export function SettingsAccounts({ state }: { state: AppState }) {
                 }
               />
             )}
+          </section>
+        )}
 
-            {state.authError ? (
-              <p className="status-callout is-danger" role="alert">
-                {state.authError}
-              </p>
-            ) : null}
-            {!state.authError && state.electron && !state.oauthConfigured && !preview ? (
-              <p className="status-callout is-danger" role="alert">
-                {missingGoogleClientMessage()}
-              </p>
-            ) : null}
-        </section>
+        {state.authError ? (
+          <p className="status-callout is-danger" role="alert">
+            {state.authError}
+          </p>
+        ) : null}
+        {!state.authError && state.electron && !state.oauthConfigured && !preview ? (
+          <p className="status-callout is-danger" role="alert">
+            {missingGoogleClientMessage()}
+          </p>
+        ) : null}
+
         {google && !preview ? <SettingsBackfill state={state} /> : null}
         {google && !preview ? <SettingsMailbox /> : null}
         <LocalSearchSetting />
@@ -204,6 +192,13 @@ export function SettingsAccounts({ state }: { state: AppState }) {
       </div>
     </div>
   );
+}
+
+function stepAccountAction(length: number, current: number, key: string): number {
+  if (key === "Home") return 0;
+  if (key === "End") return length - 1;
+  if (key === "ArrowUp") return current <= 0 ? length - 1 : current - 1;
+  return current < 0 || current >= length - 1 ? 0 : current + 1;
 }
 
 type BindAction = (id: AccountAction) => {
@@ -216,16 +211,6 @@ function signedInLabel(state: AppState): string {
   return state.google?.displayName || state.account?.displayName || "";
 }
 
-/** State only (sync progress / missing filter access); what Gmail does lives in its InfoTip. */
-function gmailStateLabel(state: AppState, filtersGranted: boolean): string {
-  return [state.syncLabel, filtersGranted ? null : "filters need access"].filter(Boolean).join(" · ");
-}
-
-/**
- * Settings › Account (Figma S7b). Strictly one Google account: the identity row, Gmail, and an
- * incremental "Add Google Calendar" row that asks for calendar.events on that same account (or
- * upgrades a calendar.readonly grant so invite RSVPs work).
- */
 function GoogleAccountCard({
   state,
   focused,
@@ -236,17 +221,20 @@ function GoogleAccountCard({
   bindAction: BindAction;
 }) {
   const preview = state.uiPreview;
-  const calendar = useSpaces((s) => s.calendar);
   const google = state.google;
   const person = google
     ? googleAccountPerson(state, google)
     : { name: "Preview account", email: "preview@z8l.local", initials: "PA", color: "green" as const };
   const email = google?.email ?? person.email;
+  const name = preview ? "Preview account" : signedInLabel(state) || email;
   const [scopes, setScopes] = useState<string[]>(preview ? [...ACCOUNT_PREVIEW_SCOPES] : []);
   const [scopesTick, setScopesTick] = useState(0);
+  const [busy, setBusy] = useState<AccountPermissionId | "all" | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const permissions = accountPermissionRows(scopes);
-  const filtersGranted = permissions.find((row) => row.id === "filters")?.granted === true;
+  const missing = permissions.filter((row) => !row.granted && row.id !== "mail");
   const reloadScopes = () => setScopesTick((tick) => tick + 1);
+  const status = preview ? "Preview" : state.syncLabel ? "Syncing" : "Synced";
 
   useEffect(() => {
     if (preview) {
@@ -272,167 +260,335 @@ function GoogleAccountCard({
     };
   }, [preview, email, scopesTick]);
 
+  const allow = async (id: AccountPermissionId, nested = false) => {
+    if (preview || (busy && !nested)) return false;
+    if (!nested) setBusy(id);
+    setError(null);
+    try {
+      if (id === "filters") {
+        const result = await desktopAPI()?.grantGmailSettings?.();
+        if (result && !result.ok) {
+          setError(result.error);
+          return false;
+        }
+      } else if (id === "calendar") {
+        await spacesActions.grantCalendar();
+      } else if (id === "drive") {
+        const created = await desktopAPI()?.driveEnsureFolder?.("z8l");
+        if (!created) {
+          setError("Drive needs the desktop app.");
+          return false;
+        }
+        if (!created.ok) {
+          setError(created.error);
+          return false;
+        }
+        patchAppPrefs({ driveFolder: { id: created.id, name: created.name } });
+      } else if (id === "contacts" || id === "mail") {
+        await actions().connectGoogle();
+      }
+      reloadScopes();
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Google did not grant that permission.");
+      return false;
+    } finally {
+      if (!nested) setBusy(null);
+    }
+  };
+
+  const allowAll = async () => {
+    if (preview || busy || !missing.length) return;
+    setBusy("all");
+    setError(null);
+    try {
+      for (const row of missing) {
+        const ok = await allow(row.id, true);
+        if (!ok) break;
+      }
+    } finally {
+      setBusy(null);
+      reloadScopes();
+    }
+  };
+
   return (
-    <>
-      <div className="sp-acc-head">
-        <span className="sp-t-section sp-grow">Google account</span>
-      </div>
-      <div className="sp-acc-card">
-        <div className={focused === "disconnect" ? "sp-acc-id is-selected" : "sp-acc-id"}>
-          <Avatar person={person} size={32} />
-          <div className="sp-acc-copy">
-            <span className="sp-t-settings-row sp-trunc">{email}</span>
-            {preview || signedInLabel(state) ? (
-              <span className="sp-t-hint sp-c2 sp-trunc">{preview ? "UI preview · sample mail on this machine · sign-in off" : signedInLabel(state)}</span>
-            ) : null}
-          </div>
-          {google && !preview ? (
-            <>
-              <button
-                className="sp-btn is-ghost"
-                type="button"
-                {...bindAction("resync")}
-                disabled={Boolean(state.syncLabel)}
-                title={state.syncLabel || "Pull new mail from Gmail"}
-                onClick={() => void actions().resync()}
-              >
-                {state.syncLabel ? "Syncing" : "Resync"}
-              </button>
-              <button className="sp-btn is-ghost" type="button" {...bindAction("disconnect")} onClick={() => void actions().disconnectGoogle()}>
-                Sign out
-              </button>
-            </>
-          ) : null}
-        </div>
-        <div className="sp-acc-sep" />
-        <div className="sp-acc-perm">
-          <GmailMark size={20} />
-          <div className="sp-acc-copy">
-            <span className="sp-acc-title">
-              <span className="sp-t-settings-row">Gmail</span>
-              <InfoTip text="Reads, sends, and syncs mail. Tokens stay in the OS keychain." />
-            </span>
-            {gmailStateLabel(state, preview || filtersGranted) ? (
-              <span className="sp-t-hint sp-c2">{gmailStateLabel(state, preview || filtersGranted)}</span>
-            ) : null}
-          </div>
-          <span className="sp-acc-chip">
-            <Check aria-hidden />
-            <span className="sp-t-chip-meta">Connected</span>
+    <div className="account-page" data-settings-find={settingsFindId("Google")}>
+      <div className="account-profile">
+        <div className="account-profile-id">
+          <Avatar person={person} size={30} />
+          <span className="account-profile-name">{name}</span>
+          <span className="account-profile-email">{email}</span>
+          <span className="account-profile-sep" aria-hidden>
+            ·
           </span>
+          <img className="account-status-dot" src={statusDot} width={5} height={5} alt="" />
+          <span className="account-profile-status">{status}</span>
         </div>
-        <div className="sp-acc-sep" />
-        <div className="sp-acc-perm">
-          <CalendarMark size={20} />
-          <div className="sp-acc-copy">
-            <span className="sp-acc-title">
-              <span className="sp-t-settings-row">Google Calendar</span>
-              <InfoTip text="Reads events and RSVPs to invites. Nothing else changes." />
-            </span>
-          </div>
-          {calendar.granted && calendar.rsvp ? (
-            <span className="sp-acc-chip">
-              <Check aria-hidden />
-              <span className="sp-t-chip-meta">Connected</span>
-            </span>
-          ) : (
-            <button className="sp-btn is-primary" type="button" disabled={calendar.pending} onClick={() => void spacesActions.grantCalendar()}>
-              <Calendar aria-hidden />
-              {calendar.pending ? "Waiting on Google…" : calendar.granted ? "Allow RSVP" : "Add Google Calendar"}
+        {google && !preview ? (
+          <div className="account-profile-actions">
+            <button
+              className={focused === "resync" ? "account-resync is-selected" : "account-resync"}
+              type="button"
+              {...bindAction("resync")}
+              disabled={Boolean(state.syncLabel)}
+              onClick={() => void actions().resync()}
+            >
+              <img src={refreshIcon} width={11} height={11} alt="" />
+              {state.syncLabel ? "Syncing" : "Resync"}
             </button>
-          )}
-        </div>
-        <DriveAccountRow />
-        <AccountPermissions
-          preview={preview}
-          rows={permissions}
-          onGranted={reloadScopes}
-        />
+            <button
+              className={focused === "disconnect" ? "account-signout is-selected" : "account-signout"}
+              type="button"
+              {...bindAction("disconnect")}
+              onClick={() => void actions().disconnectGoogle()}
+            >
+              Sign out
+            </button>
+          </div>
+        ) : null}
       </div>
-      {calendar.error ? (
+
+      <section className="account-perms" data-settings-find={settingsFindId("Permissions")}>
+        <div className="account-perms-head">
+          <span>Google permissions</span>
+          <div className="account-perms-meta">
+            <span>{accountPermissionSummary(permissions)}</span>
+            {missing.length ? (
+              <>
+                <span aria-hidden>·</span>
+                <button className="account-allow-all" type="button" disabled={preview || busy !== null} onClick={() => void allowAll()}>
+                  {busy === "all" ? "Waiting" : "Allow all"}
+                </button>
+              </>
+            ) : null}
+          </div>
+        </div>
+        <ul className="account-perms-list">
+          {permissions.map((row) => (
+            <li key={row.id} className={row.granted ? "account-perm" : "account-perm is-missing"}>
+              <span className="account-perm-icon">
+                <img src={PERMISSION_ICONS[row.id]} width={14} height={14} alt="" />
+              </span>
+              <span className="account-perm-title">{row.title}</span>
+              <span className="account-perm-detail">{row.detail}</span>
+              {row.granted ? (
+                <span className="account-perm-allowed">
+                  <img src={checkIcon} width={13} height={13} alt="" />
+                  Allowed
+                </span>
+              ) : (
+                <button
+                  className="account-allow"
+                  type="button"
+                  disabled={preview || busy !== null}
+                  onClick={() => void allow(row.id)}
+                >
+                  {busy === row.id ? "Waiting" : "Allow"}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+        {permissions.find((row) => row.id === "drive")?.granted ? <DriveFolderSetting preview={preview} /> : null}
+      </section>
+
+      <p className="account-revoke">
+        Manage or remove z8l's access in{" "}
+        <a href={GOOGLE_PERMISSIONS_URL} target="_blank" rel="noreferrer">
+          Google Account ↗
+        </a>
+      </p>
+
+      {error ? (
         <p className="status-callout is-danger" role="alert">
-          {calendar.error}
+          {error}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+function AccountThemeIcon({
+  light,
+  dark,
+  width,
+  height,
+}: {
+  light: string;
+  dark: string;
+  width: number;
+  height: number;
+}) {
+  return (
+    <>
+      <img className="account-theme-icon-light" src={light} width={width} height={height} alt="" />
+      <img className="account-theme-icon-dark" src={dark} width={width} height={height} alt="" />
     </>
   );
 }
 
-function DriveAccountRow() {
+function driveSaveLabel(folder: { name: string } | null, preview: boolean) {
+  if (folder) return `My Drive / ${folder.name}`;
+  return preview ? "My Drive / z8l" : "Choose a folder";
+}
+
+function DriveFolderSetting({ preview }: { preview: boolean }) {
   const prefs = useAppPrefs();
   const api = desktopAPI();
-  const ready = Boolean(api?.driveUpload);
+  const ready = Boolean(api?.driveUpload) || preview;
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [menuBox, setMenuBox] = useState<{ top: number; right: number } | null>(null);
   const [picking, setPicking] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const connect = async () => {
-    if (!api?.driveEnsureFolder || busy) return;
-    setBusy(true);
-    setError(null);
-    const created = await api.driveEnsureFolder("z8l");
-    setBusy(false);
-    if (!created.ok) {
-      setError(created.error);
-      return;
-    }
-    patchAppPrefs({ driveFolder: { id: created.id, name: created.name } });
-  };
-  const choose = (folder: { id: string; name: string }) => {
-    patchAppPrefs({ driveFolder: folder });
+  const folder = prefs.driveFolder ?? (preview ? { id: "preview", name: "z8l" } : null);
+  const label = driveSaveLabel(folder, preview);
+  const ask = prefs.driveFolderMode === "ask";
+
+  useEffect(() => {
+    if (preview || prefs.driveFolder) return;
+    const ensure = desktopAPI()?.driveEnsureFolder;
+    if (!ensure) return;
+    let canceled = false;
+    void ensure("z8l").then((created) => {
+      if (canceled) return;
+      if (!created.ok) {
+        setError(created.error);
+        return;
+      }
+      patchAppPrefs({ driveFolder: { id: created.id, name: created.name } });
+    });
+    return () => {
+      canceled = true;
+    };
+  }, [preview, prefs.driveFolder]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const trigger = triggerRef.current;
+      if (!trigger) return;
+      const box = trigger.getBoundingClientRect();
+      setMenuBox({ top: box.bottom + 4, right: window.innerWidth - box.right });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      triggerRef.current?.focus();
+    };
+    window.addEventListener("pointerdown", onPointer, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointer, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+
+  const choose = (next: { id: string; name: string }) => {
+    if (!preview) patchAppPrefs({ driveFolder: next, driveFolderMode: "always" });
     setPicking(false);
+    setOpen(false);
     setError(null);
   };
+
+  if (!ready) return <p className="account-drive-note">Restart z8l to enable Drive.</p>;
+
   return (
     <>
-      <div className="sp-acc-sep" />
-      <div className="sp-acc-perm">
-        <DriveMark size={20} />
-        <div className="sp-acc-copy">
-          <span className="sp-acc-title">
-            <span className="sp-t-settings-row">Google Drive</span>
-            <InfoTip text="Uploads thread files to a Drive folder you choose." />
-          </span>
-          {prefs.driveFolder ? <span className="sp-t-hint sp-c2">{`My Drive / ${prefs.driveFolder.name}`}</span> : null}
-        </div>
-        {prefs.driveFolder ? (
-          <span className="sp-acc-chip">
-            <Check aria-hidden />
-            <span className="sp-t-chip-meta">Connected</span>
-          </span>
-        ) : (
-          <button className="sp-btn is-primary" type="button" disabled={!ready || busy} onClick={() => void connect()}>
-            {busy ? "Waiting on Google…" : "Add Google Drive"}
-          </button>
-        )}
+      <div className="account-drive-save">
+        <span>Save to</span>
+        <button
+          ref={triggerRef}
+          className={open ? "account-drive-trigger is-open" : "account-drive-trigger"}
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <AccountThemeIcon light={folderIcon} dark={folderIconDark} width={13} height={13} />
+          <span>{label}</span>
+          <AccountThemeIcon light={chevronIcon} dark={chevronIconDark} width={12} height={12} />
+        </button>
+        {open && menuBox
+          ? createPortal(
+              <div
+                ref={menuRef}
+                className="account-drive-menu"
+                role="menu"
+                style={{ top: menuBox.top, right: menuBox.right }}
+              >
+                {folder ? (
+                  <button
+                    className={ask ? "account-drive-menu-item" : "account-drive-menu-item is-on"}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={!ask}
+                    onClick={() => {
+                      if (!preview) patchAppPrefs({ driveFolderMode: "always" });
+                      setOpen(false);
+                    }}
+                  >
+                    <span className="account-drive-menu-check">
+                      {ask ? null : <AccountThemeIcon light={menuCheckIcon} dark={menuCheckIconDark} width={12} height={12} />}
+                    </span>
+                    <span className="account-drive-menu-path">{label}</span>
+                  </button>
+                ) : null}
+                <button
+                  className="account-drive-menu-item"
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpen(false);
+                    setPicking(true);
+                  }}
+                >
+                  <span className="account-drive-menu-check" />
+                  Choose another folder…
+                </button>
+                <div className="account-drive-menu-rule" />
+                <button
+                  className={ask ? "account-drive-menu-item is-on" : "account-drive-menu-item"}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={ask}
+                  onClick={() => {
+                    if (!preview) patchAppPrefs({ driveFolderMode: "ask" });
+                    setOpen(false);
+                  }}
+                >
+                  <span className="account-drive-menu-check">
+                    {ask ? <AccountThemeIcon light={menuCheckIcon} dark={menuCheckIconDark} width={12} height={12} /> : null}
+                  </span>
+                  Ask me every time
+                </button>
+              </div>,
+              document.body,
+            )
+          : null}
+        {picking ? <DriveFolderPickDialog onUse={choose} onClose={() => setPicking(false)} /> : null}
       </div>
-      {ready ? (
-        <div className="sp-acc-drive-tools">
-          <div className="sp-acc-drive-mode" role="group" aria-label="Drive folder">
-            <button
-              type="button"
-              className={prefs.driveFolderMode === "always" ? "is-active" : ""}
-              aria-pressed={prefs.driveFolderMode === "always"}
-              onClick={() => patchAppPrefs({ driveFolderMode: "always" })}
-            >
-              Always
-            </button>
-            <button
-              type="button"
-              className={prefs.driveFolderMode === "ask" ? "is-active" : ""}
-              aria-pressed={prefs.driveFolderMode === "ask"}
-              onClick={() => patchAppPrefs({ driveFolderMode: "ask" })}
-            >
-              Ask every time
-            </button>
-          </div>
-          <button className="sp-acc-drive-choose" type="button" disabled={busy} onClick={() => setPicking(true)}>
-            Choose folder
-          </button>
-        </div>
-      ) : (
-        <p className="sp-t-hint sp-c2 sp-acc-drive-note">Restart z8l to enable Drive.</p>
-      )}
-      {picking ? <DriveFolderPickDialog onUse={choose} onClose={() => setPicking(false)} /> : null}
       {error ? (
         <p className="status-callout is-danger" role="alert">
           {error}
@@ -441,101 +597,3 @@ function DriveAccountRow() {
     </>
   );
 }
-
-function AccountPermissions({
-  preview,
-  rows,
-  onGranted,
-}: {
-  preview: boolean;
-  rows: ReturnType<typeof accountPermissionRows>;
-  onGranted: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState<AccountPermissionId | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const summary = accountPermissionSummary(rows);
-
-  const allow = async (id: AccountPermissionId) => {
-    if (preview || busy) return;
-    setBusy(id);
-    setError(null);
-    try {
-      if (id === "filters") {
-        const result = await desktopAPI()?.grantGmailSettings?.();
-        if (result && !result.ok) setError(result.error);
-        else onGranted();
-      } else if (id === "calendar") {
-        await spacesActions.grantCalendar();
-        onGranted();
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Google did not grant that permission.");
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  return (
-    <div className="sp-acc-perms-block" data-settings-find={settingsFindId("Permissions")}>
-      <div className="sp-acc-sep" />
-      <button
-        type="button"
-        className={open ? "sp-acc-perms-toggle is-open" : "sp-acc-perms-toggle"}
-        aria-expanded={open}
-        aria-controls="account-permissions"
-        onClick={() => {
-          setOpen((on) => {
-            if (!on) onGranted();
-            return !on;
-          });
-        }}
-      >
-        <span className="sp-acc-copy">
-          <span className="sp-t-settings-row">Permissions</span>
-          <span className="sp-t-hint sp-c2">{summary}</span>
-        </span>
-        <ChevronDown className="sp-acc-perms-chevron" aria-hidden />
-      </button>
-      <div id="account-permissions" className={open ? "sp-acc-perms is-open" : "sp-acc-perms"} aria-hidden={!open}>
-        <div className="sp-acc-perms-clip">
-          <ul className="sp-acc-perms-list">
-            {rows.map((row) => (
-              <li key={row.id} className="sp-acc-perm-row">
-                <div className="sp-acc-copy">
-                  <span className="sp-t-settings-row">{row.title}</span>
-                  <span className="sp-t-hint sp-c2">{row.detail}</span>
-                </div>
-                {row.granted ? (
-                  <span className="sp-acc-chip">
-                    <Check aria-hidden />
-                    <span className="sp-t-chip-meta">Granted</span>
-                  </span>
-                ) : row.id === "filters" || row.id === "calendar" ? (
-                  <button
-                    className="sp-btn is-primary"
-                    type="button"
-                    disabled={preview || busy !== null}
-                    onClick={() => void allow(row.id)}
-                  >
-                    {busy === row.id ? "Waiting on Google…" : "Allow"}
-                  </button>
-                ) : (
-                  <span className="sp-acc-chip is-off">
-                    <span className="sp-t-chip-meta">Not granted</span>
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-          {error ? (
-            <p className="status-callout is-danger" role="alert">
-              {error}
-            </p>
-          ) : null}
-        </div>
-      </div>
-    </div>
-  );
-}
-

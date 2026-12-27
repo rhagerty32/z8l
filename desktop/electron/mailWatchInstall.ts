@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { googleConfig } from "./config.js";
+import { isDevBuild } from "./devBuild.js";
+import { app } from "electron";
 
 const LABEL = "app.z8l.desktop.mailwatch";
 
@@ -80,6 +82,8 @@ function launchctl(args: string[]): void {
 export function syncMailWatchAgent(enabled: boolean): void {
   if (process.platform !== "darwin") return;
   if (process.argv.includes("--mailwatch")) return;
+  // A local build must not replace the installed app's quit-time watcher.
+  if (isDevBuild({ isPackaged: app.isPackaged, defaultApp: process.defaultApp })) return;
   const file = plistPath();
   const target = `${domain()}/${LABEL}`;
   if (!enabled) {

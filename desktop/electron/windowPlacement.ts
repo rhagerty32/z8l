@@ -4,6 +4,11 @@ import { writeFileAtomic } from "./atomicFile.js";
 /** Default mailbox frame. The first launch has no saved place, so the OS picks the screen. */
 export const DEFAULT_WINDOW_WIDTH = 1280;
 export const DEFAULT_WINDOW_HEIGHT = 840;
+
+/** The usable screen, without the menu bar or Dock. A normal window, not fullscreen. */
+export function filledWorkArea(workArea: Rect): Rect {
+  return { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height };
+}
 const MIN_WIDTH = 880;
 const MIN_HEIGHT = 560;
 const MAX_EDGE = 16_000;

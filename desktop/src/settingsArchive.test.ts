@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyLocalSettings, collectLocalSettings, type SettingsStorage } from "./settingsArchive.ts";
+import { applyLocalSettings, clearLocalSettings, collectLocalSettings, type SettingsStorage } from "./settingsArchive.ts";
 
 function memoryStorage(initial: Record<string, string> = {}): SettingsStorage {
   const data = new Map(Object.entries(initial));
@@ -41,5 +41,21 @@ test("applyLocalSettings replaces previous preferences", () => {
   applyLocalSettings({ "z8l-theme": "light", "z8l.waitingEnabled": "1" }, storage);
   assert.equal(storage.getItem("z8l-theme"), "light");
   assert.equal(storage.getItem("z8l.waitingEnabled"), "1");
+  assert.equal(storage.getItem("z8l.gmailLabels"), "[]");
+});
+
+test("clearLocalSettings restores defaults without wiping contacts or consent", () => {
+  const storage = memoryStorage({
+    "z8l-theme": "light",
+    "z8l.waitingEnabled": "0",
+    "z8l-contact-notes": "{\"a@b.co\":{}}",
+    "z8l.telemetryConsentVersion": "1",
+    "z8l.gmailLabels": "[]",
+  });
+  clearLocalSettings(storage);
+  assert.equal(storage.getItem("z8l-theme"), null);
+  assert.equal(storage.getItem("z8l.waitingEnabled"), null);
+  assert.equal(storage.getItem("z8l-contact-notes"), "{\"a@b.co\":{}}");
+  assert.equal(storage.getItem("z8l.telemetryConsentVersion"), "1");
   assert.equal(storage.getItem("z8l.gmailLabels"), "[]");
 });

@@ -382,6 +382,7 @@ class SyncWorker {
     this.loadedCache = this.outbox.reconcile(value);
   }
   private signingIn = false;
+  private signInGeneration = 0;
   private authError: string | null = null;
   private syncFraction = 0;
   private syncLabel = "";
@@ -508,6 +509,8 @@ class SyncWorker {
   onReceivedMail: ((count: number) => void) | null = null;
   /** Opt-in usage statistics: one per message Gmail accepted, any send path. */
   onEmailSent: (() => void) | null = null;
+  /** First Google account on this Mac. The welcome window can grow into the mailbox. */
+  onGoogleConnected: (() => void) | null = null;
   /** Calendar invites: detection at sync, the background scanner, Calendar RSVP state. */
   private inviteSyncInstance: InviteSync | null = null;
 
@@ -637,13 +640,20 @@ class SyncWorker {
     }
     this.authError = null;
     this.signingIn = true;
+    const generation = this.signInGeneration;
+    const firstConnect = tokenStore.load() == null;
     this.push();
     try {
       const session = await signInWithGoogle();
+      if (generation !== this.signInGeneration) {
+        this.signingIn = false;
+        return this.bootstrap();
+      }
       this.cache.account = accountFromProfile(session.email, session.name);
       this.ensureAccountPerson(session);
       this.persist();
       this.signingIn = false;
+      if (firstConnect) this.onGoogleConnected?.();
       // The token is saved, so the window now shows this account. Say "Syncing…" from this push on,
       // before the queued sync starts.
       this.syncFraction = 0.02;
@@ -719,7 +729,12 @@ class SyncWorker {
   }
 
   cancelSignIn(): void {
+    this.signInGeneration += 1;
     cancelGoogleSignIn();
+    this.signingIn = false;
+    if (this.authError && /canceled|cancelled/i.test(this.authError)) this.authError = null;
+    // Always send a snapshot. A no-op push would leave the welcome screen stuck on Waiting.
+    broadcastToWindows("z8l:snapshot", this.bootstrap());
   }
 
   signOut(): Bootstrap {

@@ -9,6 +9,12 @@ const SKIP_UI_KEYS = new Set([
   "z8l.otpAutoArchiveHandled",
 ]);
 
+const KEEP_ON_RESET = new Set([
+  "z8l-contact-overrides",
+  "z8l-contact-notes",
+  "z8l.telemetryConsentVersion",
+]);
+
 const SETTING_KEY = /^z8l[.-]/;
 
 export type SettingsStorage = {
@@ -36,5 +42,14 @@ export function applyLocalSettings(settings: Record<string, string>, storage: Se
   for (const [key, value] of Object.entries(settings)) {
     if (!SETTING_KEY.test(key) || SKIP_UI_KEYS.has(key) || typeof value !== "string") continue;
     storage.setItem(key, value);
+  }
+}
+
+/** Drop preference keys so launch falls back to defaults. Sign-in, contacts, and consent stay. */
+export function clearLocalSettings(storage: SettingsStorage): void {
+  const current = collectLocalSettings(storage);
+  for (const key of Object.keys(current)) {
+    if (KEEP_ON_RESET.has(key)) continue;
+    storage.removeItem(key);
   }
 }

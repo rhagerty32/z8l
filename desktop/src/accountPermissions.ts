@@ -44,40 +44,38 @@ export function accountPermissionRows(scopes: readonly string[]): AccountPermiss
   return [
     {
       id: "mail",
-      title: "Read, send, and sync mail",
-      detail: "Gmail messages, labels, and send.",
+      title: "Gmail",
+      detail: "Read and send your email",
       granted: hasScope(scopes, GMAIL_MODIFY_SCOPE),
     },
     {
       id: "filters",
-      title: "Filters and forwarding",
-      detail: "Gmail filters, forwarding addresses, and the vacation responder.",
+      title: "Filters",
+      detail: "Manage filters and auto-replies",
       granted: hasScope(scopes, GMAIL_SETTINGS_SCOPE),
     },
     {
       id: "contacts",
       title: "Contacts",
-      detail: "Names and photos for people in your mail.",
+      detail: "Show names and photos of people you email",
       granted: hasScope(scopes, CONTACTS_READ_SCOPE),
     },
     {
       id: "calendar",
       title: "Calendar",
-      detail: "Events on invite cards and in Spaces.",
+      detail: "See events and reply to invites",
       granted: calendarGranted(scopes),
     },
     {
       id: "drive",
       title: "Drive",
-      detail: "Upload a file from a thread into the folder you choose.",
+      detail: "Save attachments to Google Drive",
       granted: hasScope(scopes, DRIVE_FILE_SCOPE),
     },
   ];
 }
 
 export function accountPermissionSummary(rows: readonly AccountPermissionRow[]): string {
-  const missing = rows.filter((row) => !row.granted);
-  if (!missing.length) return "All permissions granted";
-  if (missing.length === 1) return `${missing[0]!.title} need access`;
-  return `${missing.length} permissions need access`;
+  const allowed = rows.filter((row) => row.granted).length;
+  return `${allowed} of ${rows.length} allowed`;
 }

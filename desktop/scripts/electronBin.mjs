@@ -64,7 +64,7 @@ function productIconPng(desktopRoot) {
   };
   let style = "system";
   try {
-    const prefsPath = path.join(os.homedir(), "Library/Application Support/z8l-desktop/prefs.json");
+    const prefsPath = path.join(os.homedir(), "Library/Application Support/z8l-desktop-dev/prefs.json");
     const prefs = JSON.parse(fs.readFileSync(prefsPath, "utf8"));
     if (prefs.appIcon === "light" || prefs.appIcon === "dark" || prefs.appIcon === "clear" || prefs.appIcon === "system") {
       style = prefs.appIcon;

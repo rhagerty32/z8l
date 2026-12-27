@@ -168,7 +168,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "accounts", label: "Vacation responder", keywords: "vacation auto reply out of office responder away" },
   { section: "accounts", label: "Local search", keywords: "search local hybrid semantic gmail index" },
   { section: "accounts", label: "Downloads", keywords: "download folder attachments save" },
-  { section: "accounts", label: "Settings", keywords: "import export transfer backup z8l file preferences" },
+  { section: "accounts", label: "Import/export settings", keywords: "import export reset default transfer backup z8l file preferences settings" },
   { section: "integrations", label: "GoHighLevel", keywords: "integrations gohighlevel ghl highlevel crm contacts private integration token location" },
   { section: "integrations", label: "Sync plugin keys", keywords: "plugin keys sync recovery pairing qr iphone encryption e2ee ciphertext" },
   { section: "devices", label: "Paired devices", keywords: "phone sync pair pairing qr iphone mobile transfer wifi lan unpair add a phone" },
@@ -201,6 +201,7 @@ export function settingsFindsMatching(query: string): SettingsFind[] {
 const SETTINGS_TARGET_ALIASES: Record<string, string> = {
   slash: "slash-commands",
   team: "your-team",
+  settings: "import-export-settings",
 };
 
 export type SettingsUnfold = "muted-threads" | "muted-senders";

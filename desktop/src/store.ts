@@ -2850,6 +2850,13 @@ export function leaveThreadHover(id: string) {
 /** What main last sent (before this window's overlays) and where it sits in the push stream. */
 let rawMail: RawMailbox | null = null;
 let mailSeq = 0;
+/** Bumped on every Connect / Cancel so a late snapshot cannot revive a canceled sign-in. */
+let googleSignInAttempt = 0;
+let suppressCanceledSignIn = false;
+
+function isCanceledSignInMessage(message: string | null | undefined): boolean {
+  return Boolean(message && /canceled|cancelled/i.test(message));
+}
 /** Banner click that arrived before the thread was in this window. */
 const notifiedOpen = new NotificationOpenQueue();
 
@@ -2979,6 +2986,7 @@ function checkScheduledSendFailures() {
 }
 
 function applySnapshot(boot: Bootstrap, resetSelection = false) {
+  if (!resetSelection && typeof boot.seq === "number" && boot.seq < mailSeq) return;
   if (resetSelection) mailboxUndo.clear();
   checkScheduledSendFailures();
   if (boot.mailDbRecovered && !mailDbRecoveryToasted) {
@@ -2996,6 +3004,12 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     ? { conversations: local.conversations, messages: local.messages, people: local.people, gmailLabels: boot.gmailLabels }
     : null;
   const flags = snapshotFlags(boot);
+  if (suppressCanceledSignIn && !boot.google) {
+    flags.signingIn = false;
+    if (isCanceledSignInMessage(boot.authError)) flags.authError = null;
+  } else if (!boot.signingIn) {
+    suppressCanceledSignIn = false;
+  }
 
   if (!showsMail(boot)) {
     resetMailNotifications();
@@ -3008,6 +3022,9 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
       remoteSearch: null,
       composing: false,
       compose: emptyCompose,
+      settingsOpen: false,
+      spacesOpen: false,
+      contactPageEmail: null,
     });
     return;
   }
@@ -4042,26 +4059,38 @@ export function actions() {
         });
         return;
       }
+      const attempt = ++googleSignInAttempt;
+      suppressCanceledSignIn = false;
       set({ ...inSettings, signingIn: true, authError: null });
       try {
         const snapshot = await api.googleSignIn();
+        if (attempt !== googleSignInAttempt) {
+          if (snapshot.signingIn && !snapshot.google) void api.googleCancel();
+          return;
+        }
         applySnapshot(snapshot);
         if (snapshot.google) track("feature_used", { feature: "onboarding", result: "google_sign_in_completed" });
       } catch (error) {
+        if (attempt !== googleSignInAttempt) return;
+        const message = error instanceof Error ? error.message : String(error);
         set({
           signingIn: false,
-          authError: error instanceof Error ? error.message : String(error),
+          authError: isCanceledSignInMessage(message) ? null : message,
         });
       }
     },
 
     cancelGoogle() {
+      googleSignInAttempt += 1;
+      suppressCanceledSignIn = true;
+      set({ signingIn: false, authError: null });
       void desktopAPI()?.googleCancel();
     },
 
     async disconnectGoogle() {
       const api = desktopAPI();
       if (!api) return;
+      set({ settingsOpen: false, spacesOpen: false, contactPageEmail: null });
       const snapshot = await api.googleSignOut();
       applySnapshot(snapshot, true);
     },

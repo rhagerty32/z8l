@@ -1065,6 +1065,15 @@ export type DesktopAPI = {
   setAppIcon?: (style: AppIconStyle) => Promise<AppIconStyle>;
   /** The Mac's real light/dark mode, and whether the pick stays on the app while z8l is quit. */
   appIconInfo?: () => Promise<{ deviceDark: boolean; persists: boolean }>;
+  /** Write current preferences to a .z8l file. */
+  exportSettings?: (
+    uiSettings: Record<string, string>,
+  ) => Promise<{ ok: true; path: string } | { ok: false; canceled?: boolean; error?: string }>;
+  /** Read a .z8l file and replace preferences on this Mac. Sign-in stays put. */
+  importSettings?: () => Promise<
+    | { ok: true; uiSettings: Record<string, string> }
+    | { ok: false; canceled?: boolean; error?: string }
+  >;
   /** Settings mirror in prefs.json. Empty when nothing has been saved there yet. */
   loadUiSettings?: () => Promise<Record<string, string>>;
   saveUiSettings?: (settings: Record<string, string>, rev: number) => Promise<Record<string, string>>;

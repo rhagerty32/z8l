@@ -16,6 +16,7 @@ import { EmptyIllustration } from "./empty-art/EmptyArt";
 import { EmptyState } from "./EmptyState";
 import { SettingsBackfill } from "./SettingsBackfill";
 import { DownloadFolderSetting, LocalSearchSetting } from "./SettingsGeneral";
+import { SettingsTransfer } from "./SettingsTransfer";
 import { InfoTip } from "./InfoTip";
 import { SettingsMailbox } from "./SettingsMailbox";
 import {
@@ -199,6 +200,7 @@ export function SettingsAccounts({ state }: { state: AppState }) {
         {google && !preview ? <SettingsMailbox /> : null}
         <LocalSearchSetting />
         <DownloadFolderSetting />
+        <SettingsTransfer preview={preview} />
       </div>
     </div>
   );

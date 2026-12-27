@@ -164,6 +164,11 @@ import {
 import { NotificationOpenRouter } from "./notificationOpenRouter.js";
 import { loadContactNotes, saveContactNotes, setContactNotesPath } from "./contactNotesStore.js";
 import { loadContactOverrides, saveContactOverrides, setContactOverridesPath } from "./contactOverridesStore.js";
+import {
+  buildSettingsArchive,
+  parseSettingsArchive,
+  serializeSettingsArchive,
+} from "./settingsArchive.js";
 import { blobsDir, contactNotesPath, contactOverridesPath, deviceSyncIdentityPath, mailDbPath, prefsPath, userDataDir } from "./paths.js";
 import { DeviceSyncService, identityFileIO } from "./deviceSync/service.js";
 import { registerDeviceSyncIpc } from "./deviceSync/ipc.js";
@@ -1505,6 +1510,85 @@ function registerIpc() {
       stack: text(raw.stack, 32_000),
       source: text(raw.source, 80),
     });
+  });
+  ipcMain.handle("z8l:export-settings", async (event, uiSettings: unknown) => {
+    const win = windowFrom(event);
+    const picked = win
+      ? await dialog.showSaveDialog(win, {
+          title: "Export settings",
+          defaultPath: "z8l-settings.z8l",
+          filters: [{ name: "z8l settings", extensions: ["z8l"] }],
+        })
+      : await dialog.showSaveDialog({
+          title: "Export settings",
+          defaultPath: "z8l-settings.z8l",
+          filters: [{ name: "z8l settings", extensions: ["z8l"] }],
+        });
+    if (picked.canceled || !picked.filePath) return { ok: false, canceled: true };
+    const filePath = picked.filePath.toLowerCase().endsWith(".z8l") ? picked.filePath : `${picked.filePath}.z8l`;
+    try {
+      const archive = buildSettingsArchive({
+        uiSettings: {
+          ...prefsStore.loadUiSettingsRaw(),
+          ...(uiSettings && typeof uiSettings === "object" && !Array.isArray(uiSettings)
+            ? (uiSettings as Record<string, unknown>)
+            : {}),
+        },
+        shortcuts: prefsStore.loadShortcuts(),
+        appIcon: prefsStore.load().appIcon,
+        contactOverrides: loadContactOverrides(),
+        contactNotes: loadContactNotes(),
+      });
+      fs.writeFileSync(filePath, serializeSettingsArchive(archive), { mode: 0o600 });
+      return { ok: true, path: filePath };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Could not export settings." };
+    }
+  });
+  ipcMain.handle("z8l:import-settings", async (event) => {
+    const win = windowFrom(event);
+    const picked = win
+      ? await dialog.showOpenDialog(win, {
+          title: "Import settings",
+          properties: ["openFile"],
+          filters: [{ name: "z8l settings", extensions: ["z8l"] }],
+        })
+      : await dialog.showOpenDialog({
+          title: "Import settings",
+          properties: ["openFile"],
+          filters: [{ name: "z8l settings", extensions: ["z8l"] }],
+        });
+    const filePath = picked.filePaths[0];
+    if (picked.canceled || !filePath) return { ok: false, canceled: true };
+    try {
+      const archive = parseSettingsArchive(fs.readFileSync(filePath, "utf8"));
+      const confirm = win
+        ? await dialog.showMessageBox(win, {
+            type: "question",
+            buttons: ["Cancel", "Import"],
+            defaultId: 1,
+            cancelId: 0,
+            message: "Replace settings on this Mac?",
+            detail: "Appearance, shortcuts, signatures, and other preferences will match the file. Sign-in stays as it is.",
+          })
+        : await dialog.showMessageBox({
+            type: "question",
+            buttons: ["Cancel", "Import"],
+            defaultId: 1,
+            cancelId: 0,
+            message: "Replace settings on this Mac?",
+            detail: "Appearance, shortcuts, signatures, and other preferences will match the file. Sign-in stays as it is.",
+          });
+      if (confirm.response !== 1) return { ok: false, canceled: true };
+      prefsStore.save({ uiSettings: archive.uiSettings, appIcon: archive.appIcon });
+      if (archive.shortcuts) prefsStore.saveShortcuts(archive.shortcuts);
+      saveContactOverrides(archive.contactOverrides);
+      saveContactNotes(archive.contactNotes);
+      setAppIconStyle(archive.appIcon);
+      return { ok: true, uiSettings: archive.uiSettings };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Could not import settings." };
+    }
   });
   ipcMain.handle("z8l:ui-settings", () => prefsStore.loadUiSettings());
   ipcMain.handle("z8l:set-ui-settings", (_event, settings: unknown, rev: unknown) =>

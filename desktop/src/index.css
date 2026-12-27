@@ -569,15 +569,6 @@ html.electron .settings-pane {
   animation: settings-modal-in 0.18s var(--ease-out);
 }
 
-.telemetry-kicker {
-  margin: 0 0 6px;
-  font-size: var(--type-kicker);
-  font-weight: 640;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: color-mix(in srgb, var(--text-3) 86%, transparent);
-}
-
 .telemetry-modal h2 {
   margin: 0 0 10px;
   font-size: 22px;
@@ -6805,6 +6796,12 @@ button.theme-color-swatch:focus-visible {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+}
+
+.account-settings-transfer-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .account-settings-section-head.is-split > div:first-child {

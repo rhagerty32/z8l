@@ -168,6 +168,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "accounts", label: "Vacation responder", keywords: "vacation auto reply out of office responder away" },
   { section: "accounts", label: "Local search", keywords: "search local hybrid semantic gmail index" },
   { section: "accounts", label: "Downloads", keywords: "download folder attachments save" },
+  { section: "accounts", label: "Settings", keywords: "import export transfer backup z8l file preferences" },
   { section: "integrations", label: "GoHighLevel", keywords: "integrations gohighlevel ghl highlevel crm contacts private integration token location" },
   { section: "integrations", label: "Sync plugin keys", keywords: "plugin keys sync recovery pairing qr iphone encryption e2ee ciphertext" },
   { section: "devices", label: "Paired devices", keywords: "phone sync pair pairing qr iphone mobile transfer wifi lan unpair add a phone" },

@@ -17,7 +17,7 @@ export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: 
   { id: "integrations", label: "Plugins", keywords: "integrations slack hubspot grok Muse linear issue ticktick todo", icon: Plug },
   { id: "devices", label: "Devices", keywords: "phone sync pair pairing qr iphone mobile transfer wifi lan unpair", icon: Smartphone },
   { id: "stats", label: "Stats for nerds", keywords: "stats nerds activity heatmap recipients hours volume emails per day", icon: ChartColumn },
-  { id: "accounts", label: "Account", keywords: "google sign-in sign out mailbox sync backfill download folder downloads history storage local search hybrid semantic index updates version build drive", icon: CircleUser },
+  { id: "accounts", label: "Account", keywords: "google sign-in sign out mailbox sync backfill download folder downloads history storage local search hybrid semantic index updates version build drive import export settings transfer backup", icon: CircleUser },
 ];
 
 export function settingsSectionLabel(id: SettingsSection): string {

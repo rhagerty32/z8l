@@ -45,28 +45,18 @@ export function TelemetryConsentModal() {
         aria-labelledby="telemetry-modal-title"
         tabIndex={-1}
       >
-        <p className="telemetry-kicker">Privacy</p>
         <h2 id="telemetry-modal-title">Help make z8l less buggy?</h2>
-        <p className="telemetry-lead">
-          z8l can send anonymous diagnostics. This is <strong>off unless you turn it on</strong>,
-          and you can change crash reports and usage statistics separately later in Settings ›
-          General.
-        </p>
+        <p className="telemetry-lead">Change this later in Settings › General.</p>
 
         <div className="telemetry-choice">
           <div>
             <strong>Anonymous diagnostics</strong>
-            <p>
-              Crash reports and daily usage totals. No email addresses, subjects, or message
-              content. Nothing is sent while this is off.
-            </p>
+            <p>Crash reports and usage statistics</p>
           </div>
           <PrefSwitch label="Share anonymous diagnostics" on={enabled} onChange={setEnabled} />
         </div>
 
         <p className="telemetry-note">
-          Reports use one random anonymous install ID — not your email or Google account — and
-          stay in Supabase for 90 days.{" "}
           <a href={PRIVACY_POLICY_URL} target="_blank" rel="noreferrer">
             Privacy policy
           </a>

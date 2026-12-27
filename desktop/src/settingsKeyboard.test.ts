@@ -44,6 +44,8 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsFindsMatching("otp")[0]?.label, "Sign-in codes");
   assert.equal(settingsFindsMatching("attachment preview")[0]?.label, "Composer during preview");
   assert.equal(settingsFindsMatching("downloads")[0]?.section, "accounts");
+  assert.equal(settingsFindsMatching("export")[0]?.label, "Settings");
+  assert.equal(settingsFindsMatching("export")[0]?.section, "accounts");
   assert.equal(settingsFindsMatching("github")[0]?.label, "Updates");
   assert.equal(settingsFindsMatching("github")[0]?.section, "general");
   assert.equal(settingsFindsMatching("updates")[0]?.label, "Updates");

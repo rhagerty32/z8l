@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import {
   dismissActionToast,
+  pushActionToast,
   toastCopy,
   useActionToasts,
   useToastAnnouncement,
@@ -11,12 +12,18 @@ import {
 import { Icon } from "../icons";
 import { getBinding, shortcutKeyParts, useShortcutBindings } from "../shortcuts";
 import { actions } from "../store";
+import { isUiPreviewEnv } from "../uiPreview";
 import { Keycaps } from "./ShortcutHint";
 import {
-  TOAST_CORNER_GAP_PX,
-  TOAST_OBSTACLE_SELECTOR,
-  toastCornerStyle,
+  TOAST_ACCOUNT_SELECTOR,
+  TOAST_HEADER_SELECTOR,
+  TOAST_LEAVE_MS,
+  TOAST_SIDEBAR_SELECTOR,
+  TOAST_THREAD_SELECTOR,
+  toastDockFrame,
+  toastFrameStyle,
   type Box,
+  type ToastFrame,
 } from "../toastPlacement";
 
 let returnTo: HTMLElement | null = null;
@@ -45,39 +52,58 @@ export function focusLatestActionToast(): boolean {
   return true;
 }
 
-const LEAVE_MS = 320;
-
-function obstacleBoxes(): Box[] {
-  const boxes: Box[] = [];
-  for (const el of document.querySelectorAll<HTMLElement>(TOAST_OBSTACLE_SELECTOR)) {
-    const rect = el.getBoundingClientRect();
-    if (rect.width < 8 || rect.height < 8) continue;
-    boxes.push({ top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left });
-  }
-  return boxes;
+function readBox(el: Element | null): Box | null {
+  if (!(el instanceof HTMLElement)) return null;
+  const rect = el.getBoundingClientRect();
+  if (rect.width < 8 || rect.height < 8) return null;
+  return { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left };
 }
 
-/** Lower-right of the window, lifted above a composer or jump pill when they share that corner. */
-function useToastCorner(active: boolean): { right: number; bottom: number } {
-  const [corner, setCorner] = useState({ right: TOAST_CORNER_GAP_PX, bottom: TOAST_CORNER_GAP_PX });
+function measureToastFrame(): ToastFrame {
+  const sidebar = document.querySelector(TOAST_SIDEBAR_SELECTOR) ?? document.querySelector('[data-slot="sidebar"]');
+  const thread = document.querySelector(TOAST_THREAD_SELECTOR);
+  return toastDockFrame(
+    readBox(sidebar),
+    readBox(sidebar?.querySelector(TOAST_ACCOUNT_SELECTOR) ?? document.querySelector(TOAST_ACCOUNT_SELECTOR)),
+    readBox(thread),
+    readBox(thread?.querySelector(TOAST_HEADER_SELECTOR) ?? document.querySelector(TOAST_HEADER_SELECTOR)),
+    { width: window.innerWidth, height: window.innerHeight },
+  );
+}
+
+/** Expanded sidebar above the account chip, or the thread pane when that nav is gone. */
+function useToastFrame(active: boolean): ToastFrame | null {
+  const [frame, setFrame] = useState<ToastFrame | null>(null);
 
   useLayoutEffect(() => {
     if (!active) {
-      setCorner({ right: TOAST_CORNER_GAP_PX, bottom: TOAST_CORNER_GAP_PX });
+      setFrame(null);
       return;
     }
     const measure = () => {
-      const next = toastCornerStyle(obstacleBoxes(), { width: window.innerWidth, height: window.innerHeight });
-      setCorner((prev) => (prev.right === next.right && prev.bottom === next.bottom ? prev : next));
+      const next = measureToastFrame();
+      setFrame((prev) => {
+        if (
+          prev &&
+          prev.place === next.place &&
+          prev.top === next.top &&
+          prev.right === next.right &&
+          prev.bottom === next.bottom &&
+          prev.left === next.left &&
+          prev.width === next.width
+        ) {
+          return prev;
+        }
+        return next;
+      });
     };
     const resize = new ResizeObserver(measure);
     resize.observe(document.documentElement);
     const mutate = new MutationObserver(measure);
-    for (const el of document.querySelectorAll(".thread-pane, .thread-workspace, .mail-main, .compose-new")) {
-      mutate.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"] });
+    mutate.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "data-state", "data-collapsible"] });
+    for (const el of document.querySelectorAll(`${TOAST_SIDEBAR_SELECTOR}, [data-slot="sidebar"], .thread-pane, .compose-new, .mail-main`)) {
       resize.observe(el);
     }
-    for (const el of document.querySelectorAll(TOAST_OBSTACLE_SELECTOR)) resize.observe(el);
     measure();
     window.addEventListener("resize", measure);
     return () => {
@@ -87,7 +113,7 @@ function useToastCorner(active: boolean): { right: number; bottom: number } {
     };
   }, [active]);
 
-  return corner;
+  return frame;
 }
 
 function ToastSpinner() {
@@ -123,7 +149,19 @@ export function ActionToasts() {
   useShortcutBindings();
   const hoverRef = useRef(false);
   const focusRef = useRef(false);
-  const corner = useToastCorner(shown.length > 0);
+  const liveFrame = useToastFrame(shown.length > 0);
+  const frame = shown.length > 0 ? liveFrame ?? measureToastFrame() : null;
+
+  useEffect(() => {
+    if (!isUiPreviewEnv()) return;
+    const w = window as Window & {
+      __z8lToast?: { push: typeof pushActionToast; pause: typeof pauseActionToasts; resume: typeof resumeActionToasts };
+    };
+    w.__z8lToast = { push: pushActionToast, pause: pauseActionToasts, resume: resumeActionToasts };
+    return () => {
+      delete w.__z8lToast;
+    };
+  }, []);
 
   const syncPause = () => {
     if (hoverRef.current || focusRef.current) pauseActionToasts();
@@ -168,19 +206,14 @@ export function ActionToasts() {
     if (leaving.length === 0) return;
     const timer = window.setTimeout(() => {
       setShown((prev) => prev.filter((item) => !item.leaving || !leaving.includes(item.toast.id)));
-    }, LEAVE_MS);
+    }, TOAST_LEAVE_MS);
     return () => window.clearTimeout(timer);
   }, [shown]);
 
   const pile = shown.length === 0 ? null : (
     <div
-      className="action-toasts"
-      style={
-        {
-          "--toast-right": `${corner.right}px`,
-          "--toast-bottom": `${corner.bottom}px`,
-        } as CSSProperties
-      }
+      className={["action-toasts", frame ? `is-${frame.place}` : "is-sidebar"].join(" ")}
+      style={(frame ? toastFrameStyle(frame) : undefined) as CSSProperties | undefined}
     >
       <div
         className="action-toast-stack"

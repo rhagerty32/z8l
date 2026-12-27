@@ -30644,19 +30644,38 @@ a.linear-success-id:hover {
   box-shadow: none;
 }
 
-/* One frame per toast, lower-right of the window. Collapsed, older ones sit behind the newest. Hover opens the pile. */
+/* One frame per toast, in the left sidebar above the account chip. Collapsed, older ones sit behind the newest. Hover opens the pile. */
 .action-toasts {
   position: fixed;
   z-index: 55;
-  right: var(--toast-right, 16px);
-  bottom: var(--toast-bottom, 16px);
-  left: auto;
+  top: var(--toast-top, auto);
+  right: var(--toast-right, auto);
+  bottom: var(--toast-bottom, 12px);
+  left: var(--toast-left, 12px);
   display: flex;
   justify-content: flex-end;
-  width: min(360px, calc(100vw - 32px));
+  width: var(--toast-width, 220px);
+  max-width: calc(100vw - 24px);
   padding: 0;
   box-sizing: border-box;
   pointer-events: none;
+}
+
+.action-toasts.is-thread .action-toast {
+  transform-origin: top right;
+}
+
+@starting-style {
+  .action-toasts.is-thread .action-toast {
+    margin-top: 0;
+    transform: translate(8px, -10px) scale(0.97);
+  }
+}
+
+.action-toasts.is-thread .action-toast-stack:not(:hover):not(:focus-within) .action-toast.is-leaving,
+.action-toasts.is-thread .action-toast-stack:hover .action-toast.is-leaving,
+.action-toasts.is-thread .action-toast-stack:focus-within .action-toast.is-leaving {
+  transform: translate(6px, -6px) scale(0.98);
 }
 
 .action-toast-stack {
@@ -30685,19 +30704,19 @@ a.linear-success-id:hover {
   box-shadow: var(--shadow-popover);
   color: var(--text);
   outline: none;
-  transform-origin: bottom right;
+  transform-origin: bottom left;
   opacity: 1;
   transition:
-    margin-top 420ms var(--ease-sidebar),
-    transform 420ms var(--ease-sidebar),
-    opacity 240ms var(--ease-out);
+    margin-top 160ms var(--ease-out),
+    transform 160ms var(--ease-out),
+    opacity 140ms var(--ease-out);
 }
 
 @starting-style {
   .action-toast {
     opacity: 0;
-    margin-top: 10px;
-    transform: translate(10px, 14px) scale(0.97);
+    margin-top: 6px;
+    transform: translate(-8px, 10px) scale(0.97);
   }
 }
 
@@ -30760,7 +30779,7 @@ a.linear-success-id:hover {
 .action-toast-stack:focus-within .action-toast.is-leaving {
   pointer-events: none;
   opacity: 0;
-  transform: translate(6px, 8px) scale(0.98);
+  transform: translate(-6px, 8px) scale(0.98);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -30799,11 +30818,11 @@ a.linear-success-id:hover {
   padding-top: 8px;
   padding-bottom: 8px;
   transition:
-    height 240ms var(--ease-out),
-    padding 240ms var(--ease-out),
-    margin-top 420ms var(--ease-sidebar),
-    transform 420ms var(--ease-sidebar),
-    opacity 240ms var(--ease-out);
+    height 160ms var(--ease-out),
+    padding 160ms var(--ease-out),
+    margin-top 160ms var(--ease-out),
+    transform 160ms var(--ease-out),
+    opacity 140ms var(--ease-out);
 }
 
 .action-toast:hover .action-toast-copy,

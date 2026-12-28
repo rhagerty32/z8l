@@ -19,13 +19,14 @@ export type MuseOpenResult = {
 export type MusePostPayload = {
   jobsUrl: string;
   key: string;
-  kind?: "send" | "test";
+  kind?: "send" | "test" | "composer-draft";
   threadId?: string;
   prompt?: string;
 };
 
 export type MusePostResult = {
   ok: boolean;
+  id?: string;
   status?: number;
   error?: string;
   failure?: "invalid" | "auth" | "not-found" | "rate-limit" | "server" | "timeout" | "network";
@@ -117,7 +118,7 @@ export async function postMuseJob(payload: MusePostPayload, fetchImpl: FetchLike
     const prompt = typeof payload.prompt === "string" ? payload.prompt.trim() : "";
     if (!prompt) return { ok: false, failure: "invalid", error: "Write a prompt, or pick an option." };
     if (prompt.length > MAX_PROMPT) return { ok: false, failure: "invalid", error: "Prompt is too long." };
-    body = { threadId, prompt };
+    body = payload.kind === "composer-draft" ? { threadId, prompt, kind: "composer-draft" } : { threadId, prompt };
   }
 
   const controller = new AbortController();
@@ -133,8 +134,56 @@ export async function postMuseJob(payload: MusePostPayload, fetchImpl: FetchLike
       signal: controller.signal,
       redirect: "error",
     });
+    const data = (await response.json().catch(() => null)) as { id?: string } | null;
     if (!response.ok) return { ok: false, status: response.status, ...failureFor(response.status) };
-    return { ok: true, status: response.status };
+    return { ok: true, status: response.status, id: typeof data?.id === "string" ? data.id : undefined };
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      return { ok: false, failure: "timeout", error: "The Muse inbox did not answer in time." };
+    }
+    return { ok: false, failure: "network", error: "Could not reach the Muse inbox. Check the URL and your connection." };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export type MuseResultPayload = { jobsUrl: string; key: string; id: string };
+export type MuseResultResult = {
+  ok: boolean;
+  status?: "pending" | "done";
+  text?: string;
+  error?: string;
+  failure?: MusePostResult["failure"];
+};
+
+/** Poll one composer-draft job. The result URL sits beside the jobs URL. */
+export async function pollMuseResult(
+  payload: MuseResultPayload,
+  fetchImpl: FetchLike = timedFetch as FetchLike,
+): Promise<MuseResultResult> {
+  const parsed = isAllowedUrl(typeof payload.jobsUrl === "string" ? payload.jobsUrl.trim() : "");
+  if (!parsed) return { ok: false, failure: "invalid", error: "Muse jobs URL needs to be a valid http(s) address." };
+  const rawKey = typeof payload.key === "string" ? payload.key : "";
+  if (!webhookSecretToken(rawKey)) return { ok: false, failure: "invalid", error: "Key is missing." };
+  const id = typeof payload.id === "string" ? payload.id.trim() : "";
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return { ok: false, failure: "invalid", error: "Job id is missing." };
+  const url = new URL(parsed.toString());
+  url.pathname = url.pathname.replace(/\/jobs\/?$/, `/result/${id}`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const response = await fetchImpl(url.toString(), {
+      method: "GET",
+      headers: { Authorization: `Bearer ${rawKey}` },
+      signal: controller.signal,
+      redirect: "error",
+    });
+    const data = (await response.json().catch(() => null)) as { status?: string; text?: string } | null;
+    if (!response.ok) return { ok: false, ...failureFor(response.status) };
+    if (data?.status === "done" && typeof data.text === "string") {
+      return { ok: true, status: "done", text: data.text };
+    }
+    return { ok: true, status: "pending" };
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       return { ok: false, failure: "timeout", error: "The Muse inbox did not answer in time." };

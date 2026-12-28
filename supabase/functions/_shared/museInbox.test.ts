@@ -98,3 +98,37 @@ test("open without a Google token is 401", async () => {
   const response = await handleMuseInbox(new Request(`${BASE}/open`, { method: "POST" }), deps());
   assert.equal(response.status, 401);
 });
+
+test("composer-draft job returns result text to the poller and acks", async () => {
+  const { store, body } = await open();
+  const auth = { Authorization: `Bearer ${body.key}`, "Content-Type": "application/json" };
+  const posted = await handleMuseInbox(
+    new Request(`${BASE}/jobs`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({ threadId: "thread1", prompt: "draft it", kind: "composer-draft" }),
+    }),
+    deps(store),
+  );
+  const { id } = (await posted.json()) as { id: string };
+  assert.ok(id);
+
+  const pending = await handleMuseInbox(new Request(`${BASE}/result/${id}`, { headers: auth }), deps(store));
+  assert.deepEqual(await pending.json(), { status: "pending" });
+
+  const listed = await handleMuseInbox(new Request(`${BASE}/jobs`, { headers: auth }), deps(store));
+  const jobs = ((await listed.json()) as { jobs: { kind: string }[] }).jobs;
+  assert.equal(jobs[0].kind, "composer-draft");
+
+  const saved = await handleMuseInbox(
+    new Request(`${BASE}/result`, { method: "POST", headers: auth, body: JSON.stringify({ id, text: "Hi, Tuesday works." }) }),
+    deps(store),
+  );
+  assert.equal(saved.status, 200);
+
+  const done = await handleMuseInbox(new Request(`${BASE}/result/${id}`, { headers: auth }), deps(store));
+  assert.deepEqual(await done.json(), { status: "done", text: "Hi, Tuesday works." });
+
+  const watch = await handleMuseInbox(new Request(body.watchUrl), deps(store));
+  assert.equal(((await watch.json()) as { unread: number }).unread, 0);
+});

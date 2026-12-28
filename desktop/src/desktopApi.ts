@@ -1242,10 +1242,16 @@ export type DesktopAPI = {
   musePost?: (payload: {
     jobsUrl: string;
     key: string;
-    kind?: "send" | "test";
+    kind?: "send" | "test" | "composer-draft";
     threadId?: string;
     prompt?: string;
-  }) => Promise<WebhookPostResult>;
+  }) => Promise<WebhookPostResult & { id?: string }>;
+  museResult?: (payload: { jobsUrl: string; key: string; id: string }) => Promise<{
+    ok: boolean;
+    status?: "pending" | "done";
+    text?: string;
+    error?: string;
+  }>;
   /** Typers on threads this window has open. Empty until the relay socket is up. */
   typing?: () => Promise<TypingSnapshot>;
   setTyping?: (payload: { ids: string[]; typing: boolean; email: string; name: string }) => void;

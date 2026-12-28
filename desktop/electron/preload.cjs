@@ -416,6 +416,7 @@ contextBridge.exposeInMainWorld("z8l", {
   postWebhook: (payload) => ipcRenderer.invoke("z8l:post-webhook", payload),
   museOpen: () => ipcRenderer.invoke("z8l:muse-open"),
   musePost: (payload) => ipcRenderer.invoke("z8l:muse-post", payload),
+  museResult: (payload) => ipcRenderer.invoke("z8l:muse-result", payload),
   typing: () => ipcRenderer.invoke("z8l:typing"),
   setTyping: (payload) => ipcRenderer.send("z8l:typing-set", payload),
   onTyping: (callback) => {

@@ -2447,6 +2447,7 @@ export function Thread({
       ) : (
       <ReplyComposer
         conversationId={composerID}
+        museThreadId={conversation.gmailThreadID}
         placeholder={forwardPanel ? "Add a message" : replyPlaceholder(others)}
         sendWithoutBody={Boolean(forwardPanel && !forwardChild)}
         onSend={(followUp) => {

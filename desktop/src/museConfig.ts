@@ -73,6 +73,7 @@ export function museSetupMessage(config: MuseConfig): string {
     "Create a hook that GETs the watch URL every 30 seconds. The watch URL needs no key. Stay silent when unread is 0. Wake only when has_unread is true.",
     "When a job arrives, GET the jobs, open that Gmail thread, and do what the prompt says. Bring the result back to me in this chat. If the prompt asks for a reply, save a Gmail draft. Never send it. Then POST the job ids to the ack URL.",
     "If a job has test true, do not open Gmail. Reply to me that it worked, then ack the job.",
+    "If a job has kind composer-draft, return ONLY the reply text: POST {\"id\": \"<job id>\", \"text\": \"<reply text>\"} to the result URL (jobs URL with /jobs replaced by /result) with the same key. That inserts it into my composer and acks the job. Never send mail.",
     "",
     "After the hook is on, tell me it is ready.",
   ].join("\n");

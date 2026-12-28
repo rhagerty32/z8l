@@ -19,6 +19,9 @@ import {
   Users,
 } from "lucide-react";
 import { AppleIntelligenceIcon } from "./AppleIntelligenceIcon";
+import museIcon from "../assets/muse.svg";
+import { museReady, useIntegrations } from "../integrations";
+import { MUSE_DRAFT_CHIPS, museComposerPrompt, waitForMuseDraft } from "../museComposerDraft";
 import { useComposerDictation } from "../composerDictation";
 import { track } from "../analytics";
 import { dictationEnterShouldSend } from "../dictationAudio";
@@ -493,6 +496,7 @@ export function Composer({
   scheduling = false,
   queueing = false,
   draftSaveKey,
+  museThreadId,
 }: {
   placeholder: string;
   value: string;
@@ -551,6 +555,8 @@ export function Composer({
   queueing?: boolean;
   /** Draft-sync key for the Saving / Saved caption. */
   draftSaveKey?: string;
+  /** Gmail thread id; enables the Muse draft button when Muse is set up. */
+  museThreadId?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const pointerFocus = useRef(false);
@@ -607,6 +613,13 @@ export function Composer({
   const snippets = useSlashSnippets();
   const hubspot = useHubSpot();
   const gohighlevel = useGoHighLevel();
+  const { muse } = useIntegrations();
+  const [museOpen, setMuseOpen] = useState(false);
+  const [musePrompt, setMusePrompt] = useState("");
+  const [museBusy, setMuseBusy] = useState(false);
+  const [museError, setMuseError] = useState<string | null>(null);
+  const museRunRef = useRef(0);
+  const showMuseDraft = Boolean(museThreadId) && museReady(muse);
   const showGoHighLevel = gohighlevel.configured;
   const showHubSpot = hubspotAddressConfigured(hubspot.bccAddress) || hubspot.apiConfigured;
   const hubspotEmails = uniquedEmails([
@@ -1301,6 +1314,49 @@ export function Composer({
     refreshSlash();
     refreshMention();
     return true;
+  };
+
+  /** Ask Muse for a draft; insert the returned text at the caret. Never sends. */
+  const runMuseDraft = async (promptText: string) => {
+    const api = desktopAPI();
+    if (!api?.musePost || !api.museResult || !museThreadId || museBusy) return;
+    captureSelection();
+    const run = ++museRunRef.current;
+    setMuseBusy(true);
+    setMuseError(null);
+    try {
+      const posted = await api.musePost({
+        jobsUrl: muse.jobsUrl,
+        key: muse.key,
+        kind: "composer-draft",
+        threadId: museThreadId,
+        prompt: museComposerPrompt(promptText, editorPlainText(value)),
+      });
+      if (!posted.ok || !posted.id) throw new Error(posted.error ?? "Could not reach Muse.");
+      const text = await waitForMuseDraft(() =>
+        api.museResult!({ jobsUrl: muse.jobsUrl, key: muse.key, id: posted.id! }),
+      );
+      if (run !== museRunRef.current) return;
+      const root = ref.current;
+      if (!root) return;
+      root.focus();
+      restoreSelection();
+      const selection = window.getSelection();
+      if (!selection?.rangeCount || !root.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+        placeCaretAtEnd(root);
+      }
+      document.execCommand("insertText", false, text);
+      emitHtmlChange();
+      syncFormatStateNow();
+      setMuseOpen(false);
+      setMusePrompt("");
+    } catch (error) {
+      if (run === museRunRef.current) {
+        setMuseError(error instanceof Error ? error.message : "Muse draft failed.");
+      }
+    } finally {
+      if (run === museRunRef.current) setMuseBusy(false);
+    }
   };
 
   const applySlashItem = (item: SlashMenuItem) => {
@@ -2791,6 +2847,12 @@ export function Composer({
               syncFormatState();
             }}
             onKeyDown={(e) => {
+              if (showMuseDraft && eventMatchesShortcut(e, "museDraft")) {
+                e.preventDefault();
+                captureSelection();
+                setMuseOpen((open) => !open);
+                return;
+              }
               if (
                 (e.key === "Backspace" || e.key === "Delete") &&
                 !e.metaKey &&
@@ -3066,6 +3128,56 @@ export function Composer({
             ))}
           </div>
         ) : null}
+        {showMuseDraft && museOpen ? (
+          <div className="composer-muse-popover" role="dialog" aria-label="Draft with Muse">
+            <div className="composer-muse-chips">
+              {MUSE_DRAFT_CHIPS.map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  className="composer-muse-chip"
+                  disabled={museBusy}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => void runMuseDraft(chip.prompt)}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+            <div className="composer-muse-row">
+              <input
+                className="composer-muse-input"
+                value={musePrompt}
+                placeholder="Tell Muse what to write…"
+                aria-label="Tell Muse what to write"
+                disabled={museBusy}
+                autoFocus
+                onChange={(e) => setMusePrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void runMuseDraft(musePrompt);
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setMuseOpen(false);
+                    ref.current?.focus();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="composer-muse-go"
+                disabled={museBusy}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void runMuseDraft(musePrompt)}
+              >
+                {museBusy ? "Drafting…" : "Draft"}
+              </button>
+            </div>
+            {museBusy ? <p className="composer-muse-note">Muse is drafting — text lands at your caret. Nothing is sent.</p> : null}
+            {museError ? <p className="composer-muse-error" role="alert">{museError}</p> : null}
+          </div>
+        ) : null}
         {hasFormatButtons ? (
           <div className="composer-toolbar-frame">
             <div
@@ -3171,6 +3283,25 @@ export function Composer({
                       onClick={onDraftReply}
                     >
                       <AppleIntelligenceIcon size={15} />
+                    </button>
+                  ) : null}
+                  {showMuseDraft ? (
+                    <button
+                      className={museBusy ? "composer-tool is-drafting" : "composer-tool"}
+                      type="button"
+                      data-composer-tool=""
+                      title="Draft with Muse (⌘⇧M)"
+                      aria-label="Draft with Muse"
+                      aria-haspopup="dialog"
+                      aria-expanded={museOpen}
+                      aria-busy={museBusy || undefined}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        captureSelection();
+                      }}
+                      onClick={() => setMuseOpen((open) => !open)}
+                    >
+                      <img src={museIcon} alt="" width={15} height={15} draggable={false} />
                     </button>
                   ) : null}
                   {showHubSpot ? (

@@ -4,6 +4,8 @@ import { jsonResponse } from "./register.ts";
 
 export const MUSE_PROMPT_MAX = 8_000;
 export const MUSE_PENDING_MAX = 50;
+export const MUSE_RESULT_MAX = 20_000;
+export type MuseJobKind = "job" | "composer-draft";
 export const MUSE_TEST_PROMPT =
   "This is a test from z8l, not a real email. There is no thread to open. Please reply to me that it worked.";
 
@@ -25,6 +27,8 @@ export type MuseJobRow = {
   threadId: string;
   prompt: string;
   test: boolean;
+  kind: MuseJobKind;
+  resultText: string | null;
   createdAt: string;
 };
 
@@ -35,7 +39,9 @@ export type MuseStore = {
   upsertInbox(row: { googleSub: string; email: string; keyHash: string; watchHash: string }): Promise<MuseInboxRow>;
   pendingCount(inboxId: string): Promise<number>;
   latestPendingSeq(inboxId: string): Promise<number>;
-  insertJob(inboxId: string, job: { threadId: string; prompt: string; test: boolean }): Promise<MuseJobRow>;
+  insertJob(inboxId: string, job: { threadId: string; prompt: string; test: boolean; kind: MuseJobKind }): Promise<MuseJobRow>;
+  getJob(inboxId: string, id: string): Promise<MuseJobRow | null>;
+  setResult(inboxId: string, id: string, text: string): Promise<boolean>;
   listPending(inboxId: string): Promise<MuseJobRow[]>;
   ack(inboxId: string, ids: string[]): Promise<number>;
 };
@@ -135,6 +141,12 @@ export async function handleMuseInbox(request: Request, deps: MuseInboxDeps): Pr
     if (request.method === "POST" && (path === "/ack" || path === "/ack/")) {
       return await ackJobs(request, deps.store);
     }
+    if (request.method === "POST" && (path === "/result" || path === "/result/")) {
+      return await postResult(request, deps.store);
+    }
+    if (request.method === "GET" && path.startsWith("/result/")) {
+      return await getResult(path.slice("/result/".length), request, deps.store);
+    }
     throw new RelayError(404, "not found");
   } catch (error) {
     if (error instanceof RelayError) return museJson(error.status, { error: error.message });
@@ -187,13 +199,14 @@ async function postJob(request: Request, store: MuseStore): Promise<Response> {
   const threadId = typeof body.threadId === "string" ? body.threadId.trim() : "";
   const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
   if (test) {
-    const job = await store.insertJob(inbox.id, { threadId: "", prompt: MUSE_TEST_PROMPT, test: true });
+    const job = await store.insertJob(inbox.id, { threadId: "", prompt: MUSE_TEST_PROMPT, test: true, kind: "job" });
     return museJson(200, { ok: true, id: job.id });
   }
   if (!THREAD_ID.test(threadId)) throw new RelayError(400, "thread id is missing");
   if (!prompt) throw new RelayError(400, "prompt is missing");
   if (prompt.length > MUSE_PROMPT_MAX) throw new RelayError(400, "prompt is too long");
-  const job = await store.insertJob(inbox.id, { threadId, prompt, test: false });
+  const kind: MuseJobKind = body.kind === "composer-draft" ? "composer-draft" : "job";
+  const job = await store.insertJob(inbox.id, { threadId, prompt, test: false, kind });
   return museJson(200, { ok: true, id: job.id });
 }
 
@@ -207,6 +220,7 @@ async function listJobs(request: Request, store: MuseStore): Promise<Response> {
       threadId: job.threadId,
       prompt: job.prompt,
       test: job.test,
+      kind: job.kind,
       createdAt: job.createdAt,
     })),
   });
@@ -220,6 +234,28 @@ async function ackJobs(request: Request, store: MuseStore): Promise<Response> {
   if (ids.length === 0) throw new RelayError(400, "job ids are missing");
   const acked = await store.ack(inbox.id, ids);
   return museJson(200, { ok: true, acked });
+}
+
+async function postResult(request: Request, store: MuseStore): Promise<Response> {
+  const inbox = await inboxForKey(store, request);
+  const body = await readJson(request);
+  const id = typeof body.id === "string" ? body.id.trim() : "";
+  const text = typeof body.text === "string" ? body.text.trim() : "";
+  if (!JOB_ID.test(id)) throw new RelayError(400, "job id is missing");
+  if (!text) throw new RelayError(400, "result text is missing");
+  if (text.length > MUSE_RESULT_MAX) throw new RelayError(400, "result text is too long");
+  const saved = await store.setResult(inbox.id, id, text);
+  if (!saved) throw new RelayError(404, "job not found");
+  return museJson(200, { ok: true });
+}
+
+async function getResult(rawId: string, request: Request, store: MuseStore): Promise<Response> {
+  const inbox = await inboxForKey(store, request);
+  const id = decodeURIComponent(rawId).trim();
+  if (!JOB_ID.test(id)) throw new RelayError(400, "job id is missing");
+  const job = await store.getJob(inbox.id, id);
+  if (!job) throw new RelayError(404, "job not found");
+  return museJson(200, job.resultText ? { status: "done", text: job.resultText } : { status: "pending" });
 }
 
 type InboxRecord = MuseInboxRow;
@@ -268,6 +304,8 @@ export function memoryMuseStore(): MuseStore & { jobs: JobRecord[] } {
         threadId: job.threadId,
         prompt: job.prompt,
         test: job.test,
+        kind: job.kind,
+        resultText: null,
         createdAt: new Date().toISOString(),
         acked: false,
       };
@@ -276,6 +314,16 @@ export function memoryMuseStore(): MuseStore & { jobs: JobRecord[] } {
     },
     async listPending(inboxId) {
       return jobs.filter((job) => job.inboxId === inboxId && !job.acked);
+    },
+    async getJob(inboxId, id) {
+      return jobs.find((job) => job.inboxId === inboxId && job.id === id) ?? null;
+    },
+    async setResult(inboxId, id, text) {
+      const job = jobs.find((item) => item.inboxId === inboxId && item.id === id);
+      if (!job) return false;
+      job.resultText = text;
+      job.acked = true;
+      return true;
     },
     async ack(inboxId, ids) {
       let count = 0;
@@ -303,6 +351,8 @@ type RestJob = {
   thread_id: string;
   prompt: string;
   is_test: boolean;
+  kind?: string | null;
+  result_text?: string | null;
   created_at: string;
 };
 
@@ -317,6 +367,8 @@ function asJob(row: RestJob): MuseJobRow {
     threadId: row.thread_id,
     prompt: row.prompt,
     test: row.is_test,
+    kind: row.kind === "composer-draft" ? "composer-draft" : "job",
+    resultText: row.result_text ?? null,
     createdAt: row.created_at,
   };
 }
@@ -393,6 +445,7 @@ export function restMuseStore(supabaseUrl: string, serviceKey: string): MuseStor
           thread_id: job.threadId,
           prompt: job.prompt,
           is_test: job.test,
+          kind: job.kind,
         }),
       });
       const rows = (await response.json()) as RestJob[];
@@ -401,9 +454,29 @@ export function restMuseStore(supabaseUrl: string, serviceKey: string): MuseStor
     },
     async listPending(inboxId) {
       const response = await rest(
-        `muse_jobs?inbox_id=eq.${encodeURIComponent(inboxId)}&acked_at=is.null&select=id,seq,thread_id,prompt,is_test,created_at&order=seq.asc`,
+        `muse_jobs?inbox_id=eq.${encodeURIComponent(inboxId)}&acked_at=is.null&select=id,seq,thread_id,prompt,is_test,kind,result_text,created_at&order=seq.asc`,
       );
       return ((await response.json()) as RestJob[]).map(asJob);
+    },
+    async getJob(inboxId, id) {
+      const response = await rest(
+        `muse_jobs?inbox_id=eq.${encodeURIComponent(inboxId)}&id=eq.${encodeURIComponent(id)}&select=id,seq,thread_id,prompt,is_test,kind,result_text,created_at&limit=1`,
+      );
+      const rows = (await response.json()) as RestJob[];
+      return rows[0] ? asJob(rows[0]) : null;
+    },
+    async setResult(inboxId, id, text) {
+      const now = new Date().toISOString();
+      const response = await rest(
+        `muse_jobs?inbox_id=eq.${encodeURIComponent(inboxId)}&id=eq.${encodeURIComponent(id)}`,
+        {
+          method: "PATCH",
+          headers: { Prefer: "return=representation" },
+          body: JSON.stringify({ result_text: text, result_at: now, acked_at: now }),
+        },
+      );
+      const rows = (await response.json()) as unknown[];
+      return rows.length > 0;
     },
     async ack(inboxId, ids) {
       const list = ids.map((id) => `"${id}"`).join(",");

@@ -136,7 +136,7 @@ import { blobStore } from "./blobs.js";
 import { IMAGE_CACHE_SCHEME, parseImageCacheRequest } from "./imageDiskCache.js";
 import { imageDiskCache } from "./imageCache.js";
 import { postJsonWebhook, type WebhookPostPayload } from "./webhook.js";
-import { openMuseInbox, postMuseJob, type MusePostPayload } from "./museInbox.js";
+import { openMuseInbox, pollMuseResult, postMuseJob, type MusePostPayload, type MuseResultPayload } from "./museInbox.js";
 import {
   allowedTickTickUrl,
   clearTickTickToken,
@@ -1835,6 +1835,7 @@ function registerIpc() {
   ipcMain.handle("z8l:post-webhook", (_event, payload: WebhookPostPayload) => countedPlugin("grok", () => postJsonWebhook(payload)));
   ipcMain.handle("z8l:muse-open", () => openMuseInbox());
   ipcMain.handle("z8l:muse-post", (_event, payload: MusePostPayload) => countedPlugin("muse", () => postMuseJob(payload)));
+  ipcMain.handle("z8l:muse-result", (_event, payload: MuseResultPayload) => pollMuseResult(payload));
   ipcMain.handle("z8l:typing", () => typing.snapshot());
   ipcMain.on("z8l:typing-set", (event, payload: unknown) => {
     rememberTypingSender(event.sender);

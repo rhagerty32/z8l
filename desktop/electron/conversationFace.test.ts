@@ -41,6 +41,7 @@ test("message face keeps a short preview and the queued send", () => {
   assert.equal(face.messageCount, 2);
   assert.equal(face.attachmentCount, 1);
   assert.equal(face.lastFrom, "late@b.co");
+  assert.equal(face.lastFromName, undefined);
   assert.equal(face.hasScheduled, true);
   assert.equal(face.scheduledAt, "2026-02-01T00:00:00.000Z");
   assert.ok(face.preview.endsWith("…"));
@@ -102,6 +103,45 @@ test("a signature thread stores the real pie and a snippet does not wipe it", ()
   ]);
   assert.equal(culled.esign?.label, "2 of 2");
   assert.equal(culled.esign?.through, "done");
+});
+
+test("message face keeps the last From-header name for shared senders", () => {
+  const face = messageFace([
+    message({ id: "1", body: "older", from: "no-reply@zoom.us", fromName: "ClickHouse Learning Team" }),
+    message({
+      id: "2",
+      body: "Thank you for registering.",
+      from: "no-reply@zoom.us",
+      fromName: "HubSpot Academy Onboarding",
+    }),
+  ]);
+  assert.equal(face.lastFrom, "no-reply@zoom.us");
+  assert.equal(face.lastFromName, "HubSpot Academy Onboarding");
+  const stamped = withMessageFace(conversation, [
+    message({
+      id: "2",
+      body: "Thank you for registering.",
+      from: "no-reply@zoom.us",
+      fromName: "HubSpot Academy Onboarding",
+    }),
+  ]);
+  assert.equal(stamped.lastFromName, "HubSpot Academy Onboarding");
+});
+
+test("a snippet does not wipe a stored last From name", () => {
+  const full = withMessageFace(conversation, [
+    message({
+      id: "1",
+      body: "Thanks for registering.",
+      from: "no-reply@zoom.us",
+      fromName: "HubSpot Academy Onboarding",
+    }),
+  ]);
+  assert.equal(full.lastFromName, "HubSpot Academy Onboarding");
+  const snippet = withMessageFace(full, [
+    message({ id: "1", body: "Thanks for registering.", from: "no-reply@zoom.us", isPartial: true }),
+  ]);
+  assert.equal(snippet.lastFromName, "HubSpot Academy Onboarding");
 });
 
 test("withMessageFace keeps the same object when nothing changed", () => {

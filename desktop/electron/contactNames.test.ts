@@ -85,6 +85,40 @@ test("an ordinary person is not shared", () => {
   assert.equal(only.fromName, "Jen");
 });
 
+test("Zoom webinar confirmations from the same no-reply address keep per-message names", () => {
+  const out = map([
+    {
+      id: "t-ch",
+      messages: [
+        msg("m-ch", 1, {
+          From: "ClickHouse Learning Team <no-reply@zoom.us>",
+          To: SELF,
+          Subject: "ClickHouse webinar confirmation",
+        }),
+      ],
+    },
+    {
+      id: "t-hs",
+      messages: [
+        msg("m-hs", 2, {
+          From: "HubSpot Academy Onboarding <no-reply@zoom.us>",
+          To: SELF,
+          Subject: "Get Started With HubSpot Confirmation",
+        }),
+      ],
+    },
+  ]);
+  const mapped = Object.values(out.messages).flat();
+  const clickhouse = mapped.find((m) => m.gmailMessageID === "m-ch")!;
+  const hubspot = mapped.find((m) => m.gmailMessageID === "m-hs")!;
+  assert.equal(clickhouse.fromName, "ClickHouse Learning Team");
+  assert.equal(hubspot.fromName, "HubSpot Academy Onboarding");
+  assert.equal(clickhouse.fromShared, true);
+  assert.equal(hubspot.fromShared, true);
+  const person = out.people.find((p) => p.email === "no-reply@zoom.us")!;
+  assert.deepEqual(person.seenNames, ["ClickHouse Learning Team", "HubSpot Academy Onboarding"]);
+});
+
 // B2: names typed by others
 test("a name someone else typed in To does not rename a person who wrote as themselves", () => {
   const out = map([

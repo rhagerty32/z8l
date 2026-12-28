@@ -11,7 +11,7 @@
 import type { AppState } from "./store.ts";
 import type { Attachment, Conversation, Message, Person } from "./types.ts";
 import { conversationTitle } from "./format.ts";
-import { selfEmailSet } from "./person.ts";
+import { bubbleName, selfEmailSet } from "./person.ts";
 
 export type FileType = "pdf" | "image" | "doc" | "sheet";
 export const FILE_TYPES: FileType[] = ["pdf", "image", "doc", "sheet"];
@@ -234,7 +234,7 @@ export type FileSearchInput = Pick<AppState, "conversations" | "messages" | "peo
 
 export function senderLabel(message: Message, people: Record<string, Person>, self: Set<string>): string {
   if (message.fromSelf || self.has(message.from.toLowerCase())) return "You";
-  return people[message.from]?.name || message.fromName || message.from;
+  return bubbleName(message, people[message.from.toLowerCase()] ?? people[message.from]);
 }
 
 /**

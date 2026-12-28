@@ -248,6 +248,8 @@ export type Conversation = {
   messageCount?: number;
   attachmentCount?: number;
   lastFrom?: string;
+  /** From-header name on the newest message. Shared senders need this when the thread is not loaded. */
+  lastFromName?: string;
   /**
    * Newest non-self, non-draft Gmail message id. Survives message spill so an
    * archive intent can see a new inbound reply without the thread in memory.

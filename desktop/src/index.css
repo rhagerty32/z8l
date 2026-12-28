@@ -30644,120 +30644,38 @@ a.linear-success-id:hover {
   box-shadow: none;
 }
 
-/* One frame per toast. Collapsed, older ones sit behind the newest. Hover opens the pile. */
+/* One frame per toast, in the left sidebar above the account chip. Collapsed, older ones sit behind the newest. Hover opens the pile. */
 .action-toasts {
   position: fixed;
   z-index: 55;
-  /* Measured from .list-pane so the pile matches the card, not the grid track or the gutter. */
-  left: var(--toast-left, calc(var(--sidebar-width, 216px) + var(--well-gap)));
-  bottom: 16px;
+  top: var(--toast-top, auto);
+  right: var(--toast-right, auto);
+  bottom: var(--toast-bottom, 12px);
+  left: var(--toast-left, 12px);
   display: flex;
-  justify-content: center;
-  width: var(--toast-width, var(--list-width, 360px));
-  padding: 0 12px;
+  justify-content: flex-end;
+  width: var(--toast-width, 220px);
+  max-width: calc(100vw - 24px);
+  padding: 0;
   box-sizing: border-box;
   pointer-events: none;
 }
 
-html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts {
-  left: var(--toast-left, var(--shell-inset));
+.action-toasts.is-thread .action-toast {
+  transform-origin: top right;
 }
 
-/* Single pane docks the pile in the sidebar, just above the account button. */
-.sidebar-toast-anchor {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: calc(100% + 4px);
-  z-index: 4;
-  display: flex;
-  justify-content: center;
-  padding: 0 8px;
-  box-sizing: border-box;
-  pointer-events: none;
+@starting-style {
+  .action-toasts.is-thread .action-toast {
+    margin-top: 0;
+    transform: translate(8px, -10px) scale(0.97);
+  }
 }
 
-.sidebar-toast-anchor .action-toasts.is-sidebar-dock {
-  position: static;
-  left: auto;
-  bottom: auto;
-  width: auto;
-  max-width: 100%;
-  padding: 0;
-  justify-content: center;
-  z-index: auto;
-}
-
-.sidebar-toast-anchor .action-toast-stack {
-  align-items: stretch;
-  width: 100%;
-  max-width: 100%;
-  margin-inline: 0;
-}
-
-.sidebar-toast-anchor .action-toast {
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  justify-content: flex-start;
-  flex-wrap: nowrap;
-  gap: 4px;
-  min-height: 26px;
-  overflow: hidden;
-  padding: 0 3px 0 7px;
-  border-radius: 8px;
-  box-shadow: var(--shadow-popover);
-}
-
-.sidebar-toast-anchor .action-toast:has(.action-toast-undo):not(.is-todo-removed),
-.sidebar-toast-anchor .action-toast.is-todo-removed {
-  gap: 4px;
-  min-height: 26px;
-  height: 26px;
-  padding: 0 4px 0 7px;
-  box-shadow: var(--shadow-popover);
-}
-
-.sidebar-toast-anchor .action-toast-copy,
-.sidebar-toast-anchor .action-toast-undo {
-  font-size: 11px;
-}
-
-.sidebar-toast-anchor .action-toast-copy {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sidebar-toast-anchor .action-toast-undo {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  margin-left: auto;
-  padding: 0;
-  justify-content: center;
-  border-radius: 5px;
-}
-
-.sidebar-toast-anchor .action-toast-undo.is-link {
-  width: auto;
-  padding: 0 6px;
-}
-
-.sidebar-toast-anchor .shortcut-keycap,
-.sidebar-toast-anchor .action-toast-divider {
-  display: none;
-}
-
-.sidebar-toast-anchor .action-toast-lead svg {
-  width: 12px;
-  height: 12px;
-}
-
-.sidebar-toast-anchor .action-toast-stack:not(:hover):not(:focus-within) .action-toast + .action-toast {
-  margin-top: -20px;
+.action-toasts.is-thread .action-toast-stack:not(:hover):not(:focus-within) .action-toast.is-leaving,
+.action-toasts.is-thread .action-toast-stack:hover .action-toast.is-leaving,
+.action-toasts.is-thread .action-toast-stack:focus-within .action-toast.is-leaving {
+  transform: translate(6px, -6px) scale(0.98);
 }
 
 .action-toast-stack {
@@ -30786,19 +30704,19 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   box-shadow: var(--shadow-popover);
   color: var(--text);
   outline: none;
-  transform-origin: top center;
+  transform-origin: bottom left;
   opacity: 1;
   transition:
-    margin-top 420ms var(--ease-sidebar),
-    transform 420ms var(--ease-sidebar),
-    opacity 240ms var(--ease-out);
+    margin-top 160ms var(--ease-out),
+    transform 160ms var(--ease-out),
+    opacity 140ms var(--ease-out);
 }
 
 @starting-style {
   .action-toast {
     opacity: 0;
-    margin-top: 10px;
-    transform: translateY(14px) scale(0.97);
+    margin-top: 6px;
+    transform: translate(-8px, 10px) scale(0.97);
   }
 }
 
@@ -30835,14 +30753,6 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   font-weight: 600;
 }
 
-.sidebar-toast-anchor .action-toast.is-todo-removed .action-toast-undo {
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border-radius: 5px;
-  color: var(--text-2, var(--text));
-}
-
 .action-toast[data-depth="0"] { z-index: 3; }
 .action-toast[data-depth="1"] { z-index: 2; }
 .action-toast[data-depth="2"] { z-index: 1; }
@@ -30869,7 +30779,7 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 .action-toast-stack:focus-within .action-toast.is-leaving {
   pointer-events: none;
   opacity: 0;
-  transform: translateY(8px) scale(0.98);
+  transform: translate(-6px, 8px) scale(0.98);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -30908,11 +30818,11 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   padding-top: 8px;
   padding-bottom: 8px;
   transition:
-    height 240ms var(--ease-out),
-    padding 240ms var(--ease-out),
-    margin-top 420ms var(--ease-sidebar),
-    transform 420ms var(--ease-sidebar),
-    opacity 240ms var(--ease-out);
+    height 160ms var(--ease-out),
+    padding 160ms var(--ease-out),
+    margin-top 160ms var(--ease-out),
+    transform 160ms var(--ease-out),
+    opacity 140ms var(--ease-out);
 }
 
 .action-toast:hover .action-toast-copy,
@@ -30922,15 +30832,6 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
   text-overflow: clip;
   overflow-wrap: anywhere;
   line-height: 1.35;
-}
-
-.sidebar-toast-anchor .action-toast:hover,
-.sidebar-toast-anchor .action-toast:focus-within {
-  height: auto;
-  min-height: 26px;
-  padding-top: 5px;
-  padding-bottom: 5px;
-  align-items: flex-start;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -31025,32 +30926,6 @@ html:has([data-slot="sidebar-wrapper"] [data-state="collapsed"]) .action-toasts 
 .action-toast-undo.is-ghost {
   font-weight: 520;
   color: var(--text-2, var(--text));
-}
-
-.sidebar-toast-anchor .action-toast.is-ask,
-.sidebar-toast-anchor .action-toast.is-ask:has(.action-toast-undo) {
-  flex-wrap: nowrap;
-  flex-direction: column;
-  height: auto;
-  min-height: 0;
-  gap: 12px;
-  padding: 14px;
-  overflow: visible;
-}
-
-.sidebar-toast-anchor .action-toast.is-ask .action-toast-copy {
-  white-space: normal;
-  overflow: visible;
-  text-overflow: unset;
-  font-size: var(--type-body);
-}
-
-.sidebar-toast-anchor .action-toast.is-ask .action-toast-undo {
-  width: auto;
-  height: 30px;
-  margin: 0;
-  padding: 0 12px;
-  font-size: 13px;
 }
 
 .action-toast.is-ask .action-toast-undo.is-star {

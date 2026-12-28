@@ -2,8 +2,8 @@ import { useSyncExternalStore } from "react";
 
 /** Visible stack. Newest stays, older toasts drop off the top. */
 export const TOAST_CAP = 3;
-/** Auto-dismiss. Long enough to hit Undo, short enough that a pile does not linger. */
-export const TOAST_MS = 3500;
+/** Auto-dismiss. A second and a half is enough to hit Undo; ⌘Z still works after it leaves. */
+export const TOAST_MS = 1_500;
 /** Failures give you time to read and retry. */
 export const ERROR_TOAST_MS = 10_000;
 
@@ -268,11 +268,16 @@ function closeRemoved(removed: Toast[]) {
   for (const toast of removed) toast.onClose?.();
 }
 
+function clearPauseIfEmpty() {
+  if (toasts.length === 0) paused = false;
+}
+
 export function dismissActionToast(id: string) {
   const removed = toasts.filter((toast) => toast.id === id);
   const next = toasts.filter((toast) => toast.id !== id);
   if (next.length === toasts.length) return;
   toasts = next;
+  clearPauseIfEmpty();
   emit();
   arm();
   closeRemoved(removed);
@@ -305,6 +310,7 @@ export function sweepActionToasts(now = Date.now()): boolean {
   const removed = toasts.filter((toast) => !keep(toast));
   if (removed.length === 0) return false;
   toasts = toasts.filter(keep);
+  clearPauseIfEmpty();
   emit();
   closeRemoved(removed);
   return true;

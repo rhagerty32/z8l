@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { createPortal } from "react-dom";
 import {
   dismissActionToast,
+  pushActionToast,
   toastCopy,
   useActionToasts,
   useToastAnnouncement,
@@ -12,9 +12,19 @@ import {
 import { Icon } from "../icons";
 import { getBinding, shortcutKeyParts, useShortcutBindings } from "../shortcuts";
 import { actions } from "../store";
-import { popThreadQuery } from "../popThread";
-import { useAppPrefs } from "../appPrefs";
+import { isUiPreviewEnv } from "../uiPreview";
 import { Keycaps } from "./ShortcutHint";
+import {
+  TOAST_ACCOUNT_SELECTOR,
+  TOAST_HEADER_SELECTOR,
+  TOAST_LEAVE_MS,
+  TOAST_SIDEBAR_SELECTOR,
+  TOAST_THREAD_SELECTOR,
+  toastDockFrame,
+  toastFrameStyle,
+  type Box,
+  type ToastFrame,
+} from "../toastPlacement";
 
 let returnTo: HTMLElement | null = null;
 
@@ -42,55 +52,63 @@ export function focusLatestActionToast(): boolean {
   return true;
 }
 
-const LEAVE_MS = 320;
-
-type ToastFrame = { left: number; width: number };
-
-/** The list card, not the grid track. The track includes the gutter beside the thread. */
-function listToastFrame(): ToastFrame | null {
-  const pane = document.querySelector<HTMLElement>(".list-pane");
-  if (!pane || pane.getClientRects().length === 0) return null;
-  const rect = pane.getBoundingClientRect();
-  if (rect.width < 40) return null;
-  return { left: rect.left, width: rect.width };
+function readBox(el: Element | null): Box | null {
+  if (!(el instanceof HTMLElement)) return null;
+  const rect = el.getBoundingClientRect();
+  if (rect.width < 8 || rect.height < 8) return null;
+  return { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left };
 }
 
-function useListToastFrame(active: boolean): ToastFrame | null {
+function measureToastFrame(): ToastFrame {
+  const sidebar = document.querySelector(TOAST_SIDEBAR_SELECTOR) ?? document.querySelector('[data-slot="sidebar"]');
+  const thread = document.querySelector(TOAST_THREAD_SELECTOR);
+  return toastDockFrame(
+    readBox(sidebar),
+    readBox(sidebar?.querySelector(TOAST_ACCOUNT_SELECTOR) ?? document.querySelector(TOAST_ACCOUNT_SELECTOR)),
+    readBox(thread),
+    readBox(thread?.querySelector(TOAST_HEADER_SELECTOR) ?? document.querySelector(TOAST_HEADER_SELECTOR)),
+    { width: window.innerWidth, height: window.innerHeight },
+  );
+}
+
+/** Expanded sidebar above the account chip, or the thread pane when that nav is gone. */
+function useToastFrame(active: boolean): ToastFrame | null {
   const [frame, setFrame] = useState<ToastFrame | null>(null);
 
   useLayoutEffect(() => {
-    if (!active) return;
-    let pane: HTMLElement | null = null;
+    if (!active) {
+      setFrame(null);
+      return;
+    }
     const measure = () => {
-      const next = document.querySelector<HTMLElement>(".list-pane");
-      if (next !== pane) {
-        if (pane) observer.unobserve(pane);
-        pane = next;
-        if (pane) observer.observe(pane);
-      }
-      const nextFrame = listToastFrame();
+      const next = measureToastFrame();
       setFrame((prev) => {
-        if (!nextFrame && !prev) return prev;
         if (
-          nextFrame &&
           prev &&
-          Math.abs(prev.left - nextFrame.left) < 0.5 &&
-          Math.abs(prev.width - nextFrame.width) < 0.5
+          prev.place === next.place &&
+          prev.top === next.top &&
+          prev.right === next.right &&
+          prev.bottom === next.bottom &&
+          prev.left === next.left &&
+          prev.width === next.width
         ) {
           return prev;
         }
-        return nextFrame;
+        return next;
       });
     };
-    const observer = new ResizeObserver(measure);
-    const shell = document.querySelector(".shell");
-    const gap = document.querySelector('[data-slot="sidebar-gap"]');
-    if (shell) observer.observe(shell);
-    if (gap) observer.observe(gap);
+    const resize = new ResizeObserver(measure);
+    resize.observe(document.documentElement);
+    const mutate = new MutationObserver(measure);
+    mutate.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "data-state", "data-collapsible"] });
+    for (const el of document.querySelectorAll(`${TOAST_SIDEBAR_SELECTOR}, [data-slot="sidebar"], .thread-pane, .compose-new, .mail-main`)) {
+      resize.observe(el);
+    }
     measure();
     window.addEventListener("resize", measure);
     return () => {
-      observer.disconnect();
+      resize.disconnect();
+      mutate.disconnect();
       window.removeEventListener("resize", measure);
     };
   }, [active]);
@@ -128,20 +146,22 @@ export function ActionToasts() {
   const live = useActionToasts();
   const [shown, setShown] = useState<ShownToast[]>([]);
   const announcement = useToastAnnouncement();
-  const prefs = useAppPrefs();
-  const [sidebarAnchor, setSidebarAnchor] = useState<HTMLElement | null>(null);
   useShortcutBindings();
   const hoverRef = useRef(false);
   const focusRef = useRef(false);
-  const listFrame = useListToastFrame(prefs.layoutMode !== "single" && shown.length > 0);
+  const liveFrame = useToastFrame(shown.length > 0);
+  const frame = shown.length > 0 ? liveFrame ?? measureToastFrame() : null;
 
-  useLayoutEffect(() => {
-    if (prefs.layoutMode !== "single" || !prefs.sidebarOpen || popThreadQuery()) {
-      setSidebarAnchor(null);
-      return;
-    }
-    setSidebarAnchor(document.querySelector<HTMLElement>(".sidebar-toast-anchor"));
-  }, [prefs.layoutMode, prefs.sidebarOpen]);
+  useEffect(() => {
+    if (!isUiPreviewEnv()) return;
+    const w = window as Window & {
+      __z8lToast?: { push: typeof pushActionToast; pause: typeof pauseActionToasts; resume: typeof resumeActionToasts };
+    };
+    w.__z8lToast = { push: pushActionToast, pause: pauseActionToasts, resume: resumeActionToasts };
+    return () => {
+      delete w.__z8lToast;
+    };
+  }, []);
 
   const syncPause = () => {
     if (hoverRef.current || focusRef.current) pauseActionToasts();
@@ -175,25 +195,25 @@ export function ActionToasts() {
   }, [live]);
 
   useEffect(() => {
+    if (shown.length > 0) return;
+    hoverRef.current = false;
+    focusRef.current = false;
+    resumeActionToasts();
+  }, [shown.length]);
+
+  useEffect(() => {
     const leaving = shown.filter((item) => item.leaving).map((item) => item.toast.id);
     if (leaving.length === 0) return;
     const timer = window.setTimeout(() => {
       setShown((prev) => prev.filter((item) => !item.leaving || !leaving.includes(item.toast.id)));
-    }, LEAVE_MS);
+    }, TOAST_LEAVE_MS);
     return () => window.clearTimeout(timer);
   }, [shown]);
 
   const pile = shown.length === 0 ? null : (
     <div
-      className={sidebarAnchor ? "action-toasts is-sidebar-dock" : "action-toasts"}
-      style={
-        !sidebarAnchor && listFrame
-          ? ({
-              "--toast-left": `${listFrame.left}px`,
-              "--toast-width": `${listFrame.width}px`,
-            } as CSSProperties)
-          : undefined
-      }
+      className={["action-toasts", frame ? `is-${frame.place}` : "is-sidebar"].join(" ")}
+      style={(frame ? toastFrameStyle(frame) : undefined) as CSSProperties | undefined}
     >
       <div
         className="action-toast-stack"
@@ -334,8 +354,6 @@ export function ActionToasts() {
               className={["action-toast-undo", "action-toast-button", toast.action.label === "Undo" ? "" : "is-link"].filter(Boolean).join(" ")}
               data-toast-retry=""
               disabled={toast.action.disabled}
-              aria-label={sidebarAnchor && toast.action.label === "Undo" ? toast.action.label : undefined}
-              title={sidebarAnchor && toast.action.label === "Undo" ? toast.action.label : undefined}
               onClick={(event) => {
                 event.stopPropagation();
                 if (toast.action?.disabled) return;
@@ -344,8 +362,8 @@ export function ActionToasts() {
                 toast.action?.run();
               }}
             >
-              {sidebarAnchor && toast.action.label === "Undo" ? <Icon name="undo" size={13} /> : toast.action.label}
-              {toast.layout === "todo-removed" && !sidebarAnchor ? (
+              {toast.action.label}
+              {toast.layout === "todo-removed" ? (
                 <Keycaps parts={shortcutKeyParts(getBinding("undo"))} />
               ) : null}
             </button>
@@ -354,15 +372,13 @@ export function ActionToasts() {
               type="button"
               className="action-toast-undo action-toast-button"
               data-toast-undo=""
-              aria-label={sidebarAnchor ? "Undo" : undefined}
-              title={sidebarAnchor ? "Undo" : undefined}
               onClick={(event) => {
                 event.stopPropagation();
                 returnTo = null;
                 actions().undoToast(toast.id);
               }}
             >
-              {sidebarAnchor ? <Icon name="undo" size={13} /> : "Undo"}
+              Undo
             </button>
           ) : null}
           {toast.progress === "indeterminate" ? (
@@ -381,7 +397,7 @@ export function ActionToasts() {
       <p className="sr-only" aria-live="polite" aria-atomic="true">
         {announcement}
       </p>
-      {pile && sidebarAnchor ? createPortal(pile, sidebarAnchor) : pile}
+      {pile}
     </>
   );
 }

@@ -1650,7 +1650,6 @@ export const Sidebar = memo(function Sidebar() {
           </SidebarGroup>
         </SidebarContent>
         <SidebarFooter className="sidebar-dock-wrap p-0">
-          <div className="sidebar-toast-anchor" />
           {typed ? (
             <div className="sidebar-typeahead" aria-live="polite" aria-label="Mailbox typeahead">
               <span className="sidebar-typeahead-text">{typed.toUpperCase()}</span>

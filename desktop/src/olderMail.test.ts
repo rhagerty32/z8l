@@ -15,19 +15,24 @@ test("inbox-backed views page Gmail, and an open Gmail search pages too", () => 
   assert.equal(loadOlderRequest(inbox, "invoice", { query: "invoice", exhausted: true }), null);
   assert.equal(loadOlderRequest(inbox, "invoice", { query: "other", exhausted: false }), null);
   assert.deepEqual(loadOlderRequest({ kind: "z8l", bucket: "feed" }, "", null), { kind: "z8l" });
-  assert.deepEqual(loadOlderRequest({ kind: "tab", tab: "primary" }, "", null), { kind: "tab", tab: "primary" });
+  // Primary pages the whole inbox (inbox-minus-other-categories locally),
+  // not the CATEGORY_PERSONAL label categories-off mail does not carry.
+  assert.deepEqual(loadOlderRequest({ kind: "tab", tab: "primary" }, "", null), { kind: "mailbox", mailbox: "inbox" });
   assert.deepEqual(loadOlderRequest({ kind: "tab", tab: "primary" }, "", null, ["updates", "social"]), {
-    kind: "tab",
-    tab: "primary",
-    foldTabs: ["social", "updates"],
+    kind: "mailbox",
+    mailbox: "inbox",
   });
+  assert.deepEqual(loadOlderRequest({ kind: "tab", tab: "social" }, "", null), { kind: "tab", tab: "social" });
   assert.deepEqual(loadOlderRequest({ kind: "all" }, "", null), { kind: "all" });
   assert.equal(loadOlderRequest({ kind: "waiting" }, "", null), null);
   assert.equal(loadOlderRequest({ kind: "todo" }, "", null), null);
+  assert.deepEqual(loadOlderRequest({ kind: "todo" }, "", null, [], "Label_todo"), { kind: "label", id: "Label_todo" });
   assert.equal(loadOlderRequest({ kind: "snoozed" }, "", null), null);
   assert.equal(loadOlderRequest({ kind: "scheduled" }, "", null), null);
-  assert.equal(listPrefixKey({ kind: "tab", tab: "primary" }), "box:tab:primary");
+  assert.equal(listPrefixKey({ kind: "tab", tab: "primary" }), "box:inbox");
   assert.equal(listPrefixKey({ kind: "tab", tab: "primary" }, ["promotions"]), "box:inbox");
+  assert.equal(listPrefixKey({ kind: "tab", tab: "social" }), "box:tab:social");
+  assert.equal(listPrefixKey({ kind: "todo" }, [], "Label_todo"), "label:Label_todo");
 });
 
 test("the oldest row asks Gmail for the next day, so that day is included", () => {

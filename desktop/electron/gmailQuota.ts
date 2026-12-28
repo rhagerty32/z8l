@@ -418,10 +418,22 @@ export const MAX_INLINE_WAIT_MS = 30_000;
 const BACKOFF_BASE_MS = 1000;
 const BACKOFF_MAX_MS = 32_000;
 
-const QUOTA_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded"]);
-const QUOTA_MESSAGE = /quota exceeded|units per minute|rate.?limit/i;
+const QUOTA_REASONS = new Set([
+  "rateLimitExceeded",
+  "userRateLimitExceeded",
+  "quotaExceeded",
+  // The daily cap. Missing it here read as an auth/permission failure: no
+  // backoff, and every poll hammered Gmail for the rest of the day.
+  "dailyLimitExceeded",
+]);
+const QUOTA_MESSAGE = /quota exceeded|units per minute|rate.?limit|daily limit exceeded/i;
 
 export type ParsedGmailError = { message: string; reason?: string };
+
+/** The daily cap: quota, but retrying inline cannot help — it resets at midnight Pacific. */
+export function isDailyLimitFailure(parsed: ParsedGmailError): boolean {
+  return parsed.reason === "dailyLimitExceeded" || /daily limit exceeded/i.test(parsed.message);
+}
 
 export function isQuotaFailure(status: number, parsed: ParsedGmailError): boolean {
   if (status === 429) return true;
@@ -488,6 +500,9 @@ export function shouldRetry(
   idempotent = true,
 ): boolean {
   if (attempt >= MAX_ATTEMPTS - 1) return false;
+  // A daily-limit rejection will still be there after any inline backoff;
+  // surface it so the caller can park sync until the cap resets.
+  if (isDailyLimitFailure(parsed)) return false;
   const quota = isQuotaFailure(status, parsed);
   if (!quota && !isTransientStatus(status)) return false;
   // A quota rejection happens before Gmail processes the call, so replaying

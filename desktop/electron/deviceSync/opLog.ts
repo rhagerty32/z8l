@@ -11,6 +11,18 @@ import { sanitizeOp, type OpType, type SyncOp } from "./protocol.js";
 
 const ULID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
+/** A peer clock this far ahead of ours is buggy or forged, not busy. */
+export const MAX_LAMPORT_JUMP = 1_000_000;
+
+/** Same user-visible effect, regardless of which device asked. */
+export function sameEffect(a: SyncOp, b: SyncOp): boolean {
+  if (a.type !== b.type || a.target !== b.target) return false;
+  for (const key of ["archived", "trashed", "on", "labelId"]) {
+    if (a.payload[key] !== b.payload[key]) return false;
+  }
+  return true;
+}
+
 /** ULID: 48-bit ms timestamp + 80 bits of randomness, Crockford base32. */
 export function newUlid(now: number = Date.now(), random: Uint8Array = randomBytes(10)): string {
   let out = "";
@@ -143,22 +155,98 @@ export class OpLog {
   }
 
   /**
-   * Merge remote ops. Returns the ops that won their field and so should be
-   * applied to local state; duplicates and LWW losers are stored (or already
-   * present) but not returned.
+   * Merge remote ops. Returns ops that win their field and should be
+   * applied to local state, but does NOT claim the field yet: the caller
+   * applies first, then claimApplied()s the ones that succeeded. Claiming
+   * before applying meant a failed/uncached apply was still the LWW
+   * winner and redelivery was deduped, losing the phone's change.
+   * An op already stored but never claimed (apply failed, or the app
+   * quit mid-apply) is returned again. Ops whose effect already is the
+   * field state (e.g. trash on an already-trashed thread) are claimed
+   * silently and not returned, so they cannot re-trigger destructive
+   * paths like delete-forever.
+   *
+   * `fromDevice`, when given, is the authenticated peer: ops claiming a
+   * different device are rejected, and a lamport jump far beyond our
+   * clock is rejected so a buggy/forged clock cannot win forever.
    */
-  mergeRemote(rawOps: unknown[]): SyncOp[] {
+  mergeRemote(rawOps: unknown[], fromDevice?: string): SyncOp[] {
     const winners: SyncOp[] = [];
     for (const raw of rawOps) {
       const op = sanitizeOp(raw);
       if (!op) continue;
+      if (fromDevice && op.device !== fromDevice) continue;
+      if (op.lamport > this.lamport + MAX_LAMPORT_JUMP) continue;
       // Lamport receive rule: never let our clock fall behind a seen op.
       if (op.lamport > this.lamport) this.lamport = op.lamport;
-      const inserted = this.insert(op);
-      if (!inserted) continue; // idempotent: already have it
-      if (this.claimField(op)) winners.push(op);
+      this.insert(op);
+      const current = this.fieldWinner(op.target, opField(op));
+      if (current?.opId === op.id) continue; // already claimed/applied
+      if (!opWins(op, current)) continue;
+      if (current && sameEffect(current.op, op)) {
+        this.claimField(op);
+        continue;
+      }
+      winners.push(op);
     }
     return winners;
+  }
+
+  /** Claim fields for ops that were successfully applied. */
+  claimApplied(ops: readonly SyncOp[]): void {
+    for (const op of ops) this.claimField(op);
+  }
+
+  /**
+   * Stored ops that win their field but were never claimed — apply failed
+   * or the app quit between merge and apply. Re-apply these on startup /
+   * reconnect instead of losing them (the vector already told the peer
+   * we have them, so it will not resend).
+   */
+  unclaimedWinners(): SyncOp[] {
+    const rows = this.db
+      .prepare("SELECT id, device, lamport, wall, type, target, payload FROM ops ORDER BY lamport, device, id")
+      .all() as { id: string; device: string; lamport: number; wall: number; type: OpType; target: string; payload: string }[];
+    const best = new Map<string, SyncOp>();
+    for (const row of rows) {
+      const op: SyncOp = { ...row, payload: JSON.parse(row.payload) as Record<string, unknown> };
+      const field = opField(op);
+      const current = this.fieldWinner(op.target, field);
+      if (current?.opId === op.id) continue;
+      if (!opWins(op, current)) continue;
+      if (current && sameEffect(current.op, op)) continue;
+      const key = `${op.target}\0${field}`;
+      const prev = best.get(key);
+      if (!prev || opWins(op, prev)) best.set(key, op);
+    }
+    return [...best.values()].sort((a, b) => a.lamport - b.lamport);
+  }
+
+  private fieldWinner(target: string, field: string): { lamport: number; device: string; opId: string; op: SyncOp } | null {
+    const row = this.db
+      .prepare(
+        `SELECT f.lamport, f.device, f.op_id, o.id, o.wall, o.type, o.payload
+         FROM field_state f JOIN ops o ON o.id = f.op_id
+         WHERE f.target = ? AND f.field = ?`,
+      )
+      .get(target, field) as
+      | { lamport: number; device: string; op_id: string; id: string; wall: number; type: OpType; payload: string }
+      | undefined;
+    if (!row) return null;
+    return {
+      lamport: row.lamport,
+      device: row.device,
+      opId: row.op_id,
+      op: {
+        id: row.id,
+        device: row.device,
+        lamport: row.lamport,
+        wall: row.wall,
+        type: row.type,
+        target,
+        payload: JSON.parse(row.payload) as Record<string, unknown>,
+      },
+    };
   }
 
   private insert(op: SyncOp): boolean {

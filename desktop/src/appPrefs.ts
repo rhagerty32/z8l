@@ -1,5 +1,11 @@
 import { useSyncExternalStore } from "react";
 import { desktopAPI } from "./desktopApi";
+import {
+  claimLegacyStorage,
+  localStateAccount,
+  scopedStorageKey,
+  subscribeLocalStateAccount,
+} from "./localStateAccount.ts";
 import { track } from "./analytics";
 import { isValidEmail, normalizeEmail } from "./teamAlignment";
 import {
@@ -723,8 +729,12 @@ function commit(next: AppPrefs) {
   persistNumber(PREF_KEYS.inspectorWidth, next.inspectorWidth);
   persistBool(PREF_KEYS.desktopNotificationsEnabled, next.desktopNotificationsEnabled);
   persistBool(PREF_KEYS.dockUnreadBadge, next.dockUnreadBadge);
-  persistJSON(PREF_KEYS.mutedThreadIDs, next.mutedThreadIDs);
-  persistJSON(PREF_KEYS.mutedSenders, next.mutedSenders);
+  // Mutes are per-account local state: never write them to the legacy
+  // unscoped keys, where the next account would inherit them.
+  if (localStateAccount()) {
+    persistJSON(scopedStorageKey(PREF_KEYS.mutedThreadIDs), next.mutedThreadIDs);
+    persistJSON(scopedStorageKey(PREF_KEYS.mutedSenders), next.mutedSenders);
+  }
   persistString(PREF_KEYS.messagePreviewLength, next.messagePreviewLength);
   persistJSON(PREF_KEYS.threadList, next.threadList);
   persistString(PREF_KEYS.unreadAccent, next.unreadAccent);
@@ -993,6 +1003,21 @@ export function applyDockBadge(count: number) {
 }
 
 applyListChrome(prefs);
+
+// Account switch / sign-out: swap in that account's mutes (or none).
+subscribeLocalStateAccount((account, previous) => {
+  if (account && !previous) {
+    claimLegacyStorage(PREF_KEYS.mutedThreadIDs);
+    claimLegacyStorage(PREF_KEYS.mutedSenders);
+  }
+  const mutedThreadIDs = account ? readJSON<string[]>(scopedStorageKey(PREF_KEYS.mutedThreadIDs), []) : [];
+  const mutedSenders = account ? readJSON<string[]>(scopedStorageKey(PREF_KEYS.mutedSenders), []) : [];
+  commit({
+    ...prefs,
+    mutedThreadIDs: Array.isArray(mutedThreadIDs) ? mutedThreadIDs : [],
+    mutedSenders: Array.isArray(mutedSenders) ? mutedSenders : [],
+  });
+});
 
 /** Settings › Thread list: change row keys (switches to Custom when a row key changes). */
 export function patchThreadListPrefs(patch: Partial<ThreadListSettings>) {

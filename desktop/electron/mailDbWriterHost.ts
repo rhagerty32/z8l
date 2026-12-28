@@ -34,7 +34,9 @@ export class MailDbWriterHost {
     this.worker.on("message", (message: MailDbWriterResponse) => this.settle(message));
     this.worker.on("error", (error) => this.failAll(error instanceof Error ? error : new Error(String(error))));
     this.worker.on("exit", (code) => {
-      if (!this.closed && code !== 0) this.failAll(new Error(`mail writer exited (${code})`));
+      // A clean exit with writes still pending is still a lost write:
+      // pending promises must settle, or persistence hangs forever.
+      if (!this.closed) this.failAll(new Error(`mail writer exited (${code})`));
     });
   }
 
@@ -52,6 +54,11 @@ export class MailDbWriterHost {
 
   clear(): Promise<void> {
     return this.send({ type: "clear" });
+  }
+
+  /** Clear through the writer so its diff baseline resets with the rows. */
+  clearSync(timeoutMs = 10_000): void {
+    this.sendSync({ type: "clear" }, timeoutMs);
   }
 
   replaceActionPayloads(bucket: string, rows: unknown[]): Promise<void> {
@@ -109,8 +116,28 @@ export class MailDbWriterHost {
     const id = this.nextID++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.worker!.postMessage({ ...request, id });
+      try {
+        this.worker!.postMessage({ ...request, id });
+      } catch (error) {
+        this.pending.delete(id);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
     });
+  }
+
+  /**
+   * A sync request timed out: the worker may still apply it (and everything
+   * queued ahead of it) later, overwriting the caller's fallback write on
+   * the main connection with older state. Kill the worker so no queued
+   * stale apply can land after the fallback. The host is unusable after
+   * this; callers fall back to the main connection for good.
+   */
+  private breakWorker(): void {
+    this.closed = true;
+    const worker = this.worker;
+    this.worker = null;
+    this.failAll(new Error("mail writer timed out and was stopped"));
+    void worker?.terminate();
   }
 
   private sendSync(request: MailDbWriterBody, timeoutMs: number): void {
@@ -121,7 +148,10 @@ export class MailDbWriterHost {
     this.worker.postMessage({ ...request, id, sab });
     const status = Atomics.wait(flag, 0, 0, timeoutMs);
     const value = Atomics.load(flag, 0);
-    if (status === "timed-out" || value === 0) throw new Error("mail writer flush timed out");
+    if (status === "timed-out" || value === 0) {
+      this.breakWorker();
+      throw new Error("mail writer flush timed out");
+    }
     if (value === 2) throw new Error("mail writer flush failed");
   }
 

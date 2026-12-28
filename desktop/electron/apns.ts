@@ -126,12 +126,27 @@ function markRemotePush(): void {
   }
 }
 
+/**
+ * The stamp tells the quit-time watcher "Apple push covers banners, stay
+ * quiet". It must not outlive the registration it describes: when a
+ * check-in fails, there is no relay, or nobody is signed in, clear it so
+ * the watcher banners instead of nobody banner-ing.
+ */
+function clearRemotePush(): void {
+  try {
+    fs.rmSync(path.join(userDataDir(), "apns.on"), { force: true });
+  } catch {
+    /* watcher may double-banner; that beats silence */
+  }
+}
+
 /** Tell the relay this Mac has quit, so the next mailbox change can send a banner. */
 export async function markApnsQuiet(): Promise<void> {
   if (!deviceToken) return;
   try {
     await postToken(deviceToken, true, true);
   } catch (error) {
+    clearRemotePush();
     const message = error instanceof Error ? error.message : String(error);
     console.warn(`[z8l:apns] quiet failed: ${message}`);
   }
@@ -162,7 +177,8 @@ export function startApns(onActivity: () => void, syncedHistoryID: () => string 
       const token = await pushNotifications.registerForAPNSNotifications();
       deviceToken = token;
       const relay = relayConfig.get();
-      if (!relay) {
+      if (!relay || !tokenStore.load()?.email) {
+        clearRemotePush();
         if (!announced) console.log("[z8l:apns] signed in with Apple, no relay configured");
         announced = true;
         return;
@@ -173,6 +189,7 @@ export function startApns(onActivity: () => void, syncedHistoryID: () => string 
       announced = true;
       lastProblem = "";
     } catch (error) {
+      clearRemotePush();
       const message = error instanceof Error ? error.message : String(error);
       if (message !== lastProblem) console.warn(`[z8l:apns] ${message}`);
       lastProblem = message;

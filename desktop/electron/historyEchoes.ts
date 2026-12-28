@@ -5,46 +5,145 @@ import type { GmailHistoryRecord } from "./gmailApi.js";
  * cache already shows the change, so re-reading those threads (40 units each) buys nothing, and a
  * 500-thread archive would otherwise push the next poll over the replay cap and trigger a full resync.
  *
- * A history entry is an echo when its thread has a recent write of ours and the labels in the entry
- * are all labels we added (for labelsAdded) or removed (for labelsRemoved). "*" means any label,
- * used for trash, whose exact label changes we do not enumerate. New messages and deleted messages
- * are never echoes.
+ * A history entry is an echo when every label in it is a label we recently wrote the same way on
+ * that thread — and, when the write named its messages, on that message. There is no wildcard:
+ * a trash write that cannot enumerate its label changes simply does not suppress history, so the
+ * thread is re-read once instead of an external move-to-inbox being swallowed for ten minutes.
+ * New messages and deleted messages are never echoes.
+ *
+ * Echoes are consumed. `classifyHistoryThreads` suppresses every matching record in the batch
+ * it is classifying (one write echoes once per message), then removes the matched entries, so
+ * the same label change arriving in a later poll is treated as external and re-read.
  */
 
 export const ECHO_TTL_MS = 10 * 60_000;
-const ANY = "*";
 
-type Written = { add: Set<string>; remove: Set<string>; at: number };
+export type EchoKind = "added" | "removed";
+
+type Written = {
+  threadID: string;
+  kind: EchoKind;
+  label: string;
+  at: number;
+  /** Messages the write touched. Null = thread-wide (caller did not name messages). */
+  messageIDs: Set<string> | null;
+};
 
 export class WriteEchoes {
-  private byThread = new Map<string, Written>();
+  private entries: Written[] = [];
 
-  note(threadIDs: string[], add: string[], remove: string[], now = Date.now()): void {
+  /**
+   * Record a write of ours. `messageIDs`, when given, scopes the echo to those
+   * messages: a label change on any other message in the thread is external.
+   * "*" is ignored — see the module note.
+   */
+  note(
+    threadIDs: string[],
+    add: string[],
+    remove: string[],
+    now = Date.now(),
+    messageIDs?: readonly string[],
+  ): void {
     this.prune(now);
-    for (const id of threadIDs) {
-      const entry = this.byThread.get(id) ?? { add: new Set<string>(), remove: new Set<string>(), at: now };
-      for (const label of add) entry.add.add(label);
-      for (const label of remove) entry.remove.add(label);
-      entry.at = now;
-      this.byThread.set(id, entry);
+    const scope = messageIDs && messageIDs.length > 0 ? new Set(messageIDs) : null;
+    for (const threadID of threadIDs) {
+      for (const [kind, labels] of [["added", add], ["removed", remove]] as const) {
+        for (const label of labels) {
+          if (!label || label === "*") continue;
+          const existing = this.entries.find(
+            (entry) =>
+              entry.threadID === threadID &&
+              entry.kind === kind &&
+              entry.label === label &&
+              sameScope(entry.messageIDs, scope),
+          );
+          if (existing) existing.at = now;
+          else this.entries.push({ threadID, kind, label, at: now, messageIDs: scope ? new Set(scope) : null });
+        }
+      }
     }
   }
 
-  isEcho(kind: "added" | "removed", threadID: string, labelIDs: string[] | undefined, now = Date.now()): boolean {
-    const entry = this.byThread.get(threadID);
-    if (!entry || now - entry.at > ECHO_TTL_MS) return false;
-    if (!labelIDs || labelIDs.length === 0) return false;
-    const set = kind === "added" ? entry.add : entry.remove;
-    return set.has(ANY) || labelIDs.every((label) => set.has(label));
+  /** Record a write that touched specific messages of one thread. */
+  noteMessages(
+    threadID: string,
+    messageIDs: readonly string[],
+    add: string[],
+    remove: string[],
+    now = Date.now(),
+  ): void {
+    this.note([threadID], add, remove, now, messageIDs);
   }
 
+  /**
+   * Peek: would this history entry be suppressed as our own echo? Does not
+   * consume. `classifyHistoryThreads` is the consuming path.
+   */
+  isEcho(
+    kind: EchoKind,
+    threadID: string,
+    labelIDs: string[] | undefined,
+    now = Date.now(),
+    messageID?: string,
+  ): boolean {
+    return this.match(kind, threadID, labelIDs, now, messageID) !== null;
+  }
+
+  /**
+   * Consume the entries matching one history entry. Returns true when it was
+   * an echo. After this, the same change in a later batch is external.
+   */
+  consumeEcho(
+    kind: EchoKind,
+    threadID: string,
+    labelIDs: string[] | undefined,
+    now = Date.now(),
+    messageID?: string,
+  ): boolean {
+    const matched = this.match(kind, threadID, labelIDs, now, messageID);
+    if (!matched) return false;
+    const drop = new Set(matched);
+    this.entries = this.entries.filter((entry) => !drop.has(entry));
+    return true;
+  }
+
+  /** Distinct threads with a live echo entry. */
   get size(): number {
-    return this.byThread.size;
+    return new Set(this.entries.map((entry) => entry.threadID)).size;
+  }
+
+  private match(
+    kind: EchoKind,
+    threadID: string,
+    labelIDs: string[] | undefined,
+    now: number,
+    messageID?: string,
+  ): Written[] | null {
+    if (!labelIDs || labelIDs.length === 0) return null;
+    const matched: Written[] = [];
+    for (const label of labelIDs) {
+      const entry = this.entries.find(
+        (candidate) =>
+          candidate.threadID === threadID &&
+          candidate.kind === kind &&
+          candidate.label === label &&
+          now - candidate.at <= ECHO_TTL_MS &&
+          (candidate.messageIDs === null || (messageID !== undefined && candidate.messageIDs.has(messageID))),
+      );
+      if (!entry) return null;
+      matched.push(entry);
+    }
+    return matched;
   }
 
   private prune(now: number): void {
-    for (const [id, entry] of this.byThread) if (now - entry.at > ECHO_TTL_MS) this.byThread.delete(id);
+    this.entries = this.entries.filter((entry) => now - entry.at <= ECHO_TTL_MS);
   }
+}
+
+function sameScope(a: Set<string> | null, b: Set<string> | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.size === b.size && [...a].every((id) => b.has(id));
 }
 
 /**
@@ -97,6 +196,22 @@ export function classifyHistoryThreads(
     }
     if (fate === "gone") required.delete(id);
   };
+  // Echoes matched in this batch are consumed only after the whole batch is
+  // classified: one write echoes once per message, and every one of those
+  // records is ours. Consuming mid-batch would re-read the thread for the
+  // second message; never consuming would swallow a later external change
+  // with the same labels for the full TTL.
+  const consumed: { kind: EchoKind; threadID: string; labelIDs: string[]; messageID?: string }[] = [];
+  const isEcho = (
+    kind: EchoKind,
+    threadID: string,
+    labelIDs: string[] | undefined,
+    messageID?: string,
+  ): boolean => {
+    if (!echoes?.isEcho(kind, threadID, labelIDs, now, messageID)) return false;
+    consumed.push({ kind, threadID, labelIDs: [...(labelIDs ?? [])], messageID });
+    return true;
+  };
   for (const record of records) {
     const added = record.messagesAdded ?? [];
     const deleted = record.messagesDeleted ?? [];
@@ -113,19 +228,28 @@ export function classifyHistoryThreads(
       take(item.message?.threadId, "land");
       requireMessage(item.message?.threadId, item.message?.id);
     }
-    for (const item of deleted) take(item.message?.threadId, "gone");
+    for (const item of deleted) {
+      take(item.message?.threadId, "gone");
+      // A delete is the last word for that message: an earlier required id
+      // for a different message must not keep the thread parked, and a later
+      // add re-requires its own message.
+      if (item.message?.threadId && item.message.id) {
+        required.get(item.message.threadId)?.delete(item.message.id);
+      }
+    }
     for (const item of labelsAdded) {
       const id = item.message?.threadId;
-      if (!id || echoes?.isEcho("added", id, item.labelIds, now)) continue;
+      if (!id || isEcho("added", id, item.labelIds, item.message?.id)) continue;
       take(id, "land");
       if (item.labelIds?.includes("SENT")) requireMessage(id, item.message?.id);
     }
     for (const item of labelsRemoved) {
       const id = item.message?.threadId;
-      if (!id || echoes?.isEcho("removed", id, item.labelIds, now)) continue;
+      if (!id || isEcho("removed", id, item.labelIds, item.message?.id)) continue;
       take(id, "touch");
     }
   }
+  for (const row of consumed) echoes?.consumeEcho(row.kind, row.threadID, row.labelIDs, now, row.messageID);
   return ordered.map((row) => ({
     ...row,
     requireMessageIDs: row.fate === "land" ? [...(required.get(row.id) ?? [])] : [],

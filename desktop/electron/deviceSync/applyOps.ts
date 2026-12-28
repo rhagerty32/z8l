@@ -15,6 +15,8 @@ import type { SyncOp } from "./protocol.js";
 export type MailMutations = {
   /** Gmail thread id -> local conversation id, when cached. */
   conversationIdForThread(threadId: string): string | null;
+  /** Current mailbox of a conversation, when the caller can provide it. */
+  mailboxOf?(conversationId: string): string | null;
   /** Resolve a z8l/* system label id by name (todo/snooze ops without one). */
   systemLabelId(name: string): string | null;
   archive(conversationId: string): Promise<void>;
@@ -27,14 +29,23 @@ export type MailMutations = {
   setThreadUserLabels(conversationId: string, add: string[], remove: string[]): Promise<void>;
 };
 
+/**
+ * Apply ops and resolve with the ones that actually landed, so the caller
+ * can claim only those in the op-log (apply-then-claim). A failed apply
+ * stays unclaimed and is retried on redelivery/reconnect.
+ */
 export function createRemoteOpApplier(deps: {
   mutations: MailMutations;
   onRendererOps(ops: SyncOp[]): void;
   log?(message: string): void;
-}): (ops: SyncOp[]) => void {
+}): (ops: SyncOp[]) => Promise<SyncOp[]> {
   const log = deps.log ?? ((m: string) => console.log(`[z8l] device-sync: ${m}`));
-  return (ops) => {
+  // Threads this applier already trashed: a second remote trash must be a
+  // no-op, because syncWorker.trash on a trashed thread is delete-forever.
+  const trashedHere = new Set<string>();
+  return async (ops) => {
     const forRenderer: SyncOp[] = [];
+    const applied: SyncOp[] = [];
     for (const op of ops) {
       if (op.type === "waiting" || op.type === "draft-edit" || op.type === "settings") {
         forRenderer.push(op);
@@ -42,47 +53,61 @@ export function createRemoteOpApplier(deps: {
       }
       const conversationId = deps.mutations.conversationIdForThread(op.target);
       if (!conversationId) {
-        // Thread not in the local cache; Gmail state reconciles on next sync.
+        // Thread not in the local cache: do not claim it. It stays
+        // unclaimed and re-applies once the thread is cached; Gmail
+        // state also reconciles on next sync.
         forRenderer.push(op);
         continue;
       }
       const m = deps.mutations;
-      const run = (fn: () => Promise<void>) => {
+      let succeeded = true;
+      const run = async (fn: () => Promise<void>) => {
         // Enqueue (and thus the echo we guard against) happens synchronously
         // inside these calls, before their first await.
-        const promise = withRemoteApplyGuard(fn);
-        promise.catch((error) =>
-          log(`apply ${op.type} failed: ${error instanceof Error ? error.message : error}`),
-        );
+        try {
+          await withRemoteApplyGuard(fn);
+        } catch (error) {
+          succeeded = false;
+          log(`apply ${op.type} failed: ${error instanceof Error ? error.message : error}`);
+        }
       };
       switch (op.type) {
         case "read":
-          run(() => m.markRead(conversationId));
+          await run(() => m.markRead(conversationId));
           break;
         case "unread":
-          run(() => m.markUnread(conversationId));
+          await run(() => m.markUnread(conversationId));
           break;
         case "archive":
-          run(() =>
+          await run(() =>
             op.payload.archived === false ? m.unarchive(conversationId) : m.archive(conversationId),
           );
           break;
-        case "trash":
-          run(() =>
-            op.payload.trashed === false ? m.untrash(conversationId) : m.trash(conversationId),
-          );
+        case "trash": {
+          if (op.payload.trashed === false) {
+            trashedHere.delete(conversationId);
+            await run(() => m.untrash(conversationId));
+          } else if (trashedHere.has(conversationId) || m.mailboxOf?.(conversationId) === "trash" || m.mailboxOf?.(conversationId) === "drafts") {
+            // Already trashed (or a drafts thread, whose trash deletes
+            // drafts): remote trash is idempotent, never delete-forever.
+            succeeded = true;
+          } else {
+            await run(() => m.trash(conversationId));
+            if (succeeded) trashedHere.add(conversationId);
+          }
           break;
+        }
         case "star":
-          run(() => m.setStarred(conversationId, true));
+          await run(() => m.setStarred(conversationId, true));
           break;
         case "unstar":
-          run(() => m.setStarred(conversationId, false));
+          await run(() => m.setStarred(conversationId, false));
           break;
         case "label-add":
         case "label-remove": {
           const labelId = typeof op.payload.labelId === "string" ? op.payload.labelId : "";
-          if (!labelId) break;
-          run(() =>
+          if (!labelId) { succeeded = false; break; }
+          await run(() =>
             m.setThreadUserLabels(
               conversationId,
               op.type === "label-add" ? [labelId] : [],
@@ -99,16 +124,25 @@ export function createRemoteOpApplier(deps: {
               : deps.mutations.systemLabelId(op.type === "todo" ? "z8l/To do" : "z8l/Snoozed");
           if (!labelId) {
             forRenderer.push(op);
+            succeeded = false;
             break;
           }
           const on = op.payload.on !== false;
-          run(() => m.setThreadUserLabels(conversationId, on ? [labelId] : [], on ? [] : [labelId]));
+          await run(() => m.setThreadUserLabels(conversationId, on ? [labelId] : [], on ? [] : [labelId]));
           break;
         }
         default:
           forRenderer.push(op);
+          succeeded = false;
       }
+      if (succeeded) applied.push(op);
     }
     if (forRenderer.length > 0) deps.onRendererOps(forRenderer);
+    // Renderer ops (waiting/draft/settings) are handed off above; count
+    // only those as applied, not uncached mail ops mixed into the batch.
+    for (const op of forRenderer) {
+      if (op.type === "waiting" || op.type === "draft-edit" || op.type === "settings") applied.push(op);
+    }
+    return applied;
   };
 }

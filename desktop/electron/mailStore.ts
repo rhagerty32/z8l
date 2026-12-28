@@ -165,6 +165,9 @@ let dirty = false;
 let writeTimer: ReturnType<typeof setTimeout> | null = null;
 let firstDirtyAt = 0;
 let inflightWrite: Promise<void> = Promise.resolve();
+/** Bumped by clear(): a write queued before a clear must never land after it. */
+let writeGeneration = 0;
+let lastCorruptRows = 0;
 
 function databaseOrOpen(): MailDatabase {
   if (!database) database = MailDatabase.open(mailDbPath());
@@ -188,13 +191,17 @@ function writerOrOpen(): MailDbWriterHost | null {
 function applyCache(cache: MailCache): Promise<void> {
   const host = writerOrOpen();
   if (!host) {
-    databaseOrOpen().apply(cache);
+    const db = databaseOrOpen();
+    if (writerFailed) db.refreshBaseline();
+    db.apply(cache);
     return Promise.resolve();
   }
   return host.apply(cache).catch((error) => {
     writerFailed = true;
     writeError(error);
-    databaseOrOpen().apply(cache);
+    const db = databaseOrOpen();
+    db.refreshBaseline();
+    db.apply(cache);
   });
 }
 
@@ -213,15 +220,25 @@ let writeRetryTimer: ReturnType<typeof setTimeout> | null = null;
 function writePending(): Promise<void> {
   if (!dirty || !pending) return inflightWrite;
   const cache = pending;
+  const generation = writeGeneration;
   dirty = false;
   inflightWrite = inflightWrite
-    .then(() => applyCache(cache))
+    .then(() => {
+      if (generation !== writeGeneration) return; // cleared while queued
+      return applyCache(cache);
+    })
     .then(() => {
       writeFailures = 0;
     })
     .catch((error) => {
-      dirty = true;
-      pending = cache;
+      if (generation !== writeGeneration) return;
+      // Only restore the failed cache when nothing newer was scheduled
+      // while it was in flight. Restoring unconditionally clobbered the
+      // newer pending cache, and the retry persisted stale state.
+      if (!dirty) {
+        dirty = true;
+        pending = cache;
+      }
       writeError(error);
       // Retry with backoff instead of waiting for the next unrelated schedule:
       // a transient SQLite lock should not leave the cache unwritten until quit.
@@ -275,11 +292,24 @@ export const mailStore = {
     return Boolean(database?.recoveredFromCorruption);
   },
 
+  /** Corrupt rows dropped by the last load; >0 means history was invalidated for repair. */
+  corruptRowCount(): number {
+    return lastCorruptRows;
+  },
+
   load(): MailCache {
     const stored = loadStoredCache();
+    lastCorruptRows = databaseOrOpen().takeCorruptRows();
     const stamped = stampMissingFaces(stampEmailedPeople(stored));
     const cache = loadHotThreads(stamped);
-    const healed = repairReactionPreviews(repairLoadedReactions(healLoadedCache(cache)));
+    let healed = repairReactionPreviews(repairLoadedReactions(healLoadedCache(cache)));
+    if (lastCorruptRows > 0 && healed.historyID) {
+      // A corrupt row was dropped but the history cursor survived, so the
+      // missing thread would never refetch. Invalidate the cursor: the
+      // next sync does a bounded full refill and rewrites the bad row.
+      console.log(`[z8l] ${lastCorruptRows} corrupt mail row(s) dropped; history cursor reset for repair`);
+      healed = { ...healed, historyID: "" };
+    }
     if (healed !== stored) mailStore.schedule(healed);
     return healed;
   },
@@ -308,18 +338,33 @@ export const mailStore = {
         try {
           host.applySync(cache);
         } catch (error) {
-          dirty = true;
-          pending = cache;
+          // The host kills a timed-out worker, so no queued stale apply
+          // can land after this fallback write.
+          writerFailed = true;
           writeError(error);
-          databaseOrOpen().apply(cache);
+          const db = databaseOrOpen();
+          db.refreshBaseline();
+          try {
+            db.apply(cache);
+          } catch (fallback) {
+            if (!dirty) {
+              dirty = true;
+              pending = cache;
+            }
+            writeError(fallback);
+          }
         }
         return;
       }
       try {
-        databaseOrOpen().apply(cache);
+        const db = databaseOrOpen();
+        if (writerFailed) db.refreshBaseline();
+        db.apply(cache);
       } catch (error) {
-        dirty = true;
-        pending = cache;
+        if (!dirty) {
+          dirty = true;
+          pending = cache;
+        }
         writeError(error);
       }
       return;
@@ -463,33 +508,56 @@ export const mailStore = {
   /** Immediate write of this cache. Cancels a pending debounced write. */
   save(cache: MailCache): void {
     clearWriteTimer();
-    dirty = false;
-    pending = undefined;
     const host = writerOrOpen();
     if (host) {
       try {
         host.applySync(cache);
+        dirty = false;
+        pending = undefined;
         return;
       } catch (error) {
+        writerFailed = true;
         writeError(error);
       }
     }
-    databaseOrOpen().apply(cache);
+    try {
+      const db = databaseOrOpen();
+      if (writerFailed) db.refreshBaseline();
+      db.apply(cache);
+      dirty = false;
+      pending = undefined;
+    } catch (error) {
+      // Keep the cache pending for retry instead of dropping it.
+      dirty = true;
+      pending = cache;
+      writeError(error);
+      throw error;
+    }
   },
 
   clear(): void {
     clearWriteTimer();
+    writeGeneration += 1;
     dirty = false;
     pending = undefined;
     const host = writerOrOpen();
     if (host) {
       try {
-        host.flushSync();
+        // Clear through the writer: clearing only on the main connection
+        // left the writer's diff baseline full of pre-clear rows, so a
+        // later apply could skip rewriting rows that no longer exist.
+        host.clearSync();
+        databaseOrOpen().refreshBaseline();
+        fs.rmSync(blobBackupPath(), { force: true });
+        return;
       } catch (error) {
+        writerFailed = true;
         writeError(error);
       }
     }
-    databaseOrOpen().clear();
+    const db = databaseOrOpen();
+    db.refreshBaseline();
+    db.clear();
     fs.rmSync(blobBackupPath(), { force: true });
   },
 
@@ -723,7 +791,9 @@ export function upsertCache(
     people,
     historyID: incoming.historyID && incoming.historyID.length > 0 ? incoming.historyID : cache.historyID,
     pageCursors,
-    lastSyncedAt: Date.now(),
+    // lastSyncedAt is inherited from the cache: ingesting threads (a hydrate,
+    // a search page, half a sync) is not a successful sync. SyncWorker
+    // advances it only when a whole mail sync completes.
   };
 }
 

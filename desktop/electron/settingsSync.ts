@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { writeFileAtomic } from "./atomicFile.js";
 import { randomUUID } from "node:crypto";
 import {
   emptySyncState,
@@ -38,6 +39,7 @@ const BACKOFF_MS = [5000, 15000, 60000, 300000];
 function readState(path: string, deviceId: string): SyncState {
   try {
     const parsed = JSON.parse(fs.readFileSync(path, "utf8")) as Partial<SyncState>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("bad settings sync state");
     return {
       ...emptySyncState(deviceId),
       ...parsed,
@@ -52,13 +54,20 @@ function readState(path: string, deviceId: string): SyncState {
       secretSeen: parsed.secretSeen ?? {},
       pendingSecrets: Array.isArray(parsed.pendingSecrets) ? parsed.pendingSecrets : [],
     };
-  } catch {
+  } catch (error) {
+    // Corrupt state resets dirty/cursors; keep the damaged file for
+    // salvage instead of silently overwriting it on the next persist.
+    if ((error as { code?: string })?.code !== "ENOENT") {
+      try {
+        fs.renameSync(path, `${path}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`);
+      } catch { /* already gone */ }
+    }
     return emptySyncState(deviceId);
   }
 }
 
 function writeState(path: string, state: SyncState): void {
-  fs.writeFileSync(path, JSON.stringify(state), { mode: 0o600 });
+  writeFileAtomic(path, JSON.stringify(state), 0o600);
 }
 
 const FIRST_SYNC_DEFAULTS: Record<string, unknown> = {
@@ -125,7 +134,11 @@ export class SettingsSync {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private backoff = 0;
   private running = false;
+  private rerunRequested = false;
   private lastError: string | null = null;
+  /** Last-seen local values, so an edit marks only the keys it changed. */
+  private baseline = new Map<string, string>();
+  private pluginBaseline = new Map<string, string>();
 
   constructor(private readonly deps: SettingsSyncDeps) {
     const deviceId = deps.deviceId() || randomUUID();
@@ -134,6 +147,7 @@ export class SettingsSync {
   }
 
   status(): { configured: boolean; signedIn: boolean; firstSyncDone: boolean; dirty: number; lastError: string | null } {
+    this.ensureAccount();
     const dirty = Object.values(this.state.keys).filter((item) => item.dirty).length + Object.values(this.state.pluginKeys).filter((item) => item.dirty).length;
     return {
       configured: this.deps.cloud.configured(),
@@ -145,38 +159,98 @@ export class SettingsSync {
   }
 
   snapshotState(): SyncState {
+    this.ensureAccount();
     return this.state;
   }
 
   replaceState(next: SyncState): void {
+    // Plugin-secrets sync mutates the snapshot object in place. If an
+    // account switch replaced the state meanwhile, a stale snapshot must
+    // not resurrect the old account's cursors/dirty/secrets state.
+    if (next !== this.state && next.accountEmail && this.state.accountEmail && next.accountEmail !== this.state.accountEmail) return;
     this.state = next;
     this.persist();
   }
 
+  /**
+   * Bind state to the signed-in account. Switching accounts resets
+   * cursors, dirty keys, held values, and secret-sync state, so one
+   * account's settings/secrets never upload to another and its cursor
+   * never skips the new account's rows. Legacy state with no account
+   * adopts the current one.
+   */
+  private ensureAccount(): string | null {
+    const account = this.deps.account()?.trim().toLowerCase() || null;
+    if (!account) return null;
+    if (!this.state.accountEmail) {
+      this.state.accountEmail = account;
+    } else if (this.state.accountEmail !== account) {
+      const deviceId = this.state.deviceId;
+      this.state = { ...emptySyncState(deviceId), accountEmail: account };
+      this.local = null;
+      this.baseline.clear();
+      this.pluginBaseline.clear();
+      this.persist();
+    }
+    return account;
+  }
+
   localChanged(payload: LocalSettingsPayload): void {
-    if (!this.deps.account()) return;
+    const account = this.ensureAccount();
+    if (!account) return;
+    // A payload from a stale renderer/account must not dirty this account.
+    if (payload.accountEmail && payload.accountEmail.trim().toLowerCase() !== account) return;
+    const previousLocal = this.local;
     this.local = payload;
     if (payload.held) this.state.held = { ...this.state.held, ...payload.held };
     if (payload.reason !== "edit") {
+      this.rememberBaseline(payload);
       this.persist();
       return;
     }
     const now = this.deps.nowIso();
+    // The renderer sends the full snapshot on every edit. Marking every
+    // row dirty made all of this Mac's stale values win LWW over the
+    // other Mac's newer edits. Only rows whose value actually changed
+    // since the last payload are dirty. With no baseline yet (edit
+    // before the sign-in snapshot), fall back to marking all.
+    const haveBaseline = previousLocal !== null || this.baseline.size > 0;
     for (const row of payload.settings) {
       const id = keyId(row.scope, row.setting_key);
+      const value = JSON.stringify(row.value ?? null);
+      const changed = !haveBaseline || this.baseline.get(id) !== value;
+      this.baseline.set(id, value);
+      if (!changed) continue;
       this.state.keys[id] = { updatedAt: now, dirty: true };
       if (!this.state.touched.includes(row.setting_key)) this.state.touched.push(row.setting_key);
     }
     for (const row of payload.plugins) {
+      const value = JSON.stringify({ enabled: row.enabled, settings: row.settings });
+      const changed = !haveBaseline || this.pluginBaseline.get(row.plugin_id) !== value;
+      this.pluginBaseline.set(row.plugin_id, value);
+      if (!changed) continue;
       this.state.pluginKeys[row.plugin_id] = { updatedAt: now, dirty: true };
     }
     this.persist();
+    if (this.running) this.rerunRequested = true;
     this.schedule(PUSH_DELAY_MS);
   }
 
+  private rememberBaseline(payload: LocalSettingsPayload): void {
+    for (const row of payload.settings) {
+      this.baseline.set(keyId(row.scope, row.setting_key), JSON.stringify(row.value ?? null));
+    }
+    for (const row of payload.plugins) {
+      this.pluginBaseline.set(row.plugin_id, JSON.stringify({ enabled: row.enabled, settings: row.settings }));
+    }
+  }
+
   async syncNow(): Promise<void> {
-    if (!this.deps.account() || !this.deps.cloud.configured()) return;
-    if (this.running) return;
+    if (!this.ensureAccount() || !this.deps.cloud.configured()) return;
+    if (this.running) {
+      this.rerunRequested = true;
+      return;
+    }
     this.running = true;
     try {
       await this.pullThenPush();
@@ -191,6 +265,10 @@ export class SettingsSync {
       void error;
     } finally {
       this.running = false;
+      if (this.rerunRequested) {
+        this.rerunRequested = false;
+        this.schedule(PUSH_DELAY_MS);
+      }
     }
   }
 
@@ -215,8 +293,12 @@ export class SettingsSync {
   private async pullThenPush(): Promise<void> {
     const settingRows = (await this.deps.cloud.pullSettings(this.state.cursorSettings)).map(asSetting).filter((row): row is CloudSettingRow => Boolean(row));
     const pluginRows = (await this.deps.cloud.pullPlugins(this.state.cursorPlugins)).map(asPlugin).filter((row): row is CloudPluginRow => Boolean(row));
-    this.state.cursorSettings = newestCursor(settingRows, this.state.cursorSettings);
-    this.state.cursorPlugins = newestCursor(pluginRows, this.state.cursorPlugins);
+    // Cursors advance only after apply+push succeed below. Advancing in
+    // memory first meant a concurrent persist (an edit landing mid-sync)
+    // saved the new cursor even when the sync then failed, and the
+    // pulled rows were never re-fetched.
+    const nextCursorSettings = newestCursor(settingRows, this.state.cursorSettings);
+    const nextCursorPlugins = newestCursor(pluginRows, this.state.cursorPlugins);
 
     const applySettings: CloudSettingRow[] = [];
     const pushSettings: CloudSettingRow[] = [];
@@ -333,6 +415,14 @@ export class SettingsSync {
 
     if (applySettings.length > 0 || applyPlugins.length > 0) {
       this.deps.onRemote({ settings: applySettings, plugins: applyPlugins });
+      // Remote values are the new baseline, so the next local edit does
+      // not re-mark them dirty just for differing from the pre-pull copy.
+      for (const row of applySettings) {
+        this.baseline.set(keyId(row.scope, row.setting_key), JSON.stringify(row.value ?? null));
+      }
+      for (const row of applyPlugins) {
+        this.pluginBaseline.set(row.plugin_id, JSON.stringify({ enabled: row.enabled, settings: row.settings }));
+      }
     }
 
     const userId = await this.deps.cloud.userId();
@@ -357,8 +447,25 @@ export class SettingsSync {
         updated_by_device: row.updated_by_device ?? this.state.deviceId,
       })),
     );
-    for (const row of pushSettings) this.state.keys[keyId(row.scope, row.setting_key)] = { updatedAt: row.updated_at, dirty: false };
-    for (const row of pushPlugins) this.state.pluginKeys[row.plugin_id] = { updatedAt: row.updated_at, dirty: false };
+    for (const row of pushSettings) {
+      const id = keyId(row.scope, row.setting_key);
+      // An edit that landed while this sync was in flight has a newer
+      // updatedAt and stays dirty for the next push.
+      if (!this.state.keys[id] || this.state.keys[id]?.updatedAt === row.updated_at) {
+        this.state.keys[id] = { updatedAt: row.updated_at, dirty: false };
+      } else if (this.state.keys[id]?.dirty) {
+        this.rerunRequested = true;
+      }
+    }
+    for (const row of pushPlugins) {
+      if (!this.state.pluginKeys[row.plugin_id] || this.state.pluginKeys[row.plugin_id]?.updatedAt === row.updated_at) {
+        this.state.pluginKeys[row.plugin_id] = { updatedAt: row.updated_at, dirty: false };
+      } else if (this.state.pluginKeys[row.plugin_id]?.dirty) {
+        this.rerunRequested = true;
+      }
+    }
+    this.state.cursorSettings = nextCursorSettings;
+    this.state.cursorPlugins = nextCursorPlugins;
     this.state.firstSyncDone = true;
     this.persist();
   }

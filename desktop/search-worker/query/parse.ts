@@ -47,7 +47,7 @@ export type ParsedQuery = {
   impossible: boolean;
 };
 
-const IS_VALUES = ["unread", "read", "pinned", "starred", "important"] as const;
+const IS_VALUES = ["unread", "read", "pinned", "starred", "important", "snoozed"] as const;
 const HAS_RENDERER = ["drive", "document", "spreadsheet", "presentation", "youtube", "userlabels", "nouserlabels"] as const;
 const CATEGORY_IDS = ["primary", "personal", "social", "promotions", "updates", "forums"] as const;
 const IN_VALUES = ["inbox", "sent", "drafts", "archive", "spam", "trash", "snoozed", "anywhere"] as const;
@@ -75,7 +75,7 @@ export function lexQuery(query: string): RawToken[] {
     }
     let op: string | undefined;
     const rest = query.slice(i);
-    const opMatch = /^(from|to|subject|label|has|is|in|type|filename|list|category|deliveredto|rfc822msgid):/i.exec(rest);
+    const opMatch = /^(from|to|cc|bcc|subject|label|has|is|in|type|filename|before|after|older_than|newer_than|larger|smaller|list|category|deliveredto|rfc822msgid):/i.exec(rest);
     if (opMatch) {
       op = opMatch[1]!.toLowerCase();
       i += opMatch[0].length;
@@ -134,6 +134,15 @@ export function parseQuery(query: string): ParsedQuery {
     result.empty = false;
     return result;
   }
+  // Gmail OR / brace groups / parenthesised groups have no local equivalent:
+  // treating OR as a literal word union-merged wrong hits ahead of Gmail's
+  // exact results. Mark impossible so local search abstains and Gmail answers.
+  const unquoted = query.replace(/"[^"]*"/g, " ");
+  if (/(^|\s)(OR)(\s|$)/.test(unquoted) || /[{}]/.test(unquoted)) {
+    result.impossible = true;
+    result.empty = false;
+    return result;
+  }
   let tokens = lexQuery(query);
   // An empty trailing operator ("from:") is ignored when other tokens remain, like mailMatches.
   const last = tokens[tokens.length - 1];
@@ -151,8 +160,9 @@ export function parseQuery(query: string): ParsedQuery {
         return;
       }
       if (token.negated) {
-        // -from:x and friends: only text operators can be excluded through FTS; skip the rest safely.
-        if (token.op === "subject" || token.op === "filename") result.excludes.push(value);
+        // Negated operators used to be dropped, so -from:x matched x. The
+        // renderer matcher evaluates every operator negation exactly.
+        result.postFilters.rendererMatch = true;
         return;
       }
       applyOperator(result, token.op, value, typing && isLast && !token.quoted, token.quoted);
@@ -244,6 +254,7 @@ function applyOperator(result: ParsedQuery, op: string, rawValue: string, prefix
       if (id === "unread") f.unread = true;
       else if (id === "read") f.unread = false;
       else if (id === "pinned") result.postFilters.pinned = true;
+      else if (id === "snoozed") result.postFilters.snoozed = true;
       else if (id === "starred" || id === "important") result.postFilters.rendererMatch = true;
       else result.impossible = true;
       return;
@@ -259,6 +270,17 @@ function applyOperator(result: ParsedQuery, op: string, rawValue: string, prefix
     case "list":
     case "deliveredto":
     case "rfc822msgid":
+    // FTS docs carry no Cc/Bcc, per-message date, or size columns the query
+    // layer can filter on; the renderer matcher evaluates these exactly
+    // instead of the operator text being searched literally.
+    case "cc":
+    case "bcc":
+    case "before":
+    case "after":
+    case "older_than":
+    case "newer_than":
+    case "larger":
+    case "smaller":
       result.postFilters.rendererMatch = true;
       return;
     case "category": {

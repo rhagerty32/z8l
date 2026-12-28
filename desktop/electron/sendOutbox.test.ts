@@ -183,3 +183,71 @@ test("file storage round-trips and quarantines a corrupt outbox", () => {
   assert.equal(fs.readdirSync(dir).some((name) => name.includes(".corrupt-")), true);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("a reused optimistic id does not overwrite a queued send", () => {
+  const { outbox } = harness();
+  outbox.enqueue(payload("m1"), 5000);
+  assert.throws(() => outbox.enqueue(payload("m1"), 5000), /already queued/);
+  assert.equal(outbox.list().length, 1);
+});
+
+test("persist failure after a landed send does not mark it failed", async () => {
+  let stored: QueuedSendRecord[] = [];
+  let failSave = false;
+  const results: SendResultEvent[] = [];
+  const outbox = new SendOutbox(
+    {
+      load: () => structuredClone(stored),
+      save: (records) => {
+        if (failSave) throw new Error("disk full");
+        stored = structuredClone(records);
+      },
+    },
+    {
+      send: async () => {
+        failSave = true; // the delete-after-send persist will fail
+        return { conversationID: "t1" };
+      },
+      onResult: (event) => results.push(event),
+      now: () => 1_000_000,
+      setTimer: () => 1,
+      clearTimer: () => {},
+    },
+  );
+  outbox.enqueue(payload("m1"), 0);
+  await outbox.flushAll();
+  assert.deepEqual(results.map((r) => r.status), ["sent"]);
+  assert.equal(outbox.list().length, 0);
+});
+
+test("persist failure before sending keeps the record queued and unsent", async () => {
+  let stored: QueuedSendRecord[] = [];
+  let saves = 0;
+  const sent: string[] = [];
+  const results: SendResultEvent[] = [];
+  const outbox = new SendOutbox(
+    {
+      load: () => structuredClone(stored),
+      save: (records) => {
+        saves += 1;
+        if (saves === 2) throw new Error("disk full"); // the sending-state persist
+        stored = structuredClone(records);
+      },
+    },
+    {
+      send: async (item) => {
+        sent.push(item.optimisticMessage.id);
+        return { conversationID: "t1" };
+      },
+      onResult: (event) => results.push(event),
+      now: () => 1_000_000,
+      setTimer: () => 1,
+      clearTimer: () => {},
+    },
+  );
+  outbox.enqueue(payload("m1"), 0);
+  await outbox.flushAll();
+  assert.deepEqual(sent, [], "never send what could not be recorded as sending");
+  assert.equal(outbox.list()[0]?.state, "queued");
+  assert.deepEqual(results.map((r) => r.status), ["offline"]);
+});

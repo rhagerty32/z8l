@@ -30,7 +30,7 @@ import {
   isGmailRemoteAttachment,
   mimeFromSrc,
 } from "./AttachmentViews";
-import { pdfPageImages, type PdfPageImage } from "../pdfPreview";
+import type { PdfPageImage } from "../pdfPreview";
 import {
   backdropClickCloses,
   cleanCopiedPdfText,
@@ -863,14 +863,18 @@ export function AttachmentPreview({
     }
     let cancelled = false;
     setPdfFailed(false);
-    void pdfPageImages(previewSrc).then(
-      (images) => {
-        if (!cancelled) setPdfPages(images);
-      },
-      () => {
-        if (!cancelled) setPdfFailed(true);
-      },
-    );
+    // pdf.js (~445KB) loads only when a PDF is actually opened, not when the
+    // viewer chunk is preloaded at idle after startup.
+    void import("../pdfPreview")
+      .then(({ pdfPageImages }) => pdfPageImages(previewSrc))
+      .then(
+        (images) => {
+          if (!cancelled) setPdfPages(images);
+        },
+        () => {
+          if (!cancelled) setPdfFailed(true);
+        },
+      );
     return () => {
       cancelled = true;
     };

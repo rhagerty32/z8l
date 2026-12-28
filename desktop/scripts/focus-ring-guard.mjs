@@ -46,6 +46,7 @@ const SCREENS = [
   S("inbox-thread-selected", "", [["click", ".conv-row >> 1"]]),
   S("list-loading", "?list=loading"),
   S("list-error", "?list=error"),
+  S("inbox-offline", "?sync=offline"),
   S("palette-home", "?palette=home"),
   S("palette-filter", "?palette=filter"),
   S("palette-empty", "?palette=empty"),

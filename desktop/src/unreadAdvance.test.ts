@@ -29,3 +29,15 @@ test("leaving Unread clears the thread you were reading", () => {
     ["healthcare"],
   );
 });
+
+test("landing on a folder's first row does not mark it read", () => {
+  assert.deepEqual(
+    readClearsOnNav({ fromUnread: false, toUnread: false, fromID: "old", toID: "top", autoLanded: true }),
+    [],
+  );
+  // Leaving Unread still clears the thread that was actually read.
+  assert.deepEqual(
+    readClearsOnNav({ fromUnread: true, toUnread: false, fromID: "read-one", toID: "top", autoLanded: true }),
+    ["read-one"],
+  );
+});

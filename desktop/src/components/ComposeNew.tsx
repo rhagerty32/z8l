@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { focusComposerOrigin } from "../composerCommands";
 import { focusComposerField } from "../composerFields";
 import { editorHasContent } from "../editorSettings";
-import { actions, useAppState } from "../store";
+import { actions, useAppPick } from "../store";
+import { cancelComposerFlushes, flushComposers } from "../composerFlush";
 import { isUiPreviewEnv, recipientPreview } from "../uiPreview";
 import { useComposeFileDrop } from "../attachmentDrop";
 import { AttachDropOverlay } from "./AttachDropOverlay";
@@ -39,11 +40,14 @@ function focusAfterComposeClose() {
 }
 
 export function minimizeComposeKeepingFocus() {
+  // The parked draft is read from the store: land coalesced keystrokes first.
+  flushComposers();
   actions().minimizeCompose();
   focusAfterComposeClose();
 }
 
 export function discardComposeKeepingFocus() {
+  cancelComposerFlushes();
   actions().cancelCompose();
   focusAfterComposeClose();
 }
@@ -66,18 +70,35 @@ function focusComposeEntry(hasRecipient: boolean) {
   target.focus({ preventScroll: true });
 }
 
+const EMPTY_LABELS: never[] = [];
+const EMPTY_ATTACHMENTS: never[] = [];
+
+const COMPOSE_NEW_KEYS = [
+  "compose",
+  "people",
+  "account",
+  "google",
+  "scheduleConfigured",
+  "gmailLabels",
+  "schedulingIDs",
+  "queueingSendKeys",
+] as const;
+
 export function ComposeNew() {
-  const state = useAppState();
+  // Was the whole store: every sync delta re-rendered the compose surface.
+  const state = useAppPick(COMPOSE_NEW_KEYS);
   const [expanded, setExpanded] = useState(true);
   const [pendingTo, setPendingTo] = useState("");
   const sendAs = useSendAsIdentities();
   const [beforeSolo, setBeforeSolo] = useState<AddressBook | null>(null);
   const people = useMemo(() => Object.values(state.people), [state.people]);
-  const to = uniquedEmails(
-    state.compose.toEmails?.length ? state.compose.toEmails : [state.compose.to],
+  const to = useMemo(
+    () => uniquedEmails(state.compose.toEmails?.length ? state.compose.toEmails : [state.compose.to]),
+    [state.compose.toEmails, state.compose.to],
   );
-  const cc = uniquedEmails(state.compose.cc ?? []);
-  const bcc = uniquedEmails(state.compose.bcc ?? []);
+  const cc = useMemo(() => uniquedEmails(state.compose.cc ?? []), [state.compose.cc]);
+  const bcc = useMemo(() => uniquedEmails(state.compose.bcc ?? []), [state.compose.bcc]);
+  const addressing = useMemo(() => ({ to, cc, bcc }), [to, cc, bcc]);
   const canDiscard = Boolean(
     to.length ||
       cc.length ||
@@ -106,14 +127,45 @@ export function ComposeNew() {
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  const patchAddressing = (next: AddressBook) => {
+  const patchAddressing = useCallback((next: AddressBook) => {
     actions().patchCompose({
       to: next.to[0] ?? "",
       toEmails: next.to,
       cc: next.cc,
       bcc: next.bcc,
     });
-  };
+  }, []);
+  // Stable props so the memoized Composer skips subject/recipient renders.
+  const onBodyChange = useCallback((body: string) => actions().patchCompose({ body }), []);
+  const onSendNew = useCallback(
+    (followUp?: Parameters<ReturnType<typeof actions>["sendNew"]>[0]) => actions().sendNew(followUp),
+    [],
+  );
+  const onSendReviewedNew = useCallback(() => actions().sendReviewedNew(), []);
+  const onScheduleNew = useCallback((sendAt: string) => actions().scheduleNew(sendAt), []);
+  const onPendingLabelsChange = useCallback(
+    (pendingLabels: typeof state.compose.pendingLabels) => actions().patchCompose({ pendingLabels }),
+    [],
+  );
+  const onPendingAttachmentsChange = useCallback(
+    (attachments: typeof state.compose.attachments) => actions().patchCompose({ attachments }),
+    [],
+  );
+  const mergeContext = useMemo(
+    () => ({
+      recipient: state.people[to[0] ?? ""] ?? null,
+      sender: state.account
+        ? (state.people[state.account.email] ?? {
+            name: state.account.displayName,
+            email: state.account.email,
+            initials: state.account.displayName.slice(0, 1).toUpperCase(),
+            color: state.account.color,
+          })
+        : null,
+      subject: state.compose.subject,
+    }),
+    [state.people, state.account, state.compose.subject, to],
+  );
 
   return (
     <section
@@ -176,39 +228,22 @@ export function ComposeNew() {
           <Composer
             placeholder="Write the first message…"
             value={state.compose.body}
-            onChange={(body) => actions().patchCompose({ body })}
-            onSend={(followUp) => {
-              actions().sendNew(followUp);
-            }}
+            onChange={onBodyChange}
+            onSend={onSendNew}
             reviewKey="compose"
             accountId={state.account?.email}
-            onSendReviewed={() => {
-              actions().sendReviewedNew();
-            }}
+            onSendReviewed={onSendReviewedNew}
             scheduleHelp={scheduleHelpFor(state)}
-            onScheduleLater={(sendAt) => {
-              actions().scheduleNew(sendAt);
-            }}
+            onScheduleLater={onScheduleNew}
             hubspotDraftId="new"
-            addressing={{ to, cc, bcc }}
+            addressing={addressing}
             people={people}
             labels={state.gmailLabels}
-            mergeContext={{
-              recipient: state.people[to[0] ?? ""] ?? null,
-              sender: state.account
-                ? (state.people[state.account.email] ?? {
-                    name: state.account.displayName,
-                    email: state.account.email,
-                    initials: state.account.displayName.slice(0, 1).toUpperCase(),
-                    color: state.account.color,
-                  })
-                : null,
-              subject: state.compose.subject,
-            }}
-            pendingLabels={state.compose.pendingLabels ?? []}
-            onPendingLabelsChange={(pendingLabels) => actions().patchCompose({ pendingLabels })}
-            pendingAttachments={state.compose.attachments ?? []}
-            onPendingAttachmentsChange={(attachments) => actions().patchCompose({ attachments })}
+            mergeContext={mergeContext}
+            pendingLabels={state.compose.pendingLabels ?? EMPTY_LABELS}
+            onPendingLabelsChange={onPendingLabelsChange}
+            pendingAttachments={state.compose.attachments ?? EMPTY_ATTACHMENTS}
+            onPendingAttachmentsChange={onPendingAttachmentsChange}
             onSolo={(person) => {
               if (!beforeSolo) setBeforeSolo({ to, cc, bcc });
               patchAddressing({ to: [person.email], cc: [], bcc: [] });
@@ -223,8 +258,8 @@ export function ComposeNew() {
             }}
             dock="new"
             canDiscard={canDiscard}
-            onDiscard={() => discardComposeKeepingFocus()}
-            onMinimize={() => minimizeComposeKeepingFocus()}
+            onDiscard={discardComposeKeepingFocus}
+            onMinimize={minimizeComposeKeepingFocus}
             noticeKey="compose"
             pendingTo={pendingTo}
             scheduling={state.schedulingIDs.includes("new")}

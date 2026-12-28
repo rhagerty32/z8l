@@ -36,6 +36,13 @@ function spacesDb(): SpacesDb {
 
 const EMPTY: SpacesSnapshot = { spaces: [], events: [], calendarDismissed: false, eventsFetchedAt: null };
 
+/**
+ * True after a failed load. The renderer persists whatever it loaded, so
+ * a load error that looks like "no Spaces" would wipe the table on its
+ * next save. While this is set, saves are refused until a load succeeds.
+ */
+let spacesLoadFailed = false;
+
 type FormerSharedSpace = { name: string; description?: string; rules?: { domains?: string[]; emails?: string[]; exclusions?: string[] } };
 
 function formerSharedSpaces(): FormerSharedSpace[] {
@@ -77,13 +84,19 @@ function formerSharedSpaces(): FormerSharedSpace[] {
 export function registerSpacesIpc(ipcMain: IpcMain, worker: typeof SyncWorkerInstance): void {
   ipcMain.handle("z8l:spaces-load", () => {
     try {
-      return { ...spacesDb().load(), formerShared: formerSharedSpaces() };
+      const snapshot = spacesDb().load();
+      spacesLoadFailed = false;
+      return { ...snapshot, formerShared: formerSharedSpaces() };
     } catch (error) {
+      spacesLoadFailed = true;
       console.log("[z8l] spaces load failed:", error instanceof Error ? error.message : String(error));
-      return EMPTY;
+      return { ...EMPTY, error: "Spaces could not be loaded; saving is paused so nothing is overwritten." };
     }
   });
   ipcMain.handle("z8l:spaces-save", (_event, spaces: unknown) => {
+    if (spacesLoadFailed) {
+      return { ok: false as const, error: "Spaces failed to load, so this save was refused to avoid overwriting them." };
+    }
     try {
       return { ok: true as const, saved: spacesDb().saveSpaces(spaces) };
     } catch (error) {

@@ -54,12 +54,26 @@ export function createBlobStore(dirProvider: () => string) {
     try {
       const name = `${createHash("sha256").update(bytes).digest("hex")}.${ext}`;
       const base = dir();
-      if (known.has(name)) return name;
       const file = path.join(base, name);
+      if (known.has(name) && fs.existsSync(file)) return name;
+      known.delete(name);
       if (!fs.existsSync(file)) {
         const tmp = `${file}.tmp-${process.pid}`;
-        fs.writeFileSync(tmp, bytes, { mode: 0o600 });
+        const fd = fs.openSync(tmp, "w", 0o600);
+        try {
+          fs.writeSync(fd, bytes);
+          // fsync before rename: without it a power loss can leave a
+          // zero/truncated blob that full-marked messages point at and
+          // nothing ever refetches.
+          fs.fsyncSync(fd);
+        } finally {
+          fs.closeSync(fd);
+        }
         fs.renameSync(tmp, file);
+        try {
+          const dirFd = fs.openSync(base, "r");
+          try { fs.fsyncSync(dirFd); } finally { fs.closeSync(dirFd); }
+        } catch { /* directory fsync is best-effort */ }
       }
       known.add(name);
       return name;

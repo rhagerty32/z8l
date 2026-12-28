@@ -261,10 +261,27 @@ function jsonEmails(value: unknown): string[] | undefined {
   }
 }
 
+/**
+ * Rows whose JSON did not parse (or parsed to the wrong shape) during the
+ * most recent reads. A corrupt row used to be skipped silently while the
+ * history cursor survived, so the thread never refetched. MailDatabase
+ * surfaces the count; mailStore invalidates the cursor so sync refills.
+ */
+let corruptRowCount = 0;
+export function takeCorruptRowCount(): number {
+  const n = corruptRowCount;
+  corruptRowCount = 0;
+  return n;
+}
+export function noteCorruptRow(): void {
+  corruptRowCount += 1;
+}
+
 function parseJson<T>(text: string, fallback: T): T {
   try {
     return JSON.parse(text) as T;
   } catch {
+    corruptRowCount += 1;
     return fallback;
   }
 }
@@ -444,6 +461,23 @@ export class MailDatabase {
     const cache = this.readCache(false);
     this.snap = indexCache(cache);
     return cache;
+  }
+
+  /**
+   * Re-read the diff baseline from disk. The writer thread owns most
+   * writes, so this connection's snapshot goes stale; before a fallback
+   * write on this connection (writer failed/timed out) or after a clear
+   * through the writer, the baseline must match disk or the diff will
+   * skip rows it thinks are already written and keep ghost rows it
+   * thinks are already deleted.
+   */
+  refreshBaseline(): void {
+    this.snap = indexCache(this.readCache(true));
+  }
+
+  /** Corrupt rows seen since the last call; resets the counter. */
+  takeCorruptRows(): number {
+    return takeCorruptRowCount();
   }
 
   /**
@@ -648,7 +682,8 @@ export class MailDatabase {
     const messages: Message[] = [];
     for (const row of rows) {
       const message = parseJson<Message | null>(row.json, null);
-      if (message) messages.push(message);
+      if (message && typeof message === "object" && typeof message.id === "string") messages.push(message);
+      else if (message !== null) noteCorruptRow();
     }
     return messages;
   }
@@ -724,7 +759,8 @@ export class MailDatabase {
         list = [];
       }
       const message = parseJson<Message | null>(row.json, null);
-      if (message) list.push(message);
+      if (message && typeof message === "object" && typeof message.id === "string") list.push(message);
+      else if (message !== null) noteCorruptRow();
     }
     flush();
   }
@@ -872,6 +908,11 @@ export class MailDatabase {
       throw error;
     }
     this.snap = indexCache(emptyMailCache());
+    try {
+      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
+    } catch {
+      /* a busy checkpoint must not fail sign-out; rows are already deleted */
+    }
     restrict(this.filePath);
   }
 
@@ -884,7 +925,7 @@ export class MailDatabase {
       try {
         out.push(JSON.parse(row.json) as unknown);
       } catch {
-        /* skip a damaged row */
+        noteCorruptRow();
       }
     }
     return out;
@@ -1071,13 +1112,15 @@ export class MailDatabase {
     const people: MailCache["people"] = {};
     for (const row of this.db.prepare(`SELECT email, json FROM people`).all() as { email: string; json: string }[]) {
       const person = parseJson<Person | null>(row.json, null);
-      if (person) people[row.email] = person;
+      if (person && typeof person === "object" && typeof person.email === "string") people[row.email] = person;
+      else if (person !== null) noteCorruptRow();
     }
 
     const byId = new Map<string, Conversation>();
     for (const row of this.db.prepare(`SELECT id, json FROM conversations`).all() as { id: string; json: string }[]) {
       const conversation = parseJson<Conversation | null>(row.json, null);
-      if (conversation) byId.set(row.id, conversation);
+      if (conversation && typeof conversation === "object" && conversation.id === row.id) byId.set(row.id, conversation);
+      else if (conversation !== null) noteCorruptRow();
     }
     const conversations: Conversation[] = [];
     for (const id of order) {
@@ -1094,7 +1137,10 @@ export class MailDatabase {
         `SELECT conversation_id, json FROM messages ORDER BY conversation_id, pos, id`,
       ).all() as { conversation_id: string; json: string }[]) {
         const message = parseJson<Message | null>(row.json, null);
-        if (!message) continue;
+        if (!message || typeof message !== "object" || typeof message.id !== "string") {
+          if (message !== null) noteCorruptRow();
+          continue;
+        }
         const list = messages[row.conversation_id] ?? [];
         list.push(message);
         messages[row.conversation_id] = list;

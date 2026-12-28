@@ -28,6 +28,20 @@ export type ListStatePreview = "off" | "loading" | "error";
  * Force the mailbox list into a sync state in UI preview.
  * `?list=loading` shows row skeletons. `?list=error` shows the refresh failure.
  */
+export type SyncPreviewMode = "off" | "stale" | "offline" | "error";
+
+/**
+ * Force the inbox pulse into a sync-health state in UI preview.
+ * `?sync=stale` healthy but long-unsynced, `?sync=offline` / `?sync=error`
+ * failed with mail from 12 minutes ago, so the stale segment and Retry show.
+ */
+export function syncPreview(): SyncPreviewMode {
+  if (!UI_PREVIEW || typeof window === "undefined") return "off";
+  const raw = (new URLSearchParams(window.location.search).get("sync") ?? "").trim().toLowerCase();
+  if (raw === "stale" || raw === "offline" || raw === "error") return raw;
+  return "off";
+}
+
 export function listStatePreview(): ListStatePreview {
   if (!UI_PREVIEW || typeof window === "undefined") return "off";
   const raw = (new URLSearchParams(window.location.search).get("list") ?? "").trim().toLowerCase();

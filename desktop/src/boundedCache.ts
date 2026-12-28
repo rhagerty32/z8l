@@ -34,6 +34,13 @@ export class BoundedCache<K, V> {
     this.map.delete(key);
   }
 
+  /** Delete only when the entry is still `value` — a late failure must not evict its replacement. */
+  deleteIf(key: K, value: V): boolean {
+    if (this.map.get(key) !== value) return false;
+    this.map.delete(key);
+    return true;
+  }
+
   clear(): void {
     this.map.clear();
   }
@@ -50,4 +57,24 @@ export class BoundedCache<K, V> {
     this.set(key, value);
     return value;
   }
+}
+
+/**
+ * Share one in-flight promise per key. A rejection evicts its own entry (so the next
+ * call retries) but never a newer entry that replaced it while it was running.
+ */
+export function cachedPromise<K, V>(
+  cache: BoundedCache<K, Promise<V>>,
+  key: K,
+  compute: () => Promise<V>,
+): Promise<V> {
+  const cached = cache.get(key);
+  if (cached) return cached;
+  let pending!: Promise<V>;
+  pending = compute().catch((error: unknown) => {
+    cache.deleteIf(key, pending);
+    throw error;
+  });
+  cache.set(key, pending);
+  return pending;
 }

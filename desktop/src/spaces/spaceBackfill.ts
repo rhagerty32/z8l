@@ -8,19 +8,34 @@ import type { Space, SpaceBackfill, SpaceRules } from "./spaceTypes";
  *  snippets only, so the 7-day body rule (electron/bodyCull.ts) is untouched.
  */
 
-/** Stable keys for the rules a history pass covers. Removing a rule never needs a backfill. */
+/**
+ * Stable keys for the rules a history pass covers. Exclusions are keys too:
+ * removing an exclusion widens the Space, and the threads it kept out were
+ * never fetched, so that removal must trigger a fresh pass (see
+ * newRuleKeys). Removing an include rule never needs one.
+ */
 export function rulesKey(rules: SpaceRules): string[] {
   return [
     ...rules.domains.map((d) => `d:${d}`),
     ...rules.emails.map((e) => `e:${e}`),
     ...rules.keywordRules.map((r) => `${r.kind[0]}:${r.value.toLowerCase()}`),
+    ...rules.exclusions.map((x) => `x:${x.toLowerCase()}`),
   ].sort();
 }
 
 /** Rule keys not covered by the last finished history pass. */
 export function newRuleKeys(space: Pick<Space, "rules" | "backfill">): string[] {
   const covered = new Set(space.backfill.coveredKey);
-  return rulesKey(space.rules).filter((key) => !covered.has(key));
+  const current = rulesKey(space.rules);
+  const fresh = current.filter((key) => !covered.has(key));
+  // An exclusion that was covered and is now gone: every include query
+  // must re-run, because the old pass never fetched what it excluded.
+  const currentSet = new Set(current);
+  const exclusionRemoved = space.backfill.coveredKey.some(
+    (key) => key.startsWith("x:") && !currentSet.has(key),
+  );
+  if (!exclusionRemoved) return fresh;
+  return [...new Set([...fresh, ...current.filter((key) => !key.startsWith("x:"))])];
 }
 
 /** Gmail label search spells `/` and spaces as `-`. */
@@ -44,10 +59,11 @@ export function historyQueries(rules: SpaceRules, keys?: string[], opts?: { newe
   const people: string[] = [];
   for (const d of rules.domains) if (want.has(`d:${d}`)) people.push(d);
   for (const e of rules.emails) if (want.has(`e:${e}`)) people.push(e);
-  const minus = rules.exclusions
-    .map((x) => (x.startsWith("@") ? `-from:${x.slice(1)}` : x.endsWith("@") ? "" : `-from:${x}`))
-    .filter(Boolean)
-    .join(" ");
+  // Exclusions deliberately do not ride along as `-from:`: Gmail negation
+  // is thread-level, so it would also drop threads the local judge admits
+  // through another, non-excluded member. Fetch the superset; the judge
+  // (spaceMatch) applies exclusions per address.
+  const minus = "";
   const days = opts?.newerThanDays;
   const window = days && Number.isInteger(days) && days > 0 ? `newer_than:${days}d` : "";
   const queries: string[] = [];
@@ -68,6 +84,13 @@ export function pendingQueries(space: Pick<Space, "rules" | "backfill">): string
   const keys = newRuleKeys(space);
   const fresh = historyQueries(space.rules, keys);
   const cursors = space.backfill.cursors;
+  // After an exclusion removal the same query text must run again even
+  // though a finished cursor exists for it: the old pass fetched less.
+  const current = new Set(rulesKey(space.rules));
+  const exclusionRemoved = space.backfill.coveredKey.some(
+    (key) => key.startsWith("x:") && !current.has(key),
+  );
+  if (exclusionRemoved) return fresh;
   return fresh.filter((q) => cursors[q] !== "");
 }
 

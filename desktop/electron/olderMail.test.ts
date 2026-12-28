@@ -78,7 +78,12 @@ test("mailbox, tab, and label lists map to a cursor key", () => {
     labelIds: ["INBOX"],
     pageSize: 50,
   });
-  assert.deepEqual(olderQuery({ kind: "tab", tab: "primary" })?.labelIds, ["INBOX", "CATEGORY_PERSONAL"]);
+  // Primary is inbox minus the other categories, not CATEGORY_PERSONAL membership.
+  assert.equal(olderQuery({ kind: "tab", tab: "primary" })?.labelIds, undefined);
+  assert.equal(
+    olderQuery({ kind: "tab", tab: "primary" })?.query,
+    "in:inbox -category:social -category:promotions -category:updates -category:forums",
+  );
   assert.equal(olderQuery({ kind: "label", id: "Label_42" })?.key, "label:Label_42");
   assert.equal(olderQuery({ kind: "mailbox", mailbox: "archive" })?.query, "-in:inbox -in:sent -in:draft -in:spam -in:trash");
   assert.deepEqual(olderQuery({ kind: "mailbox", mailbox: "sent" }), {
@@ -264,4 +269,14 @@ test("a file search request needs a query string of sane length", () => {
   assert.equal(fileSearchRequest({ query: "x".repeat(501) }), null);
   assert.equal(fileSearchRequest(null), null);
   assert.equal(fileSearchRequest("invoice"), null);
+});
+
+test("admitToPrefixes also admits dual-mailbox threads to Spam/Trash", () => {
+  const next = admitToPrefixes(
+    { "box:spam": ["old"], "box:trash": ["old"], "box:inbox": ["old"] },
+    [{ gmailThreadID: "new", mailbox: "inbox", inboxTab: "primary", inSpam: true, inTrash: true }],
+  );
+  assert.deepEqual(next["box:spam"], ["new", "old"]);
+  assert.deepEqual(next["box:trash"], ["new", "old"]);
+  assert.deepEqual(next["box:inbox"], ["new", "old"]);
 });

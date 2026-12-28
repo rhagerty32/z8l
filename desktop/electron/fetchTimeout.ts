@@ -24,13 +24,20 @@ export const OAUTH_FETCH_TIMEOUT_MS = 15_000;
 /** Sends and uploads move real bytes; give them room without hanging forever. */
 export const UPLOAD_FETCH_TIMEOUT_MS = 120_000;
 
-export async function fetchWithTimeout(
+/**
+ * Run a fetch under one deadline that also covers `consume`. Response headers
+ * arriving is not the call finishing: a body that stalls after the headers
+ * would otherwise hang forever (the timer used to clear at the headers), and
+ * for Gmail it would also escape the quota limiter's concurrency slot.
+ */
+export async function fetchAndConsumeWithTimeout<T>(
   fetchImpl: FetchImpl,
   input: string | URL,
   init: RequestInit | undefined,
-  timeoutMs: number = DEFAULT_FETCH_TIMEOUT_MS,
-  label?: string,
-): Promise<Response> {
+  timeoutMs: number,
+  label: string | undefined,
+  consume: (response: Response) => Promise<T>,
+): Promise<T> {
   const controller = new AbortController();
   const outer = init?.signal;
   if (outer?.aborted) throw outer.reason ?? new Error("Aborted");
@@ -43,7 +50,8 @@ export async function fetchWithTimeout(
   }, timeoutMs);
   timer.unref?.();
   try {
-    return await fetchImpl(input, { ...init, signal: controller.signal });
+    const response = await fetchImpl(input, { ...init, signal: controller.signal });
+    return await consume(response);
   } catch (error) {
     if (timedOut) throw new FetchTimeoutError(timeoutMs, label);
     throw error;
@@ -53,7 +61,52 @@ export async function fetchWithTimeout(
   }
 }
 
-/** Convenience for call sites that use the global fetch directly. */
+export async function fetchWithTimeout(
+  fetchImpl: FetchImpl,
+  input: string | URL,
+  init: RequestInit | undefined,
+  timeoutMs: number = DEFAULT_FETCH_TIMEOUT_MS,
+  label?: string,
+): Promise<Response> {
+  return fetchAndConsumeWithTimeout(fetchImpl, input, init, timeoutMs, label, async (response) => response);
+}
+
+/** A response whose body has already been read, inside the deadline. */
+export type FetchedText = {
+  status: number;
+  ok: boolean;
+  headers: Headers;
+  text: string;
+};
+
+/**
+ * Fetch and read the whole body as text under one deadline. Callers that hold
+ * a limiter slot across this call keep holding it until the body lands, so a
+ * stalled body can neither hang sync nor free the slot early.
+ */
+export async function fetchTextWithTimeout(
+  fetchImpl: FetchImpl,
+  input: string | URL,
+  init: RequestInit | undefined,
+  timeoutMs: number = DEFAULT_FETCH_TIMEOUT_MS,
+  label?: string,
+): Promise<FetchedText> {
+  return fetchAndConsumeWithTimeout(fetchImpl, input, init, timeoutMs, label, async (response) => ({
+    status: response.status,
+    ok: response.ok,
+    headers: response.headers,
+    text: await response.text(),
+  }));
+}
+
+/**
+ * Convenience for call sites that use the global fetch directly.
+ * WARNING: the deadline covers only until the response headers land. A body
+ * read after this resolves (`response.text()` / `.json()`) is unbounded — a
+ * stalled body hangs the caller forever. Prefer `timedFetchText` whenever
+ * the body is read; keep this only for streaming/large downloads the caller
+ * consumes incrementally under its own deadline.
+ */
 export function timedFetch(
   input: string | URL,
   init?: RequestInit,
@@ -61,6 +114,16 @@ export function timedFetch(
   label?: string,
 ): Promise<Response> {
   return fetchWithTimeout((url, opts) => fetch(url, opts), input, init, timeoutMs, label);
+}
+
+/** Global-fetch convenience whose deadline covers the whole body read. */
+export function timedFetchText(
+  input: string | URL,
+  init?: RequestInit,
+  timeoutMs: number = DEFAULT_FETCH_TIMEOUT_MS,
+  label?: string,
+): Promise<FetchedText> {
+  return fetchTextWithTimeout((url, opts) => fetch(url, opts), input, init, timeoutMs, label);
 }
 
 /**

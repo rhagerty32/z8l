@@ -1,10 +1,11 @@
-import { BoundedCache } from "./boundedCache.ts";
+import { BoundedCache, cachedPromise } from "./boundedCache.ts";
 import { getDocument, GlobalWorkerOptions } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
-const cache = new Map<string, Promise<PdfPageImage[]>>();
+/** Full-page renders are multi-MB data URLs keyed by a multi-MB source: keep only the last few. */
+const cache = new BoundedCache<string, Promise<PdfPageImage[]>>(8);
 const MAX_PAGES = 12;
 
 function bytesFromDataUrl(src: string): Uint8Array | null {
@@ -86,14 +87,7 @@ async function renderPages(src: string): Promise<PdfPageImage[]> {
 
 /** First pages of a PDF, as images. Cached so the tile and the viewer share one render. */
 export function pdfPageImages(src: string): Promise<PdfPageImage[]> {
-  const cached = cache.get(src);
-  if (cached) return cached;
-  const pending = renderPages(src).catch((error: unknown) => {
-    cache.delete(src);
-    throw error;
-  });
-  cache.set(src, pending);
-  return pending;
+  return cachedPromise(cache, src, () => renderPages(src));
 }
 
 /** Search-result thumbnails: page 1 only, drawn at the size it is shown. Kept apart from the full-page cache above. */
@@ -141,12 +135,5 @@ async function renderFirstPage(src: string, cssWidth: number): Promise<string> {
 /** Page 1 of a PDF as a small JPEG, `cssWidth` CSS pixels wide. Cached by source and size. */
 export function pdfFirstPageThumb(src: string, cssWidth = 68): Promise<string> {
   const key = `${cssWidth}:${src}`;
-  const cached = thumbs.get(key);
-  if (cached) return cached;
-  const pending = inThumbQueue(() => renderFirstPage(src, cssWidth)).catch((error: unknown) => {
-    thumbs.delete(key);
-    throw error;
-  });
-  thumbs.set(key, pending);
-  return pending;
+  return cachedPromise(thumbs, key, () => inThumbQueue(() => renderFirstPage(src, cssWidth)));
 }

@@ -59,8 +59,8 @@ export type DeviceSyncServerDeps = {
   clearPairingOffer(): void;
   exportSnapshot(): SnapshotExport;
   opLog: OpLog;
-  /** Apply LWW-winning remote ops to local mail state. */
-  applyRemoteOps(ops: SyncOp[]): void;
+  /** Apply LWW-winning remote ops; resolves with those that landed. */
+  applyRemoteOps(ops: SyncOp[]): Promise<SyncOp[]>;
   onPairingEvent(event: PairingEvent): void;
   onProgress(progress: TransferProgress | null): void;
   onPeerConnected(peer: PeerRecord | null): void;
@@ -289,7 +289,11 @@ class Session {
 
   private accountMismatch(hello: HelloMessage): boolean {
     const ours = this.deps.accountHint();
-    return Boolean(ours && hello.accountHint && ours !== hello.accountHint);
+    // Signed out here (no hint) or a phone that sends no hint cannot be
+    // verified as the same account: refuse rather than export a snapshot
+    // or accept ops for an unknown account.
+    if (!ours || !hello.accountHint) return true;
+    return ours !== hello.accountHint;
   }
 
   private handlePairingHello(hello: HelloMessage): void {
@@ -391,7 +395,18 @@ class Session {
     );
     this.hooks.onEstablished();
     this.deps.identity.touchPeer(peer.deviceId, Date.now());
+    this.retryUnclaimed();
     this.sendEncryptedJson({ t: "ops-hello", vector: this.deps.opLog.vector() });
+  }
+
+  /** Re-apply ops merged earlier whose apply failed or never ran. */
+  private retryUnclaimed(): void {
+    const unclaimed = this.deps.opLog.unclaimedWinners();
+    if (unclaimed.length === 0) return;
+    void this.deps
+      .applyRemoteOps(unclaimed)
+      .then((applied) => this.deps.opLog.claimApplied(applied))
+      .catch(() => {});
   }
 
   private handleMessage(msg: Record<string, unknown>): void {
@@ -441,10 +456,17 @@ class Session {
       }
       case "ops": {
         if (!this.established || !Array.isArray(msg.ops)) break;
-        const winners = this.deps.opLog.mergeRemote(msg.ops);
-        if (winners.length > 0) this.deps.applyRemoteOps(winners);
-        if (this.peer) this.deps.identity.touchPeer(this.peer.deviceId, Date.now());
-        this.sendEncryptedJson({ t: "ops-ack", vector: this.deps.opLog.vector() });
+        const winners = this.deps.opLog.mergeRemote(msg.ops, this.peer?.deviceId);
+        // Apply first, claim only what landed. The ack still goes out:
+        // unclaimed ops are retried from unclaimedWinners(), not resend.
+        void (async () => {
+          if (winners.length > 0) {
+            const applied = await this.deps.applyRemoteOps(winners).catch(() => [] as SyncOp[]);
+            this.deps.opLog.claimApplied(applied);
+          }
+          if (this.peer) this.deps.identity.touchPeer(this.peer.deviceId, Date.now());
+          this.sendEncryptedJson({ t: "ops-ack", vector: this.deps.opLog.vector() });
+        })();
         break;
       }
       case "ops-ack":

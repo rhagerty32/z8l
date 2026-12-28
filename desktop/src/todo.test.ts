@@ -54,6 +54,9 @@ test("conversation todo membership and linger row", () => {
   const cleared = { ...thread, userLabelIDs: [] };
   assert.equal(inTodoList(cleared, { todoLabelId: "Label_abc", lingerId: "t1", selectedId: "t1" }), true);
   assert.equal(inTodoList(cleared, { todoLabelId: "Label_abc", lingerId: "t1", selectedId: "t2" }), false);
+  // Trashed/spammed threads keep the label in Gmail but are not to-dos.
+  assert.equal(inTodoList({ ...thread, mailbox: "trash" }, { todoLabelId: "Label_abc", lingerId: null, selectedId: null }), false);
+  assert.equal(inTodoList({ ...thread, mailbox: "spam" }, { todoLabelId: "Label_abc", lingerId: "t1", selectedId: "t1" }), false);
 });
 
 test("a sync snapshot does not put a removed label back", () => {

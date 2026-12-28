@@ -41,6 +41,8 @@ export type OtpArchiveCandidate = {
   lastMessageAt: string;
   unread?: boolean;
   pinnedAt?: string | null;
+  starred?: boolean;
+  important?: boolean;
   hasDraft?: boolean;
   forwardParentID?: string;
   /** Signature rollup. E-sign threads are never code mail, matching the list row. */
@@ -62,6 +64,8 @@ function passesRowChecks(conversation: OtpArchiveCandidate): boolean {
   return (
     conversation.mailbox === "inbox" &&
     !conversation.pinnedAt &&
+    !conversation.starred &&
+    !conversation.important &&
     !conversation.hasDraft &&
     !conversation.forwardParentID &&
     !conversation.esign
@@ -93,6 +97,10 @@ export function isOtpAutoArchiveFresh(
   if (conversation.unread !== true) return false;
   const at = Date.parse(conversation.lastMessageAt);
   if (!Number.isFinite(at)) return false;
+  // A future-dated message (sender clock skew, a scheduled send surfacing
+  // early) must not arm now and archive before the reader could see it.
+  // Small skew is normal; beyond it, wait until the timestamp is real.
+  if (at - now > 5 * 60_000) return false;
   return now - at <= maxAgeMs;
 }
 
@@ -157,7 +165,11 @@ export class OtpAutoArchiveScheduler {
       // Marking it handled keeps every later scan from re-deciding it; a
       // newer message in the thread re-arms under its own key.
       if (!isOtpAutoArchiveFresh(conversation, now, this.deps.maxAgeMs)) {
-        if (this.detect(conversation, messagesById[conversation.id])) this.markHandled(key);
+        // Future-dated mail is not handled yet: re-evaluate once its
+        // timestamp is real, instead of suppressing it forever.
+        const at = Date.parse(conversation.lastMessageAt);
+        const futureDated = Number.isFinite(at) && at - now > 5 * 60_000;
+        if (!futureDated && this.detect(conversation, messagesById[conversation.id])) this.markHandled(key);
         continue;
       }
       if (!this.detect(conversation, messagesById[conversation.id])) continue;
@@ -195,6 +207,8 @@ export class OtpAutoArchiveScheduler {
     if (otpArchiveKey(current.conversation) !== key) return;
     if (!isOtpAutoArchiveEligible(current.conversation, current.messages)) {
       // Pinned, drafted on, or the loaded body has no code after all.
+      // (Read since it armed still archives: the reader got the code,
+      // and isInteracting above protects a thread still open.)
       this.markHandled(key);
       return;
     }

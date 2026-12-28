@@ -1,4 +1,10 @@
 /** Local snooze (v1). No Gmail snooze API exists in this repo. macOS banners are scheduled from the main process. */
+import {
+  claimLegacyStorage,
+  localStateAccount,
+  scopedStorageKey,
+  subscribeLocalStateAccount,
+} from "./localStateAccount.ts";
 
 const STORAGE_KEY = "z8l.snoozes";
 
@@ -22,6 +28,7 @@ const listeners = new Set<() => void>();
 let snoozes: SnoozeState = loadSnoozes();
 let watchTimer: number | null = null;
 let watchStarted = false;
+let watchOnDue: ((ids: string[]) => void) | null = null;
 
 function emptyState(): SnoozeState {
   return { until: {}, resurfaced: {} };
@@ -29,7 +36,7 @@ function emptyState(): SnoozeState {
 
 function loadSnoozes(): SnoozeState {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(scopedStorageKey(STORAGE_KEY));
     if (!raw) return emptyState();
     const parsed = JSON.parse(raw) as Partial<SnoozeState>;
     return {
@@ -42,8 +49,11 @@ function loadSnoozes(): SnoozeState {
 }
 
 function persist(next: SnoozeState) {
+  // Signed out / account unknown: keep snoozes in memory only. Writing the
+  // legacy key here would hand them to whichever account signs in next.
+  if (!localStateAccount()) return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    localStorage.setItem(scopedStorageKey(STORAGE_KEY), JSON.stringify(next));
   } catch {
     /* ignore */
   }
@@ -57,7 +67,33 @@ function commit(next: SnoozeState) {
   snoozes = next;
   persist(next);
   emit();
+  // A snooze set for sooner than the armed timer (or the only snooze being
+  // cleared) must move the wake-up, not wait out the old schedule (up to 1h).
+  scheduleSnoozeWatch();
 }
+
+function scheduleSnoozeWatch() {
+  if (!watchStarted || typeof window === "undefined") return;
+  if (watchTimer != null) window.clearTimeout(watchTimer);
+  const next = nextSnoozeDueAt();
+  const delay = next == null ? 60 * 60 * 1000 : Math.min(Math.max(next - Date.now(), 250), 60 * 60 * 1000);
+  watchTimer = window.setTimeout(tickSnoozeWatch, delay);
+}
+
+function tickSnoozeWatch() {
+  const ids = takeDueSnoozes();
+  if (ids.length) watchOnDue?.(ids);
+  scheduleSnoozeWatch();
+}
+
+// Account switch / sign-out: reload this account's snoozes (or none), never
+// carry the previous account's into the new mailbox.
+subscribeLocalStateAccount((account, previous) => {
+  if (account && !previous) claimLegacyStorage(STORAGE_KEY);
+  snoozes = account ? loadSnoozes() : emptyState();
+  emit();
+  scheduleSnoozeWatch();
+});
 
 export function subscribeSnoozes(listener: () => void) {
   listeners.add(listener);
@@ -145,26 +181,13 @@ export function nextSnoozeDueAt(): number | null {
 }
 
 export function startSnoozeWatch(onDue: (ids: string[]) => void) {
+  watchOnDue = onDue;
   if (watchStarted || typeof window === "undefined") return;
   watchStarted = true;
-
-  const tick = () => {
-    const ids = takeDueSnoozes();
-    if (ids.length) onDue(ids);
-    scheduleNext();
-  };
-
-  const scheduleNext = () => {
-    if (watchTimer != null) window.clearTimeout(watchTimer);
-    const next = nextSnoozeDueAt();
-    const delay = next == null ? 60 * 60 * 1000 : Math.min(Math.max(next - Date.now(), 250), 60 * 60 * 1000);
-    watchTimer = window.setTimeout(tick, delay);
-  };
-
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") tick();
+    if (document.visibilityState === "visible") tickSnoozeWatch();
   });
-  tick();
+  tickSnoozeWatch();
 }
 
 function atHour(base: Date, hour: number): Date {

@@ -144,7 +144,7 @@ test("history: delete forever removes hits; trash stays searchable; spam hides; 
   ix.engine.touch();
   assert.deepEqual(await ix.threadIds("plate "), ["t-plate"]);
 
-  applyHistory(ix.store, [{ labelsAdded: [{ message: { id: "m-plate", threadId: "t-plate" }, labelIds: ["SPAM"] }] }], LABELS);
+  applyHistory(ix.store, [{ labelsAdded: [{ message: { id: "m-plate", threadId: "t-plate" }, labelIds: ["SPAM"] }], labelsRemoved: [{ message: { id: "m-plate", threadId: "t-plate" }, labelIds: ["INBOX"] }] }], LABELS);
   assert.deepEqual(await ix.threadIds("plate "), []);
   assert.deepEqual(await ix.threadIds("in:spam plate "), ["t-plate"]);
 

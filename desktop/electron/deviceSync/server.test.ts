@@ -236,7 +236,7 @@ async function makeHarness(): Promise<Harness> {
         stagingParent: dir,
       }),
     opLog,
-    applyRemoteOps: (ops) => harness.appliedOps.push(...ops),
+    applyRemoteOps: async (ops) => { harness.appliedOps.push(...ops); return ops; },
     onPairingEvent: (event) => harness.pairingEvents.push(event),
     onProgress: () => undefined,
     onPeerConnected: () => undefined,

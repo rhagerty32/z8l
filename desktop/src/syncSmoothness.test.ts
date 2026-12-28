@@ -31,7 +31,7 @@ test("wake, unlock, online, and focus-while-syncing all ask for a mail check", (
 
   const worker = read("../electron/syncWorker.ts");
   assert.match(worker, /decidePoll\(/);
-  assert.match(worker, /this\.pollQueued = true/);
+  assert.match(worker, /new SyncFixQueue\(/);
   assert.match(worker, /reconnectIfNeeded/);
   assert.match(worker, /incrementalSyncWork\(/);
   assert.match(worker, /work\.restartCatchUp/);

@@ -10,6 +10,7 @@ import { buildAuthorizationURL } from "./oauthUrl.js";
 import { metaMessage, threadMeta, SPACE_META_BODY_CHARS, SPACE_META_MAX_IDS } from "./spaceMeta.js";
 import { SpacesCloud, restUrlFor, type FetchLike } from "./spacesCloud.js";
 import { SpacesDb } from "./spacesDb.js";
+import { DatabaseSync } from "node:sqlite";
 import { discoverDomainIcons, iconUrlsFromHtml, localDomainIcon } from "./spaceIcon.js";
 import type { Message } from "./types.js";
 
@@ -312,4 +313,25 @@ test("spaces.sqlite: save, reload in order, refuse junk, keep events and the dis
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("spaces db: corrupt file is quarantined and rebuilt; corrupt row fails load", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "z8l-spaces-db-"));
+  const file = path.join(dir, "spaces.sqlite");
+  fs.writeFileSync(file, "this is not sqlite at all, just text padding padding padding");
+  const db = new SpacesDb(file);
+  assert.ok(db.recoveredFromCorruption, "corrupt file quarantined, not fatal forever");
+  assert.deepEqual(db.load().spaces, []);
+  db.saveSpaces([{ id: "s1", name: "One" }, { id: "s1", name: "One again" }]);
+  assert.equal(db.load().spaces.length, 1, "duplicate ids dedupe instead of failing the save");
+  db.close();
+
+  // A corrupt row must fail the load (so saves are blocked), not be
+  // skipped and then deleted by the renderer's next persist.
+  const raw = new DatabaseSync(file);
+  raw.prepare("INSERT INTO spaces (id, pos, json) VALUES (?, ?, ?)").run("bad", 9, "{not json");
+  raw.close();
+  const db2 = new SpacesDb(file);
+  assert.throws(() => db2.load(), /corrupt/);
+  db2.close();
 });

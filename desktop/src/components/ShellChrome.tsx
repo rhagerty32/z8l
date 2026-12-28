@@ -1,4 +1,4 @@
-import { memo, useSyncExternalStore } from "react";
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toggleInspector, toggleSidebar, useAppPrefs } from "../appPrefs";
 import { Icon } from "../icons";
 import { toggleFilterNav } from "../inboxSort";
@@ -13,7 +13,8 @@ import { spaceSource, useSpaces } from "../spaces/spacesStore";
 import { actions, unreadIdsByNav, useAppPick, useDeferredAppPick, useListInputsVersion, waitingCount, type AppState } from "../store";
 import { sidebarUserLabels } from "../todo";
 import { isMultiLayout } from "../threadLayout";
-import { findPreview, findPreviewFocusKey } from "../uiPreview";
+import { findPreview, findPreviewFocusKey, syncPreview } from "../uiPreview";
+import { syncStaleSegment } from "../syncStaleness";
 import { ThreadFindBar } from "./ThreadFindBar";
 import { TrafficLights } from "./TrafficLights";
 import { PushHealthIndicator } from "./PushHealthIndicator";
@@ -24,7 +25,7 @@ import {
   useWorkspaceFind,
 } from "../workspaceFind";
 
-const PULSE_KEYS = ["nav", "syncLabel", "authError", "conversations", "messages", "account", "google", "gmailLabels", "labelCounts"] as const;
+const PULSE_KEYS = ["nav", "syncLabel", "syncHealth", "lastSyncedAt", "authError", "conversations", "messages", "account", "google", "gmailLabels", "labelCounts"] as const;
 type PulseState = Pick<AppState, (typeof PULSE_KEYS)[number]>;
 
 export const ShellChrome = memo(function ShellChrome({ bare = false }: { bare?: boolean }) {
@@ -148,7 +149,53 @@ function InboxPulse() {
   const unreadOn = state.nav.kind === "unread";
   const waitingOn = state.nav.kind === "waiting";
 
-  if (caughtUp) {
+  // Stale/offline segment: mail age only advances on a successful sync, so
+  // this stays honest while Gmail is unreachable. Tick so the age stays true.
+  const preview = useRef(syncPreview()).current;
+  const previewSyncedAt = useRef(Date.now() - 12 * 60_000).current;
+  const health =
+    preview === "off"
+      ? state.syncHealth
+      : preview === "stale"
+        ? { status: "healthy" as const, consecutiveFailures: 0, lastFailureAt: null }
+        : { status: preview, consecutiveFailures: 2, lastFailureAt: Date.now() - 60_000 };
+  const lastSyncedAt = preview === "off" ? state.lastSyncedAt : previewSyncedAt;
+  const [now, setNow] = useState(() => Date.now());
+  // Tick while signed in: a wedged-but-healthy sync produces no pushes, so
+  // nothing else would re-render the pulse when the mail crosses stale.
+  const ticking = Boolean(state.google) || preview !== "off";
+  useEffect(() => {
+    if (!ticking) return;
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [ticking]);
+  const stale = syncStaleSegment({
+    health,
+    lastSyncedAt,
+    now,
+    syncing: Boolean(state.syncLabel),
+    signedIn: Boolean(state.google) || preview !== "off",
+  });
+  const staleSegment = stale ? (
+    <>
+      <span className="sidebar-pulse-sep" aria-hidden>
+        ·
+      </span>
+      <span className="sidebar-pulse-stale" role="status" title={stale.title}>
+        {stale.label}
+      </span>
+      <button
+        className="sidebar-pulse-part sidebar-pulse-retry"
+        type="button"
+        title="Check Gmail now"
+        onClick={() => void actions().checkMail()}
+      >
+        Retry
+      </button>
+    </>
+  ) : null;
+
+  if (caughtUp && !stale) {
     const pulse = state.syncLabel
       ? "Syncing…"
       : state.authError
@@ -159,6 +206,24 @@ function InboxPulse() {
     return (
       <div className="sidebar-pulse" role="status">
         <span className="sidebar-pulse-caught">{pulse}</span>
+      </div>
+    );
+  }
+
+  if (caughtUp) {
+    return (
+      <div className="sidebar-pulse" role="group" aria-label="Inbox pulse">
+        <span className="sidebar-pulse-stale" role="status" title={stale?.title}>
+          {stale?.label}
+        </span>
+        <button
+          className="sidebar-pulse-part sidebar-pulse-retry"
+          type="button"
+          title="Check Gmail now"
+          onClick={() => void actions().checkMail()}
+        >
+          Retry
+        </button>
       </div>
     );
   }
@@ -194,6 +259,7 @@ function InboxPulse() {
           </button>
         </>
       ) : null}
+      {staleSegment}
     </div>
   );
 }

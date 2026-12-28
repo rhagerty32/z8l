@@ -1765,7 +1765,12 @@ export const Sidebar = memo(function Sidebar() {
                 setSideMenu(null);
                 if (!nav) return;
                 bulkMarkRead(unreadConversationIds(nav));
-                for (const sweep of markReadSweeps(nav, resolveTodoLabelId(state.gmailLabels), foldedInboxTabs(prefs))) {
+                for (const sweep of markReadSweeps(
+                  nav,
+                  resolveTodoLabelId(state.gmailLabels),
+                  foldedInboxTabs(prefs),
+                  state.gmailLabels,
+                )) {
                   void desktopAPI()?.markQueryRead?.(sweep.query, sweep.labelIds);
                 }
               }}

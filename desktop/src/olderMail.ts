@@ -1,4 +1,3 @@
-import { HIDDEN_NOTICE_TABS, inboxPrefixKey } from "./hiddenNotice.ts";
 import type { InboxTab, Mailbox, Nav } from "./types.ts";
 
 /** Matches `PAGE_SIZE` in the main-process older-mail query. One Gmail page of rows. */
@@ -56,7 +55,8 @@ export function loadOlderRequest(
   nav: Nav,
   searchQuery: string,
   remote: { query: string; exhausted: boolean } | null,
-  foldTabs: readonly InboxTab[] = [],
+  _foldTabs: readonly InboxTab[] = [],
+  todoLabelId: string | null = null,
 ): LoadOlderRequest | null {
   const query = searchQuery.trim();
   if (query) {
@@ -67,12 +67,18 @@ export function loadOlderRequest(
     case "mailbox":
       return { kind: "mailbox", mailbox: nav.mailbox };
     case "tab": {
-      const folded = HIDDEN_NOTICE_TABS.filter((tab) => foldTabs.includes(tab));
-      if (nav.tab === "primary" && folded.length > 0) {
-        return { kind: "tab", tab: "primary", foldTabs: folded };
-      }
+      // Primary is inbox-minus-other-categories locally, not the
+      // CATEGORY_PERSONAL label: categories-off accounts and unlabeled inbox
+      // mail have no such label, and a sent reply can strip it from the
+      // thread's derived tab. Page the whole inbox and filter locally
+      // (the miss cap walks pages that are mostly other categories).
+      if (nav.tab === "primary") return { kind: "mailbox", mailbox: "inbox" };
       return { kind: "tab", tab: nav.tab };
     }
+    case "todo":
+      // To do is a real Gmail label; page it like any label list so older
+      // to-dos beyond the cached window can arrive.
+      return todoLabelId ? { kind: "label", id: todoLabelId } : null;
     case "z8l":
       return { kind: "z8l" };
     case "unread":
@@ -87,8 +93,12 @@ export function loadOlderRequest(
 }
 
 /** Cache key of the Gmail list behind a sidebar view. Matches the main process. */
-export function listPrefixKey(nav: Nav, foldTabs: readonly InboxTab[] = []): string | null {
-  const request = loadOlderRequest(nav, "", null, foldTabs);
+export function listPrefixKey(
+  nav: Nav,
+  _foldTabs: readonly InboxTab[] = [],
+  todoLabelId: string | null = null,
+): string | null {
+  const request = loadOlderRequest(nav, "", null, _foldTabs, todoLabelId);
   if (!request || request.kind === "search") return null;
   switch (request.kind) {
     case "z8l":
@@ -96,7 +106,6 @@ export function listPrefixKey(nav: Nav, foldTabs: readonly InboxTab[] = []): str
     case "mailbox":
       return `box:${request.mailbox}`;
     case "tab":
-      if (request.tab === "primary" && request.foldTabs?.length) return inboxPrefixKey(request.foldTabs);
       return `box:tab:${request.tab}`;
     case "unread":
       return "q:unread";

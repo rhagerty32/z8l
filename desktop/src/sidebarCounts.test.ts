@@ -31,7 +31,9 @@ test("Inbox unread stays Primary unless hidden category tabs are folded in", () 
     CATEGORY_FORUMS: { threadsUnread: 1, threadsTotal: 3 },
   };
   assert.equal(remoteInboxUnread(withCategories, []), 4);
-  assert.equal(remoteInboxUnread(withCategories, ["updates"]), 9);
+  // Folded sum (4+5) double-counts overlap and exceeds the 8 unread inbox
+  // threads that exist; the badge caps at INBOX.
+  assert.equal(remoteInboxUnread(withCategories, ["updates"]), 8);
   assert.equal(remoteInboxUnread(withCategories, ["social", "promotions", "updates", "forums"]), 8);
   assert.equal(remoteInboxUnread(null, ["updates"]), null);
 });
@@ -42,4 +44,35 @@ test("rows Gmail cannot count stay local", () => {
   assert.equal(remoteNavCount(counts, { kind: "waiting" }), null);
   assert.equal(remoteNavCount(null, { kind: "tab", tab: "primary" }), null);
   assert.equal(remoteNavCount(counts, { kind: "label", id: "Label_missing" }), null);
+});
+
+test("Primary badge survives categories-off and unlabeled inbox mail", () => {
+  const off: LabelCounts = {
+    INBOX: { threadsUnread: 7, threadsTotal: 20 },
+    CATEGORY_PERSONAL: { threadsUnread: 0, threadsTotal: 0 },
+    CATEGORY_SOCIAL: { threadsUnread: 0, threadsTotal: 0 },
+    CATEGORY_PROMOTIONS: { threadsUnread: 0, threadsTotal: 0 },
+    CATEGORY_UPDATES: { threadsUnread: 0, threadsTotal: 0 },
+    CATEGORY_FORUMS: { threadsUnread: 0, threadsTotal: 0 },
+  };
+  assert.equal(remoteNavCount(off, { kind: "tab", tab: "primary" }), 7);
+  assert.equal(remoteInboxUnread(off, []), 7);
+  // Unlabeled unread on top of categorized mail still counts toward Primary.
+  const mixed: LabelCounts = {
+    ...off,
+    INBOX: { threadsUnread: 10, threadsTotal: 30 },
+    CATEGORY_PERSONAL: { threadsUnread: 4, threadsTotal: 9 },
+    CATEGORY_UPDATES: { threadsUnread: 2, threadsTotal: 5 },
+  };
+  assert.equal(remoteNavCount(mixed, { kind: "tab", tab: "primary" }), 8);
+});
+
+test("Unread badge does not double-subtract spam+trash overlap", () => {
+  const overlap: LabelCounts = {
+    UNREAD: { threadsUnread: 10, threadsTotal: 10 },
+    SPAM: { threadsUnread: 4, threadsTotal: 4 },
+    TRASH: { threadsUnread: 4, threadsTotal: 4 },
+    INBOX: { threadsUnread: 6, threadsTotal: 6 },
+  };
+  assert.equal(remoteNavCount(overlap, { kind: "unread" }), 6);
 });

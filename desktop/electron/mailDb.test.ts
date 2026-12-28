@@ -274,3 +274,33 @@ test("a healthy mail.sqlite opens without recovery", { skip: sqliteOk ? false : 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("corrupt rows are counted for repair, and clear resets the diff baseline", { skip: sqliteOk ? false : "node:sqlite is not in this Node" }, async () => {
+  const { MailDatabase } = await import("./mailDb.js");
+  const { DatabaseSync } = await import("node:sqlite");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "z8l-mail-corrupt-"));
+  const file = path.join(dir, "mail.sqlite");
+  const db = MailDatabase.open(file);
+  db.apply(cache());
+  db.close();
+
+  const raw = new DatabaseSync(file);
+  raw.prepare("UPDATE conversations SET json = ? WHERE id = ?").run("{not json", "t1");
+  raw.prepare("UPDATE messages SET json = ? WHERE id = ?").run('{"nope":true}', "m3");
+  raw.close();
+
+  const reopened = MailDatabase.open(file);
+  try {
+    const loaded = reopened.load();
+    assert.deepEqual(loaded.conversations.map((c) => c.id), ["t2"], "corrupt conversation dropped");
+    assert.ok(reopened.takeCorruptRows() >= 2, "corrupt rows are flagged, not silently skipped");
+    // Clear, then re-apply the same cache by value: rows must be written
+    // again, not diffed away against a stale pre-clear baseline.
+    reopened.clear();
+    const stats = reopened.apply(cache(), { byValue: true });
+    assert.ok(stats.written > 0);
+    assert.deepEqual(reopened.load().conversations.map((c) => c.id).sort(), ["t1", "t2"]);
+  } finally {
+    reopened.close();
+  }
+});

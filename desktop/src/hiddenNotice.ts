@@ -60,11 +60,13 @@ export function inboxHoldsConversation(
 }
 
 /**
- * Gmail list behind Inbox. Folded categories are not on Primary's page, so Inbox
- * pages the whole unarchived mailbox and keeps only the tabs it still holds.
+ * Gmail list behind Inbox. Primary is inbox-minus-other-categories locally,
+ * so Inbox always pages the whole unarchived mailbox and keeps only the tabs
+ * it still holds. The CATEGORY_PERSONAL page alone hides categories-off and
+ * unlabeled inbox mail (and threads whose latest message is a sent reply).
  */
-export function inboxPrefixKey(foldTabs: readonly string[]): "box:inbox" | "box:tab:primary" {
-  return foldTabs.length > 0 ? "box:inbox" : "box:tab:primary";
+export function inboxPrefixKey(_foldTabs: readonly string[] = []): "box:inbox" {
+  return "box:inbox";
 }
 
 /** True when this Gmail prefix is the list Inbox is paging. Folded Sent uses the same keys. */

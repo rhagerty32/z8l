@@ -626,11 +626,11 @@ test("file storage round-trips, coalesces, and flushes on demand; a corrupt file
 
 test("syncWorker routes archive through the outbox and guards every cache write", () => {
   const source = fs.readFileSync(new URL("../electron/syncWorker.ts", import.meta.url), "utf8");
-  assert.match(source, /private set cache\(value: MailCache\) \{\s*this\.loadedCache = this\.outbox\.reconcile\(value\)/);
+  assert.match(source, /private set cache\(value: MailCache\) \{[^}]*this\.loadedCache = this\.outbox\.reconcile\(value\)/);
   assert.doesNotMatch(source, /this\.modify\("archive"/);
   assert.doesNotMatch(source, /this\.modify\("unarchive"/);
   assert.match(source, /\.modifyThread\(intent\.threadID, add, remove\)/);
-  assert.match(source, /intent\.kind === "archive" && intent\.knownMessageIDs\.length > 0/);
+  assert.match(source, /scopedWriteKind\(intent\.kind\) && intent\.knownMessageIDs\.length > 0/);
   assert.match(source, /batchModifyMessages/);
   assert.match(source, /staleInboxThreadIDs\(\)/);
   assert.match(source, /isStaleInboxThread/);
@@ -865,4 +865,48 @@ test("an in-flight pending archive that sees a new reply is dropped and not conf
   assert.equal(r.outbox.size, 0);
   r.outbox.succeeded("t1", intent.seq);
   assert.equal(r.outbox.size, 0, "a late success for the cancelled seq cannot resurrect the guard");
+});
+
+test("a stale settlement does not release the newer intent's inflight claim", () => {
+  const clock = new FakeClock(1_000_000);
+  const outbox = new LabelOutbox(memoryStorage(), clock);
+  const first = outbox.enqueue(input(1, "archive"));
+  outbox.begin(first);
+  const second = outbox.enqueue(input(1, "unarchive"));
+  outbox.begin(second);
+  outbox.succeeded("t1", first.seq); // stale: replaced by second
+  assert.deepEqual(outbox.due(), [], "second is still claimed, not double-sent");
+  outbox.succeeded("t1", second.seq);
+  assert.equal(outbox.get("t1")?.confirmedAt !== undefined, true);
+});
+
+test("label deltas merge instead of replacing each other", () => {
+  const clock = new FakeClock(1_000_000);
+  const outbox = new LabelOutbox(memoryStorage(), clock);
+  outbox.enqueue(input(1, "labels", { add: ["Label_A"] }));
+  const merged = outbox.enqueue(input(1, "labels", { remove: ["Label_B"] }));
+  assert.deepEqual(merged.add, ["Label_A"]);
+  assert.deepEqual(merged.remove, ["Label_B"]);
+  const undone = outbox.enqueue(input(1, "labels", { remove: ["Label_A"], add: ["Label_B"] }));
+  assert.equal(undone.add, undefined);
+  assert.equal(undone.remove, undefined);
+});
+
+test("retry-after is capped and a read intent releases on a new reply", () => {
+  const clock = new FakeClock(1_000_000);
+  const outbox = new LabelOutbox(memoryStorage(), clock);
+  const intent = outbox.enqueue(input(1, "read"));
+  outbox.begin(intent);
+  assert.equal(outbox.failed("t1", intent.seq, "transient", 10 * 60 * 60_000), "retry");
+  assert.ok((outbox.get("t1")?.nextAttemptAt ?? 0) - clock.now() <= 15 * 60_000);
+
+  const outbox2 = new LabelOutbox(memoryStorage(), clock);
+  outbox2.enqueue(input(2, "read"));
+  const cache = cacheOf(
+    [conversation(2, { unread: true, latestInboundMessageID: "m2-new", inboundCount: 2 })],
+    { c2: [message(2, "m2a"), message(2, "m2-new", { unread: true })] },
+  );
+  const reconciled = outbox2.reconcile(cache);
+  assert.equal(reconciled.conversations[0]?.unread, true, "the unseen reply stays unread");
+  assert.equal(outbox2.size, 0, "the pre-reply read intent released");
 });

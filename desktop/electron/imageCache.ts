@@ -1,7 +1,13 @@
 import path from "node:path";
-import { timedFetch } from "./fetchTimeout.js";
+import { DEFAULT_FETCH_TIMEOUT_MS, fetchAndConsumeWithTimeout } from "./fetchTimeout.js";
 import { userDataDir } from "./paths.js";
-import { createImageDiskCache, isAllowedImageMime, type CachedImage } from "./imageDiskCache.js";
+import {
+  createImageDiskCache,
+  IMAGE_CACHE_MAX_FILE_BYTES,
+  isAllowedImageMime,
+  readCappedBytes,
+  type CachedImage,
+} from "./imageDiskCache.js";
 
 let remoteAllowed = true;
 let cache: ReturnType<typeof createImageDiskCache> | null = null;
@@ -19,17 +25,25 @@ function disk() {
     cache = createImageDiskCache({
       dir: path.join(userDataDir(), "cache", "images"),
       allowRemote: () => remoteAllowed,
-      fetch: async (url) => {
-        const response = await timedFetch(url, {
-          headers: { "User-Agent": "z8l/0.1", Accept: "image/*" },
-          redirect: "follow",
-        });
-        if (!response.ok) return null;
-        const mime = response.headers.get("content-type") ?? "";
-        if (!isAllowedImageMime(mime)) return null;
-        const bytes = Buffer.from(await response.arrayBuffer());
-        return { bytes, mime };
-      },
+      fetch: async (url) =>
+        // Body read inside the deadline and capped while streaming: an
+        // oversized or stalled image is cut off, never fully downloaded.
+        fetchAndConsumeWithTimeout(
+          (input, init) => fetch(input, init),
+          url,
+          { headers: { "User-Agent": "z8l/0.1", Accept: "image/*" }, redirect: "follow" },
+          DEFAULT_FETCH_TIMEOUT_MS,
+          "Image",
+          async (response) => {
+            const mime = response.headers.get("content-type") ?? "";
+            if (!response.ok || !isAllowedImageMime(mime)) {
+              await response.body?.cancel().catch(() => undefined);
+              return null;
+            }
+            const bytes = await readCappedBytes(response, IMAGE_CACHE_MAX_FILE_BYTES);
+            return bytes ? { bytes, mime } : null;
+          },
+        ),
     });
   }
   return cache;

@@ -10,6 +10,7 @@ import {
   queryNeedsSpamTrash,
   shouldRetryGmailRequest,
 } from "./gmailApi.js";
+import { GmailLimiter } from "./gmailQuota.js";
 
 test("an empty 200 from a field-masked thread list is an empty page", async () => {
   const client = new GmailAPIClient("token", {
@@ -370,4 +371,118 @@ test("messageThreadPage and threadPage send includeSpamTrash for trash/spam/anyw
   assert.equal(seen[3]!.searchParams.get("includeSpamTrash"), "true");
   await client.threadPage({ labelIds: ["INBOX"], maxResults: 10 });
   assert.equal(seen[4]!.searchParams.get("includeSpamTrash"), null);
+});
+
+test("the limiter slot is held until the Gmail body has been read", async () => {
+  const limiter = new GmailLimiter({ maxConcurrent: 1, burst: 10_000, ratePerSec: 10_000, interactiveReserve: 0 });
+  let fetches = 0;
+  let finishFirst!: () => void;
+  const fetchImpl = (async () => {
+    fetches += 1;
+    if (fetches > 1) return new Response(JSON.stringify({ emailAddress: "b@example.test" }), { status: 200 });
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        controller = c;
+      },
+    });
+    finishFirst = () => {
+      controller.enqueue(new TextEncoder().encode(JSON.stringify({ emailAddress: "a@example.test" })));
+      controller.close();
+    };
+    return new Response(body, { status: 200 });
+  }) as typeof fetch;
+  const client = new GmailAPIClient("token", { fetchImpl, limiter });
+  const first = client.profile();
+  // Headers for the first call have landed; its body has not.
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(fetches, 1);
+  const second = client.profile();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(fetches, 1, "second call must wait for the first body, not just its headers");
+  finishFirst();
+  assert.equal((await first).emailAddress, "a@example.test");
+  assert.equal((await second).emailAddress, "b@example.test");
+  assert.equal(fetches, 2);
+});
+
+test("dailyLimitExceeded is quota, and is not retried inline", async () => {
+  const { isDailyLimitFailure } = await import("./gmailQuota.js");
+  const daily = { message: "Daily Limit Exceeded", reason: "dailyLimitExceeded" };
+  assert.equal(isGmailQuotaStatus(403, daily), true);
+  assert.equal(isDailyLimitFailure(daily), true);
+  assert.equal(shouldRetryGmailRequest(403, daily, 0), false);
+  assert.equal(new GmailAPIError(403, daily.message, { reason: daily.reason }).isQuotaExceeded, true);
+});
+
+test("listMatchingMessages sends includeSpamTrash for spam/trash sweeps", async () => {
+  const seen: URL[] = [];
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async (input) => {
+      seen.push(new URL(String(input)));
+      return new Response(JSON.stringify({ messages: [{ id: "m1", threadId: "t1" }] }), { status: 200 });
+    },
+  });
+  await client.listMatchingMessages("is:unread in:spam");
+  assert.equal(seen[0]!.searchParams.get("includeSpamTrash"), "true");
+  await client.listMatchingMessages("is:unread in:inbox");
+  assert.equal(seen[1]!.searchParams.get("includeSpamTrash"), null);
+});
+
+test("queryNeedsSpamTrash sees brace forms and ignores negations", () => {
+  assert.equal(queryNeedsSpamTrash("{in:spam in:trash}"), true);
+  assert.equal(queryNeedsSpamTrash("(in:spam OR in:inbox)"), true);
+  assert.equal(queryNeedsSpamTrash("is:unread -in:spam -in:trash"), false);
+});
+
+test("an empty 200 thread/profile/history is malformed, retried once, then thrown", async () => {
+  let calls = 0;
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response("", { status: 200 });
+    },
+  });
+  await assert.rejects(() => client.thread("t1", "metadata"), /malformed response/);
+  assert.equal(calls, 2, "one retry for a glitchy empty 200");
+  await assert.rejects(() => client.profile(), /malformed response/);
+  await assert.rejects(() => client.history("100"), /malformed response/);
+});
+
+test("a glitchy first response that recovers on retry succeeds", async () => {
+  let calls = 0;
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) return new Response("not json", { status: 200 });
+      return new Response(JSON.stringify({ id: "t1", messages: [{ id: "m1" }] }), { status: 200 });
+    },
+  });
+  const thread = await client.thread("t1", "metadata");
+  assert.equal(thread.id, "t1");
+  assert.equal(calls, 2);
+});
+
+test("history cursor is the max id seen, never the last page alone", async () => {
+  const pages = [
+    { history: [{ id: "150" }], historyId: "200", nextPageToken: "p2" },
+    { history: [{ id: "180" }], historyId: "190" },
+  ];
+  let index = 0;
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async () => new Response(JSON.stringify(pages[index++]), { status: 200 }),
+  });
+  const result = await client.history("100");
+  assert.equal(result.historyId, "200");
+  assert.equal(result.records.length, 2);
+});
+
+test("stale page token detection covers page_token and pageToken forms", async () => {
+  const { isStalePageTokenError, maxHistoryId } = await import("./gmailApi.js");
+  assert.equal(isStalePageTokenError(new GmailAPIError(400, "Invalid page token")), true);
+  assert.equal(isStalePageTokenError(new GmailAPIError(400, "Invalid value for page_token")), true);
+  assert.equal(isStalePageTokenError(new GmailAPIError(400, "pageToken is invalid")), true);
+  assert.equal(isStalePageTokenError(new GmailAPIError(400, "Invalid label")), false);
+  assert.equal(isStalePageTokenError(new GmailAPIError(403, "Invalid page token")), false);
+  assert.equal(maxHistoryId("100", undefined, "99", "1000", "x"), "1000");
 });

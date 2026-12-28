@@ -54,6 +54,10 @@ export function toLocalMail(
     }
     if (postFilters?.pinned && !conversation.pinnedAt) continue;
     if (postFilters?.snoozed && !isSnoozed(conversation.id)) continue;
+    // A rendererMatch query (cc:/before:/larger:/negated ops/…) can only be
+    // validated by mailMatches. Without the matcher input the hit is
+    // unvalidated and must not union in ahead of Gmail's exact results.
+    if (postFilters?.rendererMatch && !canMatch) continue;
     if (canMatch && rendererMatch) {
       const scope: MailSearchScope = {
         people: rendererMatch.people,

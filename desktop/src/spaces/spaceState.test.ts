@@ -67,11 +67,13 @@ test("a later rule change only backfills the new rule; removing a rule needs not
   assert.equal(finishLocal(removed, 0, 1, 2).status, "done");
 });
 
-test("history queries group people, carry exclusions, and stay short", () => {
+test("history queries group people, do not carry exclusions, and stay short", () => {
   const many = Array.from({ length: TERMS_PER_QUERY + 2 }, (_, i) => `d${i}.com`);
   const qs = historyQueries(rules({ domains: many, exclusions: ["noreply@d0.com", "@spam.com", "bot@"] }));
   assert.equal(qs.length, 2);
-  assert.ok(qs.every((q) => q.endsWith("-from:noreply@d0.com -from:spam.com")));
+  // No -from: Gmail negation is thread-level and would drop threads the
+  // local judge admits through another member. The judge filters instead.
+  assert.ok(qs.every((q) => !q.includes("-from:")));
   assert.ok(qs.every((q) => q.length < 1500));
   assert.equal(gmailLabelTerm("Clients/EPGS Main"), "label:clients-epgs-main");
 });
@@ -212,4 +214,18 @@ test("merge: tombstones hide deletes everywhere and age out once both sides agre
   const d = mergeCloud([{ ...base, deletedAt: 4000, updatedAt: 4000 }], [spaceToRow(base) as unknown as Record<string, unknown>], 5000);
   assert.equal(d.push.length, 1);
   assert.ok(d.push[0].deletedAt);
+});
+
+test("removing an exclusion re-runs the include queries", () => {
+  const withExclusion = space({
+    rules: rules({ domains: ["evolutionpgs.com"], exclusions: ["noreply@evolutionpgs.com"] }),
+  });
+  const covered = { ...withExclusion, backfill: finishHistory(withExclusion, 0, 1) };
+  assert.deepEqual(newRuleKeys(covered), []);
+  const removed = { ...covered, rules: rules({ domains: ["evolutionpgs.com"] }) };
+  assert.deepEqual(newRuleKeys(removed), ["d:evolutionpgs.com"]);
+  assert.equal(pendingQueries(removed).length, 1, "the finished cursor does not block the re-run");
+  // Adding an exclusion alone needs no fetch.
+  const added = { ...covered, rules: rules({ domains: ["evolutionpgs.com"], exclusions: ["noreply@evolutionpgs.com", "bot@evolutionpgs.com"] }) };
+  assert.deepEqual(pendingQueries(added), []);
 });

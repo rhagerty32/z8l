@@ -40,7 +40,9 @@ const OFFLINE_RETRY_MS = 30_000;
  */
 export function isOfflineSendError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? "");
-  return /ENOTFOUND|EAI_AGAIN|ERR_INTERNET_DISCONNECTED|ERR_NETWORK_CHANGED|getaddrinfo|network is unreachable|not connected to (the )?internet/i.test(
+  // Connection-refused/unreachable also prove the request never reached
+  // Gmail. Timeouts and 5xx do not, and stay ambiguous.
+  return /ENOTFOUND|EAI_AGAIN|ERR_INTERNET_DISCONNECTED|ERR_NETWORK_CHANGED|ERR_NAME_NOT_RESOLVED|ERR_ADDRESS_UNREACHABLE|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|getaddrinfo|network is unreachable|not connected to (the )?internet/i.test(
     message,
   );
 }
@@ -78,6 +80,11 @@ export class SendOutbox {
    */
   enqueue(payload: SendMailPayload, delayMs: number): QueuedSendRecord {
     this.ensureLoaded();
+    const existing = this.records.get(payload.optimisticMessage.id);
+    if (existing && existing.state !== "failed") {
+      // A reused optimistic id must not overwrite a queued/in-flight send.
+      throw new Error("That message is already queued to send.");
+    }
     const now = this.now();
     const record: QueuedSendRecord = {
       id: payload.optimisticMessage.id,
@@ -91,7 +98,8 @@ export class SendOutbox {
     try {
       this.persist();
     } catch (error) {
-      this.records.delete(record.id);
+      if (existing) this.records.set(existing.id, existing);
+      else this.records.delete(record.id);
       throw error;
     }
     this.arm(record);
@@ -105,7 +113,15 @@ export class SendOutbox {
     if (!record || record.state !== "queued" || this.inFlight.has(id)) return false;
     this.disarm(id);
     this.records.delete(id);
-    this.persist();
+    try {
+      this.persist();
+    } catch {
+      // Undo did not become durable; the send is still queued on disk,
+      // so restore it here rather than reporting a false undo.
+      this.records.set(id, record);
+      this.arm(record);
+      return false;
+    }
     return true;
   }
 
@@ -124,7 +140,11 @@ export class SendOutbox {
     const record = this.records.get(id);
     if (!record || record.state !== "failed") return;
     this.records.delete(id);
-    this.persist();
+    try {
+      this.persist();
+    } catch {
+      this.records.set(id, record);
+    }
   }
 
   /**
@@ -145,7 +165,9 @@ export class SendOutbox {
         changed = true;
       }
     }
-    if (changed) this.persist();
+    if (changed) {
+      try { this.persist(); } catch { /* in-memory state still prevents a blind resend this launch */ }
+    }
     for (const record of [...this.records.values()]) {
       if (record.state === "queued") void this.attempt(record.id);
     }
@@ -156,7 +178,11 @@ export class SendOutbox {
     this.ensureLoaded();
     for (const id of [...this.timers.keys()]) this.disarm(id);
     this.records.clear();
-    this.persist();
+    try {
+      this.persist();
+    } catch {
+      /* sign-out must proceed; in-memory queue is empty */
+    }
   }
 
   /** Quit: send everything queued now, ignoring remaining undo time. */
@@ -195,28 +221,50 @@ export class SendOutbox {
     this.inFlight.add(id);
     record.state = "sending";
     record.attempts += 1;
-    this.persist();
     try {
-      const result = await this.deps.send(record.payload);
-      this.records.delete(id);
-      this.persist();
-      this.deps.onResult({ id, status: "sent", conversationID: result.conversationID });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (isOfflineSendError(error)) {
+      try {
+        this.persist();
+      } catch (error) {
+        // Never send what we could not record as sending: a crash after
+        // the send would look like a fresh queued record and duplicate.
         record.state = "queued";
         record.deadline = this.now() + (this.deps.offlineRetryMs ?? OFFLINE_RETRY_MS);
-        record.error = message;
-        this.persist();
+        record.error = error instanceof Error ? error.message : String(error);
         this.arm(record);
-        this.deps.onResult({ id, status: "offline", error: message });
-      } else {
-        record.state = "failed";
-        record.error = message;
-        record.ambiguous = /may have gone through/.test(message);
-        this.persist();
-        this.deps.onResult({ id, status: "failed", error: message, ambiguous: record.ambiguous });
+        this.deps.onResult({ id, status: "offline", error: record.error });
+        return;
       }
+      let result: SendMailResult;
+      try {
+        result = await this.deps.send(record.payload);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (isOfflineSendError(error)) {
+          record.state = "queued";
+          record.deadline = this.now() + (this.deps.offlineRetryMs ?? OFFLINE_RETRY_MS);
+          record.error = message;
+          try { this.persist(); } catch { /* retry timer below still holds it in memory */ }
+          this.arm(record);
+          this.deps.onResult({ id, status: "offline", error: message });
+        } else {
+          record.state = "failed";
+          record.error = message;
+          record.ambiguous = /may have gone through/.test(message);
+          try { this.persist(); } catch { /* failed record stays in memory for restore */ }
+          this.deps.onResult({ id, status: "failed", error: message, ambiguous: record.ambiguous });
+        }
+        return;
+      }
+      // The send landed. A persist failure here must not turn it into a
+      // failed record (which invites a duplicate resend on restore).
+      this.records.delete(id);
+      try {
+        this.persist();
+      } catch {
+        /* disk still holds a "sending" record; recovery marks it
+           ambiguous rather than resending, and the user just saw sent */
+      }
+      this.deps.onResult({ id, status: "sent", conversationID: result.conversationID });
     } finally {
       this.inFlight.delete(id);
     }

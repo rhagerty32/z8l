@@ -168,6 +168,16 @@ export class RelayPush {
       return;
     }
     if (this.joined && this.channel?.isJoined) {
+      // A half-open socket still claims joined after sleep. If no heartbeat
+      // has landed recently, it is not live: drop it and reconnect now
+      // instead of trusting it until the heartbeat loop notices.
+      const lastHeartbeat = this.channel.lastHeartbeatAt;
+      if (lastHeartbeat !== null && this.deps.clock.now() - lastHeartbeat > 90_000) {
+        this.failures = 0;
+        this.channel.close();
+        this.wakeBackoff();
+        return;
+      }
       this.deps.onCatchUp();
       return;
     }
@@ -353,6 +363,7 @@ export class RelayPush {
         try {
           await this.ensureWatch(topic);
         } catch (error) {
+          this.watchOk = false;
           this.watchProblem = describeFailure(error);
           this.update();
           this.log(`watch renewal failed: ${error instanceof Error ? error.message : String(error)}`);

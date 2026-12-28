@@ -3,7 +3,15 @@ import { type OlderQuery } from "./olderMail.js";
 import { decodeBase64Url } from "./pkce.js";
 import { classifyHistoryThreads, countReceivedMessages, missingThreadAction, type WriteEchoes } from "./historyEchoes.js";
 import { withheldThreadIDs } from "./sentReconcile.js";
-import { GmailAPIClient, GmailAPIError, GmailHistoryTooLargeError, type GmailHistoryRecord, type GmailThread, type GmailThreadDetail } from "./gmailApi.js";
+import {
+  GmailAPIClient,
+  GmailAPIError,
+  GmailHistoryTooLargeError,
+  isStalePageTokenError,
+  type GmailHistoryRecord,
+  type GmailThread,
+  type GmailThreadDetail,
+} from "./gmailApi.js";
 import {
   applyCidDataToMessages,
   collectCidFetches,
@@ -49,22 +57,130 @@ export function catchUpRefreshIDs(
   list: "inbox" | "sent",
   staleInboxThreadIDs?: ReadonlySet<string>,
 ): string[] {
+  const inPage = new Set<string>();
   return pageIds.filter((id) => {
-    if (seen.has(id)) return false;
+    if (!id || seen.has(id) || inPage.has(id)) return false;
+    inPage.add(id);
     if (!knownThreadIDs.has(id)) return true;
     return list === "inbox" && Boolean(staleInboxThreadIDs?.has(id));
   });
 }
 
 export class GmailSyncError extends Error {
-  /** Thread ids from a history batch that was too large to fetch inline. The caller keeps them. */
+  /**
+   * Thread ids from a history batch that was too large to fetch inline, with
+   * the message ids each fetch must contain. The caller parks both; parking
+   * the ids without the requirements let a short read replace the thread and
+   * drop the message history had named.
+   */
   constructor(
     readonly kind: "historyExpired",
     readonly threadIDs: readonly string[] = [],
+    readonly requiredByThread: Readonly<Record<string, readonly string[]>> = {},
   ) {
     super(kind);
     this.name = "GmailSyncError";
   }
+}
+
+/**
+ * SyncedMail plus the local conversations Gmail says are gone (empty threads
+ * dropped by the mapper). Callers must apply these as removals — ignoring
+ * them left ghost threads in every list while the cursor advanced.
+ * `failedThreadIDs` (on SyncedMail) is the opposite: park and retry.
+ */
+export type SyncedMailWithRemoved = SyncedMail & {
+  removedConversationIDs?: string[];
+};
+
+function mailFromMapped(
+  mapped: MappedMail,
+  extra: Partial<SyncedMailWithRemoved> = {},
+): SyncedMailWithRemoved {
+  const failed = [...new Set([...(extra.failedThreadIDs ?? []), ...mapped.failedThreadIDs])];
+  const removed = [...new Set([...(extra.removedConversationIDs ?? []), ...mapped.droppedConversationIDs])];
+  return {
+    conversations: mapped.conversations,
+    messages: mapped.messages,
+    people: mapped.people,
+    ...extra,
+    ...(failed.length > 0 ? { failedThreadIDs: failed } : {}),
+    ...(removed.length > 0 ? { removedConversationIDs: removed } : {}),
+  };
+}
+
+/**
+ * Merge a full sync's fresh first-page prefixes into the stored prefixes
+ * without wiping tab/label/search prefixes the full sync did not read.
+ * Fresh ids lead (Gmail's current order); stored ids past the fresh page
+ * keep their relative order behind them. Replacing the whole record — the
+ * old behaviour — forced every tab/label list to rebuild from scratch and
+ * hid threads until it did.
+ */
+export function mergeListPrefixes(
+  existing: Readonly<Record<string, readonly string[]>> | undefined,
+  fresh: Readonly<Record<string, readonly string[]>>,
+): Record<string, string[]> {
+  const next: Record<string, string[]> = {};
+  for (const [key, ids] of Object.entries(existing ?? {})) next[key] = [...new Set(ids)];
+  for (const [key, ids] of Object.entries(fresh)) {
+    const head = [...new Set(ids)];
+    const headSet = new Set(head);
+    next[key] = [...head, ...(next[key] ?? []).filter((id) => !headSet.has(id))];
+  }
+  return next;
+}
+
+export type LocalThreadRef = {
+  gmailThreadID?: string;
+  mailbox: string;
+  lastMessageAt?: string;
+};
+
+/**
+ * Gap reconciliation candidates: local threads a fresh first page says should
+ * no longer be where we keep them, to re-fetch and re-file (never evict on
+ * absence alone — a thread absent from page one is usually just older).
+ *
+ * A local thread is a candidate when its mailbox list was re-read, it is not
+ * on the fresh page, and either that list is exhausted (the page is the whole
+ * list) or the thread is newer than the oldest thread on the fresh page (it
+ * would have been on page one if it were still in that mailbox, so it moved
+ * during the gap: archived / trashed / spammed / relabelled elsewhere).
+ * Threads already fetched by the full sync itself are not candidates.
+ */
+export function gapReconcileCandidates(args: {
+  local: readonly LocalThreadRef[];
+  /** Fresh first pages by prefix key (`box:inbox`, `box:sent`, …), Gmail order. */
+  fresh: Readonly<Record<string, readonly string[]>>;
+  /** Prefix keys whose fresh page was the whole list (no next page token). */
+  exhausted?: Readonly<Record<string, boolean>>;
+  /** Oldest `lastMessageAt` on each fresh page, by prefix key. */
+  freshOldestAt?: Readonly<Record<string, string | number | undefined>>;
+  /** Gmail thread ids the sync already fetched; never candidates. */
+  alreadyFetched?: ReadonlySet<string>;
+}): { gmailThreadIDs: string[]; byMailbox: Record<string, string[]> } {
+  const byMailbox: Record<string, string[]> = {};
+  const seen = new Set<string>();
+  for (const thread of args.local) {
+    const id = thread.gmailThreadID;
+    if (!id || seen.has(id) || args.alreadyFetched?.has(id)) continue;
+    const key = `box:${thread.mailbox}`;
+    const fresh = args.fresh[key];
+    if (!fresh) continue;
+    if (fresh.includes(id)) continue;
+    const exhausted = Boolean(args.exhausted?.[key]);
+    if (!exhausted) {
+      const oldestRaw = args.freshOldestAt?.[key];
+      const oldest = typeof oldestRaw === "number" ? oldestRaw : Date.parse(oldestRaw ?? "");
+      const at = Date.parse(thread.lastMessageAt ?? "");
+      // Without a trustworthy boundary, absence proves nothing.
+      if (!Number.isFinite(oldest) || !Number.isFinite(at) || at <= oldest) continue;
+    }
+    seen.add(id);
+    (byMailbox[thread.mailbox] ??= []).push(id);
+  }
+  return { gmailThreadIDs: [...seen], byMailbox };
 }
 
 export class GmailPartialFetchError extends Error {
@@ -123,7 +239,7 @@ export const GmailSync = {
     detail: GmailThreadDetail = "metadata",
     priority?: PriorityValue,
     options: HydrateOptions = {},
-  ): Promise<SyncedMail> {
+  ): Promise<SyncedMailWithRemoved> {
     if (threadIDs.length === 0) {
       return { conversations: [], messages: {}, people: [] };
     }
@@ -147,32 +263,32 @@ export const GmailSync = {
       // Inline images are extra round trips (one per image). Hand the text over first so the
       // bubble is never held on a logo; the images land in a second pass.
       if (options.onBody && threadsNeedCid(threads)) {
-        await options.onBody({
-          conversations: mapped.conversations,
-          messages: copyMessageLists(mapped.messages),
-          people: mapped.people,
-        });
+        await options.onBody(
+          mailFromMapped(
+            { ...mapped, messages: copyMessageLists(mapped.messages) },
+            { failedThreadIDs },
+          ),
+        );
       }
       await inlineCidAttachments(client, threads, mapped);
     }
-    return {
-      conversations: mapped.conversations,
-      messages: mapped.messages,
-      people: mapped.people,
-      ...(failedThreadIDs.length > 0 ? { failedThreadIDs } : {}),
-    };
+    return mailFromMapped(mapped, { failedThreadIDs });
   },
 
   async pull(
     email: string,
     accessToken: string,
     progress: (fraction: number, label: string) => Promise<void> | void,
-    onInbox?: (mail: SyncedMail) => Promise<void> | void,
-  ): Promise<SyncedMail> {
+    onInbox?: (mail: SyncedMailWithRemoved) => Promise<void> | void,
+  ): Promise<SyncedMailWithRemoved> {
     const client = new GmailAPIClient(accessToken);
     await progress(0.04, "Connecting to Gmail…");
 
-    const profileTask = client.profile();
+    // Profile first, lists after: the history cursor must not sit ahead of
+    // the list snapshot. Reading profile concurrently let its historyId land
+    // after a change the lists had already missed, jumping the cursor over
+    // that change forever. Cursor-before-snapshot only replays overlap.
+    const profile = await client.profile();
     const inboxPageTask = client.threadPage({ labelIds: ["INBOX"], maxResults: this.inboxLimit });
     const sentPageTask = client.messageThreadPage({ query: "in:sent", maxResults: this.sentLimit });
     const draftsPageTask = client.threadPage({ labelIds: ["DRAFT"], maxResults: this.draftsLimit });
@@ -185,19 +301,20 @@ export const GmailSync = {
     const pageCursors: Record<string, string> = {};
     const listPrefixes: Record<string, string[]> = {};
     const append = (page: { ids: string[]; nextPageToken?: string }, key: string) => {
-      for (const id of page.ids) {
+      const ids = [...new Set(page.ids.filter(Boolean))];
+      for (const id of ids) {
         if (seen.has(id)) continue;
         seen.add(id);
         orderedIDs.push(id);
       }
-      listPrefixes[key] = page.ids;
+      listPrefixes[key] = ids;
       pageCursors[key] = page.nextPageToken ?? "";
     };
 
     await progress(0.08, "Listing inbox…");
     const inboxPage = await inboxPageTask;
     append(inboxPage, "box:inbox");
-    const inboxIDs = inboxPage.ids;
+    const inboxIDs = listPrefixes["box:inbox"] ?? [];
     let inboxThreads: GmailThread[] = [];
     if (inboxIDs.length > 0) {
       await progress(0.12, "Loading inbox…");
@@ -216,11 +333,7 @@ export const GmailSync = {
       }
       if (onInbox) {
         const mapped = mapThreads(inboxThreads, email, true);
-        await onInbox({
-          conversations: mapped.conversations,
-          messages: mapped.messages,
-          people: mapped.people,
-        });
+        await onInbox(mailFromMapped(mapped, { failedThreadIDs: [...failedThreadIDs] }));
       }
     }
 
@@ -249,17 +362,13 @@ export const GmailSync = {
     }
 
     const mapped = mapThreads([...inboxThreads, ...restThreads], email, true);
-    const profile = await profileTask;
     await progress(0.97, "Saving…");
-    return {
-      conversations: mapped.conversations,
-      messages: mapped.messages,
-      people: mapped.people,
+    return mailFromMapped(mapped, {
       historyID: profile.historyId,
       pageCursors,
       listPrefixes,
-      ...(failedThreadIDs.length > 0 ? { failedThreadIDs: [...new Set(failedThreadIDs)] } : {}),
-    };
+      failedThreadIDs,
+    });
   },
 
   async pullChanges(
@@ -324,13 +433,24 @@ export const GmailSync = {
         throw new GmailSyncError(
           "historyExpired",
           classified.map((row) => row.id),
+          Object.fromEntries(
+            classified
+              .filter((row) => row.requireMessageIDs.length > 0)
+              .map((row) => [row.id, row.requireMessageIDs]),
+          ),
         );
       }
       receivedCount = countReceivedMessages(records);
       fate = new Map(classified.map((row) => [row.id, row.fate]));
       for (const row of classified) {
-        if (row.fate === "land" && row.requireMessageIDs.length > 0) required.set(row.id, row.requireMessageIDs);
-        else if (row.fate === "gone") required.delete(row.id);
+        if (row.fate === "gone") {
+          required.delete(row.id);
+        } else if (row.requireMessageIDs.length > 0) {
+          // Union with what an earlier poll parked: overwriting dropped the
+          // earlier requirement, and a short read could then save without
+          // the message that parked the thread in the first place.
+          required.set(row.id, [...new Set([...(required.get(row.id) ?? []), ...row.requireMessageIDs])]);
+        }
       }
     }
 
@@ -380,11 +500,14 @@ export const GmailSync = {
     for (const id of held) pending.add(id);
     const heldSet = new Set(held);
     const mapped = mapThreads(found.filter((thread) => !heldSet.has(thread.id)), email, true);
+    // Empty threads are ghosts to remove; mapping failures park for retry.
+    // Both used to be computed and then ignored while the cursor advanced.
+    for (const id of mapped.failedThreadIDs) pending.add(id);
     return {
       conversations: mapped.conversations,
       messages: mapped.messages,
       people: mapped.people,
-      removedConversationIDs: [...new Set(removedIDs)],
+      removedConversationIDs: [...new Set([...removedIDs, ...mapped.droppedConversationIDs])],
       historyID,
       receivedCount,
       ...pendingState(pending),
@@ -395,7 +518,10 @@ export const GmailSync = {
   /**
    * Newest Inbox and Sent threads that this mailbox does not have yet, plus known
    * threads Gmail has put back in Inbox (archived locally, then a reply arrived).
-   * Stops at the first page that is already stored, so a history gap cannot skip new mail.
+   * Stops at the first page that is already stored *and* needed no refresh:
+   * a page of known threads that Gmail has put back in Inbox (stale locally)
+   * means the gap reached at least that deep, so the walk continues past it
+   * instead of stopping with deeper stale threads never fetched.
    * `restart` walks from the newest page. Otherwise it continues from `cursors`.
    */
   async catchUpNew(
@@ -411,7 +537,7 @@ export const GmailSync = {
      * If Gmail's Inbox list still contains one, re-fetch it so a reply can re-inbox it.
      */
     staleInboxThreadIDs?: ReadonlySet<string>,
-  ): Promise<{ mail: SyncedMail; catchUpTokens?: { inbox?: string; sent?: string } }> {
+  ): Promise<{ mail: SyncedMailWithRemoved; catchUpTokens?: { inbox?: string; sent?: string } }> {
     const client = new GmailAPIClient(accessToken, { priority: Priority.background });
     const fresh: string[] = [];
     const seen = new Set<string>();
@@ -425,6 +551,12 @@ export const GmailSync = {
       let token = restart ? undefined : cursors?.[list.key];
       if (!restart && !token) continue;
       let unfinished: string | undefined;
+      // A stale continuation token restarts the walk at page one, but the
+      // deeper pages the token existed for still need walking: suppress the
+      // overlap stop for the rest of this pass (the page cap + saved token
+      // bound it), or the restart stops at the first all-known page and the
+      // deeper walk is abandoned forever.
+      let recoveredStaleToken = false;
       for (let page = 0; page < CATCH_UP_PAGES; page += 1) {
         let result;
         try {
@@ -432,29 +564,29 @@ export const GmailSync = {
             ? await client.messageThreadPage({ query: "in:sent", maxResults: CATCH_UP_PAGE, pageToken: token })
             : await client.threadPage({ labelIds: ["INBOX"], maxResults: CATCH_UP_PAGE, pageToken: token });
         } catch (error) {
-          const staleToken =
-            Boolean(token) &&
-            error instanceof GmailAPIError &&
-            error.status === 400 &&
-            /page\s*token/i.test(error.message);
-          if (!staleToken) throw error;
+          if (!token || !isStalePageTokenError(error)) throw error;
           token = undefined;
           unfinished = undefined;
+          recoveredStaleToken = true;
           continue;
         }
         // An empty page that still has a next token is a Gmail glitch, not the end of the list.
         if (result.ids.length === 0 && result.nextPageToken) {
+          if (result.nextPageToken === token) break;
           token = result.nextPageToken;
           unfinished = token;
           continue;
         }
-        const unknown = catchUpRefreshIDs(result.ids, knownThreadIDs, seen, list.key, staleInboxThreadIDs);
-        for (const id of unknown) {
+        const refresh = catchUpRefreshIDs(result.ids, knownThreadIDs, seen, list.key, staleInboxThreadIDs);
+        for (const id of refresh) {
           seen.add(id);
           fresh.push(id);
         }
-        const overlapped = result.ids.length === 0 || result.ids.every((id) => stopAt.has(id));
-        if (overlapped || !result.nextPageToken) {
+        const overlapped =
+          !recoveredStaleToken &&
+          refresh.length === 0 &&
+          (result.ids.length === 0 || result.ids.every((id) => stopAt.has(id)));
+        if (overlapped || !result.nextPageToken || result.nextPageToken === token) {
           unfinished = undefined;
           break;
         }
@@ -479,57 +611,46 @@ export const GmailSync = {
     query: OlderQuery,
     knownThreadIDs: Set<string>,
     startToken: string | undefined,
-    onThread?: (mail: SyncedMail, gmailThreadID: string) => void,
+    onThread?: (mail: SyncedMailWithRemoved, gmailThreadID: string) => void,
     onPage?: (ids: string[]) => void,
     priority: PriorityValue = Priority.interactive,
-  ): Promise<{ mail: SyncedMail; ids: string[]; cursor?: string; exhausted: boolean }> {
+  ): Promise<{ mail: SyncedMailWithRemoved; ids: string[]; cursor?: string; exhausted: boolean }> {
     const client = new GmailAPIClient(accessToken, { priority });
     const page = await listMailboxPage(client, query, startToken);
-    const fresh = page.ids.filter((id) => !knownThreadIDs.has(id));
+    const ids = [...new Set(page.ids.filter(Boolean))];
+    const fresh = ids.filter((id) => !knownThreadIDs.has(id));
     const cursor = page.nextPageToken ?? "";
     const exhausted = cursor === "";
-    onPage?.(page.ids);
+    onPage?.(ids);
     if (fresh.length === 0) {
-      return { mail: { conversations: [], messages: {}, people: [] }, ids: page.ids, cursor, exhausted };
+      return { mail: { conversations: [], messages: {}, people: [] }, ids, cursor, exhausted };
     }
     const emit = onThread
       ? (thread: GmailThread) => {
           const mapped = mapThreads([thread], email, true);
-          onThread(
-            {
-              conversations: mapped.conversations,
-              messages: mapped.messages,
-              people: mapped.people,
-            },
-            thread.id,
-          );
+          // A dropped/failed thread is not "arrived": emitting it marked the
+          // id ready in the caller and the prefix advanced past a hole.
+          if (mapped.conversations.length === 0) return;
+          onThread(mailFromMapped(mapped), thread.id);
         }
       : undefined;
     let threads: GmailThread[];
+    let fetchFailed: string[] = [];
     try {
       threads = await fetchThreads(client, fresh, "metadata", undefined, emit);
     } catch (error) {
       threads = threadsOf(error);
+      fetchFailed = failedOf(error);
       if (threads.length === 0) throw failureOf(error);
-      const mapped = mapThreads(threads, email, true);
-      return {
-        mail: {
-          conversations: mapped.conversations,
-          messages: mapped.messages,
-          people: mapped.people,
-          ...(failedOf(error).length > 0 ? { failedThreadIDs: failedOf(error) } : {}),
-        },
-        ids: page.ids,
-        exhausted: false,
-      };
     }
     const mapped = mapThreads(threads, email, true);
-    return {
-      mail: { conversations: mapped.conversations, messages: mapped.messages, people: mapped.people },
-      ids: page.ids,
-      cursor,
-      exhausted,
-    };
+    const mail = mailFromMapped(mapped, { failedThreadIDs: fetchFailed });
+    if ((mail.failedThreadIDs?.length ?? 0) > 0) {
+      // Withhold the cursor: the next walk retries this page (known ids are
+      // skipped) instead of the failed threads falling behind the prefix.
+      return { mail, ids, exhausted: false };
+    }
+    return { mail, ids, cursor, exhausted };
   },
 
   async peekNewThreads(
@@ -537,7 +658,7 @@ export const GmailSync = {
     accessToken: string,
     knownThreadIDs: Set<string>,
     staleInboxThreadIDs?: ReadonlySet<string>,
-  ): Promise<SyncedMail> {
+  ): Promise<SyncedMailWithRemoved> {
     const client = new GmailAPIClient(accessToken);
     const orderedIDs: string[] = [];
     const seen = new Set<string>();
@@ -575,7 +696,7 @@ export const GmailSync = {
     knownThreadIDs: Set<string>,
     progress?: (done: number, total: number) => Promise<void> | void,
     refreshKnown?: (threadId: string) => boolean,
-  ): Promise<{ mail: SyncedMail; listedThreadIDs: string[] }> {
+  ): Promise<{ mail: SyncedMailWithRemoved; listedThreadIDs: string[] }> {
     const client = new GmailAPIClient(accessToken, { priority: Priority.interactive });
     const listedThreadIDs: string[] = [];
     const fetchIds: string[] = [];
@@ -604,7 +725,9 @@ export const GmailSync = {
         fetchIds.push(id);
       }
       const next = page.nextPageToken;
-      if (capped || !next || next === pageToken || page.ids.length === 0) {
+      // An empty page with a next token is a glitch, not the end of Drafts:
+      // breaking here truncated the listed prefix and hid cached drafts.
+      if (capped || !next || next === pageToken) {
         more = capped;
         break;
       }
@@ -612,16 +735,22 @@ export const GmailSync = {
     }
     if (more) console.log(`[z8l] drafts: fetched ${fetchIds.length}, more remain`);
     if (fetchIds.length === 0) return { mail: { conversations: [], messages: {}, people: [] }, listedThreadIDs };
-    const threads = await fetchThreads(client, fetchIds, "metadata", async (done) => {
-      await progress?.(done, fetchIds.length);
-    });
+    let threads: GmailThread[];
+    let fetchFailed: string[] = [];
+    try {
+      threads = await fetchThreads(client, fetchIds, "metadata", async (done) => {
+        await progress?.(done, fetchIds.length);
+      });
+    } catch (error) {
+      // One deleted/poison draft must not discard every draft fetched.
+      threads = threadsOf(error);
+      fetchFailed = failedOf(error);
+      if (threads.length === 0) throw failureOf(error);
+      console.log(`[z8l] drafts: parking ${fetchFailed.length} unreadable draft thread(s)`);
+    }
     const mapped = mapThreads(threads, email, true);
     return {
-      mail: {
-        conversations: mapped.conversations,
-        messages: mapped.messages,
-        people: mapped.people,
-      },
+      mail: mailFromMapped(mapped, { failedThreadIDs: fetchFailed }),
       listedThreadIDs,
     };
   },
@@ -629,7 +758,7 @@ export const GmailSync = {
 
 export type HydrateOptions = {
   /** Full fetches only: called with the text bodies before inline images are fetched. Skipped when there are none. */
-  onBody?: (mail: SyncedMail) => Promise<void> | void;
+  onBody?: (mail: SyncedMailWithRemoved) => Promise<void> | void;
   /** Full fetches only: return the words and HTML, and do not fetch inline images. */
   skipInlineImages?: boolean;
   /** Limiter job key so a click can join and promote this hydrate. */
@@ -689,10 +818,11 @@ async function fetchThreads(
   progress?: (done: number) => Promise<void> | void,
   each?: (thread: GmailThread) => void,
 ): Promise<GmailThread[]> {
+  const uniqueIds = [...new Set(ids.filter(Boolean))];
   const parallelism = detail === "metadata" ? 6 : 3;
   const threads: GmailThread[] = [];
   const failures: { id: string; error: unknown }[] = [];
-  await mapPool(ids, Math.min(parallelism, ids.length), async (id) => {
+  await mapPool(uniqueIds, Math.min(parallelism, uniqueIds.length), async (id) => {
     try {
       const thread = await client.thread(id, detail);
       threads.push(thread);

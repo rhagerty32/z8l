@@ -5,7 +5,6 @@ export type { ContactFileRow, ContactHistory, ContactStats, ContactThreadRow } f
 import type { AttachmentFileStage } from "./attachmentFileDrag.ts";
 import type { AttachmentDrag } from "./attachmentDrag.ts";
 import type { LoadOlderRequest, LoadOlderResult } from "./olderMail.ts";
-import type { MuseThreadContext } from "./museComposerDraft.ts";
 
 /** Gmail `q` search. `more` asks for the next page of the same query. */
 export type GmailUsage = {
@@ -1254,19 +1253,10 @@ export type DesktopAPI = {
   musePost?: (payload: {
     jobsUrl: string;
     key: string;
-    kind?: "send" | "test" | "composer-draft" | "muse-summary";
+    kind?: "send" | "test";
     threadId?: string;
     prompt?: string;
-    /** Cached thread context; only sent when Muse summaries & replies is on. */
-    context?: MuseThreadContext;
   }) => Promise<WebhookPostResult & { id?: string }>;
-  museResult?: (payload: { jobsUrl: string; key: string; id: string }) => Promise<{
-    ok: boolean;
-    status?: "pending" | "streaming" | "done";
-    text?: string;
-    partialText?: string;
-    error?: string;
-  }>;
   /** Typers on threads this window has open. Empty until the relay socket is up. */
   typing?: () => Promise<TypingSnapshot>;
   setTyping?: (payload: { ids: string[]; typing: boolean; email: string; name: string }) => void;

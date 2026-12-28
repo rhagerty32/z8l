@@ -12,7 +12,6 @@ import { getLinear, useLinear } from "../linearStore";
 import { UnsubscribeBar } from "./UnsubscribeBar";
 import { SummaryPeek, useThreadSummary } from "./ThreadSummary";
 import { summaryPeekCover } from "../threadSummary";
-import { buildMuseThreadContext } from "../museComposerDraft";
 import { PreviewDockContext, type PreviewDock } from "../previewDock";
 import { appleIntelligenceOnThread } from "../appleIntelligencePrefs";
 import { CopyLinkItems } from "./CopyLinkItems";
@@ -93,7 +92,6 @@ import {
   highlightHtmlRoot,
   highlightHtmlTerms,
   highlightPlain,
-  quotedText,
   type ThreadFindHit,
 } from "../threadFind";
 import { searchHighlightTerms, splitHighlight } from "../searchHighlight";
@@ -108,13 +106,11 @@ import {
   bubbleSenderLabel,
   digestContaining,
   digestMinCount,
-  presentThreadQuote,
   presentTimeline,
   splitSignature,
   type PresentedItem,
   type RunRole,
   type SenderDigestItem,
-  type ThreadQuoteStyle,
   type ThreadRunStyle,
 } from "../threadDisplay";
 import {
@@ -156,6 +152,7 @@ import { hiddenRepeatsFor } from "../attachmentDedupe";
 import { DedupeContext, clearPendingReveal, onRevealAttachment, pendingRevealFor, useDedupe, useThreadDedupe } from "../attachmentDedupeState";
 import { notesVendorLogo, senderProductLogo } from "../smartCards/brands.tsx";
 import { Avatar } from "./Avatar";
+import { ThreadStartHeader } from "./ThreadStartHeader";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
 import { Composer, scheduleHelpFor } from "./Composer";
 import { getReplyDraft, replyDrafts, useReplyDraftExternal, useReplyDraftHasText } from "../replyDrafts";
@@ -221,7 +218,7 @@ type ReplyComposerProps = Omit<ComponentProps<typeof Composer>, "value" | "onCha
 
 /**
  * The reply editor with its own text state. Keystrokes update this component and `replyDrafts`
- * (memory now, storage on a debounce); the rest of the app does not hear about them. Outside changes
+ * (memory and storage now); the rest of the app does not hear about them. Outside changes
  * (an AI draft, a restore after a failed send, a discard) arrive through `useReplyDraftExternal`.
  */
 function ReplyComposer({ conversationId, ...props }: ReplyComposerProps) {
@@ -742,40 +739,11 @@ export function Thread({
     "replySuggestions",
     { noReply: noReplyThread },
   );
-  // Cached context for opt-in Muse summaries/replies: subject,
-  // participants, latest messages truncated. Built from what the thread
-  // already has, so a fast job never waits on a Gmail read. Only shipped
-  // when the Muse summaries & replies toggle is on (gated in the hook /
-  // composer); building it locally sends nothing.
-  const museContext = useMemo(
-    () =>
-      buildMuseThreadContext({
-        subject: conversation.subject,
-        participants: conversation.participantEmails,
-        messages: messages
-          .filter((message) => !message.isDraft)
-          .map((message) => ({
-            from: message.fromName ? `${message.fromName} <${message.from}>` : message.from,
-            sentAt: message.sentAt,
-            text: message.body,
-          })),
-      }),
-    [conversation.subject, conversation.participantEmails, messages],
-  );
   const threadSummary = useThreadSummary(
     conversation.id,
     `${messages.length}:${messages[messages.length - 1]?.id ?? ""}`,
     noReplyThread,
-    { gmailThreadID: conversation.gmailThreadID, context: museContext },
   );
-  const museComposerContext = useMemo(() => {
-    const view = threadSummary.state.view;
-    const summary =
-      view.phase === "ready" ? view.content.summary
-      : view.phase === "loading" ? view.previous?.summary
-      : undefined;
-    return summary ? { ...museContext, summary } : museContext;
-  }, [museContext, threadSummary.state.view]);
   const draftHasText = useReplyDraftHasText(conversation.id);
   const typers = useThreadTypers(conversation, messages);
   const typingKeys = useMemo(
@@ -2493,6 +2461,11 @@ export function Thread({
             />
           ) : (
             <>
+          <ThreadStartHeader
+            conversation={conversation}
+            selfEmails={selfEmails}
+            onOpenProfile={openHeaderProfile}
+          />
           {rangeStart > 0 && !showAllRows ? (
             <button
               type="button"
@@ -2590,8 +2563,6 @@ export function Thread({
       ) : (
       <ReplyComposer
         conversationId={composerID}
-        museThreadId={conversation.gmailThreadID}
-        museContext={museComposerContext}
         placeholder={forwardPanel ? "Add a message" : replyPlaceholder(others)}
         sendWithoutBody={Boolean(forwardPanel && !forwardChild)}
         onSend={(followUp) => {
@@ -4423,7 +4394,6 @@ function MessageBody({
 }) {
   const fade = clamped ? <div className="bubble-clamp-fade" /> : null;
   const searchTerms = useSearchTerms();
-  const prefs = useAppPrefs();
   const wrapClass = richLayout ? "bubble-rich-mail" : "message-clamp";
   if (richLayout) {
     const full = fullHtmlBody(message);
@@ -4441,9 +4411,6 @@ function MessageBody({
       );
     }
   }
-  const quote = (
-    <ThreadQuoteBlock quoted={quotedText(message)} style={prefs.threadQuoteStyle} />
-  );
   const bodyHints = { hideSignature, senderName, knownSignature, exactSignature };
   const safe = messageBubbleHtml(message, bodyHints);
   if (safe) {
@@ -4458,7 +4425,6 @@ function MessageBody({
           senderName={senderName ?? message.from}
           sentAt={message.sentAt}
         />
-        {quote}
         {fade}
       </div>
     );
@@ -4485,35 +4451,7 @@ function MessageBody({
           <LinkedParts parts={parts} />
         </p>
       </div>
-      {quote}
       {fade}
-    </div>
-  );
-}
-
-function ThreadQuoteBlock({ quoted, style }: { quoted: string; style: ThreadQuoteStyle }) {
-  const shown = presentThreadQuote(quoted, style);
-  const [open, setOpen] = useState(false);
-  if (!shown.show) return null;
-  return (
-    <div className="quote-block">
-      <button
-        type="button"
-        className={shown.kind === "chips" ? "quote-chip" : "quote-toggle"}
-        data-z8l-quote-toggle=""
-        aria-expanded={open}
-        onClick={(event) => {
-          event.stopPropagation();
-          setOpen((value) => !value);
-        }}
-      >
-        {shown.label}
-      </button>
-      {open ? (
-        <div className="bubble-quote">
-          <p>{shown.quoted}</p>
-        </div>
-      ) : null}
     </div>
   );
 }

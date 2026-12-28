@@ -585,16 +585,21 @@ export function App() {
           else actions().closeContactPage();
           return;
         }
+        if (
+          state.search.trim() &&
+          !typing &&
+          !isShortcutOverlayOpen() &&
+          !document.querySelector(".person-popover, .attach-preview-overlay")
+        ) {
+          e.preventDefault();
+          actions().setSearch("");
+          document.querySelector<HTMLElement>(".list-header-actions [aria-label='Search']")?.focus();
+          return;
+        }
         if (returnReadingFocusToList(e)) return;
         if (eventMatchesShortcut(e, "clearRowSelection") && getThreadMultiSelect().ids.length > 0) {
           e.preventDefault();
           clearRowSelection(state.selectedID);
-          return;
-        }
-        if (state.search.trim() && target?.closest(".list-pane")) {
-          e.preventDefault();
-          actions().setSearch("");
-          document.querySelector<HTMLElement>(".list-header-actions [aria-label='Search']")?.focus();
           return;
         }
         if (typing) target?.blur();

@@ -774,12 +774,13 @@ const RAW_QUOTE_SELECTOR = ".gmail_quote_container, .gmail_quote, .yahoo_quoted,
  */
 export function emailHtmlForRawDocument(
   html: string,
-  options?: { gmailQuotes?: boolean; inlineQuotes?: boolean },
+  options?: { gmailQuotes?: boolean; inlineQuotes?: boolean; dropQuotes?: boolean },
 ): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
   dropTags(doc, RAW_DROP_TAGS);
   sanitizeRawTree(doc.documentElement);
-  if (options?.gmailQuotes || options?.inlineQuotes) installGmailQuoteToggles(doc);
+  if (options?.dropQuotes) dropQuotedSubtrees(doc);
+  else if (options?.gmailQuotes || options?.inlineQuotes) installGmailQuoteToggles(doc);
   reserveDocumentImages(doc);
   const head = doc.head ?? doc.createElement("head");
   if (!doc.head) doc.documentElement.prepend(head);

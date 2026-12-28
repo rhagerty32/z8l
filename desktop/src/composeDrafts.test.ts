@@ -4,6 +4,7 @@ import {
   composeDraftById,
   forgetComposeDraft,
   isComposeDraftId,
+  OPEN_COMPOSE_LOCAL_ID,
   overlayComposeDrafts,
   saveComposeDraft,
 } from "./composeDrafts.ts";
@@ -52,4 +53,20 @@ test("a deleted parked draft stays gone: the snapshot overlay can't bring it bac
 test("only local-draft ids are treated as parked drafts", () => {
   assert.equal(isComposeDraftId("local-draft:abc"), true);
   assert.equal(isComposeDraftId("18c2f0a1b2c3d4e5"), false);
+});
+
+test("the live open compose id stays local and can hide from the list", () => {
+  assert.equal(isComposeDraftId(OPEN_COMPOSE_LOCAL_ID), true);
+  saveComposeDraft(OPEN_COMPOSE_LOCAL_ID, {
+    to: "",
+    toEmails: [],
+    cc: [],
+    bcc: [],
+    subject: "Now",
+    body: "<p>typed</p>",
+    attachments: [],
+  });
+  assert.equal(overlayComposeDrafts([], {}, "me@example.com", OPEN_COMPOSE_LOCAL_ID).conversations.length, 0);
+  assert.equal(composeDraftById(OPEN_COMPOSE_LOCAL_ID)?.compose.body, "<p>typed</p>");
+  forgetComposeDraft(OPEN_COMPOSE_LOCAL_ID);
 });

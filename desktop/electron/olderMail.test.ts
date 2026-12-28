@@ -99,7 +99,7 @@ test("mailbox, tab, and label lists map to a cursor key", () => {
   });
   assert.deepEqual(olderQuery({ kind: "all" }), {
     key: "q:all",
-    query: "-in:spam -in:trash",
+    query: "{in:inbox in:sent in:drafts} -in:spam -in:trash",
     pageSize: 50,
   });
 });
@@ -269,6 +269,16 @@ test("a file search request needs a query string of sane length", () => {
   assert.equal(fileSearchRequest({ query: "x".repeat(501) }), null);
   assert.equal(fileSearchRequest(null), null);
   assert.equal(fileSearchRequest("invoice"), null);
+});
+
+test("archive stays off the All Mail prefix", () => {
+  const next = admitToPrefixes(
+    { "q:all": ["old"], "q:unread": ["old"], "box:archive": ["old"] },
+    [{ gmailThreadID: "filed", mailbox: "archive", unread: true }],
+  );
+  assert.deepEqual(next["q:all"], ["old"]);
+  assert.deepEqual(next["box:archive"], ["filed", "old"]);
+  assert.deepEqual(next["q:unread"], ["filed", "old"]);
 });
 
 test("admitToPrefixes also admits dual-mailbox threads to Spam/Trash", () => {

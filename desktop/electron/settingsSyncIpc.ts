@@ -107,8 +107,7 @@ export function registerSettingsSyncIpc(ipcMain: IpcMain, deviceId: () => string
   if (!pullTimer) {
     pullTimer = setInterval(() => {
       if (!tokenStore.load()?.email) return;
-      void engine().syncNow();
-      void pluginSecrets(deviceId).syncNow();
+      void engine().syncNow().then(() => pluginSecrets(deviceId).syncNow());
     }, 15 * 60 * 1000);
   }
 

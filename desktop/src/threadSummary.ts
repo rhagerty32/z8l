@@ -45,8 +45,6 @@ export type SummaryEvent =
   /** cachedOnly lookup when the thread opens or its messages change. */
   | { type: "probe"; outcome: SummaryOutcome }
   | { type: "generate-start" }
-  /** Cumulative streamed chunk from a Muse summary job; shows as it grows. */
-  | { type: "partial"; text: string }
   | { type: "generate"; outcome: SummaryOutcome }
   | { type: "pin" }
   | { type: "unpin" }
@@ -102,18 +100,6 @@ export function reduceSummary(state: SummaryState, event: SummaryEvent): Summary
     case "generate-start": {
       const previous = state.view.phase === "ready" ? state.view.content : null;
       return { ...state, view: { phase: "loading", previous } };
-    }
-    case "partial": {
-      const text = event.text.trim();
-      if (!text || state.dismissed) return state;
-      return {
-        ...state,
-        view: {
-          phase: "ready",
-          content: { summary: text, generatedAt: Date.now(), cached: false },
-          stale: false,
-        },
-      };
     }
     case "generate": {
       const { outcome } = event;

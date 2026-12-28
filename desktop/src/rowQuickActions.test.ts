@@ -136,6 +136,14 @@ test("layout: the stack is absolutely placed in the gutter and no hover rule cha
   assert.match(quick, /position:\s*absolute/);
   assert.match(quick, /left:\s*4px/);
   assert.match(quick, /top:\s*3px/);
+  assert.match(css, /\.list-pane\.is-sidebar-closed \.conv-row,\s*\.list-pane\.is-sidebar-closed \.conv-row\.tl-row\.tl-row,\s*\.list-pane\.is-sidebar-closed \.conv-row\.tl-row\.tl-row\.is-wide\s*\{[^}]*padding-left:\s*14px/);
+  assert.match(css, /\.list-pane\.is-sidebar-closed \.conv-row,\s*\.list-pane\.is-sidebar-closed \.conv-row\.tl-row\.tl-row,\s*\.list-pane\.is-sidebar-closed \.conv-row\.tl-row\.tl-row\.is-wide\s*\{[^}]*padding-right:\s*30px/);
+  assert.match(css, /\.list-pane\.is-sidebar-closed \.conv-row,\s*\.list-pane\.is-sidebar-closed \.conv-row\.tl-row\.tl-row,\s*\.list-pane\.is-sidebar-closed \.conv-row\.tl-row\.tl-row\.is-wide\s*\{[^}]*grid-template-columns:\s*0 minmax\(0,\s*1fr\)/);
+  assert.match(css, /\.list-pane\.is-sidebar-closed \.conv-row\.tl-row\.tl-row\[data-tl-quick="row"\]\s*\{[^}]*padding-right:\s*52px/);
+  assert.match(css, /\.list-pane\.is-sidebar-closed \.conv-quick\s*\{[^}]*left:\s*calc\(100% - 4px - var\(--quick-size\)\)/);
+  assert.match(css, /\.conv-row\s*\{[^}]*transition:[\s\S]*padding var\(--motion-sidebar\)/);
+  assert.match(css, /\.conv-row\s*\{[^}]*grid-template-columns var\(--motion-sidebar\)/);
+  assert.match(read("components/ConversationList.tsx"), /prefs\.sidebarOpen \? "" : "is-sidebar-closed"/);
   const btn = block(".conv-quick-btn");
   assert.match(btn, /width:\s*22px/);
   assert.match(btn, /height:\s*22px/);

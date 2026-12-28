@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { resolveElectronBinary, spawnElectron } from "./electronBin.mjs";
+import { resolveElectronBinary, spawnElectron, stopElectronBinary } from "./electronBin.mjs";
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -96,6 +96,7 @@ function restartElectron() {
   }, 1500);
   proc.once("exit", () => {
     clearTimeout(timer);
+    stopElectronBinary(electronPath);
     restarting = false;
     if (stopping) return;
     startElectron();

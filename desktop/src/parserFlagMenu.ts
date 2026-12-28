@@ -75,7 +75,7 @@ function reportFlagError(message: string, onError?: (message: string) => void) {
   pushActionToast({ verb: message, undoable: false, tone: "error" });
 }
 
-/** INSERT the flag. No UPDATE, no success toast — only an error toast if the write fails. */
+/** INSERT the flag. A successful write shows a toast. A failed write shows an error toast. */
 export async function commitParserFlag(
   snapshot: ParserFlagSnapshot,
   category: ParserFlagCategory,
@@ -105,5 +105,6 @@ export async function commitParserFlag(
     reportFlagError(parserFlagErrorMessage(result), deps.onError);
     return false;
   }
+  pushActionToast({ verb: "Flagged parsing issue", undoable: false });
   return true;
 }

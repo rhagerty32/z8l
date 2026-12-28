@@ -16,7 +16,7 @@ import museIcon from "../assets/muse.svg";
 import ticktickIcon from "../assets/ticktick.svg";
 import { desktopAPI } from "../desktopApi";
 import { InfoTip } from "./InfoTip";
-import { handleSwitchRowClick, ToggleRow } from "./SettingsGeneral";
+import { handleSwitchRowClick } from "./SettingsGeneral";
 import { SettingsPluginKeySync } from "./SettingsPluginKeySync";
 import { settingsFindId } from "../settingsKeyboard";
 import {
@@ -753,14 +753,6 @@ function MuseSetup({
 
   return (
     <div className="grok-setup">
-      <div className="pref-control-stack">
-        <ToggleRow
-          label="Muse summaries & replies"
-          info="Off by default. On, z8l precomputes a thread summary when you open a thread and enables fast composer drafts. Each job includes cached thread context — subject, participants, latest messages (truncated), and the existing summary — sent to your Muse inbox so Muse can answer in seconds without reading Gmail. Replies stream into the composer and stay editable; nothing is ever sent. Off, no thread context leaves this Mac and summaries stay on-device."
-          on={muse.summariesReplies}
-          onChange={(on) => patchMuse({ summariesReplies: on })}
-        />
-      </div>
       <ol className="grok-steps">
         <li className="grok-step">
           <span className="grok-step-num" aria-hidden>

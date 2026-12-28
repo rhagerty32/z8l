@@ -3,11 +3,21 @@
  * Remote writes set an "applying remote" flag so they do not mark keys dirty.
  */
 import { reloadAppPrefs } from "./appPrefs.ts";
+import { reloadTrafficLights } from "./chrome.ts";
 import { reloadColorTheme } from "./colorTheme.ts";
+import { reloadContactNotes } from "./contactNotes.ts";
+import { reloadContactOverrides } from "./contactOverrides.ts";
 import { desktopAPI } from "./desktopApi.ts";
-import { reloadGoHighLevel } from "./gohighlevelStore.ts";
-import { reloadHubSpot } from "./hubspotStore.ts";
-import { reloadIntegrations } from "./integrations.ts";
+import { reloadEditorSettings } from "./editorSettings.ts";
+import { reloadPluginHeaderOrder } from "./pluginHeaderOrder.ts";
+import { reloadShortcutsFromStorage } from "./shortcuts.ts";
+import { reloadLabelHotkeysFromStorage } from "./store.ts";
+import { refreshGoHighLevelStatus, reloadGoHighLevel } from "./gohighlevelStore.ts";
+import { refreshHubSpotApi, reloadHubSpot } from "./hubspotStore.ts";
+import { hydratePluginSecrets, reloadIntegrations } from "./integrations.ts";
+import { refreshLinearStatus } from "./linearStore.ts";
+import { refreshSlackStatus } from "./slackStore.ts";
+import { refreshTickTickStatus } from "./ticktickStore.ts";
 import { reloadPinnedReactions } from "./reactionEmoji.ts";
 import { reloadReviewWindow } from "./reviewWindow.ts";
 import { reloadSchedulePresets } from "./schedulePresets.ts";
@@ -71,6 +81,17 @@ function reloadStores(): void {
   reloadTheme();
   reloadColorTheme();
   reloadPinnedReactions();
+  reloadEditorSettings();
+  reloadPluginHeaderOrder();
+  reloadTrafficLights();
+  reloadShortcutsFromStorage();
+  reloadLabelHotkeysFromStorage();
+  reloadContactOverrides();
+  reloadContactNotes();
+  const icon = localStorage.getItem("z8l.appIcon");
+  if (icon === "system" || icon === "light" || icon === "dark" || icon === "clear") {
+    void desktopAPI()?.setAppIcon?.(icon);
+  }
 }
 
 export function applyRemoteSettings(rows: CanonicalRow[], accountEmail: string): void {
@@ -146,6 +167,15 @@ function notifyLocalChange(accountEmail: string, reason: "edit" | "snapshot"): v
   void api.settingsLocalChanged(localSyncPayload(accountEmail, {}, reason)).catch(() => undefined);
 }
 
+export async function refreshAfterPluginSync(): Promise<void> {
+  await hydratePluginSecrets();
+  refreshHubSpotApi();
+  void refreshSlackStatus();
+  void refreshLinearStatus();
+  void refreshTickTickStatus();
+  void refreshGoHighLevelStatus();
+}
+
 export function startSettingsSyncClient(): void {
   if (started || typeof window === "undefined") return;
   const api = desktopAPI();
@@ -153,40 +183,69 @@ export function startSettingsSyncClient(): void {
   started = true;
 
   let accountEmail = "";
+  let watching = false;
   const storage = localStorage;
   const setItem = storage.setItem.bind(storage);
   const removeItem = storage.removeItem.bind(storage);
-  storage.setItem = (key: string, value: string) => {
-    setItem(key, value);
-    if (isSyncedMacKey(key) && !applyingRemote) notifyLocalChange(accountEmail, "edit");
-  };
-  storage.removeItem = (key: string) => {
-    removeItem(key);
-    if (isSyncedMacKey(key) && !applyingRemote) notifyLocalChange(accountEmail, "edit");
+  const watchEdits = () => {
+    if (watching) return;
+    watching = true;
+    storage.setItem = (key: string, value: string) => {
+      setItem(key, value);
+      if (isSyncedMacKey(key) && !applyingRemote) notifyLocalChange(accountEmail, "edit");
+    };
+    storage.removeItem = (key: string) => {
+      removeItem(key);
+      if (isSyncedMacKey(key) && !applyingRemote) notifyLocalChange(accountEmail, "edit");
+    };
   };
 
   api.onSettingsRemoteApplied?.((payload) => {
     if (payload?.settings) applyRemoteSettings(payload.settings as CanonicalRow[], accountEmail);
     if (payload?.plugins) applyRemotePlugins(payload.plugins as PluginConfigRow[]);
+    if (accountEmail) notifyLocalChange(accountEmail, "snapshot");
     void api.settingsRemoteApplied?.({ ok: true });
   });
 
   const pull = () => {
     if (!accountEmail) return;
-    void api.settingsSyncNow?.().catch(() => undefined);
+    void api.settingsSyncNow?.().then(() => refreshAfterPluginSync()).catch(() => undefined);
+  };
+
+  const noteAccount = (email: string | null | undefined) => {
+    const next = email?.trim().toLowerCase() ?? "";
+    if (next === accountEmail) return;
+    accountEmail = next;
+    if (!next) return;
+    notifyLocalChange(accountEmail, "snapshot");
+    watchEdits();
+    pull();
   };
 
   api.onSnapshot((snapshot) => {
-    const next = snapshot.google?.email?.trim().toLowerCase() ?? "";
-    const signedIn = Boolean(next);
-    if (next !== accountEmail) {
-      accountEmail = next;
-      if (signedIn) {
-        notifyLocalChange(accountEmail, "snapshot");
-        pull();
-      }
-    }
+    noteAccount(snapshot.google?.email);
   });
+  api.onDelta?.((delta) => {
+    noteAccount(delta.google?.email);
+  });
+  void api.bootstrap?.().then((snapshot) => {
+    noteAccount(snapshot.google?.email);
+  }).catch(() => undefined);
+  void api.appIcon?.().then((style) => {
+    if (!style) return;
+    try {
+      if (localStorage.getItem("z8l.appIcon") !== style) {
+        applyingRemote = true;
+        try {
+          localStorage.setItem("z8l.appIcon", style);
+        } finally {
+          applyingRemote = false;
+        }
+      }
+    } catch {
+      /* storage blocked */
+    }
+  }).catch(() => undefined);
 
   window.addEventListener("focus", pull);
   document.addEventListener("visibilitychange", () => {

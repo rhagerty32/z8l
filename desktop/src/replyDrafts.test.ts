@@ -83,10 +83,24 @@ test("the external snapshot object is stable until set or clear", () => {
   assert.equal(store.hasText("t1"), false);
 });
 
-test("saves are debounced: a burst of keystrokes is one write", () => {
+test("each keystroke writes storage at once", () => {
   const storage = fakeStorage();
   const timers = fakeTimers();
   const store = createReplyDraftStore({ storage, timers: timers.api });
+  store.edit("t1", "<p>a</p>");
+  assert.equal(JSON.parse(storage.data.get(REPLY_DRAFTS_STORAGE_KEY)!).t1.html, "<p>a</p>");
+  store.edit("t1", "<p>ab</p>");
+  store.edit("t1", "<p>abc</p>");
+  assert.equal(store.saveCount, 3);
+  assert.equal(timers.size, 0);
+  const saved = JSON.parse(storage.data.get(REPLY_DRAFTS_STORAGE_KEY)!);
+  assert.equal(saved.t1.html, "<p>abc</p>");
+});
+
+test("a delayed store still coalesces a burst into one write", () => {
+  const storage = fakeStorage();
+  const timers = fakeTimers();
+  const store = createReplyDraftStore({ storage, timers: timers.api, delayMs: 400 });
   for (const text of ["<p>a</p>", "<p>ab</p>", "<p>abc</p>"]) store.edit("t1", text);
   assert.equal(storage.data.has(REPLY_DRAFTS_STORAGE_KEY), false, "nothing written yet");
   assert.equal(timers.size, 1);
@@ -109,16 +123,24 @@ test("a restart keeps drafts that have text, and drops empty ones", () => {
   assert.equal(second.get("empty"), "");
 });
 
-test("flush writes right away and cancels the pending timer", () => {
+test("flush writes a delayed save right away and cancels the pending timer", () => {
   const storage = fakeStorage();
   const timers = fakeTimers();
-  const store = createReplyDraftStore({ storage, timers: timers.api });
+  const store = createReplyDraftStore({ storage, timers: timers.api, delayMs: 400 });
   store.edit("t1", "<p>x</p>");
   store.flush();
   assert.equal(timers.size, 0);
   assert.equal(store.saveCount, 1);
   store.flush();
   assert.equal(store.saveCount, 1, "nothing pending, nothing written");
+});
+
+test("set does not bump the editor when the html is already current", () => {
+  const store = createReplyDraftStore({ timers: fakeTimers().api });
+  store.edit("t1", "<p>typed</p>");
+  const before = store.getExternal("t1");
+  store.set("t1", "<p>typed</p>");
+  assert.equal(store.getExternal("t1"), before);
 });
 
 test("a sent or discarded draft does not come back after a restart", () => {

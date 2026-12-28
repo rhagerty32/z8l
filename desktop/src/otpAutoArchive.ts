@@ -4,7 +4,7 @@ import type { Mailbox } from "./types.ts";
 /**
  * Sign-in code mail archives itself shortly after it lands. The code is the
  * whole point of the thread, and once it has been copied the thread is just
- * inbox clutter. Archiving (not trash) keeps it findable in All Mail.
+ * inbox clutter. Archiving (not trash) keeps it findable in Archive and in search.
  *
  * The delay runs from when this app first sees the thread, not from the
  * message timestamp: a poll can surface mail a minute late, and the reader

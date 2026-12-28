@@ -81,7 +81,7 @@ test("the IPC payload is an INSERT shape: snapshot + category + description, no 
   assert.equal("correction" in payload, false);
 });
 
-test("commitParserFlag submits immediately for a named category and stays silent on success", async () => {
+test("commitParserFlag submits immediately for a named category and shows a success toast", async () => {
   resetActionToasts();
   const calls: ParserFlagSubmitPayload[] = [];
   const errors: string[] = [];
@@ -98,7 +98,12 @@ test("commitParserFlag submits immediately for a named category and stays silent
   assert.equal(calls[0]?.description, "Signature");
   assert.equal("correction" in (calls[0] ?? {}), false);
   assert.deepEqual(errors, []);
-  assert.deepEqual(getActionToasts(), []);
+  const toasts = getActionToasts();
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0]?.verb, "Flagged parsing issue");
+  assert.equal(toasts[0]?.undoable, false);
+  assert.equal(toasts[0]?.tone, undefined);
+  resetActionToasts();
 });
 
 test("commitParserFlag for Other sends the typed note and refuses a blank one without IPC", async () => {
@@ -115,6 +120,7 @@ test("commitParserFlag for Other sends the typed note and refuses a blank one wi
   assert.equal(calls.length, 0);
   assert.deepEqual(errors, ["Describe what looks wrong."]);
 
+  resetActionToasts();
   const ok = await commitParserFlag(snapshot(), "other", "chips overlapping the quote", {
     submit: async (payload) => {
       calls.push(payload);
@@ -125,9 +131,11 @@ test("commitParserFlag for Other sends the typed note and refuses a blank one wi
   assert.equal(ok, true);
   assert.equal(calls[0]?.category, "other");
   assert.equal(calls[0]?.description, "chips overlapping the quote");
+  assert.equal(getActionToasts()[0]?.verb, "Flagged parsing issue");
+  resetActionToasts();
 });
 
-test("a failed submit surfaces an error toast and never a success toast", async () => {
+test("a failed submit surfaces an error toast and no success toast", async () => {
   resetActionToasts();
   const result: ParserFlagSubmitResult = { ok: false, error: "not signed in" };
   const ok = await commitParserFlag(snapshot(), "html", null, {

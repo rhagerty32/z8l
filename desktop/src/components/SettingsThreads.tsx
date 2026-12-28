@@ -4,7 +4,7 @@ import {
   useAppPrefs,
   type MessagePreviewLength,
 } from "../appPrefs";
-import { THREAD_QUOTE_STYLES, THREAD_WIDTHS } from "../threadDisplay";
+import { THREAD_WIDTHS } from "../threadDisplay";
 import type { AppState } from "../store";
 import { GeneralSection, PrefSwitch } from "./SettingsGeneral";
 import { SettingsTeamSection } from "./SettingsTeam";
@@ -54,18 +54,6 @@ export function SettingsReading({ state }: { state: AppState }) {
               value={prefs.threadWidth}
               options={THREAD_WIDTHS}
               onChange={(id) => patchAppPrefs({ threadWidth: id })}
-            />
-          }
-        />
-
-        <GeneralSection
-          kicker="Quotes"
-          extra={
-            <ChoiceSegment
-              label="Quotes"
-              value={prefs.threadQuoteStyle}
-              options={THREAD_QUOTE_STYLES}
-              onChange={(id) => patchAppPrefs({ threadQuoteStyle: id })}
             />
           }
         />

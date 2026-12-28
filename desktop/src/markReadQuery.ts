@@ -76,7 +76,10 @@ export function markReadSweep(
     const row = MAILBOX[nav.mailbox];
     return row ? { query: row.query, labelIds: [row.labelId] } : null;
   }
-  if (nav.kind === "all" || nav.kind === "unread") {
+  if (nav.kind === "all") {
+    return { query: "is:unread {in:inbox in:sent in:drafts} -in:spam -in:trash", labelIds: [] };
+  }
+  if (nav.kind === "unread") {
     return { query: "is:unread -in:spam -in:trash", labelIds: [] };
   }
   if (nav.kind === "label") return sweepForLabel(nav.id, labels);

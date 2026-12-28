@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { followSyncFocus, selectedIdAfterSync } from "./syncSelection.ts";
+import { followSyncFocus, selectedIdAfterSync, syncMovedOpenThreadOffList } from "./syncSelection.ts";
 
 test("an open thread stays when a sync drops it from the current list", () => {
   assert.equal(
@@ -11,6 +11,48 @@ test("an open thread stays when a sync drops it from the current list", () => {
       listedPick: "other-unread",
     }),
     "replying",
+  );
+});
+
+test("a sync that archives the open thread leaves it", () => {
+  assert.equal(
+    syncMovedOpenThreadOffList({
+      stillPresent: true,
+      mailboxChanged: true,
+      stillListed: false,
+    }),
+    true,
+  );
+  assert.equal(
+    selectedIdAfterSync({
+      openId: "archived",
+      readingClosed: false,
+      stillPresent: false,
+      listedPick: "next",
+    }),
+    "next",
+  );
+});
+
+test("a sync that only marks the open thread read keeps it", () => {
+  assert.equal(
+    syncMovedOpenThreadOffList({
+      stillPresent: true,
+      mailboxChanged: false,
+      stillListed: false,
+    }),
+    false,
+  );
+});
+
+test("a mailbox move that stays on the current list keeps the open thread", () => {
+  assert.equal(
+    syncMovedOpenThreadOffList({
+      stillPresent: true,
+      mailboxChanged: true,
+      stillListed: true,
+    }),
+    false,
   );
 });
 

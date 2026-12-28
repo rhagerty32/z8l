@@ -29,6 +29,12 @@ export function getShowTrafficLights() {
   return showTrafficLights;
 }
 
+export function reloadTrafficLights(): void {
+  showTrafficLights = loadShowTrafficLights();
+  applyTrafficLights(showTrafficLights);
+  emit();
+}
+
 export function applyTrafficLights(_enabled: boolean = showTrafficLights) {
   if (typeof document !== "undefined") {
     document.documentElement.dataset.trafficLights = showTrafficLights ? "true" : "false";

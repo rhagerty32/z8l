@@ -17,15 +17,7 @@ let package = Package(
             name: "z8l-speech",
             dependencies: [
                 .product(name: "FluidAudio", package: "FluidAudio"),
-            ],
-            path: "..",
-            exclude: [
-                "AppIcon.swift",
-                "ReplyDraftCLI.swift",
-                "SnoozeNotify.swift",
-                "speech-cli",
-            ],
-            sources: ["SpeechCLI.swift"]
+            ]
         ),
     ]
 )

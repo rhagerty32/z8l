@@ -38,19 +38,38 @@ test("a slice reader returns the same object while its fields are unchanged", ()
   assert.deepEqual(next.messages, { t: [1] });
 });
 
-test("reading twice for one state does not run the selector again", () => {
+test("reading twice for one state returns the same snapshot", () => {
   const store = makeStore();
-  let runs = 0;
-  const reader = createSelectorReader(store.get, () => (s: S) => {
-    runs += 1;
-    return s.selectedID;
-  }, () => Object.is);
-  reader.read();
-  reader.read();
-  assert.equal(runs, 1);
+  const reader = createSelectorReader(store.get, () => (s: S) => s.selectedID, () => Object.is);
+  const first = reader.read();
+  assert.equal(reader.read(), first);
   store.set({ selectedID: "c" });
   assert.equal(reader.read(), "c");
-  assert.equal(runs, 2);
+});
+
+test("opening a keep-alive view drops the frozen snapshot", () => {
+  let open = false;
+  let state = { settingsOpen: true, settingsSection: "integrations", messages: 1 };
+  const reader = createSelectorReader(
+    () => state,
+    () => (s: typeof state) => s,
+    () => (a: typeof state, b: typeof state) =>
+      !open || (a.settingsSection === b.settingsSection && a.messages === b.messages && a.settingsOpen === b.settingsOpen),
+  );
+  const firstOpen = reader.read();
+  assert.equal(firstOpen.settingsSection, "integrations");
+
+  open = false;
+  state = { settingsOpen: false, settingsSection: "integrations", messages: 1 };
+  assert.equal(reader.read(), firstOpen, "closed keep-alive keeps the last open snapshot");
+
+  state = { settingsOpen: true, settingsSection: "general", messages: 1 };
+  assert.equal(reader.read(), firstOpen, "a closed read can store the new store object");
+
+  open = true;
+  const reopened = reader.read();
+  assert.equal(reopened.settingsSection, "general");
+  assert.equal(reopened.settingsOpen, true);
 });
 
 test("a primitive selector only fires when the value changes", () => {

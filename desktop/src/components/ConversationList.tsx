@@ -918,19 +918,26 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   return (
     <section
       ref={listRef}
-      className={["list-pane", drag.zone?.type === "eject" ? "is-eject-target" : "", rowsWide ? "is-wide" : ""].filter(Boolean).join(" ")}
+      className={["list-pane", drag.zone?.type === "eject" ? "is-eject-target" : "", rowsWide ? "is-wide" : "", prefs.sidebarOpen ? "" : "is-sidebar-closed"].filter(Boolean).join(" ")}
     >
       <PanelResizeHandle panel="conversationList" edge="end" />
       <header className="list-header">
         <div className="list-title-block">
-          <div className="list-title">{searchQuery ? "Search" : title}</div>
           {searchQuery ? (
-            <div className="list-search-query">
+            <button
+              type="button"
+              className="list-title list-search-title"
+              title="Edit search"
+              aria-label={`Edit search ${searchQuery}`}
+              onClick={onSearch}
+            >
               {searchQuery}
               {state.remoteSearch?.query === searchQuery && state.remoteSearch.loading ? " · Searching Gmail" : null}
               {state.remoteSearch?.query === searchQuery && state.remoteSearch.error ? " · Couldn’t search Gmail" : null}
-            </div>
-          ) : null}
+            </button>
+          ) : (
+            <div className="list-title">{title}</div>
+          )}
           {firstSyncing ? (
             <div className="list-sync-label" title={state.syncLabel}>
               {state.syncLabel}
@@ -948,17 +955,6 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
               onClick={() => actions().setSearch("")}
             >
               <Icon name="close" />
-            </button>
-          ) : null}
-          {listed.length > 0 ? (
-            <button
-              className="list-header-text-btn"
-              type="button"
-              title="Select all"
-              aria-label="Select all"
-              onClick={() => selectAllVisibleRows(state.selectedID)}
-            >
-              Select all
             </button>
           ) : null}
           {emptyFolderLabel ? (
@@ -980,15 +976,6 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
             onClick={onSearch}
           >
             <Icon name="search" />
-          </button>
-          <button
-            className="icon-btn list-header-btn"
-            type="button"
-            title="New message"
-            aria-label="New message"
-            onClick={() => actions().beginCompose()}
-          >
-            <Icon name="compose" />
           </button>
         </div>
       </header>

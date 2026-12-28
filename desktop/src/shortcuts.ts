@@ -20,7 +20,6 @@ export type ShortcutId =
   | "sendAlternate"
   | "scheduleSend"
   | "toggleReview"
-  | "museDraft"
   | "sendWithReview"
   | "newLine"
   | "attachFile"
@@ -246,13 +245,6 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     label: "Toggle Review Window",
     description: "Turn Review Window on or off for this draft.",
     default: { key: "r", meta: true, shift: true },
-  },
-  {
-    id: "museDraft",
-    section: "composer",
-    label: "Draft with Muse",
-    description: "Ask Muse to draft text into the composer. Nothing is sent.",
-    default: { key: "m", meta: true, shift: true },
   },
   {
     id: "sendWithReview",
@@ -1176,7 +1168,6 @@ const SCOPES_BY_ID: Record<ShortcutId, readonly ShortcutScope[]> = {
   sendAlternate: ["composer"],
   scheduleSend: ["composer"],
   toggleReview: ["composer"],
-  museDraft: ["composer"],
   sendWithReview: ["composer"],
   newLine: ["composer"],
   attachFile: ["composer"],
@@ -1626,6 +1617,26 @@ export async function connectShortcutPrefs(
 export function saveLabelBindings(labels: Record<string, ShortcutBinding>) {
   labelBindings = storedLabels({ labels });
   persist();
+}
+
+/** Apply the synced shortcut blob and write it through to prefs.json. */
+export function reloadShortcutsFromStorage(): void {
+  try {
+    const cached = localStorage.getItem(CACHE_KEY);
+    if (!cached) {
+      bindings = defaultBindings();
+      labelBindings = {};
+    } else {
+      const stored = JSON.parse(cached) as unknown;
+      bindings = applyStoredShortcuts(stored);
+      labelBindings = storedLabels(stored);
+    }
+  } catch {
+    bindings = defaultBindings();
+    labelBindings = {};
+  }
+  persist();
+  emit();
 }
 
 export function getLabelBindings(): Record<string, ShortcutBinding> {

@@ -21,14 +21,6 @@ import {
   Users,
 } from "lucide-react";
 import { AppleIntelligenceIcon } from "./AppleIntelligenceIcon";
-import museIcon from "../assets/muse.svg";
-import { museReady, useIntegrations } from "../integrations";
-import {
-  MUSE_DRAFT_CHIPS,
-  museComposerPrompt,
-  waitForMuseDraft,
-  type MuseThreadContext,
-} from "../museComposerDraft";
 import { useComposerDictation } from "../composerDictation";
 import { track } from "../analytics";
 import { dictationEnterShouldSend } from "../dictationAudio";
@@ -55,7 +47,6 @@ import {
   expandSnippet,
   getSlashSnippets,
   quoteAsHtml,
-  caretTextOffset,
   rangeFromTextOffsets,
   slashMenuItems,
   slashQueryAtCaret,
@@ -505,8 +496,6 @@ function ComposerView({
   scheduling = false,
   queueing = false,
   draftSaveKey,
-  museThreadId,
-  museContext,
 }: {
   placeholder: string;
   value: string;
@@ -565,10 +554,6 @@ function ComposerView({
   queueing?: boolean;
   /** Draft-sync key for the Saving / Saved caption. */
   draftSaveKey?: string;
-  /** Gmail thread id; enables the Muse draft button when Muse is set up. */
-  museThreadId?: string;
-  /** Cached thread context shipped with a draft job (opt-in toggle only). */
-  museContext?: MuseThreadContext | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const pointerFocus = useRef(false);
@@ -625,15 +610,6 @@ function ComposerView({
   const snippets = useSlashSnippets();
   const hubspot = useHubSpot();
   const gohighlevel = useGoHighLevel();
-  const { muse } = useIntegrations();
-  const [museOpen, setMuseOpen] = useState(false);
-  const [musePrompt, setMusePrompt] = useState("");
-  const [museBusy, setMuseBusy] = useState(false);
-  const [museError, setMuseError] = useState<string | null>(null);
-  const museRunRef = useRef(0);
-  // Opt-in only: Muse summaries & replies is off by default, and thread
-  // context leaves the Mac only when the user turned it on.
-  const showMuseDraft = Boolean(museThreadId) && museReady(muse) && muse.summariesReplies;
   const showGoHighLevel = gohighlevel.configured;
   const showHubSpot = hubspotAddressConfigured(hubspot.bccAddress) || hubspot.apiConfigured;
   const hubspotEmails = uniquedEmails([
@@ -881,11 +857,9 @@ function ComposerView({
     setFormatState(readEditorFormatState());
   };
 
-  // Typing used to serialize the whole editor (innerHTML + normalize), emit
-  // to the parent/store, and force a resize layout read on every keystroke.
-  // The emit is now coalesced (100ms trailing, 500ms max wait); discrete
-  // actions (paste, format, slash/mention insert) still emit immediately,
-  // and send/schedule/blur/discard/minimize/pagehide flush first.
+  // Typing serializes the editor and writes the local draft on every keystroke,
+  // so a crash keeps the latest text. Resize still waits for the next frame.
+  // send/schedule/blur/discard/minimize/pagehide still flush any pending emit.
   const lastEmittedHasContent = useRef(editorHasContent(value));
   const emitHtmlChangeRef = useRef<() => void>(() => {});
   if (!pendingEmitRef.current) {
@@ -1174,16 +1148,9 @@ function ComposerView({
     });
   };
 
-  /** Typing path: coalesce the serialize/emit, keep caret-adjacent UI live. */
+  /** Typing path: write the draft on every keystroke, and keep caret-adjacent UI live. */
   const emitTypingChange = () => {
-    const root = ref.current;
-    const hasContent = Boolean(root && (root.textContent?.trim() || root.querySelector("img")));
-    if (hasContent !== lastEmittedHasContent.current) {
-      // Empty <-> non-empty flips drive send/discard/suggestion state: now.
-      emitChange();
-      return;
-    }
-    pendingEmitRef.current?.schedule();
+    emitChange();
     scheduleResize();
     syncFormatState();
     refreshSlash();
@@ -1397,85 +1364,6 @@ function ComposerView({
     refreshSlash();
     refreshMention();
     return true;
-  };
-
-  /**
-   * Ask Muse for a draft; stream partials in at the caret, replacing the
-   * previous chunk as cumulative text grows. The inserted text stays
-   * ordinary editable composer text — if the user edits it mid-stream,
-   * their edit wins and streaming stops touching it. Never sends.
-   */
-  const runMuseDraft = async (promptText: string) => {
-    const api = desktopAPI();
-    if (!api?.musePost || !api.museResult || !museThreadId || museBusy || !muse.summariesReplies) return;
-    captureSelection();
-    const run = ++museRunRef.current;
-    setMuseBusy(true);
-    setMuseError(null);
-    // Anchor in text-node offset space (newlines from insertText become
-    // block breaks, not text), verified before every replace.
-    let anchor: number | null = null;
-    let inserted = "";
-    let userTookOver = false;
-    const flat = (text: string) => text.replace(/\n/g, "");
-    const applyChunk = (chunk: string) => {
-      if (userTookOver || run !== museRunRef.current) return;
-      const root = ref.current;
-      if (!root) return;
-      if (anchor === null) {
-        root.focus();
-        restoreSelection();
-        const selection = window.getSelection();
-        if (!selection?.rangeCount || !root.contains(selection.getRangeAt(0).commonAncestorContainer)) {
-          placeCaretAtEnd(root);
-        }
-        const range = window.getSelection()!.getRangeAt(0);
-        anchor = caretTextOffset(root, range.startContainer, range.startOffset);
-      }
-      const current = (root.textContent ?? "").slice(anchor, anchor + flat(inserted).length);
-      if (current !== flat(inserted)) {
-        // Edited (or moved) under us: leave their text alone for good.
-        userTookOver = true;
-        return;
-      }
-      const range = rangeFromTextOffsets(root, anchor, anchor + flat(inserted).length);
-      if (!range) {
-        userTookOver = true;
-        return;
-      }
-      const selection = window.getSelection();
-      selection?.removeAllRanges();
-      selection?.addRange(range);
-      document.execCommand("insertText", false, chunk);
-      inserted = chunk;
-      emitHtmlChange();
-      syncFormatStateNow();
-    };
-    try {
-      const posted = await api.musePost({
-        jobsUrl: muse.jobsUrl,
-        key: muse.key,
-        kind: "composer-draft",
-        threadId: museThreadId,
-        prompt: museComposerPrompt(promptText, editorPlainText(value), museContext),
-        ...(museContext ? { context: museContext } : {}),
-      });
-      if (!posted.ok || !posted.id) throw new Error(posted.error ?? "Could not reach Muse.");
-      const text = await waitForMuseDraft(
-        () => api.museResult!({ jobsUrl: muse.jobsUrl, key: muse.key, id: posted.id! }),
-        { onPartial: applyChunk },
-      );
-      if (run !== museRunRef.current) return;
-      applyChunk(text);
-      setMuseOpen(false);
-      setMusePrompt("");
-    } catch (error) {
-      if (run === museRunRef.current) {
-        setMuseError(error instanceof Error ? error.message : "Muse draft failed.");
-      }
-    } finally {
-      if (run === museRunRef.current) setMuseBusy(false);
-    }
   };
 
   const applySlashItem = (item: SlashMenuItem) => {
@@ -2983,12 +2871,6 @@ function ComposerView({
               syncFormatState();
             }}
             onKeyDown={(e) => {
-              if (showMuseDraft && eventMatchesShortcut(e, "museDraft")) {
-                e.preventDefault();
-                captureSelection();
-                setMuseOpen((open) => !open);
-                return;
-              }
               if (
                 (e.key === "Backspace" || e.key === "Delete") &&
                 !e.metaKey &&
@@ -3264,56 +3146,6 @@ function ComposerView({
             ))}
           </div>
         ) : null}
-        {showMuseDraft && museOpen ? (
-          <div className="composer-muse-popover" role="dialog" aria-label="Draft with Muse">
-            <div className="composer-muse-chips">
-              {MUSE_DRAFT_CHIPS.map((chip) => (
-                <button
-                  key={chip.id}
-                  type="button"
-                  className="composer-muse-chip"
-                  disabled={museBusy}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => void runMuseDraft(chip.prompt)}
-                >
-                  {chip.label}
-                </button>
-              ))}
-            </div>
-            <div className="composer-muse-row">
-              <input
-                className="composer-muse-input"
-                value={musePrompt}
-                placeholder="Tell Muse what to write…"
-                aria-label="Tell Muse what to write"
-                disabled={museBusy}
-                autoFocus
-                onChange={(e) => setMusePrompt(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    void runMuseDraft(musePrompt);
-                  } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    setMuseOpen(false);
-                    ref.current?.focus();
-                  }
-                }}
-              />
-              <button
-                type="button"
-                className="composer-muse-go"
-                disabled={museBusy}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => void runMuseDraft(musePrompt)}
-              >
-                {museBusy ? "Drafting…" : "Draft"}
-              </button>
-            </div>
-            {museBusy ? <p className="composer-muse-note">Muse is drafting — text streams in at your caret and stays editable. Nothing is sent.</p> : null}
-            {museError ? <p className="composer-muse-error" role="alert">{museError}</p> : null}
-          </div>
-        ) : null}
         {hasFormatButtons ? (
           <div className="composer-toolbar-frame">
             <div
@@ -3419,25 +3251,6 @@ function ComposerView({
                       onClick={onDraftReply}
                     >
                       <AppleIntelligenceIcon size={15} />
-                    </button>
-                  ) : null}
-                  {showMuseDraft ? (
-                    <button
-                      className={museBusy ? "composer-tool is-drafting" : "composer-tool"}
-                      type="button"
-                      data-composer-tool=""
-                      title="Draft with Muse (⌘⇧M)"
-                      aria-label="Draft with Muse"
-                      aria-haspopup="dialog"
-                      aria-expanded={museOpen}
-                      aria-busy={museBusy || undefined}
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        captureSelection();
-                      }}
-                      onClick={() => setMuseOpen((open) => !open)}
-                    >
-                      <img src={museIcon} alt="" width={15} height={15} draggable={false} />
                     </button>
                   ) : null}
                   {showHubSpot ? (

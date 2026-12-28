@@ -221,10 +221,6 @@ supabase functions deploy scheduled-mail --no-verify-jwt
 
 Muse needs the job inbox. The app opens it with the signed-in Google token. Muse polls the watch URL. By default mail bodies stay on the Mac; the inbox stores only a Gmail thread id and a prompt.
 
-**Fast summaries & replies (opt-in, off by default).** When the user turns on Settings → Plugins → Muse → "Muse summaries & replies", z8l precomputes a summary on thread open and enables composer drafts. Those jobs (`kind: "muse-summary"` / `"composer-draft"`) include a bounded `context` payload — subject, participants, latest messages truncated, existing summary — so Muse answers from the payload instead of reading Gmail first. Context is stripped from plain jobs and capped server-side. A pending `muse-summary` job for a thread is reused instead of duplicated.
-
-Helper protocol for fast jobs (also in the in-app setup message): return only the reply/summary text, short and concise by default, target ~5s. Stream cumulative chunks with `POST /result` `{ "id": "<job id>", "partial_text": "<cumulative text so far>", "status": "streaming" }` (same inbox key) — a partial does **not** ack the job; z8l polls `GET /result/<id>` every 500ms and inserts partials progressively at the caret / into the summary peek. Finish with `POST /result` `{ "id": "<job id>", "text": "<final text>" }`, which acks. Never send mail or save a Gmail draft for these jobs. The helper's watch poll is the latency floor: poll the watch URL every ~5s (not 30s) or the 5s target is unreachable no matter how fast z8l polls results.
-
 ```bash
 supabase db push
 supabase functions deploy muse-inbox --no-verify-jwt

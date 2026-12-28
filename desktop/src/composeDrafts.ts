@@ -1,6 +1,8 @@
 import type { ComposeDraft, Conversation, Message } from "./types";
 
 const STORAGE_KEY = "z8l.composeDrafts.v1";
+/** The in-progress new message. A crash restores this composer from local storage. */
+export const OPEN_COMPOSE_LOCAL_ID = "local-draft:open";
 
 export type StoredComposeDraft = {
   id: string;

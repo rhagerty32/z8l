@@ -27,6 +27,7 @@ import { threadingHeadersFromMessages } from "./sendFixes";
 import { showsMail } from "./signedOut";
 import { anchorMessageForReply, recipientsForSend } from "./replyRecipients";
 import { noteDraftSaveFailed, noteDraftSaveIdle, noteDraftSaved, noteDraftSaving } from "./draftSaveStatus";
+import { flushComposers } from "./composerFlush";
 import { dropOpenDraftLocally, getState, subscribe } from "./store";
 import { draftSyncSlicesOf, draftSyncWork } from "./draftSyncGate.ts";
 import type { ComposeDraft, Message } from "./types";
@@ -231,6 +232,8 @@ function rebindOpenCompose() {
 function adoptRemoteReplyDrafts(onlyId?: string) {
   const state = getState();
   if (!showsMail(state)) return;
+  // Pull the latest keystrokes into the local draft before Gmail can replace it.
+  flushComposers();
   const only = onlyId ? state.conversations.find((item) => item.id === onlyId) : undefined;
   const conversations = onlyId ? (only ? [only] : []) : state.conversations;
   for (const conversation of conversations) {

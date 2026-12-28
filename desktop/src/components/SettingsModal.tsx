@@ -147,7 +147,7 @@ export function SettingsModal({ open }: { open: boolean }) {
   const state = useAppSelector(
     (s) => s,
     // Frozen while keep-alive hidden: mail sync must not repaint a closed modal.
-    // The open flip re-reads the selector, so reopening still sees fresh state.
+    // Opening compares the live store again, so the last section does not stick.
     (a, b) => !open || SETTINGS_KEYS.every((key) => Object.is(a[key], b[key])),
   );
   return <SettingsModalView state={state} open={open} />;

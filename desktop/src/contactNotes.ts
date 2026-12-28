@@ -96,6 +96,12 @@ export function getContactNotes(): ContactNotes {
   return notes;
 }
 
+export function reloadContactNotes(): void {
+  notes = loadFromStorage();
+  persist();
+  emit();
+}
+
 export function getContactNote(email: string): ContactNote | undefined {
   return notes[email.trim().toLowerCase()];
 }

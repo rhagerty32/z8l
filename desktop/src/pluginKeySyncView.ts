@@ -23,10 +23,10 @@ export type PluginKeySyncView = {
 };
 
 export const PLUGIN_KEY_SYNC_OFF_NOTE =
-  "End-to-end encrypted. Only your paired devices can read plugin keys.";
+  "Keep plugin keys on your other devices. Only those devices can read them.";
 
 export const PLUGIN_KEY_SYNC_ON_NOTE =
-  "Plugin keys sync as ciphertext. This Mac keeps the master key. The server cannot read the keys.";
+  "Your plugin keys stay in sync. Only your devices can read them.";
 
 const LOADING_VIEW: PluginKeySyncView = {
   loading: true,
@@ -73,10 +73,10 @@ export function pluginKeySyncView(
     badge = "Could not read";
     badgeTone = "warn";
   } else if (needsPairing) {
-    badge = "Not set up";
+    badge = "Needs setup";
     badgeTone = "partial";
   } else if (paired) {
-    badge = "Encrypted sync active";
+    badge = "On";
     badgeTone = "connected";
   }
 

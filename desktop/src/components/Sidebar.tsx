@@ -1697,15 +1697,15 @@ export const Sidebar = memo(function Sidebar() {
                 z
               </span>
             )}
+            <div className="sidebar-account min-w-0 flex-1">
+              <div className="sidebar-name">{headerName}</div>
+              <div className="sidebar-email">{headerEmail}</div>
+            </div>
             {desktopAPI()?.devBuild ? (
               <span className="sidebar-dev-chip" title="Development build">
                 DEV
               </span>
             ) : null}
-            <div className="sidebar-account min-w-0 flex-1">
-              <div className="sidebar-name">{headerName}</div>
-              <div className="sidebar-email">{headerEmail}</div>
-            </div>
           </button>
           {accountMenu ? (
             <ContextMenu

@@ -1,7 +1,14 @@
 /**
  * Canonical setting keys ↔ Mac localStorage. Pure: no DOM, no IPC.
- * Device-local keys never appear here.
+ * Session caches stay off this list. Every preference syncs.
  */
+import {
+  GENERIC_PREF_BY_SETTING,
+  GENERIC_PREF_DEFAULTS,
+  GENERIC_PREFS,
+  genericPrefValue,
+  genericPrefWrite,
+} from "./settingsSyncPrefs.ts";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -30,39 +37,16 @@ export type PluginId = "grok" | "muse" | "hubspot" | "slack" | "linear" | "tickt
 
 export const PLUGIN_IDS: PluginId[] = ["grok", "muse", "hubspot", "slack", "linear", "ticktick", "gohighlevel"];
 
+/** Caches and session state. These stay on the device. */
 export const DEVICE_LOCAL_MAC_KEYS = [
-  "z8l.sidebarOpen",
-  "z8l.sidebarWidth",
-  "z8l.conversationListOpen",
-  "z8l.conversationListWidth",
-  "z8l.inspectorOpen",
-  "z8l.inspectorWidth",
-  "z8l.threadSplitRatio",
-  "z8l.threadSplitCol1",
-  "z8l.threadSplitRow",
-  "z8l.layoutMode",
-  "z8l.layoutTrigger",
-  "z8l.layoutManualVertical",
-  "z8l.layoutWidthBreakpoint",
-  "z8l.verticalSplitRatio",
-  "z8l.threadWidth",
-  "z8l.dockUnreadBadge",
-  "z8l-traffic-lights",
-  "z8l.glassOpacity",
-  "z8l.labelHotkeys",
-  "z8l.copyShortcutTarget",
-  "z8l.rowQuickActions",
-  "z8l.threadDoubleClick",
-  "z8l.threadMiddleClick",
-  "z8l.desktopNotificationsEnabled",
-  "z8l.composerDuringPreview",
-  "z8l.crashReportsEnabled",
-  "z8l.usageStatsEnabled",
-  "z8l.telemetryConsentVersion",
-  "z8l.backfill",
   "z8l.mailSearchRecent",
   "z8l.commandPaletteRecent",
   "z8l.gmailDraftLinks.v1",
+  "z8l.gmailLabels",
+  "z8l.conversationLabels",
+  "z8l.otpAutoArchiveHandled",
+  "z8l.openThread",
+  "z8l.replyDrafts.v1",
 ] as const;
 
 export const SYNCED_MAC_KEYS = [
@@ -98,6 +82,7 @@ export const SYNCED_MAC_KEYS = [
   "z8l-hubspot",
   "z8l-linear",
   "z8l.gohighlevelLogOnSend",
+  ...GENERIC_PREFS.map((row) => row.local),
 ] as const;
 
 const SYNCED = new Set<string>(SYNCED_MAC_KEYS);
@@ -184,6 +169,7 @@ export const MAC_DEFAULTS: Record<string, unknown> = {
   "reactions.pinned": [],
   "contacts.locked_names": {},
   "drive.folder": null,
+  ...GENERIC_PREF_DEFAULTS,
 };
 
 export function defaultForKey(settingKey: string): unknown {
@@ -399,6 +385,9 @@ export function macToCanonical(snapshot: LocalSnapshot, ctx: MapContext): Canoni
   for (const key of ["behavior.default_reply_mode", "behavior.auto_quote_original", "home.views"] as const) {
     if (ctx.held && key in ctx.held) rows.push({ scope: "global", setting_key: key, value: ctx.held[key] });
   }
+  for (const pref of GENERIC_PREFS) {
+    rows.push({ scope: "global", setting_key: pref.setting, value: genericPrefValue(snapshot, pref) });
+  }
   return rows;
 }
 
@@ -488,6 +477,8 @@ export function canonicalToMac(row: CanonicalRow, snapshot: LocalSnapshot, ctx: 
   if (key === "reactions.pinned") return { writes: [{ key: "z8l.pinnedReactions", value: JSON.stringify(asArray(value)) }] };
   if (key === "contacts.locked_names") return { writes: [{ key: "z8l-locked-names", value: JSON.stringify(asObject(value) ?? {}) }] };
   if (key === "drive.folder") return { writes: [{ key: "z8l.driveFolder", value: JSON.stringify(value ?? null) }] };
+  const generic = GENERIC_PREF_BY_SETTING.get(key);
+  if (generic) return { writes: [{ key: generic.local, value: genericPrefWrite(generic, value) }] };
   return { writes: [] };
 }
 
@@ -541,7 +532,6 @@ export function macPluginsToCanonical(snapshot: LocalSnapshot, extras: PluginExt
       enabled: extras.enabled?.muse ?? museEnabled,
       settings: {
         watchUrl: extras.museWatchUrl ?? asString(muse.watchUrl),
-        summariesReplies: muse.summariesReplies === true,
         jobsUrl: extras.museJobsUrl ?? asString(muse.jobsUrl),
         ackUrl: extras.museAckUrl ?? asString(muse.ackUrl),
         handoff: museEnabled,
@@ -619,7 +609,7 @@ export function canonicalPluginToMac(row: PluginConfigRow, snapshot: LocalSnapsh
       value: JSON.stringify({
         ...integrations,
         grokBot: { ...grok, enabled: row.enabled, postUrl, key: "" },
-        muse: integrations.muse ?? { enabled: false, summariesReplies: false, watchUrl: "", jobsUrl: "", ackUrl: "", key: "" },
+        muse: integrations.muse ?? { enabled: false, watchUrl: "", jobsUrl: "", ackUrl: "", key: "" },
       }),
     }];
   }
@@ -637,7 +627,6 @@ export function canonicalPluginToMac(row: PluginConfigRow, snapshot: LocalSnapsh
           watchUrl: asString(settings.watchUrl) || asString(muse.watchUrl),
           jobsUrl: asString(settings.jobsUrl) || asString(muse.jobsUrl),
           ackUrl: asString(settings.ackUrl) || asString(muse.ackUrl),
-          summariesReplies: typeof settings.summariesReplies === "boolean" ? settings.summariesReplies : muse.summariesReplies === true,
           key: "",
         },
       }),
@@ -708,5 +697,7 @@ export function keysForMacLocalKey(localKey: string): string[] {
     "z8l-locked-names": ["contacts.locked_names"],
     "z8l.driveFolder": ["drive.folder"],
   };
-  return map[localKey] ?? [];
+  if (map[localKey]) return map[localKey];
+  const generic = GENERIC_PREFS.find((row) => row.local === localKey);
+  return generic ? [generic.setting] : [];
 }

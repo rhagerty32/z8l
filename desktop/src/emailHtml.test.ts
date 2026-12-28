@@ -300,14 +300,16 @@ test("a checklist of sentences stays in the message, not a spreadsheet", () => {
   assert.match(html, /Install the panels/);
 });
 
-test("an inline message collapses the quote without the raw-sheet padding", () => {
+test("an inline message drops the quote without the raw-sheet padding", () => {
   const html = emailHtmlForRawDocument(
-    `<div>I think it's working</div><div class="gmail_quote"><blockquote class="gmail_quote">Older mail</blockquote></div><img src="cid:logo">`,
-    { inlineQuotes: true },
+    `<div>I think it's working</div><img src="cid:logo"><div class="gmail_quote"><blockquote class="gmail_quote">Older mail</blockquote></div>`,
+    { dropQuotes: true },
   );
   const doc = new DOMParser().parseFromString(html, "text/html");
-  assert.equal(doc.querySelector(".gmail_quote")?.classList.contains("z8l-quote-collapsed"), true);
-  assert.equal(doc.querySelector("[data-z8l-quote-toggle]")?.getAttribute("aria-expanded"), "false");
+  assert.equal(doc.querySelector(".gmail_quote"), null);
+  assert.equal(doc.querySelector("[data-z8l-quote-toggle]"), null);
+  assert.match(html, /I think it's working/);
+  assert.doesNotMatch(html, /Older mail/);
   assert.doesNotMatch(html, /padding:18px 22px 22px/);
   const img = doc.querySelector("img");
   assert.equal(img?.classList.contains("z8l-img-reserve"), true);

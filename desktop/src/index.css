@@ -1200,6 +1200,13 @@ html[data-window-gradient="true"] .shell {
   margin-inline-start: 4px;
 }
 
+.shell-chrome-cluster {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .shell-chrome .sidebar-pulse {
   height: 22px;
   align-items: center;
@@ -1210,6 +1217,18 @@ html[data-window-gradient="true"] .shell {
   font-size: var(--type-kicker);
   font-weight: 550;
   letter-spacing: 0.01em;
+}
+
+.shell-chrome .shell-compose {
+  width: 22px;
+  height: 22px;
+  color: var(--theme-nav-fg, var(--text-2));
+}
+
+.shell-chrome .shell-compose:hover,
+.shell-chrome .shell-compose:focus-visible {
+  background: color-mix(in srgb, var(--theme-nav-fg, var(--text)) 12%, transparent);
+  color: var(--theme-nav-fg, var(--text));
 }
 
 .shell-chrome .traffic-lights-hit {
@@ -7999,15 +8018,58 @@ button.theme-color-swatch:focus-visible {
   min-width: 0;
 }
 
-.list-search-query {
+.list-search-title {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--type-caption);
-  font-weight: 520;
-  letter-spacing: -0.01em;
-  color: var(--text-3);
+}
+
+button.list-search-title {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: var(--type-title);
+  font-weight: 640;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+  box-shadow: none;
+}
+
+button.list-search-title:hover,
+button.list-search-title:focus,
+button.list-search-title:focus-visible {
+  color: var(--text);
+  background: none;
+  outline: none;
+  box-shadow: none;
+}
+
+.shell-select-all {
+  height: 22px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--theme-nav-fg, var(--text-3));
+  font-size: var(--type-kicker);
+  font-weight: 550;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+
+.shell-select-all:hover,
+.shell-select-all:focus-visible {
+  background: color-mix(in srgb, var(--theme-nav-fg, var(--text)) 7%, transparent);
+  color: var(--theme-nav-fg, var(--text));
+  outline: none;
 }
 
 .list-header-actions {
@@ -8611,8 +8673,14 @@ button.theme-color-swatch:focus-visible {
 }
 
 .conv-row > .unread-dot {
+  grid-column: 1;
   align-self: start;
   margin-top: 14px;
+}
+
+.conv-row > .tl-body {
+  grid-column: 2;
+  min-width: 0;
 }
 
 /* Rows sit on the list pane. A hairline separates them; selection is a wash. */
@@ -8634,6 +8702,53 @@ button.theme-color-swatch:focus-visible {
   height: var(--conv-row-height);
   overflow: hidden;
   user-select: none;
+  transition:
+    padding var(--motion-sidebar) var(--ease-sidebar),
+    column-gap var(--motion-sidebar) var(--ease-sidebar),
+    grid-template-columns var(--motion-sidebar) var(--ease-sidebar);
+}
+
+/* Closed sidebar: the button rail moves right, so the left gutter collapses and the row slides. */
+.list-pane.is-sidebar-closed .conv-row,
+.list-pane.is-sidebar-closed .conv-row.tl-row.tl-row,
+.list-pane.is-sidebar-closed .conv-row.tl-row.tl-row.is-wide {
+  grid-template-columns: 0 minmax(0, 1fr);
+  column-gap: 0;
+  padding-left: 14px;
+  padding-right: 30px;
+}
+
+.list-pane.is-sidebar-closed .conv-row.tl-row.tl-row[data-tl-quick="row"] {
+  padding-right: 52px;
+}
+
+.list-pane.is-sidebar-closed .conv-row.tl-row.tl-row[data-tl-unread="bold"] {
+  padding-left: 14px;
+}
+
+.list-pane.is-sidebar-closed .conv-row.tl-row.tl-row.is-forward-sub {
+  padding-left: 24px;
+}
+
+.list-pane.is-sidebar-closed .conv-row.tl-row.tl-row[data-tl-unread="bold"].is-forward-sub {
+  padding-left: 24px;
+}
+
+.list-pane.is-sidebar-closed .conv-row > .unread-dot {
+  position: absolute;
+  left: 5px;
+  grid-column: 1 / -1;
+  margin-top: 0;
+  top: 14px;
+}
+
+.list-pane.is-sidebar-closed .conv-row.tl-row.tl-row > .unread-dot {
+  top: calc(var(--tl-pad, 8px) + (var(--tl-first-lh, 18px) - 6px) / 2);
+}
+
+.list-pane.is-wide.is-sidebar-closed .conv-row > .unread-dot {
+  top: 50%;
+  margin-top: -3px;
 }
 
 .conv-row:hover:not(.is-selected) {
@@ -9714,6 +9829,10 @@ button.theme-color-swatch:focus-visible {
   width: 20px;
   height: 20px;
   border-radius: 5px;
+}
+
+.list-pane.is-wide.is-sidebar-closed .conv-quick {
+  left: calc(100% - 4px - 20px);
 }
 
 .list-pane.is-wide .conv-row {
@@ -13674,6 +13793,104 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   margin: 0 auto 12px;
 }
 
+/* Quiet start block at the top of a thread. Short threads keep the messages on the composer. */
+.thread-scroll-inner:has(> .thread-start)::before {
+  display: none;
+}
+
+.thread-start {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding-top: 22px;
+}
+
+.thread-start-fill {
+  flex: 1 0 0;
+  min-height: 0;
+}
+
+.thread-start-identity {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.thread-start-stack {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
+.thread-start-stack > span {
+  position: relative;
+}
+
+.thread-start-stack > span + span {
+  margin-left: -14px;
+}
+
+.thread-start-stack > span:nth-child(1) { z-index: 3; }
+.thread-start-stack > span:nth-child(2) { z-index: 2; }
+.thread-start-stack > span:nth-child(3) { z-index: 1; }
+
+.thread-start-stack .avatar {
+  box-shadow: 0 0 0 2px var(--bg-thread);
+}
+
+.thread-start-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.thread-start-name {
+  color: var(--text);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 28px;
+  letter-spacing: -0.3px;
+}
+
+.thread-start:has(.thread-start-stack) .thread-start-name {
+  font-size: 20px;
+  line-height: 26px;
+}
+
+.thread-start-meta,
+.thread-start-history {
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 18px;
+  letter-spacing: -0.1px;
+}
+
+.thread-start-history {
+  padding-top: 6px;
+}
+
+.thread-start-earlier {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  letter-spacing: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.thread-start-rule {
+  height: 1px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
 .thread-pane .bubble-row {
   width: 100%;
   max-width: none;
@@ -13827,17 +14044,16 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 
 .branch-cluster {
   display: flex;
-  gap: 10px;
-  margin: 4px 0 12px;
+  gap: 12px;
+  margin: 4px 0 12px 28px;
   max-width: 760px;
 }
 
 .branch-rail {
-  width: 14px;
+  width: 1px;
   flex: none;
-  border-left: 1.25px solid color-mix(in srgb, var(--text-3) 50%, transparent);
-  border-radius: 0 0 0 8px;
-  margin: 4px 0 8px 4px;
+  background: color-mix(in srgb, var(--border) 70%, var(--text-3));
+  margin: 8px 0 10px;
 }
 
 .branch-runs {
@@ -25401,6 +25617,16 @@ mark.attach-find-hit.is-current {
   box-shadow: var(--focus-ring);
 }
 
+button.list-search-title.command-palette-return:focus,
+button.list-search-title.command-palette-return:focus-visible,
+button.list-search-title.keyboard-help-return:focus,
+button.list-search-title.keyboard-help-return:focus-visible {
+  outline: none;
+  background: none;
+  background-color: transparent;
+  box-shadow: none;
+}
+
 .keyboard-help-root {
   position: fixed;
   inset: 0;
@@ -27284,20 +27510,28 @@ a.linear-success-id:hover {
   flex: none;
   display: inline-flex;
   align-items: center;
-  height: 22px;
-  margin-top: 1px;
-  padding: 0 0 0 8px;
+  gap: 6px;
+  height: auto;
+  margin-top: 4px;
+  padding: 0;
   border: 0;
-  border-left: 2px solid color-mix(in srgb, currentColor 46%, transparent);
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  font-size: var(--type-kicker);
-  font-weight: 640;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--type-caption);
+  font-weight: 560;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--text-2);
   line-height: 1;
+}
+
+.plugin-key-status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .plugin-key-status.is-connected {
@@ -27318,6 +27552,7 @@ a.linear-success-id:hover {
 }
 
 .plugin-key-fingerprint {
+  flex: 1 1 100%;
   margin: 0;
   font-size: var(--type-caption);
   color: var(--text-3);
@@ -27348,6 +27583,21 @@ a.linear-success-id:hover {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+
+/* Primary action tokens, not --accent: the color theme stores the selection gray in --accent. */
+.plugin-key-sync button.primary-chip {
+  border: 0;
+  background: var(--action);
+  color: var(--action-ink);
+}
+
+.plugin-key-sync button.primary-chip:hover:not(:disabled) {
+  background: var(--action-hover);
+}
+
+.plugin-key-sync button.primary-chip:active:not(:disabled) {
+  background: var(--action-press);
 }
 
 .plugin-key-disclosure {
@@ -27449,6 +27699,26 @@ a.linear-success-id:hover {
   flex: 1 1 100%;
 }
 
+
+.plugin-key-reset-link {
+  margin-left: auto;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: var(--type-caption);
+  font-weight: 560;
+}
+
+.plugin-key-reset-link:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+.plugin-key-reset-link:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
 
 .plugin-key-sync .settings-save.plugin-key-reset {
   color: color-mix(in srgb, var(--danger) 82%, var(--text));
@@ -30670,7 +30940,7 @@ a.linear-success-id:hover {
   box-shadow: none;
 }
 
-/* One frame per toast, in the left sidebar above the account chip. Collapsed, older ones sit behind the newest. Hover opens the pile. */
+/* One frame per toast, in the left sidebar above the account chip, or centered at the bottom of the thread list when that sidebar is closed. Collapsed, older ones sit behind the newest. Hover opens the pile. */
 .action-toasts {
   position: fixed;
   z-index: 55;
@@ -30685,6 +30955,26 @@ a.linear-success-id:hover {
   padding: 0;
   box-sizing: border-box;
   pointer-events: none;
+}
+
+.action-toasts.is-list {
+  justify-content: center;
+}
+
+.action-toasts.is-list .action-toast {
+  transform-origin: bottom center;
+}
+
+@starting-style {
+  .action-toasts.is-list .action-toast {
+    transform: translate(0, 10px) scale(0.97);
+  }
+}
+
+.action-toasts.is-list .action-toast-stack:not(:hover):not(:focus-within) .action-toast.is-leaving,
+.action-toasts.is-list .action-toast-stack:hover .action-toast.is-leaving,
+.action-toasts.is-list .action-toast-stack:focus-within .action-toast.is-leaving {
+  transform: translate(0, 6px) scale(0.98);
 }
 
 .action-toasts.is-thread .action-toast {
@@ -31589,13 +31879,17 @@ a.linear-success-id:hover {
 :root[data-theme="dark"] .thread-files-empty.is-filtered .empty-state-detail { color: var(--text-3); }
 
 /* ── Row quick actions ───────────────────────────────────────────────
-   Two 22px icon buttons stacked in the row's 30px left gutter (padding 12 + dot column 10 + gap 8).
-   Absolutely placed: nothing in the row moves when they appear. Centers sit 24px apart, so the
-   pair meets WCAG 2.5.8 (24px target spacing). Column center x=15 matches the unread dot. */
+   Two 22px icon buttons stacked in the row's 30px gutter (padding 12 + dot column 10 + gap 8).
+   The gutter is on the left while the sidebar is open, and on the right while it is closed,
+   so the buttons stay clear of the 28px peek edge. The row padding and columns use the same
+   sidebar motion, so the thread content slides as the buttons move. Absolutely placed:
+   nothing in the row moves when they appear. Centers sit 24px apart, so the pair meets
+   WCAG 2.5.8 (24px target spacing). Column center x=15 matches the unread dot. */
 .conv-quick {
   /* Moss/Lichen wash, not a neutral gray: reads as z8l and stays clear of the selected-row gray. */
   --quick-hover: color-mix(in srgb, var(--focus-accent) 12%, transparent);
   --quick-press: color-mix(in srgb, var(--focus-accent) 22%, transparent);
+  --quick-size: 22px;
   position: absolute;
   left: 4px;
   top: 3px;
@@ -31606,7 +31900,24 @@ a.linear-success-id:hover {
   /* Hidden by opacity, not visibility, so a screen reader's cursor can still reach the buttons. Focus inside the group reveals it. */
   opacity: 0;
   pointer-events: none;
-  transition: opacity 120ms ease-out;
+  transition:
+    opacity 120ms ease-out,
+    left var(--motion-sidebar) var(--ease-sidebar);
+}
+
+.list-pane.is-sidebar-closed .conv-quick {
+  left: calc(100% - 4px - var(--quick-size));
+}
+
+.list-pane.is-wide .conv-quick,
+.conv-row.tl-row.tl-row[data-tl-quick="stack-sm"] > .conv-quick,
+.conv-row.tl-row.tl-row[data-tl-quick="row"] > .conv-quick {
+  --quick-size: 20px;
+}
+
+.list-pane.is-sidebar-closed .conv-row.tl-row.tl-row[data-tl-quick="row"] > .conv-quick {
+  /* Two 20px buttons, 2px gap, 1px pad on each side. */
+  left: calc(100% - 4px - 44px);
 }
 
 .conv-quick:focus-within {
@@ -31746,6 +32057,7 @@ a.linear-success-id:hover {
 @media (prefers-reduced-motion: reduce) {
   .conv-quick,
   .conv-quick-btn,
+  .conv-row,
   .conv-row > .unread-dot {
     transition: none;
   }
@@ -36763,50 +37075,3 @@ a.contact-page-link:hover {
   display: block;
 }
 
-/* Muse composer draft popover */
-.composer-muse-popover {
-  margin: 8px 12px 0;
-  padding: 10px;
-  border: 1px solid var(--border, rgba(127,127,127,.25));
-  border-radius: 12px;
-  background: var(--popover, rgba(127,127,127,.08));
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.composer-muse-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.composer-muse-chip {
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--border, rgba(127,127,127,.3));
-  font-size: 12px;
-  cursor: pointer;
-  background: transparent;
-  color: inherit;
-}
-.composer-muse-chip:hover:not(:disabled) { background: rgba(127,127,127,.14); }
-.composer-muse-row { display: flex; gap: 8px; }
-.composer-muse-input {
-  flex: 1;
-  min-width: 0;
-  padding: 7px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border, rgba(127,127,127,.3));
-  background: transparent;
-  color: inherit;
-  font-size: 13px;
-  outline: none;
-}
-.composer-muse-go {
-  padding: 7px 14px;
-  border-radius: 8px;
-  border: none;
-  font-size: 13px;
-  font-weight: 550;
-  cursor: pointer;
-  background: var(--action, #16a34a);
-  color: #fff;
-}
-.composer-muse-go:disabled, .composer-muse-chip:disabled { opacity: .55; cursor: default; }
-.composer-muse-note { margin: 0; font-size: 12px; opacity: .7; }
-.composer-muse-error { margin: 0; font-size: 12px; color: #dc2626; }

@@ -5,14 +5,15 @@ import { draftHasUserBody } from "./draftUserContent.ts";
  * Reply draft text lives here, not in the global app store.
  *
  * A keystroke in the reply editor used to rewrite `state.draftByThread`, which re-rendered the whole app.
- * Now the editor keeps its own state and calls `edit()`: the text is written to memory right away (so
- * send, schedule and a thread switch always see the latest), saved to storage on a debounce (so a
- * restart keeps it), and subscribers hear about it only when something outside the editor changes it
- * (`set`, `clear`) or when the draft flips between empty and not empty.
+ * Now the editor keeps its own state and calls `edit()`: the text is written to memory and to
+ * storage right away (so a crash keeps the latest keystroke), and subscribers hear about it only
+ * when something outside the editor changes it (`set`, `clear`) or when the draft flips between
+ * empty and not empty. Gmail sync stays on its own slower interval.
  */
 
 export const REPLY_DRAFTS_STORAGE_KEY = "z8l.replyDrafts.v1";
-export const REPLY_DRAFT_SAVE_DELAY_MS = 400;
+/** Local disk write. 0 means each edit lands in storage immediately. */
+export const REPLY_DRAFT_SAVE_DELAY_MS = 0;
 /** Saved drafts older than this are dropped at load, so storage doesn't collect dead threads. */
 export const REPLY_DRAFT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -95,6 +96,14 @@ export function createReplyDraftStore(options: ReplyDraftStoreOptions = {}) {
 
   function scheduleSave() {
     if (!storage) return;
+    if (delayMs <= 0) {
+      if (saveTimer !== null) {
+        timers.clear(saveTimer);
+        saveTimer = null;
+      }
+      writeNow();
+      return;
+    }
     if (saveTimer !== null) timers.clear(saveTimer);
     saveTimer = timers.set(writeNow, delayMs);
   }
@@ -150,6 +159,7 @@ export function createReplyDraftStore(options: ReplyDraftStoreOptions = {}) {
     },
     /** Something other than the editor replaced the draft (AI reply, restore after a failed send). */
     set(id: string, html: string) {
+      if ((drafts.get(id) ?? "") === html) return;
       if (html) drafts.set(id, html);
       else drafts.delete(id);
       savedAt.set(id, now());

@@ -38,8 +38,7 @@ test("a rich mail bubble clamps bubble-rich-mail, and overflow measures that sam
   const thread = readFileSync(new URL("./components/Thread.tsx", import.meta.url), "utf8");
   assert.match(thread, /richLayout \? "bubble-rich-mail" : "message-clamp"/);
   assert.match(thread, /richLayout\s*\?\s*root\.querySelector<HTMLElement>\("\.bubble-rich-mail"\)/);
-  assert.match(thread, /presentThreadQuote/);
-  assert.match(thread, /threadQuoteStyle/);
+  assert.doesNotMatch(thread, /Quoted/);
 });
 
 test("a collapsed HTML card is tall enough for a newsletter's headline, and matches the CSS", () => {

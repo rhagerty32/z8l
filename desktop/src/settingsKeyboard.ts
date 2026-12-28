@@ -141,7 +141,6 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "reading", label: "Sender icons", keywords: "avatar photo pfp site icon face circle fill profile pictures" },
   { section: "reading", label: "Collapse repeated messages", keywords: "long runs collapse same sender digest auto" },
   { section: "reading", label: "Width", keywords: "comfortable wide full column composer max width" },
-  { section: "reading", label: "Quotes", keywords: "quoted reply chips peek" },
   { section: "reading", label: "Collapse long messages after", keywords: "message preview length collapse long message" },
   { section: "reading", label: "Your team", keywords: "team members teammates domain work email alignment right side" },
   { section: "shortcuts", label: "What Copy writes", keywords: "copy thread link clipboard target" },

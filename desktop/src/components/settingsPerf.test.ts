@@ -18,6 +18,7 @@ test("settings modal keep-alive hides without marker classes and unmounts pollin
   const modal = read("./SettingsModal.tsx");
   assert.match(modal, /settings-keepalive/);
   assert.match(modal, /settingsSection: "general" as const/);
+  assert.match(modal, /Opening compares the live store again/);
   assert.match(modal, /aria-hidden=\{!open\}/);
   assert.match(modal, /role=\{open \? "dialog" : undefined\}/);
   assert.doesNotMatch(modal, /role="dialog"/);

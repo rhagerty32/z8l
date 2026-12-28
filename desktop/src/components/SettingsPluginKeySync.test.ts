@@ -98,13 +98,13 @@ function render(patch: {
 test("off state shows the enable CTA and hides paired actions and Copy", () => {
   const html = render();
   assert.match(html, /Sync plugin keys/);
-  assert.match(html, /End-to-end encrypted/);
-  assert.match(html, /Turn on sync plugin keys/);
-  assert.match(html, /Already synced on another device/);
+  assert.match(html, /Only those devices can read them/);
+  assert.match(html, />Turn on</);
+  assert.match(html, /Already on another device/);
   assert.doesNotMatch(html, /Pair iPhone/);
-  assert.doesNotMatch(html, /Show recovery key/);
+  assert.doesNotMatch(html, /Recovery key/);
   assert.doesNotMatch(html, />Copy</);
-  assert.doesNotMatch(html, /Reset sync key/);
+  assert.doesNotMatch(html, />Reset</);
   assert.doesNotMatch(html, /aria-label="Recovery key"/);
   assert.doesNotMatch(html, /placeholder="Z8L1-/);
 });
@@ -119,13 +119,15 @@ test("paired state shows Pair iPhone and hides Copy until the recovery key is vi
   const html = render({
     status: status({ paired: true, keyVersion: 1, fingerprint: "aabbccddeeff0011" }),
   });
-  assert.match(html, /Encrypted sync active/);
-  assert.match(html, /aabbccdd/);
+  assert.match(html, />On</);
+  assert.match(html, /Only your devices can read them/);
   assert.match(html, /Pair iPhone/);
-  assert.match(html, /Show recovery key/);
-  assert.match(html, /Reset sync key/);
+  assert.match(html, /Recovery key/);
+  assert.match(html, />Reset</);
+  assert.match(html, /Pair iPhone shows a QR code/);
+  assert.doesNotMatch(html, /aabbccdd/);
   assert.doesNotMatch(html, />Copy</);
-  assert.doesNotMatch(html, /Turn on sync plugin keys/);
+  assert.doesNotMatch(html, />Turn on</);
 });
 
 test("visible recovery key shows the monospace code and an inline Copy button", () => {
@@ -137,6 +139,7 @@ test("visible recovery key shows the monospace code and an inline Copy button", 
   assert.match(html, /plugin-key-recovery-code/);
   assert.match(html, />Copy</);
   assert.match(html, /Hide recovery key/);
+  assert.match(html, /aabbccdd/);
 });
 
 test("copied feedback replaces the Copy label", () => {
@@ -162,7 +165,7 @@ test("reset asks for inline confirmation", () => {
     status: status({ paired: true, keyVersion: 1, fingerprint: "aabbccddeeff0011" }),
     resetConfirm: true,
   });
-  assert.match(html, /others must pair again/);
+  assert.match(html, /Other devices must pair again/);
   assert.match(html, /Cancel/);
   assert.match(html, /Confirm reset sync key/);
 });

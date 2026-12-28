@@ -178,7 +178,12 @@ import {
 import { pushActionToast } from "../actionToast";
 import { ParserFlagMenuItems, ParserFlagOtherPrompt } from "./ParserFlagMenu";
 import { commitParserFlag, parserFlagNeedsNote } from "../parserFlagMenu";
-import { captureParserFlagSnapshot, type ParserFlagCategory, type ParserFlagSnapshot } from "../parserFlagCapture";
+import {
+  captureForwardedParserFlagSnapshot,
+  captureParserFlagSnapshot,
+  type ParserFlagCategory,
+  type ParserFlagSnapshot,
+} from "../parserFlagCapture";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
 import { isHubSpotLoggingBccEmail } from "../hubspotStore";
 import { replyAllFromMessage, replyFromMessage, replyTargetsAreNoReply } from "../replyRecipients";
@@ -4555,6 +4560,7 @@ function ForwardedNotes({
         <ForwardedBubble
           key={`${message.id}:fwd:${index}`}
           note={note}
+          noteIndex={index}
           source={message}
           people={people}
           compact={compact}
@@ -4571,6 +4577,7 @@ function ForwardedNotes({
 
 function ForwardedBubble({
   note,
+  noteIndex,
   source,
   people,
   compact,
@@ -4578,6 +4585,7 @@ function ForwardedBubble({
   findHit,
 }: {
   note: ForwardedNote;
+  noteIndex: number;
   source: Message;
   people: Record<string, Person>;
   compact?: boolean;
@@ -4588,6 +4596,11 @@ function ForwardedBubble({
   const bubbleRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; returnTo: HTMLElement | null } | null>(null);
   const [rawSection, setRawSection] = useState<RawSection | null>(null);
+  const [flagOther, setFlagOther] = useState<{
+    snapshot: ParserFlagSnapshot;
+    x: number;
+    y: number;
+  } | null>(null);
   const known = note.email ? personForEmail(people, note.email) : undefined;
   const person: Person = known ?? {
     name: note.name,
@@ -4603,6 +4616,20 @@ function ForwardedBubble({
     const target = bubbleRef.current;
     closeMenu();
     if (target) restoreContextMenuFocus(target);
+  };
+  const flagParsingIssue = (category: ParserFlagCategory) => {
+    const snapshot = captureForwardedParserFlagSnapshot({
+      source,
+      note,
+      noteIndex,
+    });
+    const origin = menu ? { x: menu.x, y: menu.y } : { x: 0, y: 0 };
+    closeMenu();
+    if (parserFlagNeedsNote(category)) {
+      setFlagOther({ snapshot, ...origin });
+      return;
+    }
+    void commitParserFlag(snapshot, category, null);
   };
   return (
     <div
@@ -4678,7 +4705,17 @@ function ForwardedBubble({
           >
             View HTML
           </MenuItem>
+          <ParserFlagMenuItems onPick={flagParsingIssue} />
         </ContextMenu>
+      ) : null}
+      {flagOther ? (
+        <ParserFlagOtherPrompt
+          snapshot={flagOther.snapshot}
+          x={flagOther.x}
+          y={flagOther.y}
+          returnFocus={bubbleRef.current}
+          onClose={() => setFlagOther(null)}
+        />
       ) : null}
       {rawSection ? (
         <ForwardedRawSheet

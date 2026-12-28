@@ -115,3 +115,18 @@ test("Thread and lazy views no longer mount ParserFlagModal", () => {
   assert.doesNotMatch(thread, /Flag parsing issue…/);
   assert.doesNotMatch(lazy, /ParserFlagModal/);
 });
+
+test("ForwardedBubble offers the same Flag parsing issue submenu as a regular message", () => {
+  const thread = readFileSync(fileURLToPath(new URL("./Thread.tsx", here)), "utf8");
+  const start = thread.indexOf("function ForwardedBubble");
+  const end = thread.indexOf("function ForwardedRawSheet");
+  assert.ok(start >= 0 && end > start, "ForwardedBubble and ForwardedRawSheet must both exist");
+  const body = thread.slice(start, end);
+  assert.match(body, /ParserFlagMenuItems/);
+  assert.match(body, /ParserFlagOtherPrompt/);
+  assert.match(body, /captureForwardedParserFlagSnapshot/);
+  assert.match(body, /parserFlagNeedsNote/);
+  assert.match(body, /commitParserFlag/);
+  assert.doesNotMatch(body, /Flag parsing issue…/);
+  assert.doesNotMatch(body, /ParserFlagModal/);
+});

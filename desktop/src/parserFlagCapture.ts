@@ -102,7 +102,9 @@ export function captureParserFlagSnapshot(input: {
   hasInvite: boolean;
 }): ParserFlagSnapshot {
   const { message, bubbleMessage, hints } = input;
-  const parsedHtml = messageBubbleHtml(bubbleMessage, hints);
+  const parsedHtml = input.isRichLayout
+    ? (input.message.rawHtmlBody?.trim() || input.message.htmlBody?.trim() || messageBubbleHtml(bubbleMessage, hints))
+    : messageBubbleHtml(bubbleMessage, hints);
   const parsedPlain = messageBubblePlain(bubbleMessage, hints);
   const forwardedHtml = forwardedNoteHtml(message);
   const combinedHtml = forwardedHtml ? joinHtmlParts(parsedHtml, forwardedHtml) : parsedHtml || null;

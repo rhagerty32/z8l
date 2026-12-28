@@ -23,6 +23,9 @@ jobs:
     env:
       # CI never launches Electron, so skip the ~100 MB binary download.
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      # CPU binaries ship in the npm package. The install script still tries
+      # nuget.org for CUDA EP; that download is unused here and flakes on timeout.
+      ONNXRUNTIME_NODE_INSTALL: skip
     steps:
       - uses: actions/checkout@v4
 

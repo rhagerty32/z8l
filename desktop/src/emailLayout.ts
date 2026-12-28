@@ -49,8 +49,15 @@ export function looksTransactional(subject: string, text: string): boolean {
   return TRANSACTION_SUBJECT.test(subject) || TRANSACTION_BODY.test(`${subject}\n${text}`);
 }
 
+/** Distinct marketing phrases, so one footer copied into body and HTML still counts once. */
 export function marketingHitCount(text: string): number {
-  return countMatches(MARKETING, text);
+  const global = new RegExp(MARKETING.source, MARKETING.flags.includes("g") ? MARKETING.flags : `${MARKETING.flags}g`);
+  const seen = new Set<string>();
+  for (const match of text.matchAll(global)) {
+    const key = match[0].replace(/\s+/g, " ").trim().toLowerCase();
+    if (key) seen.add(key);
+  }
+  return seen.size;
 }
 
 export function looksLikeQuotedConversation(text: string): boolean {
@@ -161,7 +168,7 @@ function detectRichLayout(html: string, hints?: RichLayoutHints): boolean {
   const haystack = `${hints?.subject ?? ""}\n${visiblePlain}\n${text}`;
   const subjectHit = TRANSACTION_SUBJECT.test(hints?.subject ?? "");
   const bodyHit = TRANSACTION_BODY.test(haystack);
-  const marketingHits = countMatches(MARKETING, haystack);
+  const marketingHits = marketingHitCount(haystack);
 
   const chromeHeavy = htmlLen > 2500 && textLen / htmlLen < 0.18;
   const outlookCompose = OUTLOOK_COMPOSE.test(raw) || OUTLOOK_COMPOSE.test(source);
@@ -354,11 +361,6 @@ function hasLogoHero(images: Element[]): boolean {
     if ((width !== null && width >= 400) || (height !== null && height >= 180)) hero = true;
   }
   return logo && hero;
-}
-
-function countMatches(re: RegExp, text: string): number {
-  const global = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
-  return text.match(global)?.length ?? 0;
 }
 
 function parseDim(value: string | null): number | null {

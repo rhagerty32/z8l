@@ -135,7 +135,7 @@ test("a stripe dispute notice stays a normal bubble", () => {
   assert.doesNotMatch(messageBubbleHtml(message), /<img/i);
 });
 
-test("a peeled recap is a normal bubble, not a rich card", () => {
+test("a designed recap with an unsubscribe footer stays a rich HTML card", () => {
   const html = `
     <table role="presentation" width="600" bgcolor="#ffffff"><tr><td>
       <img src="https://cdn.example/logo.png" alt="Vanta" width="140">
@@ -146,7 +146,7 @@ test("a peeled recap is a normal bubble, not a rich card", () => {
     </td></tr></table>
   `;
   const message = { id: "vanta-recap", from: "noreply@vanta.com", body: "Look what your team built", htmlBody: html } as Message;
-  assert.equal(messageUsesRichPreview(message, "Your 2026 recap"), false);
+  assert.equal(messageUsesRichPreview(message, "Your 2026 recap"), true);
 });
 
 test("a recap mail drops the logo and the legal footer", () => {
@@ -781,10 +781,14 @@ test("a designed account notice with a footer unsubscribe stays a rich HTML card
       </body>
     </html>
   `;
+  const footer =
+    "You’re subscribed to connected account alerts. Manage your communication preferences or unsubscribe.";
   const message = {
     id: "account-restriction",
     from: "notifications@pay.example.test",
-    body: "Hello, To avoid restrictions to Example Parking LLC, these requirements must be completed before they’re due. View account",
+    // Runtime body can still hold the footer: clipMime peels it into signatureBody,
+    // but htmlToText(rawHtml) repeats the same unsubscribe. Counting both used to flatten the card.
+    body: `Hello, To avoid restrictions to Example Parking LLC, these requirements must be completed before they’re due. View account\n${footer}`,
     htmlBody: html,
     rawHtmlBody: html,
   } as Message;
@@ -793,11 +797,14 @@ test("a designed account notice with a footer unsubscribe stays a rich HTML card
     senderName: "Example",
     knownSignature: "Thanks,\nThe Example team\nThis email relates to your Example account.\nAccount ID: acct_example",
   };
-  assert.equal(
-    isRichLayoutEmail(html, { subject: "Example Parking LLC will be restricted soon", plainBody: message.body, from: message.from }),
-    true,
-  );
-  assert.equal(messageUsesRichPreview(message, "Example Parking LLC will be restricted soon"), true);
+  const subject = "Example Parking LLC will be restricted soon";
+  assert.equal(isRichLayoutEmail(html, { subject, plainBody: message.body, from: message.from }), true);
+  assert.equal(messageUsesRichPreview(message, subject), true);
+  const original = emailHtmlForRawDocument(html);
+  assert.match(original, /<table/i);
+  assert.match(original, /st-Wrapper/);
+  assert.match(original, /bgcolor="#ffffff"/i);
+  assert.match(original, /To avoid restrictions/);
   const bubble = messageBubbleHtml(message, hints);
   assert.match(bubble, /To avoid restrictions/);
   assert.match(bubble, /View account/);

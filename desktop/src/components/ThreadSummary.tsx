@@ -5,6 +5,16 @@ import { track } from "../analytics";
 import { useAppPrefs } from "../appPrefs";
 import { appleIntelligenceOnThread } from "../appleIntelligencePrefs";
 import { AppleIntelligenceIcon } from "./AppleIntelligenceIcon";
+import museIcon from "../assets/muse.svg";
+import { museReady, useIntegrations } from "../integrations";
+import {
+  MUSE_SUMMARY_CACHE_KEY,
+  museSummaryPrompt,
+  parseMuseSummaryCache,
+  recordMuseSummary,
+  waitForMuseDraft,
+  type MuseThreadContext,
+} from "../museComposerDraft";
 import {
   SUMMARY_DISMISSALS_KEY,
   initialSummaryState,
@@ -17,23 +27,39 @@ import {
 } from "../threadSummary";
 
 /**
- * Apple Intelligence summary peek: a glassy strip peeking above the
- * composer, same material as the composer card. No button, no popover —
- * a cached summary fades in on thread open; an uncached one generates on
- * open behind a skeleton strip. Nothing-to-summarize, unavailable, and
- * errors show no strip (logged only). Hover lifts it out with refresh /
- * dismiss; click pins it lifted; dismiss hides it for this thread until
- * a new message arrives. Generation and caching live in the main process
- * (electron/summaries.ts); summaries are on-device and never leave the Mac.
+ * Summary peek: a glassy strip peeking above the composer, same material
+ * as the composer card. No button, no popover — a cached summary fades in
+ * on thread open; an uncached one generates on open behind a skeleton
+ * strip. Nothing-to-summarize, unavailable, and errors show no strip
+ * (logged only). Hover lifts it out with refresh / dismiss; click pins it
+ * lifted; dismiss hides it for this thread until a new message arrives.
+ *
+ * Default: Apple Intelligence on-device (electron/summaries.ts), never
+ * leaves the Mac. Opt-in Muse summaries & replies (off by default):
+ * the peek serves the local Muse summary cache instantly on open, and on
+ * a miss/stale entry precomputes in the background — one muse-summary job
+ * carrying cached thread context, polled every 500ms, partials streamed
+ * into the strip, final text cached for the next open. New mail while the
+ * thread is open re-triggers precompute the same way. Nothing is sent.
  */
-export function useThreadSummary(conversationID: string, threadKey: string, noReply = false) {
-  // Settings › Compose › Apple Intelligence › Summaries, and never on a
+export function useThreadSummary(
+  conversationID: string,
+  threadKey: string,
+  noReply = false,
+  museFast?: { gmailThreadID?: string; context: MuseThreadContext | null },
+) {
+  const { muse } = useIntegrations();
+  const museMode = Boolean(
+    !noReply && muse.summariesReplies && museReady(muse) && museFast?.gmailThreadID,
+  );
+  // Settings › Compose › On-device AI › Summaries, and never on a
   // no-reply thread (the peek would sit above a composer that cannot send).
-  const summariesEnabled = appleIntelligenceOnThread(
+  const appleSummariesEnabled = appleIntelligenceOnThread(
     useAppPrefs().appleIntelligence,
     "summaries",
     { noReply },
   );
+  const summariesEnabled = museMode || appleSummariesEnabled;
   const lastMessageID = threadKey.includes(":") ? threadKey.slice(threadKey.indexOf(":") + 1) : "";
   const [state, dispatch] = useReducer(reduceSummary, initialSummaryState);
   // Results for a thread the reader already left must not land in this pane.
@@ -41,9 +67,21 @@ export function useThreadSummary(conversationID: string, threadKey: string, noRe
   liveRef.current = conversationID;
   const seenRef = useRef<string | null>(null);
   const attemptedRef = useRef<string | null>(null);
+  const museInFlightRef = useRef<string | null>(null);
+  const contextRef = useRef<MuseThreadContext | null>(null);
+  contextRef.current = museFast?.context ?? null;
+  const gmailThreadID = museFast?.gmailThreadID;
+  // Bodies hydrate after open; precompute waits for real message text so a
+  // subject-only summary never gets cached against this thread state.
+  const contextReady = Boolean(museFast?.context?.messages.length);
 
   const readDismissals = useCallback(
     () => parseSummaryDismissals(window.localStorage.getItem(SUMMARY_DISMISSALS_KEY)),
+    [],
+  );
+
+  const readMuseCache = useCallback(
+    () => parseMuseSummaryCache(window.localStorage.getItem(MUSE_SUMMARY_CACHE_KEY)),
     [],
   );
 
@@ -82,8 +120,72 @@ export function useThreadSummary(conversationID: string, threadKey: string, noRe
   const effectiveState: SummaryState =
     seenRef.current === conversationID ? state : initialSummaryState;
 
+  const generateMuse = useCallback(async (force = false) => {
+    if (!museMode || !gmailThreadID) return;
+    const api = desktopAPI();
+    if (!api?.musePost || !api.museResult) return;
+    if (!force && museInFlightRef.current === threadKey) return;
+    museInFlightRef.current = threadKey;
+    dispatch({ type: "generate-start" });
+    try {
+      const context = contextRef.current;
+      const posted = await api.musePost({
+        jobsUrl: muse.jobsUrl,
+        key: muse.key,
+        kind: "muse-summary",
+        threadId: gmailThreadID,
+        prompt: museSummaryPrompt(context),
+        ...(context ? { context } : {}),
+      });
+      if (!posted.ok || !posted.id) throw new Error(posted.error ?? "Could not reach Muse.");
+      const text = await waitForMuseDraft(
+        () => api.museResult!({ jobsUrl: muse.jobsUrl, key: muse.key, id: posted.id! }),
+        {
+          onPartial: (partial) => {
+            if (liveRef.current === conversationID) dispatch({ type: "partial", text: partial });
+          },
+        },
+      );
+      const generatedAt = Date.now();
+      try {
+        window.localStorage.setItem(
+          MUSE_SUMMARY_CACHE_KEY,
+          JSON.stringify(recordMuseSummary(readMuseCache(), conversationID, {
+            summary: text,
+            generatedAt,
+            lastMessageID,
+          })),
+        );
+      } catch {
+        // Cache is best-effort; the strip still shows the summary.
+      }
+      track("feature_used", { feature: "summary", result: "ok", source: force ? "refresh" : "auto" });
+      if (liveRef.current !== conversationID) return;
+      dispatch({
+        type: "generate",
+        outcome: { status: "ok", summary: text, generatedAt, cached: false },
+      });
+    } catch (error) {
+      if (liveRef.current !== conversationID) return;
+      console.warn("[z8l:summary] Muse summary failed; no peek strip", error);
+      dispatch({
+        type: "generate",
+        outcome: {
+          status: "error",
+          message: error instanceof Error ? error.message : "Muse summary failed.",
+        },
+      });
+    } finally {
+      if (museInFlightRef.current === threadKey) museInFlightRef.current = null;
+    }
+  }, [conversationID, gmailThreadID, lastMessageID, muse.jobsUrl, muse.key, museMode, readMuseCache, threadKey]);
+
   const generate = useCallback(async (force = false) => {
     if (!summariesEnabled) return;
+    if (museMode) {
+      await generateMuse(force);
+      return;
+    }
     const api = desktopAPI();
     if (!api?.summary) {
       console.warn("[z8l:summary] bridge missing; no peek strip");
@@ -114,12 +216,29 @@ export function useThreadSummary(conversationID: string, threadKey: string, noRe
         },
       });
     }
-  }, [conversationID, summariesEnabled]);
+  }, [conversationID, generateMuse, museMode, summariesEnabled]);
 
   // Probe the cache on open and when messages change; a miss generates
   // immediately (once per thread state), an empty probe shows nothing.
+  // Muse mode: the local cache answers synchronously (instant peek, no
+  // network); a stale entry shows at once while precompute refreshes it.
   useEffect(() => {
     if (!summariesEnabled || effectiveState.dismissed) return;
+    if (museMode) {
+      const entry = readMuseCache()[conversationID];
+      if (entry) {
+        dispatch({
+          type: "probe",
+          outcome: { status: "ok", summary: entry.summary, generatedAt: entry.generatedAt, cached: true },
+        });
+        if (entry.lastMessageID === lastMessageID) return;
+      }
+      if (contextReady && attemptedRef.current !== threadKey) {
+        attemptedRef.current = threadKey;
+        void generate();
+      }
+      return;
+    }
     let cancelled = false;
     void (async () => {
       const api = desktopAPI();
@@ -141,7 +260,7 @@ export function useThreadSummary(conversationID: string, threadKey: string, noRe
     };
     // effectiveState.dismissed re-runs this when undismissed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationID, threadKey, generate, effectiveState.dismissed, summariesEnabled]);
+  }, [conversationID, threadKey, generate, effectiveState.dismissed, summariesEnabled, museMode, lastMessageID, readMuseCache, contextReady]);
 
   const dismiss = useCallback(() => {
     const next = recordSummaryDismissal(readDismissals(), conversationID, lastMessageID);
@@ -154,8 +273,8 @@ export function useThreadSummary(conversationID: string, threadKey: string, noRe
   }, [conversationID, lastMessageID, readDismissals]);
 
   // Refresh must regenerate, not re-serve the cache: force bypasses the
-  // matching cache row in the main process, so the model actually reruns
-  // and the loading state is visible while it does.
+  // matching cache row, so the model actually reruns and the loading
+  // state is visible while it does.
   const refresh = useCallback(() => {
     attemptedRef.current = threadKey;
     void generate(true);
@@ -163,6 +282,7 @@ export function useThreadSummary(conversationID: string, threadKey: string, noRe
 
   return {
     enabled: summariesEnabled,
+    museMode,
     state: effectiveState,
     refresh,
     dismiss,
@@ -330,10 +450,21 @@ export function SummaryPeek({ summary }: { summary: ThreadSummary }) {
         }
       }}
     >
-      <AppleIntelligenceIcon
-        size={14}
-        className={loading ? "summary-peek-mark is-loading" : "summary-peek-mark"}
-      />
+      {summary.museMode ? (
+        <img
+          src={museIcon}
+          alt=""
+          width={14}
+          height={14}
+          draggable={false}
+          className={loading ? "summary-peek-mark is-loading" : "summary-peek-mark"}
+        />
+      ) : (
+        <AppleIntelligenceIcon
+          size={14}
+          className={loading ? "summary-peek-mark is-loading" : "summary-peek-mark"}
+        />
+      )}
       {loading && !previous ? (
         <>
           <span className="sr-only" role="status">
@@ -351,7 +482,7 @@ export function SummaryPeek({ summary }: { summary: ThreadSummary }) {
           {text}
         </p>
       )}
-      <span className="summary-peek-tag">on-device</span>
+      <span className="summary-peek-tag">{summary.museMode ? "Muse" : "on-device"}</span>
       <span className="summary-peek-actions">
         <button
           type="button"

@@ -21,7 +21,12 @@ import {
 import { AppleIntelligenceIcon } from "./AppleIntelligenceIcon";
 import museIcon from "../assets/muse.svg";
 import { museReady, useIntegrations } from "../integrations";
-import { MUSE_DRAFT_CHIPS, museComposerPrompt, waitForMuseDraft } from "../museComposerDraft";
+import {
+  MUSE_DRAFT_CHIPS,
+  museComposerPrompt,
+  waitForMuseDraft,
+  type MuseThreadContext,
+} from "../museComposerDraft";
 import { useComposerDictation } from "../composerDictation";
 import { track } from "../analytics";
 import { dictationEnterShouldSend } from "../dictationAudio";
@@ -48,6 +53,7 @@ import {
   expandSnippet,
   getSlashSnippets,
   quoteAsHtml,
+  caretTextOffset,
   rangeFromTextOffsets,
   slashMenuItems,
   slashQueryAtCaret,
@@ -497,6 +503,7 @@ export function Composer({
   queueing = false,
   draftSaveKey,
   museThreadId,
+  museContext,
 }: {
   placeholder: string;
   value: string;
@@ -557,6 +564,8 @@ export function Composer({
   draftSaveKey?: string;
   /** Gmail thread id; enables the Muse draft button when Muse is set up. */
   museThreadId?: string;
+  /** Cached thread context shipped with a draft job (opt-in toggle only). */
+  museContext?: MuseThreadContext | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const pointerFocus = useRef(false);
@@ -619,7 +628,9 @@ export function Composer({
   const [museBusy, setMuseBusy] = useState(false);
   const [museError, setMuseError] = useState<string | null>(null);
   const museRunRef = useRef(0);
-  const showMuseDraft = Boolean(museThreadId) && museReady(muse);
+  // Opt-in only: Muse summaries & replies is off by default, and thread
+  // context leaves the Mac only when the user turned it on.
+  const showMuseDraft = Boolean(museThreadId) && museReady(muse) && muse.summariesReplies;
   const showGoHighLevel = gohighlevel.configured;
   const showHubSpot = hubspotAddressConfigured(hubspot.bccAddress) || hubspot.apiConfigured;
   const hubspotEmails = uniquedEmails([
@@ -1316,38 +1327,74 @@ export function Composer({
     return true;
   };
 
-  /** Ask Muse for a draft; insert the returned text at the caret. Never sends. */
+  /**
+   * Ask Muse for a draft; stream partials in at the caret, replacing the
+   * previous chunk as cumulative text grows. The inserted text stays
+   * ordinary editable composer text — if the user edits it mid-stream,
+   * their edit wins and streaming stops touching it. Never sends.
+   */
   const runMuseDraft = async (promptText: string) => {
     const api = desktopAPI();
-    if (!api?.musePost || !api.museResult || !museThreadId || museBusy) return;
+    if (!api?.musePost || !api.museResult || !museThreadId || museBusy || !muse.summariesReplies) return;
     captureSelection();
     const run = ++museRunRef.current;
     setMuseBusy(true);
     setMuseError(null);
+    // Anchor in text-node offset space (newlines from insertText become
+    // block breaks, not text), verified before every replace.
+    let anchor: number | null = null;
+    let inserted = "";
+    let userTookOver = false;
+    const flat = (text: string) => text.replace(/\n/g, "");
+    const applyChunk = (chunk: string) => {
+      if (userTookOver || run !== museRunRef.current) return;
+      const root = ref.current;
+      if (!root) return;
+      if (anchor === null) {
+        root.focus();
+        restoreSelection();
+        const selection = window.getSelection();
+        if (!selection?.rangeCount || !root.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+          placeCaretAtEnd(root);
+        }
+        const range = window.getSelection()!.getRangeAt(0);
+        anchor = caretTextOffset(root, range.startContainer, range.startOffset);
+      }
+      const current = (root.textContent ?? "").slice(anchor, anchor + flat(inserted).length);
+      if (current !== flat(inserted)) {
+        // Edited (or moved) under us: leave their text alone for good.
+        userTookOver = true;
+        return;
+      }
+      const range = rangeFromTextOffsets(root, anchor, anchor + flat(inserted).length);
+      if (!range) {
+        userTookOver = true;
+        return;
+      }
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      document.execCommand("insertText", false, chunk);
+      inserted = chunk;
+      emitHtmlChange();
+      syncFormatStateNow();
+    };
     try {
       const posted = await api.musePost({
         jobsUrl: muse.jobsUrl,
         key: muse.key,
         kind: "composer-draft",
         threadId: museThreadId,
-        prompt: museComposerPrompt(promptText, editorPlainText(value)),
+        prompt: museComposerPrompt(promptText, editorPlainText(value), museContext),
+        ...(museContext ? { context: museContext } : {}),
       });
       if (!posted.ok || !posted.id) throw new Error(posted.error ?? "Could not reach Muse.");
-      const text = await waitForMuseDraft(() =>
-        api.museResult!({ jobsUrl: muse.jobsUrl, key: muse.key, id: posted.id! }),
+      const text = await waitForMuseDraft(
+        () => api.museResult!({ jobsUrl: muse.jobsUrl, key: muse.key, id: posted.id! }),
+        { onPartial: applyChunk },
       );
       if (run !== museRunRef.current) return;
-      const root = ref.current;
-      if (!root) return;
-      root.focus();
-      restoreSelection();
-      const selection = window.getSelection();
-      if (!selection?.rangeCount || !root.contains(selection.getRangeAt(0).commonAncestorContainer)) {
-        placeCaretAtEnd(root);
-      }
-      document.execCommand("insertText", false, text);
-      emitHtmlChange();
-      syncFormatStateNow();
+      applyChunk(text);
       setMuseOpen(false);
       setMusePrompt("");
     } catch (error) {
@@ -3174,7 +3221,7 @@ export function Composer({
                 {museBusy ? "Drafting…" : "Draft"}
               </button>
             </div>
-            {museBusy ? <p className="composer-muse-note">Muse is drafting — text lands at your caret. Nothing is sent.</p> : null}
+            {museBusy ? <p className="composer-muse-note">Muse is drafting — text streams in at your caret and stays editable. Nothing is sent.</p> : null}
             {museError ? <p className="composer-muse-error" role="alert">{museError}</p> : null}
           </div>
         ) : null}

@@ -541,6 +541,7 @@ export function macPluginsToCanonical(snapshot: LocalSnapshot, extras: PluginExt
       enabled: extras.enabled?.muse ?? museEnabled,
       settings: {
         watchUrl: extras.museWatchUrl ?? asString(muse.watchUrl),
+        summariesReplies: muse.summariesReplies === true,
         jobsUrl: extras.museJobsUrl ?? asString(muse.jobsUrl),
         ackUrl: extras.museAckUrl ?? asString(muse.ackUrl),
         handoff: museEnabled,
@@ -618,7 +619,7 @@ export function canonicalPluginToMac(row: PluginConfigRow, snapshot: LocalSnapsh
       value: JSON.stringify({
         ...integrations,
         grokBot: { ...grok, enabled: row.enabled, postUrl, key: "" },
-        muse: integrations.muse ?? { enabled: false, watchUrl: "", jobsUrl: "", ackUrl: "", key: "" },
+        muse: integrations.muse ?? { enabled: false, summariesReplies: false, watchUrl: "", jobsUrl: "", ackUrl: "", key: "" },
       }),
     }];
   }
@@ -636,6 +637,7 @@ export function canonicalPluginToMac(row: PluginConfigRow, snapshot: LocalSnapsh
           watchUrl: asString(settings.watchUrl) || asString(muse.watchUrl),
           jobsUrl: asString(settings.jobsUrl) || asString(muse.jobsUrl),
           ackUrl: asString(settings.ackUrl) || asString(muse.ackUrl),
+          summariesReplies: typeof settings.summariesReplies === "boolean" ? settings.summariesReplies : muse.summariesReplies === true,
           key: "",
         },
       }),

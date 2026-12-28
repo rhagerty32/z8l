@@ -21,7 +21,7 @@ Nothing in this folder creates anything by itself. `supabase link`, `db push`, `
 | `functions/notification-dismiss` | `{ email, threadId, unreadCount? }` broadcasts `notification-dismiss` on the same private `gmail:<id>` channel and sends a silent APNs push to that mailbox's iOS tokens. |
 | `functions/gmail-register` | The app sends its Google token. The function verifies it with Google (tokeninfo for an access token, JWKS for an ID token), requires it was issued to one of **our** OAuth client ids and the email is verified, then returns `{channel, topic, jwt, expiresAt, watchTopic}`. |
 | `functions/typing-join` | The app sends its Google token and the open thread's Message-IDs. Returns a one-hour JWT that can send and receive typing broadcasts on the opaque rooms for those ids. |
-| `functions/muse-inbox` | z8l opens an inbox with the user's Google token, then POSTs jobs. Muse polls `GET /watch/<token>` for a count, then reads and acks jobs with the inbox key. |
+| `functions/muse-inbox` | z8l opens an inbox with the user's Google token, then POSTs jobs. Muse polls `GET /watch/<token>` for a count, then reads and acks jobs with the inbox key. Fast summary/reply jobs (opt-in) carry cached thread context and stream partial results back. |
 | `functions/_shared` | The logic both functions use, plus the tests (`relay.test.ts`, `node:test`, Google and Supabase mocked). |
 | `migrations/20261128000000_gmail_push_channels.sql` | The RLS policy on `realtime.messages` that decides who may join which channel. |
 | `config.toml` | `verify_jwt = false` for both functions (neither takes a Supabase JWT; each verifies a Google token itself). |
@@ -219,7 +219,11 @@ supabase functions deploy linear-oauth --no-verify-jwt
 supabase functions deploy scheduled-mail --no-verify-jwt
 ```
 
-Muse needs the job inbox. The app opens it with the signed-in Google token. Muse polls the watch URL. Mail bodies stay on the Mac; the inbox stores a Gmail thread id and a prompt.
+Muse needs the job inbox. The app opens it with the signed-in Google token. Muse polls the watch URL. By default mail bodies stay on the Mac; the inbox stores only a Gmail thread id and a prompt.
+
+**Fast summaries & replies (opt-in, off by default).** When the user turns on Settings → Plugins → Muse → "Muse summaries & replies", z8l precomputes a summary on thread open and enables composer drafts. Those jobs (`kind: "muse-summary"` / `"composer-draft"`) include a bounded `context` payload — subject, participants, latest messages truncated, existing summary — so Muse answers from the payload instead of reading Gmail first. Context is stripped from plain jobs and capped server-side. A pending `muse-summary` job for a thread is reused instead of duplicated.
+
+Helper protocol for fast jobs (also in the in-app setup message): return only the reply/summary text, short and concise by default, target ~5s. Stream cumulative chunks with `POST /result` `{ "id": "<job id>", "partial_text": "<cumulative text so far>", "status": "streaming" }` (same inbox key) — a partial does **not** ack the job; z8l polls `GET /result/<id>` every 500ms and inserts partials progressively at the caret / into the summary peek. Finish with `POST /result` `{ "id": "<job id>", "text": "<final text>" }`, which acks. Never send mail or save a Gmail draft for these jobs. The helper's watch poll is the latency floor: poll the watch URL every ~5s (not 30s) or the 5s target is unreachable no matter how fast z8l polls results.
 
 ```bash
 supabase db push

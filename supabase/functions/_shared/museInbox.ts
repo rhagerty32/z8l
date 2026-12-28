@@ -5,7 +5,20 @@ import { jsonResponse } from "./register.ts";
 export const MUSE_PROMPT_MAX = 8_000;
 export const MUSE_PENDING_MAX = 50;
 export const MUSE_RESULT_MAX = 20_000;
-export type MuseJobKind = "job" | "composer-draft";
+export const MUSE_CONTEXT_MAX = 12_000;
+export type MuseJobKind = "job" | "composer-draft" | "muse-summary";
+
+/**
+ * Cached thread context for fast (opt-in) summary/reply jobs, so Muse can
+ * answer from the payload instead of reading Gmail first. Only present when
+ * the user turned Muse summaries & replies on in z8l.
+ */
+export type MuseThreadContext = {
+  subject: string;
+  participants: string[];
+  messages: { from: string; sentAt?: string; text: string }[];
+  summary?: string;
+};
 export const MUSE_TEST_PROMPT =
   "This is a test from z8l, not a real email. There is no thread to open. Please reply to me that it worked.";
 
@@ -28,6 +41,9 @@ export type MuseJobRow = {
   prompt: string;
   test: boolean;
   kind: MuseJobKind;
+  context: MuseThreadContext | null;
+  /** Cumulative streamed text so far; final text lands in resultText. */
+  partialText: string | null;
   resultText: string | null;
   createdAt: string;
 };
@@ -39,8 +55,13 @@ export type MuseStore = {
   upsertInbox(row: { googleSub: string; email: string; keyHash: string; watchHash: string }): Promise<MuseInboxRow>;
   pendingCount(inboxId: string): Promise<number>;
   latestPendingSeq(inboxId: string): Promise<number>;
-  insertJob(inboxId: string, job: { threadId: string; prompt: string; test: boolean; kind: MuseJobKind }): Promise<MuseJobRow>;
+  insertJob(
+    inboxId: string,
+    job: { threadId: string; prompt: string; test: boolean; kind: MuseJobKind; context?: MuseThreadContext | null },
+  ): Promise<MuseJobRow>;
   getJob(inboxId: string, id: string): Promise<MuseJobRow | null>;
+  /** Store a cumulative partial chunk. Does not ack the job. */
+  setPartial(inboxId: string, id: string, partialText: string): Promise<boolean>;
   setResult(inboxId: string, id: string, text: string): Promise<boolean>;
   listPending(inboxId: string): Promise<MuseJobRow[]>;
   ack(inboxId: string, ids: string[]): Promise<number>;
@@ -190,6 +211,40 @@ async function watchInbox(rawToken: string, store: MuseStore): Promise<Response>
   return museJson(200, { unread, cursor, has_unread: unread > 0 });
 }
 
+/** Bound and shape-check client-supplied thread context; junk drops to null. */
+export function sanitizeMuseContext(raw: unknown): MuseThreadContext | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const value = raw as Record<string, unknown>;
+  const str = (input: unknown, max: number) =>
+    typeof input === "string" ? input.trim().slice(0, max) : "";
+  const participants = Array.isArray(value.participants)
+    ? value.participants.filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim().slice(0, 200)).filter(Boolean).slice(0, 12)
+    : [];
+  const messages = Array.isArray(value.messages)
+    ? value.messages
+        .filter((item): item is Record<string, unknown> =>
+          Boolean(item) && typeof item === "object" && !Array.isArray(item))
+        .slice(-6)
+        .map((item) => ({
+          from: str(item.from, 200),
+          ...(str(item.sentAt, 64) ? { sentAt: str(item.sentAt, 64) } : {}),
+          text: str(item.text, 1_200),
+        }))
+        .filter((item) => item.text)
+    : [];
+  const summary = str(value.summary, 600);
+  const context: MuseThreadContext = {
+    subject: str(value.subject, 300),
+    participants,
+    messages,
+    ...(summary ? { summary } : {}),
+  };
+  if (!context.subject && messages.length === 0) return null;
+  if (JSON.stringify(context).length > MUSE_CONTEXT_MAX) return null;
+  return context;
+}
+
 async function postJob(request: Request, store: MuseStore): Promise<Response> {
   const inbox = await inboxForKey(store, request);
   const pending = await store.pendingCount(inbox.id);
@@ -205,8 +260,25 @@ async function postJob(request: Request, store: MuseStore): Promise<Response> {
   if (!THREAD_ID.test(threadId)) throw new RelayError(400, "thread id is missing");
   if (!prompt) throw new RelayError(400, "prompt is missing");
   if (prompt.length > MUSE_PROMPT_MAX) throw new RelayError(400, "prompt is too long");
-  const kind: MuseJobKind = body.kind === "composer-draft" ? "composer-draft" : "job";
-  const job = await store.insertJob(inbox.id, { threadId, prompt, test: false, kind });
+  const kind: MuseJobKind =
+    body.kind === "composer-draft" ? "composer-draft"
+    : body.kind === "muse-summary" ? "muse-summary"
+    : "job";
+  // Context only rides fast jobs; a plain job stays thread-id + prompt.
+  const context = kind === "job" ? null : sanitizeMuseContext(body.context);
+  if (kind === "muse-summary") {
+    // Precompute fires on every thread open; reuse a pending summary job
+    // for the same thread instead of queueing duplicates.
+    const pending = await store.listPending(inbox.id);
+    const existing = pending.find(
+      (job) =>
+        job.kind === "muse-summary" &&
+        job.threadId === threadId &&
+        JSON.stringify(job.context) === JSON.stringify(context),
+    );
+    if (existing) return museJson(200, { ok: true, id: existing.id, deduped: true });
+  }
+  const job = await store.insertJob(inbox.id, { threadId, prompt, test: false, kind, context });
   return museJson(200, { ok: true, id: job.id });
 }
 
@@ -221,6 +293,7 @@ async function listJobs(request: Request, store: MuseStore): Promise<Response> {
       prompt: job.prompt,
       test: job.test,
       kind: job.kind,
+      ...(job.context ? { context: job.context } : {}),
       createdAt: job.createdAt,
     })),
   });
@@ -240,13 +313,25 @@ async function postResult(request: Request, store: MuseStore): Promise<Response>
   const inbox = await inboxForKey(store, request);
   const body = await readJson(request);
   const id = typeof body.id === "string" ? body.id.trim() : "";
-  const text = typeof body.text === "string" ? body.text.trim() : "";
   if (!JOB_ID.test(id)) throw new RelayError(400, "job id is missing");
+  // Chunked partial streaming: cumulative partial_text + status streaming.
+  // A partial never acks; only the final { text } post does.
+  const partialRaw = typeof body.partial_text === "string" ? body.partial_text
+    : typeof body.partialText === "string" ? body.partialText : "";
+  if (body.status === "streaming" || partialRaw) {
+    const partial = partialRaw.trim();
+    if (!partial) throw new RelayError(400, "partial text is missing");
+    if (partial.length > MUSE_RESULT_MAX) throw new RelayError(400, "partial text is too long");
+    const saved = await store.setPartial(inbox.id, id, partial);
+    if (!saved) throw new RelayError(404, "job not found");
+    return museJson(200, { ok: true, status: "streaming" });
+  }
+  const text = typeof body.text === "string" ? body.text.trim() : "";
   if (!text) throw new RelayError(400, "result text is missing");
   if (text.length > MUSE_RESULT_MAX) throw new RelayError(400, "result text is too long");
   const saved = await store.setResult(inbox.id, id, text);
   if (!saved) throw new RelayError(404, "job not found");
-  return museJson(200, { ok: true });
+  return museJson(200, { ok: true, status: "done" });
 }
 
 async function getResult(rawId: string, request: Request, store: MuseStore): Promise<Response> {
@@ -255,7 +340,11 @@ async function getResult(rawId: string, request: Request, store: MuseStore): Pro
   if (!JOB_ID.test(id)) throw new RelayError(400, "job id is missing");
   const job = await store.getJob(inbox.id, id);
   if (!job) throw new RelayError(404, "job not found");
-  return museJson(200, job.resultText ? { status: "done", text: job.resultText } : { status: "pending" });
+  if (job.resultText) return museJson(200, { status: "done", text: job.resultText });
+  if (job.partialText) {
+    return museJson(200, { status: "streaming", partial_text: job.partialText, partialText: job.partialText });
+  }
+  return museJson(200, { status: "pending" });
 }
 
 type InboxRecord = MuseInboxRow;
@@ -305,6 +394,8 @@ export function memoryMuseStore(): MuseStore & { jobs: JobRecord[] } {
         prompt: job.prompt,
         test: job.test,
         kind: job.kind,
+        context: job.context ?? null,
+        partialText: null,
         resultText: null,
         createdAt: new Date().toISOString(),
         acked: false,
@@ -317,6 +408,12 @@ export function memoryMuseStore(): MuseStore & { jobs: JobRecord[] } {
     },
     async getJob(inboxId, id) {
       return jobs.find((job) => job.inboxId === inboxId && job.id === id) ?? null;
+    },
+    async setPartial(inboxId, id, partialText) {
+      const job = jobs.find((item) => item.inboxId === inboxId && item.id === id);
+      if (!job || job.acked) return false;
+      job.partialText = partialText;
+      return true;
     },
     async setResult(inboxId, id, text) {
       const job = jobs.find((item) => item.inboxId === inboxId && item.id === id);
@@ -352,6 +449,8 @@ type RestJob = {
   prompt: string;
   is_test: boolean;
   kind?: string | null;
+  context?: unknown;
+  partial_text?: string | null;
   result_text?: string | null;
   created_at: string;
 };
@@ -367,7 +466,10 @@ function asJob(row: RestJob): MuseJobRow {
     threadId: row.thread_id,
     prompt: row.prompt,
     test: row.is_test,
-    kind: row.kind === "composer-draft" ? "composer-draft" : "job",
+    kind: row.kind === "composer-draft" ? "composer-draft"
+      : row.kind === "muse-summary" ? "muse-summary" : "job",
+    context: sanitizeMuseContext(row.context),
+    partialText: row.partial_text ?? null,
     resultText: row.result_text ?? null,
     createdAt: row.created_at,
   };
@@ -446,6 +548,7 @@ export function restMuseStore(supabaseUrl: string, serviceKey: string): MuseStor
           prompt: job.prompt,
           is_test: job.test,
           kind: job.kind,
+          context: job.context ?? null,
         }),
       });
       const rows = (await response.json()) as RestJob[];
@@ -454,16 +557,28 @@ export function restMuseStore(supabaseUrl: string, serviceKey: string): MuseStor
     },
     async listPending(inboxId) {
       const response = await rest(
-        `muse_jobs?inbox_id=eq.${encodeURIComponent(inboxId)}&acked_at=is.null&select=id,seq,thread_id,prompt,is_test,kind,result_text,created_at&order=seq.asc`,
+        `muse_jobs?inbox_id=eq.${encodeURIComponent(inboxId)}&acked_at=is.null&select=id,seq,thread_id,prompt,is_test,kind,context,partial_text,result_text,created_at&order=seq.asc`,
       );
       return ((await response.json()) as RestJob[]).map(asJob);
     },
     async getJob(inboxId, id) {
       const response = await rest(
-        `muse_jobs?inbox_id=eq.${encodeURIComponent(inboxId)}&id=eq.${encodeURIComponent(id)}&select=id,seq,thread_id,prompt,is_test,kind,result_text,created_at&limit=1`,
+        `muse_jobs?inbox_id=eq.${encodeURIComponent(inboxId)}&id=eq.${encodeURIComponent(id)}&select=id,seq,thread_id,prompt,is_test,kind,context,partial_text,result_text,created_at&limit=1`,
       );
       const rows = (await response.json()) as RestJob[];
       return rows[0] ? asJob(rows[0]) : null;
+    },
+    async setPartial(inboxId, id, partialText) {
+      const response = await rest(
+        `muse_jobs?inbox_id=eq.${encodeURIComponent(inboxId)}&id=eq.${encodeURIComponent(id)}&acked_at=is.null`,
+        {
+          method: "PATCH",
+          headers: { Prefer: "return=representation" },
+          body: JSON.stringify({ partial_text: partialText, partial_at: new Date().toISOString() }),
+        },
+      );
+      const rows = (await response.json()) as unknown[];
+      return rows.length > 0;
     },
     async setResult(inboxId, id, text) {
       const now = new Date().toISOString();

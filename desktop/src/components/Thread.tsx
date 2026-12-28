@@ -12,6 +12,7 @@ import { getLinear, useLinear } from "../linearStore";
 import { UnsubscribeBar } from "./UnsubscribeBar";
 import { SummaryPeek, useThreadSummary } from "./ThreadSummary";
 import { summaryPeekCover } from "../threadSummary";
+import { buildMuseThreadContext } from "../museComposerDraft";
 import { PreviewDockContext, type PreviewDock } from "../previewDock";
 import { appleIntelligenceOnThread } from "../appleIntelligencePrefs";
 import { CopyLinkItems } from "./CopyLinkItems";
@@ -662,11 +663,40 @@ export function Thread({
     "replySuggestions",
     { noReply: noReplyThread },
   );
+  // Cached context for opt-in Muse summaries/replies: subject,
+  // participants, latest messages truncated. Built from what the thread
+  // already has, so a fast job never waits on a Gmail read. Only shipped
+  // when the Muse summaries & replies toggle is on (gated in the hook /
+  // composer); building it locally sends nothing.
+  const museContext = useMemo(
+    () =>
+      buildMuseThreadContext({
+        subject: conversation.subject,
+        participants: conversation.participantEmails,
+        messages: messages
+          .filter((message) => !message.isDraft)
+          .map((message) => ({
+            from: message.fromName ? `${message.fromName} <${message.from}>` : message.from,
+            sentAt: message.sentAt,
+            text: message.body,
+          })),
+      }),
+    [conversation.subject, conversation.participantEmails, messages],
+  );
   const threadSummary = useThreadSummary(
     conversation.id,
     `${messages.length}:${messages[messages.length - 1]?.id ?? ""}`,
     noReplyThread,
+    { gmailThreadID: conversation.gmailThreadID, context: museContext },
   );
+  const museComposerContext = useMemo(() => {
+    const view = threadSummary.state.view;
+    const summary =
+      view.phase === "ready" ? view.content.summary
+      : view.phase === "loading" ? view.previous?.summary
+      : undefined;
+    return summary ? { ...museContext, summary } : museContext;
+  }, [museContext, threadSummary.state.view]);
   const draftHasText = useReplyDraftHasText(conversation.id);
   const typers = useThreadTypers(conversation, messages);
   const typingKeys = useMemo(
@@ -2448,6 +2478,7 @@ export function Thread({
       <ReplyComposer
         conversationId={composerID}
         museThreadId={conversation.gmailThreadID}
+        museContext={museComposerContext}
         placeholder={forwardPanel ? "Add a message" : replyPlaceholder(others)}
         sendWithoutBody={Boolean(forwardPanel && !forwardChild)}
         onSend={(followUp) => {

@@ -111,3 +111,13 @@ test("summaries off (toggle or no-reply) reserves no peek cover even with a read
   assert.equal(summaryPeekCover(false, false, 1), 0);
   assert.equal(summaryPeekCover(false, false, 2), 0);
 });
+
+test("streamed partials show in the peek as they grow; dismissed stays hidden", () => {
+  const partial = reduceSummary(initialSummaryState, { type: "partial", text: "Waiting on Dean" });
+  assert.equal(partial.view.phase, "ready");
+  assert.equal(partial.view.phase === "ready" && partial.view.content.summary, "Waiting on Dean");
+  assert.equal(summaryPeekVisible(partial), true);
+  const dismissed = reduceSummary(partial, { type: "dismiss" });
+  const after = reduceSummary(dismissed, { type: "partial", text: "Waiting on Dean to sign." });
+  assert.equal(summaryPeekVisible(after), false);
+});

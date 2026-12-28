@@ -1,5 +1,14 @@
 export type MuseConfig = {
   enabled: boolean;
+  /**
+   * Opt-in, off by default: Muse summaries & replies. On, z8l precomputes
+   * a summary when a thread opens and enables composer drafts, shipping
+   * cached thread context (subject, participants, latest messages
+   * truncated, existing summary) with each job so Muse can answer fast
+   * without reading Gmail. Off, no thread context leaves the Mac and the
+   * on-device summary peek / no Muse composer button is what you get.
+   */
+  summariesReplies: boolean;
   watchUrl: string;
   jobsUrl: string;
   ackUrl: string;
@@ -45,6 +54,7 @@ export function migrateMuseConfig(raw: unknown): MuseConfig {
   const muse = (raw && typeof raw === "object" ? raw : {}) as Partial<MuseConfig>;
   return {
     enabled: muse.enabled === true,
+    summariesReplies: muse.summariesReplies === true,
     watchUrl: asString(muse.watchUrl).trim(),
     jobsUrl: asString(muse.jobsUrl).trim(),
     ackUrl: asString(muse.ackUrl).trim(),
@@ -70,10 +80,11 @@ export function museSetupMessage(config: MuseConfig): string {
     "",
     "Store the key in your Secure Credentials Store. Do not put the key in the hook script.",
     "Create a custom connector that can GET the jobs URL and POST the ack URL with Authorization Bearer and that key.",
-    "Create a hook that GETs the watch URL every 30 seconds. The watch URL needs no key. Stay silent when unread is 0. Wake only when has_unread is true.",
+    "Create a hook that GETs the watch URL every 5 seconds (fast summaries/replies target ~5s total, so a slower watch poll is the latency floor). The watch URL needs no key. Stay silent when unread is 0. Wake only when has_unread is true.",
     "When a job arrives, GET the jobs, open that Gmail thread, and do what the prompt says. Bring the result back to me in this chat. If the prompt asks for a reply, save a Gmail draft. Never send it. Then POST the job ids to the ack URL.",
     "If a job has test true, do not open Gmail. Reply to me that it worked, then ack the job.",
-    "If a job has kind composer-draft, return ONLY the reply text: POST {\"id\": \"<job id>\", \"text\": \"<reply text>\"} to the result URL (jobs URL with /jobs replaced by /result) with the same key. That inserts it into my composer and acks the job. Never send mail.",
+    "Fast jobs (kind composer-draft or muse-summary) are opt-in summaries/replies. The job payload includes cached thread context (subject, participants, latest messages truncated, existing summary) — answer from that context and do not read Gmail unless it is clearly insufficient. Default replies are short and concise; target about 5 seconds total.",
+    "For a fast job return ONLY the reply/summary text, streamed: as soon as you have a first chunk POST {\"id\": \"<job id>\", \"partial_text\": \"<cumulative text so far>\", \"status\": \"streaming\"} to the result URL (jobs URL with /jobs replaced by /result) with the same key, repeating with the full cumulative text each chunk. A partial does not ack the job; z8l polls every 500ms and inserts partials progressively. Finish with POST {\"id\": \"<job id>\", \"text\": \"<final text>\"} to the same URL — that acks the job. Never send mail, never save a Gmail draft for these.",
     "",
     "After the hook is on, tell me it is ready.",
   ].join("\n");

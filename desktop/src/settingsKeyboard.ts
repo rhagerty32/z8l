@@ -156,7 +156,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "review", label: "Notify me on Send early votes", keywords: "vote notification" },
   { section: "review", label: "Quiet hours", keywords: "window weekdays timezone send" },
   { section: "integrations", label: "Grok Bot", keywords: "integrations grok summarize" },
-  { section: "integrations", label: "Muse", keywords: "integrations muse summarize cmd shift m" },
+  { section: "integrations", label: "Muse", keywords: "integrations muse summarize summaries replies draft composer fast streaming cmd shift m" },
   { section: "integrations", label: "HubSpot", keywords: "integrations crm" },
   { section: "integrations", label: "Slack", keywords: "integrations slack channel" },
   { section: "integrations", label: "Linear", keywords: "integrations linear issue attach create team default" },

@@ -16,12 +16,22 @@ export type MuseOpenResult = {
   error?: string;
 };
 
+/** Cached thread context for fast jobs; validated/capped server-side too. */
+export type MuseThreadContextPayload = {
+  subject: string;
+  participants: string[];
+  messages: { from: string; sentAt?: string; text: string }[];
+  summary?: string;
+};
+
 export type MusePostPayload = {
   jobsUrl: string;
   key: string;
-  kind?: "send" | "test" | "composer-draft";
+  kind?: "send" | "test" | "composer-draft" | "muse-summary";
   threadId?: string;
   prompt?: string;
+  /** Only for composer-draft / muse-summary, and only when the user opted in. */
+  context?: MuseThreadContextPayload;
 };
 
 export type MusePostResult = {
@@ -118,7 +128,14 @@ export async function postMuseJob(payload: MusePostPayload, fetchImpl: FetchLike
     const prompt = typeof payload.prompt === "string" ? payload.prompt.trim() : "";
     if (!prompt) return { ok: false, failure: "invalid", error: "Write a prompt, or pick an option." };
     if (prompt.length > MAX_PROMPT) return { ok: false, failure: "invalid", error: "Prompt is too long." };
-    body = payload.kind === "composer-draft" ? { threadId, prompt, kind: "composer-draft" } : { threadId, prompt };
+    if (payload.kind === "composer-draft" || payload.kind === "muse-summary") {
+      body = { threadId, prompt, kind: payload.kind };
+      if (payload.context && JSON.stringify(payload.context).length <= 12_000) {
+        body.context = payload.context;
+      }
+    } else {
+      body = { threadId, prompt };
+    }
   }
 
   const controller = new AbortController();
@@ -150,8 +167,9 @@ export async function postMuseJob(payload: MusePostPayload, fetchImpl: FetchLike
 export type MuseResultPayload = { jobsUrl: string; key: string; id: string };
 export type MuseResultResult = {
   ok: boolean;
-  status?: "pending" | "done";
+  status?: "pending" | "streaming" | "done";
   text?: string;
+  partialText?: string;
   error?: string;
   failure?: MusePostResult["failure"];
 };
@@ -178,10 +196,19 @@ export async function pollMuseResult(
       signal: controller.signal,
       redirect: "error",
     });
-    const data = (await response.json().catch(() => null)) as { status?: string; text?: string } | null;
+    const data = (await response.json().catch(() => null)) as
+      | { status?: string; text?: string; partial_text?: string; partialText?: string }
+      | null;
     if (!response.ok) return { ok: false, ...failureFor(response.status) };
     if (data?.status === "done" && typeof data.text === "string") {
       return { ok: true, status: "done", text: data.text };
+    }
+    const partialText =
+      typeof data?.partial_text === "string" ? data.partial_text
+      : typeof data?.partialText === "string" ? data.partialText
+      : undefined;
+    if (data?.status === "streaming" && partialText) {
+      return { ok: true, status: "streaming", partialText };
     }
     return { ok: true, status: "pending" };
   } catch (error) {

@@ -102,7 +102,7 @@ People land in Inbox, newsletters in Feed, receipts in Paper Trail. Sorting runs
 | **Copy links** | ⇧⌘C copies a link to the focused thread or message |
 | **Compose** | Slash commands, snippets, signatures, rich text and spellcheck |
 | **Grok Bot** | Send a thread to your own bot webhook |
-| **Muse** | Drop a thread in an inbox. Muse picks it up from a watch URL |
+| **Muse** | Drop a thread in an inbox. Muse picks it up from a watch URL. Opt-in Muse summaries & replies (off by default) precompute thread summaries and stream short composer drafts from cached thread context |
 | **TickTick** | Make a TickTick task from a thread |
 | **Typing** | “Is typing” in a thread, over the same relay as instant mail |
 | **Looks** | Light, dark or system, 8 sidebar themes, accent colors, a Dock unread badge |

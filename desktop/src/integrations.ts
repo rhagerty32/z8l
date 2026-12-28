@@ -42,6 +42,7 @@ const DEFAULTS: Integrations = {
   grokAuthFailure: null,
   muse: {
     enabled: false,
+    summariesReplies: false,
     watchUrl: "",
     jobsUrl: "",
     ackUrl: "",

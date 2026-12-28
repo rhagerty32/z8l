@@ -11,6 +11,7 @@ export type MessageFace = {
   messageCount: number;
   attachmentCount: number;
   lastFrom: string;
+  lastFromName?: string;
   hasDraft: boolean;
   hasScheduled: boolean;
   scheduledAt?: string;
@@ -78,6 +79,7 @@ export function messageFace(messages: readonly Message[], subject = ""): Message
     messageCount: messages.length,
     attachmentCount,
     lastFrom: last?.from ?? "",
+    lastFromName: last?.fromName?.trim() || undefined,
     hasDraft,
     hasScheduled,
     scheduledAt,
@@ -107,11 +109,14 @@ export function withMessageFace<T extends Conversation>(conversation: T, message
   const invite = carriedInvite(conversation.invite, face.invite);
   // A snippet sync must not wipe a count that was built from the full mail.
   const esign = face.esign ?? (messages.some((message) => message.isPartial) ? conversation.esign : undefined);
+  const lastFromName =
+    face.lastFromName ?? (messages.some((message) => message.isPartial) ? conversation.lastFromName : undefined);
   if (
     (conversation.preview ?? "") === face.preview &&
     conversation.messageCount === face.messageCount &&
     conversation.attachmentCount === face.attachmentCount &&
     (conversation.lastFrom ?? "") === face.lastFrom &&
+    (conversation.lastFromName ?? "") === (lastFromName ?? "") &&
     Boolean(conversation.hasDraft) === face.hasDraft &&
     Boolean(conversation.hasScheduled) === face.hasScheduled &&
     (conversation.scheduledAt ?? "") === (face.scheduledAt ?? "") &&
@@ -128,6 +133,7 @@ export function withMessageFace<T extends Conversation>(conversation: T, message
     messageCount: face.messageCount,
     attachmentCount: face.attachmentCount,
     lastFrom: face.lastFrom,
+    lastFromName,
     hasDraft: face.hasDraft || undefined,
     hasScheduled: face.hasScheduled || undefined,
     scheduledAt: face.scheduledAt,

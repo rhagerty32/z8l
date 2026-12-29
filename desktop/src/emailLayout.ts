@@ -152,7 +152,7 @@ function detectRichLayout(html: string, hints?: RichLayoutHints): boolean {
   ).length;
   const mso = /<!--\s*\[if\s+(?:mso|IE)/i.test(source);
 
-  const images = [...root.querySelectorAll("img")];
+  const images = contentImages(root);
   const remoteImages = images.filter((img) => isRemoteContentImage(img)).length;
   const logoHero = hasLogoHero(images);
   // A designed poster is real HTML even when the from-address looks like a person.
@@ -303,6 +303,25 @@ function isMjmlTemplate(source: string, presentationTables: number, nestedDepth:
   return nestedDepth >= 2 || presentationTables >= 2;
 }
 
+/** Images in a Gmail/Outlook card are contact chrome, not a marketing poster. */
+function contentImages(root: Element): Element[] {
+  return [...root.querySelectorAll("img")].filter((img) => !isInsideSignature(img));
+}
+
+function isInsideSignature(el: Element): boolean {
+  let node: Element | null = el;
+  while (node) {
+    const id = (node.id ?? "").toLowerCase();
+    const cls = (node.getAttribute("class") ?? "").toLowerCase();
+    const smart = (node.getAttribute("data-smartmail") ?? "").toLowerCase();
+    if (smart === "gmail_signature") return true;
+    if (id === "signature" || /(^|[_-])signature$/.test(id)) return true;
+    if (/\b(gmail_signature|moz-signature|apple-mail-signature|hs_signature)\b/.test(cls)) return true;
+    node = node.parentElement;
+  }
+  return false;
+}
+
 /** Logo plus hero, or a stack of tracked images. A presentation table alone is layout, not a poster. */
 function isPosterLayout(_root: Element, images: Element[]): boolean {
   if (hasPosterLogoHero(images)) return true;
@@ -319,8 +338,8 @@ function isTrackedImageLink(img: Element): boolean {
 }
 
 function hasPosterLogoHero(images: Element[]): boolean {
-  let logo = false;
-  let hero = false;
+  let logo: Element | null = null;
+  let hero: Element | null = null;
   for (const img of images) {
     if (!isRemoteContentImage(img)) continue;
     const src = img.getAttribute("src") ?? "";
@@ -330,10 +349,11 @@ function hasPosterLogoHero(images: Element[]): boolean {
     const named = /logo|brand|wordmark|lockup/i.test(`${src} ${alt}`);
     const bar = width !== null && height !== null && height <= 96 && width >= 140 && width > height * 1.4;
     const heroSize = (width !== null && width >= 360) || (height !== null && height >= 160 && !(bar));
-    if (named || bar) logo = true;
-    if (heroSize && !bar) hero = true;
+    if ((named || bar) && !logo) logo = img;
+    // A square signature logo is not also the hero. A poster has two images.
+    if (heroSize && !bar && img !== logo) hero = img;
   }
-  return logo && hero;
+  return Boolean(logo && hero);
 }
 
 function isRemoteContentImage(img: Element): boolean {

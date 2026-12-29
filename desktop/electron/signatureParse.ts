@@ -62,7 +62,14 @@ export function promoteAltText(html: string): string {
   return html.replace(/<img\b([^>]*)>/gi, (_tag, attrs: string) => {
     const alt = /alt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
     const text = (alt?.[1] ?? alt?.[2] ?? alt?.[3] ?? "").trim();
-    if (text.length < 2 || /^image\d|^logo$|^icon$|^signature$/i.test(text) || ICON_ALTS.test(text)) return " ";
+    if (
+      text.length < 2 ||
+      /^image\d|^logo$|^icon$|^signature$/i.test(text) ||
+      ICON_ALTS.test(text) ||
+      isGeneratedImageAlt(text)
+    ) {
+      return " ";
+    }
     return ` ${text} `;
   });
 }
@@ -222,10 +229,24 @@ export function peelPlainSignature(
   const body = joinBody(posted.head.slice(0, start).join("\n").trim(), posted.trailer);
   const signature = posted.head.slice(start).join("\n").trim();
   if (!signature) return { body: text.trim(), signature: "" };
-  if (body.trim().length < MIN_VISIBLE && signature.split("\n").some((line) => looksLikeSentence(line.trim()) && !isInlineCard(line, senderName))) {
+  const scored = signatureScore(signature, senderName, senderEmail);
+  if (
+    body.trim().length < MIN_VISIBLE &&
+    !scored.pass &&
+    signature.split("\n").some((line) => {
+      const trimmed = line.trim();
+      return (
+        looksLikeSentence(trimmed) &&
+        !isInlineCard(trimmed, senderName) &&
+        !isSignatureFooter(trimmed) &&
+        !isBoilerplate(trimmed) &&
+        !isImageJunk(trimmed)
+      );
+    })
+  ) {
     return { body: text.trim(), signature: "" };
   }
-  if (!signatureScore(signature, senderName, senderEmail).pass) return { body: text.trim(), signature: "" };
+  if (!scored.pass) return { body: text.trim(), signature: "" };
   return { body, signature };
 }
 
@@ -509,7 +530,10 @@ function includeLeadingSignOff(html: string, marker: number): number {
   if (openTagHasParagraphMargin(open)) return marker;
   const between = htmlToPlain(before.slice(tag, start)).trim();
   const cut = between ? start : tag;
-  if (plainLength(html.slice(0, cut)) < MIN_VISIBLE) return marker;
+  const leftover = htmlToPlain(html.slice(0, cut)).replace(/\s+/g, " ").trim();
+  if (!leftover) return marker;
+  // A short code or "Yes" is still the message. A leftover closing is not.
+  if (leftover.length < MIN_VISIBLE && (isClosing(leftover) || /^--\s*$/.test(leftover))) return marker;
   return cut;
 }
 
@@ -518,10 +542,9 @@ function tableCut(html: string, hints: PeelHints): { visible: string; signature:
   let match: RegExpExecArray | null;
   while ((match = re.exec(html))) {
     const block = match[0];
-    if (!/mailto:|tel:/i.test(block)) continue;
     const text = htmlToPlain(block);
     if (tableLooksLikeMessage(text) || tableLooksLikeDialIn(text)) continue;
-    if (!signatureScore(text, hints.senderName ?? "", hints.senderEmail ?? "").pass) continue;
+    if (!tableLooksLikeContactCard(block, text, hints)) continue;
     const start = match.index;
     // A title or a hidden preheader is not the message. A layout table that follows only those stays in the body.
     if (plainLength(messageBeforeTable(html.slice(0, start))) < MIN_VISIBLE) continue;
@@ -530,9 +553,17 @@ function tableCut(html: string, hints: PeelHints): { visible: string; signature:
     if (plainLength(rest) >= MIN_VISIBLE && !restIsSignatureTail(rest)) {
       return { visible: `${html.slice(0, start)}${rest}`, signature: block };
     }
-    return { visible: html.slice(0, start), signature: html.slice(start) };
+    const cut = includeLeadingSignOff(html, start);
+    return { visible: html.slice(0, cut), signature: html.slice(cut) };
   }
   return null;
+}
+
+/** Outlook cards often use a website href and plain-text phones instead of mailto/tel. */
+function tableLooksLikeContactCard(block: string, text: string, hints: PeelHints): boolean {
+  if (!signatureScore(text, hints.senderName ?? "", hints.senderEmail ?? "").pass) return false;
+  if (/mailto:|tel:/i.test(block)) return true;
+  return /https?:\/\/|www\./i.test(block) || isPhone(text);
 }
 
 function isSignatureClass(token: string): boolean {
@@ -568,6 +599,9 @@ function restIsSignatureTail(html: string): boolean {
       isSignatureFooter(line) ||
       isJunkTail(line) ||
       isTicketFooter(line) ||
+      isLocationList(line) ||
+      isImageJunk(line) ||
+      isOfficeLabel(line) ||
       /^--\s*$/.test(line) ||
       line.length < 3,
   );
@@ -1107,9 +1141,14 @@ function isCredentialLine(line: string): boolean {
   return /\b(crest|ccsk|certified|pecp|pecpcro)\b/i.test(line) || /\b(inc|llc|ltd|corp|company)\.?$/i.test(line.trim());
 }
 
+function isGeneratedImageAlt(text: string): boolean {
+  return /automatically generated|ai-generated content/i.test(text);
+}
+
 function isImageJunk(line: string): boolean {
   const trimmed = line.trim();
-  return /^description\b/i.test(trimmed) || /^logo,/i.test(trimmed) || /^image$/i.test(trimmed);
+  if (/^description\b/i.test(trimmed) || /^logo,/i.test(trimmed) || /^image$/i.test(trimmed)) return true;
+  return isGeneratedImageAlt(trimmed);
 }
 
 function isLinkRow(line: string): boolean {

@@ -136,3 +136,29 @@ test("an Outlook Word xmlns on a designed notice is not compose chrome", () => {
     true,
   );
 });
+
+test("a Gmail reply with a signature logo stays a chat bubble", () => {
+  const html = [
+    "<div dir=\"auto\">Yes, if Alex can double check. Tandem is pre capture.</div>",
+    "<div dir=\"auto\"><br></div>",
+    '<div data-smartmail="gmail_signature">',
+    '<div><a href="https://meetings.example.test/alex">Book Meeting w/Alex</a></div>',
+    '<img src="https://cdn.example.test/Email%20Signature%20Assets/Long%20Logo%20Dark.png" width="200" height="200">',
+    "Alex Rivera, CPP PECP",
+    "<div>Example Parking | VP of Sales</div>",
+    '<div>(m) 555-010-0260</div>',
+    '<img src="https://cdn.example.test/badge.jpg">',
+    "</div>",
+    '<div class="gmail_quote">',
+    '<div class="gmail_attr">On Sun, Dec 20, 2026, 13:17 Sam Ortiz wrote:</div>',
+    '<blockquote class="gmail_quote">I think that\'s pretty solid.</blockquote>',
+    "</div>",
+  ].join("");
+  assert.equal(
+    isRichLayoutEmail(html, {
+      subject: "Scope and pricing – Internal Review",
+      from: "alex@exampleparking.test",
+    }),
+    false,
+  );
+});

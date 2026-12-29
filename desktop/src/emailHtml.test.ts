@@ -815,6 +815,43 @@ test("a designed account notice with a footer unsubscribe stays a rich HTML card
   assert.doesNotMatch(bubble, /\u034F/);
 });
 
+test("a Gmail reply with a signature logo stays a chat bubble, not a designed card", () => {
+  const html = [
+    "<div dir=\"auto\">Yes, if Alex can double check. Tandem is pre capture.</div>",
+    "<div dir=\"auto\"><br></div>",
+    "<div dir=\"auto\">Booth is post capture</div>",
+    '<div data-smartmail="gmail_signature">',
+    '<div><a href="https://meetings.example.test/alex">Book Meeting w/Alex</a></div>',
+    '<img src="https://cdn.example.test/Email%20Signature%20Assets/Long%20Logo%20Dark.png" width="200" height="200">',
+    "Alex Rivera, CPP PECP",
+    "<div>Example Parking | VP of Sales<div>(m) 555-010-0260</div>",
+    '<div>(e) <a href="mailto:alex@exampleparking.test">alex@exampleparking.test</a></div></div>',
+    '<img src="https://cdn.example.test/badge.jpg">',
+    "</div>",
+    '<div class="gmail_quote gmail_quote_container">',
+    '<div class="gmail_attr">On Sun, Dec 20, 2026, 13:17 Sam Ortiz &lt;<a href="mailto:sam@exampleparking.test">sam@exampleparking.test</a>&gt; wrote:<br></div>',
+    '<blockquote class="gmail_quote">I think that\'s pretty solid.</blockquote>',
+    "</div>",
+  ].join("");
+  const message = {
+    id: "gmail-sig-reply",
+    from: "alex@exampleparking.test",
+    fromName: "Alex Rivera",
+    body: "Yes, if Alex can double check. Tandem is pre capture.\n\nBooth is post capture",
+    htmlBody: html,
+    rawHtmlBody: html,
+  } as Message;
+  const subject = "Scope and pricing – Internal Review";
+  assert.equal(isRichLayoutEmail(html, { subject, plainBody: message.body, from: message.from }), false);
+  assert.equal(messageUsesRichPreview(message, subject), false);
+  const bubble = messageBubbleHtml(message, { hideSignature: true, senderName: "Alex Rivera", knownSignature: "Thanks,\nAlex" });
+  assert.match(bubble, /Tandem is pre capture/);
+  assert.match(bubble, /Booth is post capture/);
+  assert.doesNotMatch(bubble, /Book Meeting/);
+  assert.doesNotMatch(bubble, /<img/i);
+  assert.doesNotMatch(bubble, /pretty solid/);
+});
+
 test("plain shared text drops the signature and the extra outlook breaks", () => {
   const plain = messageBubblePlain(
     {

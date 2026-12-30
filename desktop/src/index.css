@@ -29488,19 +29488,18 @@ button.pks-disclosure:focus-visible,
   }
 }
 
+/* Waiting on the AI draft: "Reply to …" sits static and normal. No pulse, no
+   fade. The only motion is the arrival blur-fade (.is-outgoing / wipe). */
 .composer-ai-ph.is-pending .composer-ai-ph-sharp {
   -webkit-mask-image: none;
   mask-image: none;
-  animation: composer-ai-ph-pending 1.2s ease infinite;
+  animation: none;
+  opacity: 1;
+  filter: none;
 }
 
 .composer-ai-ph.is-pending .composer-ai-ph-blur {
   display: none;
-}
-
-@keyframes composer-ai-ph-pending {
-  0%, 100% { opacity: 0.45; }
-  50% { opacity: 1; }
 }
 
 .composer-status.is-failed {

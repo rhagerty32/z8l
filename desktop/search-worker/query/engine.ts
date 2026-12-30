@@ -150,12 +150,17 @@ export class QueryEngine {
     if (parsed.terms.length < 2 || parsed.filters.from.length) return;
     for (let i = 0; i < parsed.terms.length; i++) {
       const term = parsed.terms[i]!;
-      if (term.phrase || term.column || term.text.length < 3) continue;
+      // Only a capitalized name resolves to a person. A lowercase word is content, even when it
+      // happens to match a sender's name ("parking" must not become from:"Parking Services").
+      if (term.phrase || term.column || term.text.length < 3 || !/^[A-Z][a-z]+$/.test(term.text)) continue;
       try {
         const row = this.db
           .prepare(
             `SELECT from_addr, COUNT(*) AS c FROM docs
              WHERE source_type='email' AND from_addr <> ''
+               AND from_name LIKE '% %'
+               AND lower(from_name) NOT LIKE '%services%' AND lower(from_name) NOT LIKE '%support%'
+               AND lower(from_name) NOT LIKE '%team%' AND lower(from_name) NOT LIKE '%notifications%'
                AND (lower(from_name) LIKE ? OR lower(from_name) LIKE ?)
              GROUP BY from_addr ORDER BY c DESC LIMIT 1`,
           )

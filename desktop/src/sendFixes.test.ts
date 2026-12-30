@@ -186,7 +186,9 @@ test("queued send undo stays reachable from the toast and the sidebar", () => {
   const sidebar = readFileSync(new URL("./components/Sidebar.tsx", import.meta.url), "utf8");
   const undo = sliceFn(store, "function recordSendUndo(", "function recordScheduleUndo(");
   assert.match(undo, /silent: false/);
-  assert.match(undo, /ttlMs: SEND_UNDO_MS/);
+  // Toast lives for the remaining undo window (counted from the
+  // main-process deadline), never past the point unsend stops working.
+  assert.match(undo, /ttlMs: undoUntil \? Math\.max\(0, undoUntil - Date\.now\(\)\) : SEND_UNDO_MS/);
   assert.match(sidebar, /Unsend/);
   assert.match(sidebar, /unsend\(/);
 });

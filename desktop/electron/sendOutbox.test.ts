@@ -66,8 +66,9 @@ function harness(sendImpl?: (payload: SendMailPayload) => Promise<{ conversation
       if (!due) return;
       timers.delete(due[0]);
       due[1].fn();
-      await Promise.resolve();
-      await Promise.resolve();
+      // Let the whole async attempt chain settle, however many microtask
+      // hops the transport wrapper adds; two ticks was timing luck.
+      await new Promise((resolve) => setImmediate(resolve));
     }
   };
   return { outbox, sent, results, tick, stored: () => stored, seed: (records: QueuedSendRecord[]) => { stored = records; } };

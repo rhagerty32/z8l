@@ -4,6 +4,18 @@ import type { Attachment } from "./types";
 
 const GMAIL_ATTACHMENT_LIMIT = 25 * 1024 * 1024;
 
+/**
+ * Exactly-once claim for a send surface: the first submit claims the key,
+ * a double-click / double-submit while that send is still queueing or
+ * publishing is refused. The caller releases the key when the send
+ * settles (queued, published, or failed), so a deliberate retry works.
+ */
+export function claimSendOnce(claims: Set<string>, key: string): boolean {
+  if (claims.has(key)) return false;
+  claims.add(key);
+  return true;
+}
+
 /** Put the composer From alias on a send or schedule payload. */
 export function stampPreferredFrom<T extends { fromEmail?: string }>(
   payload: T,

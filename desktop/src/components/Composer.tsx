@@ -364,8 +364,17 @@ function normalizeHtml(html: string) {
   // sent mail carry the plain text only.
   const stripped = stripDictationHtml(html);
   const trimmed = stripped.trim();
-  if (!trimmed || trimmed === "<br>") return "";
+  if (trimmed === "<br>") return "";
+  // Whitespace the user typed (leading blank lines/spaces before any text)
+  // is content: what was typed is what arrives. Only a truly empty editor
+  // normalizes to "".
+  if (!trimmed && !hasOnlyTypedWhitespace(stripped)) return "";
   return stripped;
+}
+
+/** Editor HTML that is nothing but typed whitespace: breaks/spaces, no markup. */
+function hasOnlyTypedWhitespace(html: string): boolean {
+  return html.length > 0 && /^(\s|&nbsp;)+$/.test(html);
 }
 
 /** Headings, quotes, and code keep the browser's Enter so a new block can start. Lists are handled first. */
@@ -1352,7 +1361,7 @@ function ComposerView({
     const plainLocked =
       paintLocked.current && !wantedPaint.color && !wantedPaint.background && !wantedPaint.code;
     if (flagsEqual(wanted, actual) && !paintDiffers && !sticky && !plainLocked) return false;
-    if (isEmptyHtml(root.innerHTML)) {
+    if (isEmptyHtml(root.innerHTML) && !hasOnlyTypedWhitespace(root.innerHTML)) {
       root.innerHTML = "";
       placeCaretAtStart(root);
     }
@@ -2806,7 +2815,11 @@ function ComposerView({
               if (
                 root &&
                 !(root.textContent ?? "").replace(/\u00a0/g, " ").trim() &&
-                !root.querySelector("img")
+                !root.querySelector("img") &&
+                // Typed leading blank lines/spaces are content, not the
+                // browser's placeholder markup; clearing them here ate the
+                // first Enters in an empty composer.
+                !hasOnlyTypedWhitespace(root.innerHTML)
               ) {
                 root.innerHTML = "";
                 if (!paintLocked.current) {

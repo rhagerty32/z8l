@@ -1272,24 +1272,40 @@ export class MailDatabase {
     return out;
   }
 
+  /**
+   * Action-queue rows are the send/label/mutation outboxes: the durable
+   * record a queued send, its `sending` marker, and an unsend all rely on.
+   * The mailbox cache runs WAL + synchronous=NORMAL (a lost tail re-syncs
+   * from Gmail), but NORMAL only fsyncs at checkpoint, so a power loss
+   * could drop the last committed outbox transition — a lost enqueue loses
+   * mail the composer already cleared, a lost `sending` marker resends as
+   * a duplicate, a lost cancel resurrects an undone send. These writes are
+   * rare (a few per send), so pay FULL here and only here: fsync the WAL
+   * on commit, then restore NORMAL for cache traffic.
+   */
   replaceActionPayloads(bucket: string, rows: readonly unknown[]): void {
-    this.db.exec("BEGIN IMMEDIATE");
+    this.db.exec("PRAGMA synchronous = FULL");
     try {
-      this.db.prepare(`DELETE FROM action_queue WHERE bucket = ?`).run(bucket);
-      const insert = this.db.prepare(`INSERT INTO action_queue (bucket, id, seq, json) VALUES (?, ?, ?, ?)`);
-      rows.forEach((row, index) => {
-        const id =
-          row && typeof row === "object" && "id" in row && typeof (row as { id: unknown }).id === "string"
-            ? (row as { id: string }).id
-            : row && typeof row === "object" && "threadID" in row && "kind" in row
-              ? `${String((row as { threadID: unknown }).threadID)}:${String((row as { kind: unknown }).kind)}`
-              : `${bucket}-${index}`;
-        insert.run(bucket, id, index, JSON.stringify(row));
-      });
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        this.db.prepare(`DELETE FROM action_queue WHERE bucket = ?`).run(bucket);
+        const insert = this.db.prepare(`INSERT INTO action_queue (bucket, id, seq, json) VALUES (?, ?, ?, ?)`);
+        rows.forEach((row, index) => {
+          const id =
+            row && typeof row === "object" && "id" in row && typeof (row as { id: unknown }).id === "string"
+              ? (row as { id: string }).id
+              : row && typeof row === "object" && "threadID" in row && "kind" in row
+                ? `${String((row as { threadID: unknown }).threadID)}:${String((row as { kind: unknown }).kind)}`
+                : `${bucket}-${index}`;
+          insert.run(bucket, id, index, JSON.stringify(row));
+        });
+        this.db.exec("COMMIT");
+      } catch (error) {
+        this.db.exec("ROLLBACK");
+        throw error;
+      }
+    } finally {
+      this.db.exec("PRAGMA synchronous = NORMAL");
     }
   }
 

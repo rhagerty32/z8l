@@ -568,3 +568,27 @@ test("one changed row in a large mailbox is a one-row changeset", { skip: sqlite
     assert.equal(editWrite.changeset.messages[0]?.message.body, "edited");
   }
 });
+
+test("action-queue writes commit at synchronous=FULL and restore NORMAL", { skip: sqliteOk ? false : "node:sqlite is not in this Node" }, async () => {
+  const { MailDatabase } = await import("./mailDb.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "z8l-mail-full-"));
+  const db = MailDatabase.open(path.join(dir, "mail.sqlite"));
+  try {
+    const raw = (db as unknown as { db: { prepare(sql: string): { get(): Record<string, unknown> } } }).db;
+    const synchronous = () => Number(Object.values(raw.prepare("PRAGMA synchronous").get())[0]);
+    assert.equal(synchronous(), 1, "cache traffic runs NORMAL (1)");
+    db.replaceActionPayloads("send", [{ id: "m1", state: "sending" }]);
+    assert.deepEqual(db.loadActionPayloads("send"), [{ id: "m1", state: "sending" }]);
+    assert.equal(synchronous(), 1, "FULL is scoped to the action-queue commit");
+    // The FULL commit must be visible to a fresh connection (WAL tail synced).
+    const again = MailDatabase.open(path.join(dir, "mail.sqlite"));
+    try {
+      assert.deepEqual(again.loadActionPayloads("send"), [{ id: "m1", state: "sending" }]);
+    } finally {
+      again.close();
+    }
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

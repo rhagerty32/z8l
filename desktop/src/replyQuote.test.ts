@@ -271,3 +271,21 @@ function sliceFn(source: string, start: string, end: string): string {
   assert.ok(to > from, `missing ${end} after ${start}`);
   return source.slice(from, to);
 }
+
+test("reply bodies keep typed edge blank lines and gaps before the quote", () => {
+  const signed =
+    '<div dir="ltr"><div><br></div><div>Thanks!</div><div><br></div><div><br></div><div>More below</div><div><br></div></div>';
+  const bodies = outgoingReplyBodies({ signed, messages: [first], people });
+  // One typed trailing blank line + the quote junction's blank line = two
+  // blank lines before "On ...", matching the HTML (blank div + <br>).
+  assert.ok(bodies.text.startsWith("\nThanks!\n\n\nMore below\n\n\nOn "), bodies.text);
+  assert.ok(bodies.html?.startsWith(signed), "signed HTML is an exact prefix; quote appends after it");
+  assert.match(bodies.text, /> Can you review the lot plan\?/);
+});
+
+test("reply plain text keeps list markers and link URLs from the draft", () => {
+  const signed =
+    '<div dir="ltr"><div>Plan:</div><ul><li>one</li><li>two</li></ul><div>see <a href="https://example.com/p">the plan</a></div></div>';
+  const bodies = outgoingReplyBodies({ signed, messages: [], people });
+  assert.equal(bodies.text, "Plan:\n- one\n- two\nsee the plan (https://example.com/p)");
+});

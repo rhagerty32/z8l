@@ -17,7 +17,6 @@ import ticktickIcon from "../assets/ticktick.svg";
 import { desktopAPI } from "../desktopApi";
 import { InfoTip } from "./InfoTip";
 import { handleSwitchRowClick } from "./SettingsGeneral";
-import { SettingsPluginKeySync } from "./SettingsPluginKeySync";
 import { settingsFindId } from "../settingsKeyboard";
 import {
   hubspotAddressConfigured,
@@ -249,7 +248,6 @@ export function SettingsIntegrations() {
                 onOpen={() => setPage("gohighlevel")}
               />
             </div>
-            <SettingsPluginKeySync />
           </div>
         </>
       ) : (

@@ -140,7 +140,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "general", label: "Updates", keywords: "version build check github release" },
   { section: "compose", label: "Send shortcut", keywords: "modified send shift enter send archive unread todo mute pin done next review" },
   { section: "compose", label: "@ mentions", keywords: "mention cc remove deleted name" },
-  { section: "compose", label: "On-device AI", keywords: "ai apple intelligence summaries drafted replies draft on-device auto-fill autofill suggestions ghost tab dictation speech parakeet model download delete engine enhanced" },
+  { section: "labs", label: "On-device AI", keywords: "ai apple intelligence summaries drafted replies draft on-device auto-fill autofill suggestions ghost tab dictation speech parakeet model download delete engine enhanced" },
   { section: "compose", label: "Signature", keywords: "sign-off signoff template html" },
   { section: "compose", label: "Slash commands", keywords: "slash snippets built-in commands quote" },
   { section: "compose", label: "Built-in commands", keywords: "slash quote" },
@@ -190,7 +190,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "accounts", label: "Downloads", keywords: "download folder attachments save" },
   { section: "accounts", label: "Import/export settings", keywords: "import export reset default transfer backup z8l file preferences settings" },
   { section: "integrations", label: "GoHighLevel", keywords: "integrations gohighlevel ghl highlevel crm contacts private integration token location" },
-  { section: "integrations", label: "Sync plugin keys", keywords: "plugin keys sync recovery pairing qr iphone encryption e2ee ciphertext" },
+  { section: "labs", label: "Sync plugin keys", keywords: "plugin keys sync recovery pairing qr iphone encryption e2ee ciphertext" },
   { section: "devices", label: "Paired devices", keywords: "phone sync pair pairing qr iphone mobile transfer wifi lan unpair add a phone" },
   { section: "labs", label: "Larger search model", keywords: "labs experimental larger search model semantic bge download reindex" },
 ];

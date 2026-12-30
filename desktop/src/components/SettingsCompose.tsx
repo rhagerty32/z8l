@@ -4,7 +4,7 @@ import { MODIFIED_SEND_ACTIONS, patchAppPrefs, useAppPrefs } from "../appPrefs";
 import { settingsFindId } from "../settingsKeyboard";
 import type { AppState } from "../store";
 import { ReviewFieldMenu } from "./ReviewBar";
-import { AppleIntelligenceSetting, GeneralSection, ToggleRow } from "./SettingsGeneral";
+import { GeneralSection, ToggleRow } from "./SettingsGeneral";
 import { SettingsSignature } from "./SettingsSignature";
 import { SettingsSlash } from "./SettingsSlash";
 
@@ -119,7 +119,7 @@ export function SettingsCompose({ state }: { state: AppState }) {
       <header className="settings-header">
         <div>
           <h2>Compose</h2>
-          <p>Writing, sending, and on-device AI.</p>
+          <p>Writing and sending.</p>
         </div>
       </header>
       <div ref={bodyRef} className="settings-body settings-general-body">
@@ -154,7 +154,6 @@ export function SettingsCompose({ state }: { state: AppState }) {
           />
         </GeneralSection>
 
-        <AppleIntelligenceSetting />
 
         <GeneralSection kicker="Signature and snippets">
           <div className="general-mute-links">

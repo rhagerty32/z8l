@@ -41,7 +41,7 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsFindsMatching("unified inbox")[0]?.section, "sidebar");
   assert.equal(settingsFindsMatching("quiet")[0]?.label, "Quiet hours");
   assert.equal(settingsFindsMatching("teammates")[0]?.section, "reading");
-  assert.equal(settingsFindsMatching("apple intelligence")[0]?.section, "compose");
+  assert.equal(settingsFindsMatching("apple intelligence")[0]?.section, "labs");
   assert.equal(settingsFindsMatching("otp")[0]?.label, "Sign-in codes");
   assert.equal(settingsFindsMatching("attachment preview")[0]?.label, "Composer during preview");
   assert.equal(settingsFindsMatching("downloads")[0]?.section, "accounts");
@@ -51,7 +51,7 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsFindsMatching("github")[0]?.section, "general");
   assert.equal(settingsFindsMatching("updates")[0]?.label, "Updates");
   assert.equal(settingsFindsMatching("updates")[0]?.section, "general");
-  assert.equal(settingsFindsMatching("auto-fill")[0]?.section, "compose");
+  assert.equal(settingsFindsMatching("auto-fill")[0]?.section, "labs");
   assert.equal(settingsFindsMatching("auto-fill")[0]?.label, "On-device AI");
   assert.equal(settingsFindsMatching("dark mode")[0]?.label, "Color mode");
   assert.equal(settingsFindsMatching("signature")[0]?.section, "compose");
@@ -59,7 +59,7 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsFindsMatching("short")[0]?.section, "compose");
   assert.equal(settingsFindsMatching("integrations").length > 0, true);
   assert.equal(settingsFindsMatching("recovery")[0]?.label, "Sync plugin keys");
-  assert.equal(settingsFindsMatching("recovery")[0]?.section, "integrations");
+  assert.equal(settingsFindsMatching("recovery")[0]?.section, "labs");
   assert.equal(settingsFindsMatching("forwarding")[0]?.section, "filters");
   assert.equal(settingsFindsMatching("auto-forward")[0]?.section, "filters");
 });

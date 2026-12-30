@@ -100,7 +100,7 @@ test("off state shows the enable CTA and hides paired actions and Copy", () => {
   assert.match(html, /Sync plugin keys/);
   assert.match(html, /Only those devices can read them/);
   assert.match(html, />Turn on</);
-  assert.match(html, /Already on another device/);
+  assert.match(html, /Already set up on another device/);
   assert.doesNotMatch(html, /Pair iPhone/);
   assert.doesNotMatch(html, /Recovery key/);
   assert.doesNotMatch(html, />Copy</);
@@ -111,7 +111,7 @@ test("off state shows the enable CTA and hides paired actions and Copy", () => {
 
 test("recovery disclosure open shows the recovery field", () => {
   const html = render({ recoveryOpen: true });
-  assert.match(html, /Enter recovery key/);
+  assert.match(html, /Use recovery key/);
   assert.match(html, /Z8L1-/);
 });
 
@@ -124,7 +124,7 @@ test("paired state shows Pair iPhone and hides Copy until the recovery key is vi
   assert.match(html, /Pair iPhone/);
   assert.match(html, /Recovery key/);
   assert.match(html, />Reset</);
-  assert.match(html, /Pair iPhone shows a QR code/);
+  assert.match(html, /Show a QR code to scan/);
   assert.doesNotMatch(html, /aabbccdd/);
   assert.doesNotMatch(html, />Copy</);
   assert.doesNotMatch(html, />Turn on</);
@@ -136,9 +136,9 @@ test("visible recovery key shows the monospace code and an inline Copy button", 
     recovery: "Z8L1-TEST-KEY",
   });
   assert.match(html, /Z8L1-TEST-KEY/);
-  assert.match(html, /plugin-key-recovery-code/);
+  assert.match(html, /pks-recovery/);
   assert.match(html, />Copy</);
-  assert.match(html, /Hide recovery key/);
+  assert.match(html, />Hide</);
   assert.match(html, /aabbccdd/);
 });
 
@@ -165,7 +165,7 @@ test("reset asks for inline confirmation", () => {
     status: status({ paired: true, keyVersion: 1, fingerprint: "aabbccddeeff0011" }),
     resetConfirm: true,
   });
-  assert.match(html, /Other devices must pair again/);
+  assert.match(html, /Other devices will need to pair again/);
   assert.match(html, /Cancel/);
   assert.match(html, /Confirm reset sync key/);
 });
@@ -180,5 +180,5 @@ test("mismatch shows the recovery banner and form", () => {
     }),
   });
   assert.match(html, /This device has a different sync key/);
-  assert.match(html, /Enter recovery key/);
+  assert.match(html, /Use recovery key/);
 });

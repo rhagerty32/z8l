@@ -97,165 +97,168 @@ export function PluginKeySyncSection({
   }, [resetConfirm]);
 
   return (
-    <section className="plugin-settings-well plugin-key-sync" data-settings-find={settingsFindId("Sync plugin keys")}>
-      <div className="plugin-settings-section-head is-split">
-        <div>
-          <h3 className="plugin-settings-kicker">Sync plugin keys</h3>
-          <p className="plugin-settings-note">{view.note}</p>
+    <section className="pks" data-settings-find={settingsFindId("Sync plugin keys")}>
+      <div className="pks-head">
+        <div className="pks-head-copy">
+          <h3>Sync plugin keys</h3>
+          <p>{view.note}</p>
         </div>
-        <span className={`plugin-key-status is-${view.badgeTone}`}>{view.badge}</span>
+        <span className={`pks-status is-${view.badgeTone}`}>{view.badge}</span>
       </div>
 
       {view.banner ? (
-        <p
-          className={view.banner.tone === "danger" ? "status-callout is-danger" : "status-callout"}
-          role="alert"
-        >
+        <p className={view.banner.tone === "danger" ? "pks-banner is-danger" : "pks-banner"} role="alert">
           {view.banner.message}
         </p>
       ) : null}
-
       {error ? (
-        <p className="status-callout is-danger" role="alert">
+        <p className="pks-banner is-danger" role="alert">
           {error}
         </p>
       ) : null}
 
-      {view.showEnable ? (
-        <div className="plugin-key-actions">
-          <button className="primary-chip plugin-key-primary" type="button" disabled={busy} onClick={onEnable}>
-            {busy ? "Turning on…" : "Turn on"}
-          </button>
-        </div>
-      ) : null}
+      <div className="pks-group">
+        {view.showEnable ? (
+          <div className="pks-row">
+            <div className="pks-row-copy">
+              <strong>Sync across devices</strong>
+              <span>Encrypted end to end. Only your devices can read your keys.</span>
+            </div>
+            <button className="pks-primary" type="button" disabled={busy} onClick={onEnable}>
+              {busy ? "Turning on…" : "Turn on"}
+            </button>
+          </div>
+        ) : null}
 
-      {view.showRecoveryDisclosure ? (
-        <button
-          className="plugin-key-disclosure"
-          type="button"
-          aria-expanded={recoveryOpen}
-          onClick={onToggleRecovery}
-        >
-          {recoveryOpen ? <ChevronDown size={14} strokeWidth={1.75} aria-hidden /> : <ChevronRight size={14} strokeWidth={1.75} aria-hidden />}
-          Already on another device? Enter the recovery key
-        </button>
-      ) : null}
+        {view.showPairedActions ? (
+          <>
+            <div className="pks-row">
+              <div className="pks-row-copy">
+                <strong>Pair iPhone</strong>
+                <span>Show a QR code to scan with z8l on your phone.</span>
+              </div>
+              <button className="pks-primary" type="button" disabled={busy} onClick={onPair}>
+                {qr ? "Show again" : "Pair"}
+              </button>
+            </div>
+            <div className="pks-row">
+              <div className="pks-row-copy">
+                <strong>Recovery key</strong>
+                <span>Use this to set up sync on a new Mac.</span>
+              </div>
+              <button
+                className="pks-button"
+                type="button"
+                disabled={busy}
+                onClick={recovery ? onHideRecovery : onShowRecovery}
+              >
+                {recovery ? "Hide" : "Show"}
+              </button>
+            </div>
+            <div className="pks-row">
+              <div className="pks-row-copy">
+                <strong>Reset sync</strong>
+                <span>Remove synced keys from the cloud. This Mac keeps its keys.</span>
+              </div>
+              <button
+                className="pks-button is-danger"
+                type="button"
+                disabled={busy || resetConfirm}
+                onClick={onAskReset}
+              >
+                Reset
+              </button>
+            </div>
+          </>
+        ) : null}
+
+        {view.showRecoveryDisclosure ? (
+          <button
+            className="pks-row pks-disclosure"
+            type="button"
+            aria-expanded={recoveryOpen}
+            onClick={onToggleRecovery}
+          >
+            <span className="pks-row-copy">
+              <strong>Already set up on another device?</strong>
+              <span>Enter the recovery key from that device.</span>
+            </span>
+            {recoveryOpen ? (
+              <ChevronDown size={15} strokeWidth={1.75} aria-hidden />
+            ) : (
+              <ChevronRight size={15} strokeWidth={1.75} aria-hidden />
+            )}
+          </button>
+        ) : null}
+      </div>
 
       {view.showRecoveryForm ? (
         <form
-          className="plugin-key-recovery-form"
+          className="pks-recovery-form"
           onSubmit={(event) => {
             event.preventDefault();
             onEnterRecovery();
           }}
         >
-          <label className="plugin-field">
-            <span>Recovery key</span>
-            <span className="general-settings-note" style={{ fontWeight: 400 }}>
-              Copy this from a device that already has sync on
-            </span>
-            <div className="settings-field-row">
-              <input
-                className="settings-text-input"
-                value={entry}
-                onChange={(event) => onEntryChange(event.target.value)}
-                placeholder="Z8L1-…"
-                spellCheck={false}
-                autoComplete="off"
-                aria-label="Recovery key"
-                aria-invalid={Boolean(error)}
-              />
-              <button className={entry.trim() ? "primary-chip" : "settings-save"} type="submit" disabled={busy || !entry.trim()}>
-                Enter recovery key
-              </button>
-            </div>
-          </label>
+          <input
+            className="pks-input"
+            value={entry}
+            onChange={(event) => onEntryChange(event.target.value)}
+            placeholder="Recovery key · Z8L1-…"
+            spellCheck={false}
+            autoComplete="off"
+            aria-label="Recovery key"
+            aria-invalid={Boolean(error)}
+          />
+          <button className="pks-primary" type="submit" disabled={busy || !entry.trim()}>
+            Use recovery key
+          </button>
         </form>
       ) : null}
 
-      {view.showPairedActions ? (
-        <div className="plugin-key-actions">
-          <button className="primary-chip plugin-key-primary" type="button" disabled={busy} onClick={onPair}>
-            Pair iPhone
-          </button>
-          {recovery ? (
-            <button className="settings-save" type="button" disabled={busy} onClick={onHideRecovery}>
-              Hide recovery key
-            </button>
-          ) : (
-            <button className="settings-save" type="button" disabled={busy} onClick={onShowRecovery}>
-              Recovery key
-            </button>
-          )}
-          {resetConfirm ? null : (
-            <button className="plugin-key-reset-link" type="button" disabled={busy} onClick={onAskReset}>
-              Reset
-            </button>
-          )}
-        </div>
-      ) : null}
-
-      {view.showPairedActions && !qr && !recovery && !resetConfirm ? (
-        <p className="plugin-settings-note">
-          Pair iPhone shows a QR code. Use the recovery key on a new Mac.
-        </p>
-      ) : null}
-
       {view.showPairedActions && qr ? (
-        <div className="plugin-key-qr-panel" ref={qrRef}>
-          <div className="plugin-key-qr-card">
+        <div className="pks-qr" ref={qrRef}>
+          <div className="pks-qr-card">
             <QrCode payload={qr} />
           </div>
-          <div className="plugin-key-qr-side">
-            <p className="plugin-settings-note">
-              Scan this with z8l on your iPhone. Anyone who sees the code can read your plugin keys.
-            </p>
-            <div className="plugin-key-actions">
-              <button className="settings-save" type="button" onClick={onPair}>
-                Show again
-              </button>
-              <button className="settings-save plugin-key-qr-close" type="button" onClick={onCloseQr}>
-                <X size={14} strokeWidth={1.75} aria-hidden />
-                Close
-              </button>
-            </div>
-          </div>
+          <p>Scan with z8l on your iPhone. Anyone who sees this code can read your plugin keys.</p>
+          <button className="pks-button" type="button" onClick={onCloseQr}>
+            <X size={14} strokeWidth={1.75} aria-hidden />
+            Close
+          </button>
         </div>
       ) : null}
 
       {view.showPairedActions && recovery ? (
-        <div className="plugin-key-recovery-block">
-          <code className="plugin-key-recovery-code">{recovery}</code>
-          <button
-            className={copied === "copied" ? "settings-save is-copied" : "settings-save"}
-            type="button"
-            onClick={onCopyRecovery}
-          >
-            {copied === "copied" ? <Check size={14} strokeWidth={2.4} aria-hidden /> : <Copy size={14} strokeWidth={2} aria-hidden />}
-            {copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy"}
-          </button>
-          <p className="plugin-settings-note">
-            Save this in a password manager. Do not email or chat it.
-          </p>
-          {view.fingerprint ? (
-            <p className="plugin-key-fingerprint">
-              Key ID <span>{view.fingerprint}</span>
-            </p>
-          ) : null}
+        <div className="pks-recovery">
+          <code>{recovery}</code>
+          <div className="pks-recovery-foot">
+            <span>Save it in a password manager. Don’t email or chat it.{view.fingerprint ? <> Key ID <code className="pks-fingerprint">{view.fingerprint}</code></> : null}</span>
+            <button
+              className={copied === "copied" ? "pks-button is-copied" : "pks-button"}
+              type="button"
+              onClick={onCopyRecovery}
+            >
+              {copied === "copied" ? (
+                <Check size={14} strokeWidth={2.4} aria-hidden />
+              ) : (
+                <Copy size={14} strokeWidth={2} aria-hidden />
+              )}
+              {copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy"}
+            </button>
+          </div>
         </div>
       ) : null}
 
       {resetConfirm ? (
-        <div className="plugin-key-reset-confirm" ref={resetRef} role="group" aria-label="Confirm reset sync key">
-          <p className="plugin-settings-note">
-            This removes synced keys from the cloud. This Mac keeps its keys. Other devices must pair again.
-          </p>
-          <div className="plugin-key-actions">
-            <button className="settings-save" type="button" disabled={busy} onClick={onCancelReset}>
+        <div className="pks-reset" ref={resetRef} role="group" aria-label="Confirm reset sync key">
+          <p>Other devices will need to pair again. This can’t be undone.</p>
+          <div className="pks-reset-actions">
+            <button className="pks-button" type="button" disabled={busy} onClick={onCancelReset}>
               Cancel
             </button>
-            <button className="settings-save plugin-key-reset is-confirm" type="button" disabled={busy} onClick={onReset}>
-              {busy ? "Resetting…" : "Reset"}
+            <button className="pks-button is-danger-solid" type="button" disabled={busy} onClick={onReset}>
+              {busy ? "Resetting…" : "Reset sync"}
             </button>
           </div>
         </div>

@@ -204,6 +204,10 @@ import type { FetchAttachmentPayload, GmailDraftSave, ScheduleMailPayload, SendM
 
 const APP_NAME = "z8l";
 app.setName(APP_NAME);
+// Chromium's default HTTP cache grows to ~1.2GB on a real mailbox (remote
+// images/fonts). It is pure cache — Gmail is the source of truth — so cap it
+// well below the default. Must be set before the session starts.
+app.commandLine.appendSwitch("disk-cache-size", String(512 * 1024 * 1024));
 // One UI process per userData directory. Dev and installed builds share
 // the hardcoded userData path, so two UI copies would share mail.sqlite,
 // tokens, and both outboxes: duplicate queued sends and diff-baseline

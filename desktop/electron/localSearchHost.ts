@@ -435,12 +435,16 @@ export function startLocalSearch(input: LocalSearchDeps): void {
     }, MAILBOX_DEBOUNCE_MS);
   });
   setInterval(() => void pump?.pollHistory(), HISTORY_POLL_MS).unref();
-  // The tooltip's "of N" is the mailbox on disk. Sync keeps saving threads, so recount between pages.
+  // The tooltip's "of N" is the mailbox on disk. Mailbox changes recount via
+  // the debounced handler above; this 30s tick (which already wakes main for
+  // the account check) is the backstop. A dedicated 500ms COUNT(*) poll here
+  // cost two wakeups a second forever for a denominator that only moves when
+  // sync saves mail.
   setInterval(() => {
+    checkAccount();
     const total = countStoredThreads();
     if (total != null) pump?.noteLocalCount(total);
-  }, 500).unref();
-  setInterval(checkAccount, ACCOUNT_CHECK_MS).unref();
+  }, ACCOUNT_CHECK_MS).unref();
   app.on("before-quit", () => {
     stopping = true;
     stopChild();

@@ -19,11 +19,11 @@ export function PushHealthIndicator() {
     const off = api.onPushHealth?.((next) => {
       if (!canceled) setHealth(next);
     });
-    const timer = window.setInterval(read, 4_000);
+    // No poll: main broadcasts every material change (pushHealth monitor),
+    // and the initial read covers a window opened mid-outage.
     return () => {
       canceled = true;
       off?.();
-      window.clearInterval(timer);
     };
   }, []);
 

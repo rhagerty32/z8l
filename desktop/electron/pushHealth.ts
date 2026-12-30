@@ -64,7 +64,17 @@ export function createPushHealthMonitor(options: {
     detail,
   });
 
-  const emit = () => options.onChange?.(snapshot());
+  let lastEmitted = "";
+  const emit = () => {
+    // note() is called on a 2s health tick; broadcasting an unchanged snapshot
+    // wakes every renderer for nothing. Only material changes go out (the
+    // grace timer below still fires the visibility flip).
+    const snap = snapshot();
+    const key = `${snap.state}|${snap.visible}|${snap.unhealthySince}|${snap.detail ?? ""}`;
+    if (key === lastEmitted) return;
+    lastEmitted = key;
+    options.onChange?.(snap);
+  };
 
   const arm = () => {
     if (timer !== null) clearTimer(timer);

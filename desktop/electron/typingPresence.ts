@@ -102,6 +102,7 @@ export function createTypingPresence(deps: TypingDeps) {
   let snapshot: TypingSnapshot = { typers: [] };
   let pulseTimer: ReturnType<typeof setInterval> | null = null;
   let sweepTimer: ReturnType<typeof setInterval> | null = null;
+  let timersArmed = false;
   let lastLog = "";
   let joinWait: Promise<void> | null = null;
   let grantedRooms: Room[] = [];
@@ -370,6 +371,7 @@ export function createTypingPresence(deps: TypingDeps) {
       } while (queued);
     } finally {
       busy = false;
+      refreshTimers();
     }
   }
 
@@ -404,12 +406,14 @@ export function createTypingPresence(deps: TypingDeps) {
     }
     requestJoin(false);
     publish(false);
+    refreshTimers();
   }
 
   function forget(senderId: number): void {
     if (!views.delete(senderId)) return;
     requestJoin(false);
     publish(false);
+    refreshTimers();
   }
 
   function bind(next: RealtimeChannel | null): void {
@@ -419,9 +423,11 @@ export function createTypingPresence(deps: TypingDeps) {
       announced.clear();
       typers.clear();
       emit();
+      refreshTimers();
       return;
     }
     requestJoin(false);
+    refreshTimers();
   }
 
   function sweep(): void {
@@ -440,19 +446,35 @@ export function createTypingPresence(deps: TypingDeps) {
     } else if (expiresAt > 0 && jwt && expiresAt * 1000 - now < TOKEN_LEAD_MS && desiredIds().length > 0) {
       void syncJoin(true);
     }
+    refreshTimers();
   }
 
   function pulse(): void {
     publish(true);
   }
 
+  /**
+   * The 2s pulse and 1s sweep only run while they have work: a draft with
+   * text (or an announced flag to retract) for the pulse, and an open thread
+   * view, a live typer, or a pending retry for the sweep. Idle at the inbox,
+   * typing presence costs zero wakeups instead of three a second forever.
+   */
+  function refreshTimers(): void {
+    const wantPulse = timersArmed && (typingIds().size > 0 || announced.size > 0);
+    const wantSweep = timersArmed && (views.size > 0 || typers.size > 0 || retryAt > 0);
+    if (wantPulse && !pulseTimer) pulseTimer = setInterval(() => pulse(), TYPING_PULSE_MS);
+    if (!wantPulse && pulseTimer) { clearInterval(pulseTimer); pulseTimer = null; }
+    if (wantSweep && !sweepTimer) sweepTimer = setInterval(() => sweep(), 1_000);
+    if (!wantSweep && sweepTimer) { clearInterval(sweepTimer); sweepTimer = null; }
+  }
+
   function start(): void {
-    if (pulseTimer) return;
-    pulseTimer = setInterval(() => pulse(), TYPING_PULSE_MS);
-    sweepTimer = setInterval(() => sweep(), 1_000);
+    timersArmed = true;
+    refreshTimers();
   }
 
   function stop(): void {
+    timersArmed = false;
     if (pulseTimer) clearInterval(pulseTimer);
     if (sweepTimer) clearInterval(sweepTimer);
     pulseTimer = null;

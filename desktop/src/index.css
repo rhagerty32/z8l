@@ -31896,6 +31896,20 @@ a.linear-success-id:hover {
   background: #029993;
 }
 
+.action-toast[data-tone="error"] {
+  align-items: flex-start;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.action-toast[data-tone="error"] .action-toast-copy {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
 .action-toast[data-tone="busy"] .action-toast-copy {
   display: flex;
   align-items: center;
@@ -36576,8 +36590,55 @@ a.contact-page-link:hover {
   color: var(--text-3);
 }
 
-.sidebar-send-queue.is-queued {
+.sidebar-send-queue.is-queued,
+.sidebar-send-queue.is-failed {
   grid-template-columns: minmax(0, 1fr);
+}
+
+/* Restored-draft notice: a card, not a squeezed status row. Full sidebar
+   width, sentence wraps naturally, actions sit on their own row. */
+.sidebar-send-queue.is-failed {
+  margin: 2px 8px 8px;
+  padding: 10px 12px 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, #c45c4a 20%);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg-elev) 82%, #c45c4a 6%);
+  box-shadow: var(--shadow-popover);
+}
+
+.sidebar-send-queue.is-failed .sidebar-send-queue-actions {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.sidebar-send-queue.is-failed .sidebar-send-queue-btn {
+  padding: 0 8px;
+}
+
+.sidebar-send-queue.is-failed .sidebar-send-queue-label {
+  flex: 1 1 100%;
+  margin-bottom: 4px;
+  color: var(--text);
+  font-size: var(--type-body);
+  font-weight: 480;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.sidebar-send-queue.is-failed .sidebar-send-queue-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: var(--type-body);
+}
+
+.sidebar-send-queue.is-failed .sidebar-send-queue-btn:first-of-type {
+  background: color-mix(in srgb, #0a84ff 16%, transparent);
+  font-weight: 600;
 }
 
 .sidebar-send-queue-track {
@@ -36618,11 +36679,6 @@ a.contact-page-link:hover {
   text-overflow: ellipsis;
   font-weight: 500;
   letter-spacing: 0.01em;
-}
-
-.sidebar-send-queue.is-failed .sidebar-send-queue-label {
-  color: color-mix(in srgb, var(--text-2) 70%, #c45c4a);
-  white-space: normal;
 }
 
 .sidebar-send-queue-actions {

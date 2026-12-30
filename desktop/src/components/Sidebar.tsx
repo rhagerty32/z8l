@@ -464,7 +464,9 @@ function SidebarSendQueue({
   const phase = failed > 0 ? "is-failed" : sending > 0 ? "is-sending" : "is-queued";
   const label =
     failed > 0
-      ? `${failed} send${failed === 1 ? "" : "s"} failed — draft restored`
+      ? failed === 1
+        ? "A send may not have gone through. Your draft is restored — check Sent before resending."
+        : `${failed} sends may not have gone through. Your drafts are restored — check Sent before resending.`
       : sending > 0
         ? sending === 1
           ? "Sending…"
@@ -502,6 +504,28 @@ function SidebarSendQueue({
           </button>
           <button type="button" className="sidebar-send-queue-btn" onClick={() => actions().flushSendQueue()}>
             Send now
+          </button>
+        </span>
+      ) : failed > 0 ? (
+        <span className="sidebar-send-queue-actions">
+          <span className="sidebar-send-queue-label">{label}</span>
+          <button
+            type="button"
+            className="sidebar-send-queue-btn"
+            onClick={() => {
+              actions().selectNav({ kind: "mailbox", mailbox: "drafts" });
+              actions().dismissFailedSends();
+            }}
+          >
+            View draft
+          </button>
+          <button
+            type="button"
+            className="sidebar-send-queue-btn"
+            aria-label="Dismiss restored draft notice"
+            onClick={() => actions().dismissFailedSends()}
+          >
+            Dismiss
           </button>
         </span>
       ) : (

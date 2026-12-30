@@ -12,6 +12,7 @@ import { localInboxFromSnapshot } from "./coldStart";
 import { preferredFromEmail } from "./sendAs";
 import {
   attachmentsExceedGmailLimit,
+  claimSendOnce,
   attachmentsFromSendPayload,
   reviewedRecipientLanes,
   sameAttachmentSnapshot,
@@ -769,6 +770,11 @@ function handleSendResult(event: SendResultEvent) {
     return;
   }
   queuedSends.delete(event.id);
+  if (event.status === "failed") {
+    // Persistent sidebar notice, not just the toast: an ambiguous failure
+    // restores a draft the reader must find and check against Sent.
+    failedSendCount += 1;
+  }
   syncQueuedSendIDs();
   forgetMailboxUndo(`send:${event.id}`);
   if (event.status === "sent") {
@@ -785,13 +791,8 @@ function handleSendResult(event: SendResultEvent) {
     sendLog("renderer.settled", { id: event.id, status: "sent" });
     return;
   }
-  if (event.ambiguous || /may have gone through/.test(event.error ?? "")) {
-    pushActionToast({
-      verb: "Send may have gone through — check Sent before resending",
-      undoable: false,
-      tone: "error",
-    });
-  }
+  // No toast here: the sidebar restored-draft banner is the one surface
+  // for this event (it carries View draft / Dismiss and stays until read).
   try {
     job.onFail?.();
   } catch (error) {
@@ -858,14 +859,9 @@ async function recoverQueuedSends() {
     if (record.state === "failed") {
       if (restoredFailedSendIDs.has(record.id)) continue;
       restoredFailedSendIDs.add(record.id);
+      failedSendCount += 1;
       restoreDraftFromPayload(record.payload);
-      pushActionToast({
-        verb: record.ambiguous
-          ? "A message may have sent before the app closed — check Sent; draft restored"
-          : "A queued message didn't send — draft restored",
-        undoable: false,
-        tone: "error",
-      });
+      // Banner only — a toast with the same copy overlapped it.
       void api.ackFailedSend?.(record.id).catch(() => undefined);
       continue;
     }
@@ -5466,6 +5462,12 @@ export function actions() {
       const note = input.note;
       const html = forwardThreadMail(note, parent, source, state.people);
       if (!editorCanSend(html, 0)) return;
+      // Double-click guard: each call mints fresh ids, so without a claim
+      // two clicks before the first enqueue lands send the forward twice
+      // (the note may be empty, so clearing it does not stop click two).
+      const forwardKey = `forward:${input.draftID ?? `${input.parentID}:${input.sourceIDs.join(",")}`}`;
+      if (!claimSendOnce(queueingSends, forwardKey)) return;
+      syncQueueingSendKeys();
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
       const nextPeople = { ...state.people };
@@ -5546,20 +5548,24 @@ export function actions() {
           if (!showsMail(getState())) return;
           fireGmailSend(payload, { onFail });
         },
-      }).then((queued) => {
-        if (!queued) return;
-        readingClosed = false;
-        const draftAttachmentsByThread = { ...state.draftAttachmentsByThread };
-        if (input.draftID) delete draftAttachmentsByThread[input.draftID];
-        set({
-          people: { ...state.people, ...nextPeople },
-          conversations: [conversation, ...state.conversations],
-          messages: { ...state.messages, [id]: [message] },
-          draftAttachmentsByThread,
-        });
-        undoModifiedSend = followModifiedSend(id, input.followUp);
-        recordSendUndo(message.id);
-      });
+      }).then(
+        (queued) => {
+          endQueueing(forwardKey);
+          if (!queued) return;
+          readingClosed = false;
+          const draftAttachmentsByThread = { ...state.draftAttachmentsByThread };
+          if (input.draftID) delete draftAttachmentsByThread[input.draftID];
+          set({
+            people: { ...state.people, ...nextPeople },
+            conversations: [conversation, ...state.conversations],
+            messages: { ...state.messages, [id]: [message] },
+            draftAttachmentsByThread,
+          });
+          undoModifiedSend = followModifiedSend(id, input.followUp);
+          recordSendUndo(message.id);
+        },
+        () => endQueueing(forwardKey),
+      );
     },
 
     scheduleReply(conversationID: string, sendAt: string) {
@@ -6570,6 +6576,10 @@ export function actions() {
         void desktopAPI()?.flushQueuedSends?.();
       }
       syncQueuedSendIDs();
+    },
+
+    /** Acknowledge the restored-draft notice in the sidebar. */
+    dismissFailedSends() {
       failedSendCount = 0;
       syncSendQueue();
     },
@@ -7006,7 +7016,12 @@ export function actions() {
         openReviewEditPrompt(editing);
         return;
       }
-      commitReviewedNew();
+      // Double-submit guard, held until publishing settles.
+      if (!claimSendOnce(queueingSends, "review:new")) return;
+      syncQueueingSendKeys();
+      const publishing = commitReviewedNew();
+      if (publishing) void publishing.finally(() => endQueueing("review:new"));
+      else endQueueing("review:new");
     },
 
     sendReviewedReply(conversationID: string) {
@@ -7015,7 +7030,12 @@ export function actions() {
         openReviewEditPrompt(editing);
         return;
       }
-      commitReviewedReply(conversationID);
+      const key = `review:reply:${conversationID}`;
+      if (!claimSendOnce(queueingSends, key)) return;
+      syncQueueingSendKeys();
+      const publishing = commitReviewedReply(conversationID);
+      if (publishing) void publishing.finally(() => endQueueing(key));
+      else endQueueing(key);
     },
 
     reviewSendNow(id: string) {
@@ -7284,7 +7304,7 @@ function commitReviewedNew() {
   upsertReviewedSend(send);
   setComposerReview("compose", stateNow.account.email, { enabled: false, extraEmails: [], quietAccepted: false });
   if (!showsMail(getState())) return;
-  void publishReviewed(send, {
+  return publishReviewed(send, {
     kind: "new",
     optimisticConversationID: id,
     optimisticMessage: slimOutgoingMessage(message),
@@ -7387,7 +7407,7 @@ function commitReviewedReply(conversationID: string) {
   const priorMessages = stateNow.messages[conversationID] ?? [];
   const threading = threadingHeaders(priorMessages);
   const outgoing = quotedReplyBodies(signed, priorMessages);
-  void publishReviewed(send, {
+  return publishReviewed(send, {
     kind: "reply",
     optimisticConversationID: conversationID,
     optimisticMessage: slimOutgoingMessage(message),
@@ -7949,16 +7969,8 @@ function fireGmailSend(
       syncQueuedSendIDs();
       console.warn("[z8l] send failed", error);
       // A 5xx/network failure on messages.send is ambiguous: Gmail may have
-      // committed it. The draft comes back, but warn before a manual resend
-      // turns into a duplicate.
-      const message = error instanceof Error ? error.message : String(error);
-      if (/may have gone through/.test(message)) {
-        pushActionToast({
-          verb: "Send may have gone through — check Sent before resending",
-          undoable: false,
-          tone: "error",
-        });
-      }
+      // committed it. The draft comes back and the sidebar banner warns
+      // before a manual resend turns into a duplicate — no duplicate toast.
       hooks.onFail();
     });
 }

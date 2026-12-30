@@ -1241,14 +1241,13 @@ class SyncWorker {
       try { this.onEmailSent?.(); } catch { /* statistics must never break sending */ }
       const threadId = sent.threadId || payload.threadId || sent.id;
       console.log(`[z8l] sent ${sent.id} thread ${threadId}`);
-      await this.discardSentDraft(payload.gmailDraftId);
-      let refreshed: { conversationID?: string; confirmed: boolean } = { confirmed: false };
-      try {
-        refreshed = await this.ingestSentThread(account.email, threadId, sent.id);
-      } catch (error) {
-        console.log("[z8l] sent, but refresh failed:", messageOf(error));
-      }
-      if (!refreshed.confirmed && payload.kind === "new") {
+      // Gmail has accepted: the send is settled. Discarding the Gmail draft
+      // and ingesting the sent thread (which retries for seconds when Gmail
+      // is slow to surface the message) run in the background, so the
+      // outbox result — and the renderer's Sent state — never waits on
+      // them. The optimistic row stays on screen, stamped with the real
+      // thread id, until the ingest swaps in Gmail's copy.
+      if (payload.kind === "new") {
         this.cache = {
           ...this.cache,
           conversations: this.cache.conversations.map((item) =>
@@ -1256,17 +1255,10 @@ class SyncWorker {
           ),
         };
       }
-      const ingestedID = refreshed.conversationID;
-      if (ingestedID && refreshed.confirmed) {
-        this.stampForwardLink(payload, ingestedID);
-        this.dropOptimistic(payload);
-        this.persist();
-        const stayInParent = Boolean(payload.kind === "new" && payload.conversation?.forwardParentID);
-        this.push(stayInParent ? undefined : ingestedID);
-        return { conversationID: ingestedID };
-      }
       this.persist();
       this.push();
+      sendLog("transport.settled", { id: payload.optimisticMessage.id });
+      void this.finishSentIngest(payload, account.email, threadId, sent.id, gen);
       return { conversationID: payload.optimisticConversationID };
     } catch (error) {
       this.dropOptimistic(payload);
@@ -1275,6 +1267,44 @@ class SyncWorker {
       console.log("[z8l] send failed:", messageOf(error));
       throw error;
     }
+  }
+
+  /**
+   * Post-accept cleanup, off the send's critical path: delete the Gmail
+   * draft copy and ingest Gmail's version of the thread, then swap out the
+   * optimistic row. Failure here never un-sends anything — the optimistic
+   * row (already stamped with the thread id) stays until a later sync
+   * reconciles it, and ingestSentThread remembers the thread as pending.
+   */
+  private async finishSentIngest(
+    payload: SendMailPayload,
+    email: string,
+    threadId: string,
+    sentID: string,
+    gen: number,
+  ): Promise<void> {
+    const t0 = performance.now();
+    await this.discardSentDraft(payload.gmailDraftId);
+    let refreshed: { conversationID?: string; confirmed: boolean } = { confirmed: false };
+    try {
+      refreshed = await this.ingestSentThread(email, threadId, sentID);
+    } catch (error) {
+      console.log("[z8l] sent, but refresh failed:", messageOf(error));
+    }
+    sendLog("transport.ingest-done", {
+      id: payload.optimisticMessage.id,
+      confirmed: refreshed.confirmed,
+      durMs: (performance.now() - t0).toFixed(1),
+    });
+    if (gen !== this.accountGen) return;
+    const ingestedID = refreshed.conversationID;
+    if (!ingestedID || !refreshed.confirmed) return;
+    this.stampForwardLink(payload, ingestedID);
+    this.carryOptimisticLabels(payload, ingestedID);
+    this.dropOptimistic(payload);
+    this.persist();
+    const stayInParent = Boolean(payload.kind === "new" && payload.conversation?.forwardParentID);
+    this.push(stayInParent ? undefined : ingestedID);
   }
 
   /**
@@ -5114,6 +5144,25 @@ class SyncWorker {
         item.id === ingestedID
           ? { ...item, forwardParentID: parentID, forwardSourceIDs: sourceIDs }
           : item,
+      ),
+    };
+  }
+
+  /**
+   * Labels chosen in the composer live on the optimistic conversation; the
+   * renderer used to move them when the send result carried the ingested
+   * id, but the result now settles on Gmail accept, before ingest knows
+   * that id. Carry them here so the swap does not drop them.
+   */
+  private carryOptimisticLabels(payload: SendMailPayload, ingestedID: string): void {
+    if (payload.kind !== "new" || ingestedID === payload.optimisticConversationID) return;
+    const optimistic = this.cache.conversations.find((item) => item.id === payload.optimisticConversationID);
+    const labels = optimistic?.userLabelIDs;
+    if (!labels?.length) return;
+    this.cache = {
+      ...this.cache,
+      conversations: this.cache.conversations.map((item) =>
+        item.id === ingestedID && !item.userLabelIDs?.length ? { ...item, userLabelIDs: labels } : item,
       ),
     };
   }

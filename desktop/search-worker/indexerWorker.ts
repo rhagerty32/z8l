@@ -20,7 +20,7 @@ export type IndexerInit = {
   accountEmail: string;
   labels: { id: string; name: string }[];
   power?: PowerMode;
-  /** Selected embedding model; vectors from any other model are dropped at start and re-embedded. */
+  /** Selected embedding model. Other models' stored vectors are kept; only chunks missing this model's vector embed. */
   model?: ModelSpec;
 };
 
@@ -56,8 +56,6 @@ let modelDir: string | null = null;
 let embedder: Embedder | null = null;
 let embedderIdleTimer: ReturnType<typeof setTimeout> | null = null;
 let wakeEmbed: (() => void) | null = null;
-
-store.dropForeignVectors();
 
 function readStateValues(): Partial<IndexStateValues> {
   const keys: (keyof IndexStateValues)[] = [

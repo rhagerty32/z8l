@@ -86,7 +86,7 @@ test("trash/spam lists reach Gmail as messages.list with includeSpamTrash; all-m
   assert.equal(seen[0]!.searchParams.get("includeSpamTrash"), "true");
   assert.deepEqual(seen[1]!.searchParams.getAll("labelIds"), ["SPAM"]);
   assert.equal(seen[1]!.searchParams.get("includeSpamTrash"), "true");
-  assert.equal(seen[2]!.searchParams.get("q"), "-in:spam -in:trash");
+  assert.equal(seen[2]!.searchParams.get("q"), "{in:inbox in:sent in:drafts} -in:spam -in:trash");
   assert.equal(seen[2]!.searchParams.get("includeSpamTrash"), null);
   assert.deepEqual(seen[3]!.searchParams.getAll("labelIds"), ["INBOX", "CATEGORY_PROMOTIONS"]);
   assert.equal(seen[3]!.searchParams.get("includeSpamTrash"), null);

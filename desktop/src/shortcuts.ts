@@ -170,7 +170,10 @@ export type ShortcutId =
   | "reviewEdit"
   | "reviewCancel"
   | "reviewToggleHold"
-  | "reviewAcceptQuiet";
+  | "reviewAcceptQuiet"
+  | "videoPlayPause"
+  | "videoMute"
+  | "videoFullscreen";
 
 export type ShortcutBinding = {
   key: string;
@@ -190,8 +193,9 @@ export type ShortcutBinding = {
  * - review: a review-window send is showing above the draft or in the thread
  * - go: the Go to list is open (the second key)
  * - menu: a menu, picker, or dialog is open
+ * - preview: a video player has focus
  */
-export type ShortcutScope = "global" | "review" | "list" | "thread" | "composer" | "sidebar" | "inspector" | "settings" | "go" | "menu";
+export type ShortcutScope = "global" | "review" | "list" | "thread" | "composer" | "sidebar" | "inspector" | "settings" | "go" | "menu" | "preview";
 
 export const SHORTCUT_SCOPE_LABELS: Record<ShortcutScope, string> = {
   global: "Anywhere",
@@ -204,6 +208,7 @@ export const SHORTCUT_SCOPE_LABELS: Record<ShortcutScope, string> = {
   settings: "Settings",
   go: "After Go to",
   menu: "Menus and dialogs",
+  preview: "Video player",
 };
 
 export type ShortcutDefinition = {
@@ -395,6 +400,27 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     label: "Actual size",
     description: "Reset an open attachment to its actual size.",
     default: { key: "0" },
+  },
+  {
+    id: "videoPlayPause",
+    section: "view",
+    label: "Play or pause video",
+    description: "Play or pause the focused video. Space does the same.",
+    default: { key: "k" },
+  },
+  {
+    id: "videoMute",
+    section: "view",
+    label: "Mute video",
+    description: "Mute or unmute the focused video.",
+    default: { key: "m" },
+  },
+  {
+    id: "videoFullscreen",
+    section: "view",
+    label: "Full screen video",
+    description: "Enter or leave full screen for the focused video.",
+    default: { key: "f" },
   },
   {
     id: "newMessage",
@@ -1189,6 +1215,9 @@ const SCOPES_BY_ID: Record<ShortcutId, readonly ShortcutScope[]> = {
   previewZoomOut: ["menu"],
   previewZoomOutAlt: ["menu"],
   previewZoomReset: ["menu"],
+  videoPlayPause: ["preview"],
+  videoMute: ["preview"],
+  videoFullscreen: ["preview"],
   cancel: ["composer", "settings"],
   newMessage: ["global"],
   focusReply: ["list", "thread"],

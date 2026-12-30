@@ -25,6 +25,7 @@ import {
   scrubPreviewLeft,
   timeAtFraction,
 } from "../videoAttachment";
+import { eventMatchesShortcut } from "../shortcuts";
 import { captureVideoFrame, useVideoPoster, videoMediaUrl } from "../videoFrames";
 
 const HUD_HIDE_MS = 2400;
@@ -284,7 +285,7 @@ export function VideoPlayer({
       onClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
-        if (event.key === " " || event.key === "k") {
+        if (event.key === " " || eventMatchesShortcut(event.nativeEvent, "videoPlayPause")) {
           event.preventDefault();
           event.stopPropagation();
           void togglePlay();
@@ -298,10 +299,10 @@ export function VideoPlayer({
           event.stopPropagation();
           seekTo(current - SEEK_STEP);
           showHud();
-        } else if (event.key === "m") {
+        } else if (eventMatchesShortcut(event.nativeEvent, "videoMute")) {
           event.preventDefault();
           toggleMute();
-        } else if (event.key === "f") {
+        } else if (eventMatchesShortcut(event.nativeEvent, "videoFullscreen")) {
           event.preventDefault();
           void toggleFullscreen();
         }

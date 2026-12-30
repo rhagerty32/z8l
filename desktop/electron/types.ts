@@ -555,6 +555,8 @@ export type SendResultEvent = {
   conversationID?: string;
   error?: string;
   ambiguous?: boolean;
+  /** Offline only: epoch ms of the next retry; undo stays available until then. */
+  deadline?: number;
 };
 
 export type FetchAttachmentPayload = {

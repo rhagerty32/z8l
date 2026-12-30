@@ -169,7 +169,7 @@ import { attachmentOverLimit, attachmentTooLargeMessage, MAX_ATTACHMENT_BYTES } 
 import { LabelOutbox, OutboxRunner, intentLabels, knownFromMessages, type ArchiveIntent, type IntentKind } from "./labelOutbox.js";
 import { notifyIntentEnqueued } from "./deviceSync/opsHook.js";
 import { fileOutboxStorage } from "./labelOutboxStore.js";
-import { SendOutbox, fileSendOutboxStorage } from "./sendOutbox.js";
+import { SendOutbox, fileSendOutboxStorage, sendLog } from "./sendOutbox.js";
 import { sqliteLabelOutboxStorage, sqliteSendOutboxStorage } from "./actionQueue.js";
 import { createPushHealthMonitor, pushHealthFromRelay, type PushHealthSnapshot } from "./pushHealth.js";
 import { RelayPush } from "./relayPush.js";
@@ -381,11 +381,15 @@ function loadLabelOutboxRows(): ArchiveIntent[] {
 
 function loadSendOutboxRows(): import("./types.js").QueuedSendRecord[] {
   const stored = mailStore.loadActionPayloads("send") as import("./types.js").QueuedSendRecord[];
-  if (stored.length > 0) return stored;
   const legacy = fileSendOutboxStorage(() => path.join(userDataDir(), "send-outbox.json"));
   const rows = legacy.load();
-  if (rows.length > 0) mailStore.replaceActionPayloads("send", rows);
-  return rows;
+  if (rows.length === 0) return stored;
+  // Clear the legacy file whether or not its rows win: left in place, it
+  // resurrects already-sent/undone mail the first launch after the SQLite
+  // rows drain to empty (the label migration above clears for this reason).
+  if (stored.length === 0) mailStore.replaceActionPayloads("send", rows);
+  legacy.save([]);
+  return stored.length > 0 ? stored : rows;
 }
 
 function isEsignConversation(conversation: Conversation): boolean {
@@ -1176,8 +1180,12 @@ class SyncWorker {
 
   async sendMail(payload: SendMailPayload): Promise<SendMailResult> {
     if (!this.live) {
-      return { conversationID: payload.optimisticConversationID };
+      // Never fake success here: the outbox would delete the record and the
+      // renderer would show Sent for mail that never left. Throwing makes
+      // it a definite failure, so the draft comes back instead.
+      throw new Error("Not signed in to Gmail.");
     }
+    sendLog("transport.start", { id: payload.optimisticMessage.id, kind: payload.kind });
     const account = this.cache.account;
     const sessionEmail = tokenStore.load()?.email;
     if (!sessionEmail || !account) {
@@ -1203,8 +1211,8 @@ class SyncWorker {
 
     try {
       const attachments = loadOutgoingAttachments(await this.bytesForOutgoing(payload.attachments ?? []));
-      const text = payload.text.trim() || " ";
-      const html = payload.html?.trim();
+      const text = payload.text === "" ? " " : payload.text;
+      const html = payload.html?.trim() ? payload.html : undefined;
       const from = this.resolveFromEmail(payload.fromEmail);
       const rfc822 = buildRfc822({
         fromName: from.name,
@@ -1222,7 +1230,12 @@ class SyncWorker {
       if (gen !== this.accountGen || tokenStore.load()?.email.toLowerCase() !== account.email.toLowerCase()) {
         throw new Error("The signed-in account changed before this message was sent.");
       }
+      const gmailT0 = performance.now();
       const sent = await this.withSendClient((client) => client.sendMessage(rfc822, payload.threadId));
+      sendLog("transport.gmail-accepted", {
+        id: payload.optimisticMessage.id,
+        durMs: (performance.now() - gmailT0).toFixed(1),
+      });
       // Count here, not in the send-mail IPC handler: normal sends go
       // through the durable undo queue and never touch that handler.
       try { this.onEmailSent?.(); } catch { /* statistics must never break sending */ }
@@ -1274,6 +1287,7 @@ class SyncWorker {
     if (email) {
       (payload as SendMailPayload & { syncFixAccount?: string }).syncFixAccount = email;
     }
+    sendLog("ipc.queue-send", { id: payload.optimisticMessage.id, delayMs });
     const record = this.sendOutbox.enqueue(payload, delayMs);
     return { id: record.id, deadline: record.deadline };
   }
@@ -1299,6 +1313,7 @@ class SyncWorker {
   /** Quit flush: queued sends go out now instead of dying with the undo timer. */
   async flushQueuedSends(): Promise<void> {
     if (!this.live) return;
+    sendLog("ipc.flush-queued-sends");
     await this.sendOutbox.flushAll();
   }
 
@@ -1321,8 +1336,8 @@ class SyncWorker {
       if (existing) await this.deleteGmailDraft(existing);
       throw new Error(BLANK_GMAIL_DRAFT_ERROR);
     }
-    const text = input.text?.trim() || " ";
-    const html = input.html?.trim();
+    const text = input.text ? input.text : " ";
+    const html = input.html?.trim() ? input.html : undefined;
     const from = this.resolveFromEmail(input.fromEmail);
     const rfc822 = buildRfc822({
       fromName: from.name,
@@ -1448,8 +1463,8 @@ class SyncWorker {
     }
 
     const attachments = loadOutgoingAttachments(await this.bytesForOutgoing(payload.attachments ?? []));
-    const text = payload.text.trim() || " ";
-    const html = payload.html?.trim();
+    const text = payload.text === "" ? " " : payload.text;
+    const html = payload.html?.trim() ? payload.html : undefined;
     const from = this.resolveFromEmail(payload.fromEmail);
     const rfc822 = buildRfc822({
       fromName: from.name,
@@ -1534,8 +1549,8 @@ class SyncWorker {
       bcc: [],
       replyTo: payload.replyTo,
       subject: payload.subject,
-      body: payload.text.trim() || " ",
-      htmlBody: payload.html?.trim(),
+      body: payload.text === "" ? " " : payload.text,
+      htmlBody: payload.html?.trim() ? payload.html : undefined,
       attachments,
     });
     const sent = await this.withSendClient((client) => client.sendMessage(rfc822));
@@ -1568,8 +1583,8 @@ class SyncWorker {
       cc: lanes.cc,
       bcc: lanes.bcc,
       subject: payload.kind === "reply" ? replySubject(payload.subject) : payload.subject,
-      body: payload.text.trim() || " ",
-      htmlBody: payload.html?.trim(),
+      body: payload.text === "" ? " " : payload.text,
+      htmlBody: payload.html?.trim() ? payload.html : undefined,
       attachments,
       inReplyTo: payload.inReplyTo,
       references: payload.references,

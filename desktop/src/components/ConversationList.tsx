@@ -19,7 +19,7 @@ import {
   presentReactionPreview,
   withAccountPhoto,
 } from "../format";
-import { initialsFrom, selfEmailSet } from "../person";
+import { bubbleName, initialsFrom, selfEmailSet } from "../person";
 import { visibleThreadMessages } from "../reactionRules";
 import { Icon, SplitSlotIcon } from "../icons";
 import { eventMatchesShortcut, getBinding, useShortcutBindings } from "../shortcuts";
@@ -918,19 +918,26 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   return (
     <section
       ref={listRef}
-      className={["list-pane", drag.zone?.type === "eject" ? "is-eject-target" : "", rowsWide ? "is-wide" : ""].filter(Boolean).join(" ")}
+      className={["list-pane", drag.zone?.type === "eject" ? "is-eject-target" : "", rowsWide ? "is-wide" : "", prefs.sidebarOpen ? "" : "is-sidebar-closed"].filter(Boolean).join(" ")}
     >
       <PanelResizeHandle panel="conversationList" edge="end" />
       <header className="list-header">
         <div className="list-title-block">
-          <div className="list-title">{searchQuery ? "Search" : title}</div>
           {searchQuery ? (
-            <div className="list-search-query">
+            <button
+              type="button"
+              className="list-title list-search-title"
+              title="Edit search"
+              aria-label={`Edit search ${searchQuery}`}
+              onClick={onSearch}
+            >
               {searchQuery}
               {state.remoteSearch?.query === searchQuery && state.remoteSearch.loading ? " · Searching Gmail" : null}
               {state.remoteSearch?.query === searchQuery && state.remoteSearch.error ? " · Couldn’t search Gmail" : null}
-            </div>
-          ) : null}
+            </button>
+          ) : (
+            <div className="list-title">{title}</div>
+          )}
           {firstSyncing ? (
             <div className="list-sync-label" title={state.syncLabel}>
               {state.syncLabel}
@@ -948,17 +955,6 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
               onClick={() => actions().setSearch("")}
             >
               <Icon name="close" />
-            </button>
-          ) : null}
-          {listed.length > 0 ? (
-            <button
-              className="list-header-text-btn"
-              type="button"
-              title="Select all"
-              aria-label="Select all"
-              onClick={() => selectAllVisibleRows(state.selectedID)}
-            >
-              Select all
             </button>
           ) : null}
           {emptyFolderLabel ? (
@@ -980,15 +976,6 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
             onClick={onSearch}
           >
             <Icon name="search" />
-          </button>
-          <button
-            className="icon-btn list-header-btn"
-            type="button"
-            title="New message"
-            aria-label="New message"
-            onClick={() => actions().beginCompose()}
-          >
-            <Icon name="compose" />
           </button>
         </div>
       </header>
@@ -1479,7 +1466,7 @@ const ConversationRow = memo(function ConversationRow({
   const unreadReactionAt = sub ? newestUnreadReactionAt(messages, conversation.lastMessageAt) : 0;
   const unread = conversation.unread || unreadReactionAt > 0;
   const subLabel = sub ? forwardRowLabel(state, conversation, messages, last) : null;
-  const senderName = subLabel?.lead ?? listSenderName(state, conversation);
+  const senderName = subLabel?.lead ?? listSenderName(state, conversation, last);
   const sender = esignList ? senderName.replace(/\s*\(via Google Workspace eSignatures\)\s*$/i, "") : senderName;
   const subject = conversation.invite
     ? inviteRowTitle(conversation)
@@ -1711,11 +1698,22 @@ const ConversationRow = memo(function ConversationRow({
   );
 });
 
-function listSenderName(state: RowPeople, conversation: Conversation): string {
+function listSenderName(state: RowPeople, conversation: Conversation, last?: Message): string {
   const people = pinPeopleFor(state, conversation);
   if (people.length === 0) return "You";
   const first = (person: Person) => person.name.split(/\s+/)[0] || person.name;
-  if (people.length === 1) return people[0].name;
+  if (people.length === 1) {
+    const person = people[0];
+    const message =
+      last ??
+      (conversation.lastFrom
+        ? { from: conversation.lastFrom, fromName: conversation.lastFromName }
+        : undefined);
+    if (message && message.from.toLowerCase() === person.email.toLowerCase()) {
+      return bubbleName(message, person);
+    }
+    return person.name;
+  }
   if (people.length === 2) return `${first(people[0])}, ${first(people[1])}`;
   return `${first(people[0])}, ${first(people[1])} +${people.length - 2}`;
 }
@@ -1805,11 +1803,14 @@ function forwardRowLabel(
   const self = selfEmailSet(state.account);
   const fromEmail = (last?.from || conversation.lastFrom || "").trim();
   const fromKey = fromEmail.toLowerCase();
+  const named = last
+    ? bubbleName(last, personForEmail(state.people, fromEmail))
+    : personForEmail(state.people, fromEmail)?.name || fromEmail.split("@")[0] || fromEmail;
   const lead = !fromEmail
-    ? listSenderName(state, conversation)
+    ? listSenderName(state, conversation, last)
     : self.has(fromKey)
       ? "You"
-      : personForEmail(state.people, fromEmail)?.name.split(/\s+/)[0] || fromEmail.split("@")[0] || fromEmail;
+      : named.split(/\s+/)[0] || named;
   const to = conversation.participantEmails
     .filter((email) => !self.has(email.toLowerCase()) && email.toLowerCase() !== fromKey)
     .map((email) => personForEmail(state.people, email)?.name.split(/\s+/)[0] || email.split("@")[0])

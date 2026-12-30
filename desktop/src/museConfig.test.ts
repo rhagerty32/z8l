@@ -24,6 +24,9 @@ test("setup message includes the watch URL and tells Muse not to send mail", () 
   assert.match(message, /Key: muse_secret/);
   assert.match(message, /Never send/);
   assert.match(message, /Do not put the key in the hook script/);
+  assert.doesNotMatch(message, /muse-summary/);
+  assert.doesNotMatch(message, /composer-draft/);
+  assert.doesNotMatch(message, /partial_text/);
 });
 
 test("test send posts a test job and never puts the key in the result", async () => {

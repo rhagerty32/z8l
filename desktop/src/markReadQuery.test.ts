@@ -15,6 +15,10 @@ test("Mark all as read searches the row, and a hidden count is not required", ()
     query: 'is:unread label:"z8l/To do"',
     labelIds: ["Label_todo"],
   });
+  assert.deepEqual(markReadSweep({ kind: "all" }, null), {
+    query: "is:unread {in:inbox in:sent in:drafts} -in:spam -in:trash",
+    labelIds: [],
+  });
   assert.equal(markReadSweep({ kind: "waiting" }, null), null);
   assert.equal(markReadSweep({ kind: "todo" }, null), null);
   assert.equal(markReadSweep({ kind: "label", id: "not a label" }, null), null);

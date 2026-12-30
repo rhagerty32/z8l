@@ -44,10 +44,13 @@ function isInAppPickUrl(url: string): boolean {
 }
 
 let pending: Pending | null = null;
+/** Bumped on every cancel so a loopback that binds late cannot reopen the browser. */
+let signInEpoch = 0;
 
 const SUCCESS_HTML = authDonePage("All set");
 
 export function cancelGoogleSignIn(): void {
+  signInEpoch += 1;
   failPending(new GoogleAuthError("Sign-in was canceled."));
 }
 
@@ -72,6 +75,7 @@ export async function signInWithGoogle(): Promise<GoogleSession> {
   }
 
   cancelGoogleSignIn();
+  const epoch = signInEpoch;
   const pkce = makePKCE();
   const state = randomURLSafe();
   const { code, redirectUri } = await waitForCode({
@@ -79,6 +83,7 @@ export async function signInWithGoogle(): Promise<GoogleSession> {
     challenge: pkce.challenge,
     clientID,
     scopes: googleConfig.scopes,
+    epoch,
   });
   const tokens = await exchangeCode({
     clientID,
@@ -118,6 +123,7 @@ export async function grantScopes(scopes: string[]): Promise<void> {
   if (!clientID) throw new GoogleAuthError(googleMissingClientMessage());
 
   cancelGoogleSignIn();
+  const epoch = signInEpoch;
   const pkce = makePKCE();
   const state = randomURLSafe();
   // Ask for the scopes already stored plus the new one. prompt=consent issues a new refresh
@@ -132,6 +138,7 @@ export async function grantScopes(scopes: string[]): Promise<void> {
     clientID,
     scopes: requested,
     loginHint: session.email,
+    epoch,
   });
   const tokens = await exchangeCode({
     clientID,
@@ -360,6 +367,7 @@ function waitForCode(args: {
   clientID: string;
   scopes: string[];
   loginHint?: string;
+  epoch: number;
 }): Promise<{ code: string; redirectUri: string }> {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
@@ -407,6 +415,11 @@ function waitForCode(args: {
     });
 
     server.listen(0, "127.0.0.1", () => {
+      if (args.epoch !== signInEpoch) {
+        server.close();
+        reject(new GoogleAuthError("Sign-in was canceled."));
+        return;
+      }
       const addr = server.address();
       if (!addr || typeof addr === "string") {
         reject(new GoogleAuthError("Could not bind the OAuth loopback port."));

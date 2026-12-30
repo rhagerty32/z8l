@@ -239,6 +239,23 @@ test("a file sent by you says You; a shared sender keeps the name from the messa
   assert.equal(hits.find((h) => h.file.filename === "theirs.pdf")?.sender, "Billing Robot");
 });
 
+test("a no-reply file sender uses this message's From name, not a sticky contact", () => {
+  const box = mailbox([{ subject: "s", from: "no-reply@zoom.us", files: ["webinar.pdf"] }]);
+  box.people = {
+    ...box.people,
+    "no-reply@zoom.us": {
+      name: "ClickHouse Learning Team",
+      email: "no-reply@zoom.us",
+      initials: "CL",
+      color: "gray",
+      seenNames: ["ClickHouse Learning Team"],
+    },
+  };
+  box.messages.c0[0].fromName = "HubSpot Academy Onboarding";
+  const hits = searchFiles(box, "webinar", all).hits;
+  assert.equal(hits[0]?.sender, "HubSpot Academy Onboarding");
+});
+
 test("highlight positions cover every occurrence of every word in the name", () => {
   assert.deepEqual(nameIndexes("Lease-lease.pdf", ["lease"]), [0, 1, 2, 3, 4, 6, 7, 8, 9, 10]);
   assert.deepEqual(nameIndexes("a.pdf", ["zzz", ""]), []);

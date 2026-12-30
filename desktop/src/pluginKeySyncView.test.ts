@@ -55,7 +55,7 @@ test("needsPairing shows the recovery form without dumping paired actions", () =
     status({ needsPairing: true, message: "Pair this device to sync plugin keys." }),
     false,
   );
-  assert.equal(view.badge, "Not set up");
+  assert.equal(view.badge, "Needs setup");
   assert.equal(view.badgeTone, "partial");
   assert.equal(view.showEnable, false);
   assert.equal(view.showRecoveryDisclosure, false);
@@ -65,12 +65,12 @@ test("needsPairing shows the recovery form without dumping paired actions", () =
   assert.equal(view.banner?.showRecovery, true);
 });
 
-test("paired state shows active badge, fingerprint, and paired actions", () => {
+test("paired state shows On, fingerprint, and paired actions", () => {
   const view = pluginKeySyncView(
     status({ paired: true, keyVersion: 1, fingerprint: "aabbccddeeff0011" }),
     false,
   );
-  assert.equal(view.badge, "Encrypted sync active");
+  assert.equal(view.badge, "On");
   assert.equal(view.badgeTone, "connected");
   assert.equal(view.note, PLUGIN_KEY_SYNC_ON_NOTE);
   assert.equal(view.fingerprint, "aabbccdd");

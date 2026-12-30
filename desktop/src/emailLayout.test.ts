@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Window } from "happy-dom";
-import { isRichLayoutEmail } from "./emailLayout.ts";
+import { isRichLayoutEmail, marketingHitCount } from "./emailLayout.ts";
 
 const win = new Window();
 Object.assign(globalThis, {
@@ -90,5 +90,75 @@ test("an MJML login notice is a designed HTML email", () => {
   assert.equal(
     isRichLayoutEmail(html, { subject: "New login to your Example Account", from: "noreply@example.test" }),
     true,
+  );
+});
+
+test("one unsubscribe copied into body and HTML still counts as one marketing phrase", () => {
+  const footer = "You’re subscribed to alerts. Manage your communication preferences or unsubscribe.";
+  assert.equal(marketingHitCount(footer), 1);
+  assert.equal(marketingHitCount(`${footer}\n${footer}`), 1);
+  assert.equal(marketingHitCount(`${footer}\nPlease unsubscribe here or manage your preferences.`), 2);
+});
+
+test("a person who mentions unsubscribe stays a chat bubble", () => {
+  const html = `<p>Please unsubscribe me from that vendor list when you get a chance. I already emailed them twice this week.</p>`;
+  assert.equal(isRichLayoutEmail(html, { subject: "Vendor list", from: "ryan@hagerty.com" }), false);
+});
+
+test("an Outlook Word xmlns on a designed notice is not compose chrome", () => {
+  const html = `
+    <html xmlns:w="urn:schemas-microsoft-com:office:word">
+      <table bgcolor="#f6f9fc" width="100%">
+        <tr><td>
+          <table width="600" bgcolor="#ffffff" align="center">
+            <tr><td>
+              <table width="600">
+                <tr><td>Hello,</td></tr>
+                <tr><td>To avoid restrictions, finish these requirements.</td></tr>
+                <tr><td><a href="https://example.test/account">View account</a></td></tr>
+              </table>
+              <table width="600" bgcolor="#eef">
+                <tr><td>
+                  <table width="560">
+                    <tr><td>Provide a document</td></tr>
+                    <tr><td>Due next week</td></tr>
+                  </table>
+                </td></tr>
+              </table>
+            </td></tr>
+          </table>
+        </td></tr>
+      </table>
+    </html>
+  `;
+  assert.equal(
+    isRichLayoutEmail(html, { subject: "Example Parking LLC will be restricted soon", from: "notifications@example.test" }),
+    true,
+  );
+});
+
+test("a Gmail reply with a signature logo stays a chat bubble", () => {
+  const html = [
+    "<div dir=\"auto\">Yes, if Alex can double check. Tandem is pre capture.</div>",
+    "<div dir=\"auto\"><br></div>",
+    '<div data-smartmail="gmail_signature">',
+    '<div><a href="https://meetings.example.test/alex">Book Meeting w/Alex</a></div>',
+    '<img src="https://cdn.example.test/Email%20Signature%20Assets/Long%20Logo%20Dark.png" width="200" height="200">',
+    "Alex Rivera, CPP PECP",
+    "<div>Example Parking | VP of Sales</div>",
+    '<div>(m) 555-010-0260</div>',
+    '<img src="https://cdn.example.test/badge.jpg">',
+    "</div>",
+    '<div class="gmail_quote">',
+    '<div class="gmail_attr">On Sun, Dec 20, 2026, 13:17 Sam Ortiz wrote:</div>',
+    '<blockquote class="gmail_quote">I think that\'s pretty solid.</blockquote>',
+    "</div>",
+  ].join("");
+  assert.equal(
+    isRichLayoutEmail(html, {
+      subject: "Scope and pricing – Internal Review",
+      from: "alex@exampleparking.test",
+    }),
+    false,
   );
 });

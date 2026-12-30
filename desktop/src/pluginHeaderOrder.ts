@@ -64,6 +64,11 @@ export function getPluginHeaderOrder(): PluginHeaderId[] {
   return order;
 }
 
+export function reloadPluginHeaderOrder(): void {
+  order = load();
+  emit();
+}
+
 export function subscribePluginHeaderOrder(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);

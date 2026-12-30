@@ -13,7 +13,7 @@ test("a Muse send posts the thread and prompt with the inbox key", async () => {
       return new Response("{}", { status: 200 });
     },
   );
-  assert.deepEqual(result, { ok: true, status: 200 });
+  assert.deepEqual(result, { ok: true, status: 200, id: undefined });
   const headers = calls[0]!.init.headers as Record<string, string>;
   assert.equal(headers.Authorization, "Bearer muse_abc");
   assert.deepEqual(JSON.parse(String(calls[0]!.init.body)), { threadId: "t1", prompt: "hi" });

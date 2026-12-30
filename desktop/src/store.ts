@@ -136,6 +136,7 @@ import {
   forgetComposeDraft,
   isComposeDraftId,
   noteComposeGmailDraft,
+  OPEN_COMPOSE_LOCAL_ID,
   overlayComposeDrafts,
   saveComposeDraft,
 } from "./composeDrafts";
@@ -158,7 +159,7 @@ import { foldedInboxTabs, inboxHoldsConversation, inboxHoldsTab, inboxPrefixKey,
 import { listPrefixKey } from "./olderMail";
 import { readClearOnSelect, readClearsOnNav } from "./unreadAdvance";
 import { applyRemoteUnreadCount, dismissThreadAcrossDevices } from "./notificationDismiss";
-import { followSyncFocus, selectedIdAfterSync } from "./syncSelection";
+import { followSyncFocus, selectedIdAfterSync, syncMovedOpenThreadOffList } from "./syncSelection";
 import { deltaNeedsFullApply as deltaNeedsFullApplyRule } from "./deltaApply";
 import {
   collectSelfEmails,
@@ -1103,15 +1104,39 @@ function dropComposeDraftFromState(current: AppState, id: string): AppState {
   };
 }
 
+/** Write the open new message to local storage on every edit. */
+function persistOpenCompose() {
+  if (!state.composing) return;
+  const id = openComposeDraftId ?? OPEN_COMPOSE_LOCAL_ID;
+  if (!composeHasContent(state.compose)) {
+    if (composeDraftById(id)) forgetComposeDraft(id);
+    return;
+  }
+  if (!openComposeDraftId) openComposeDraftId = id;
+  saveComposeDraft(id, cloneCompose(state.compose));
+}
+
+/** Reopen the in-progress new message after a crash or a hard reload. */
+function restoreLiveOpenCompose() {
+  if (state.composing || !showsMail(state)) return;
+  const stored = composeDraftById(OPEN_COMPOSE_LOCAL_ID);
+  if (!stored || !composeHasContent(stored.compose)) return;
+  openStoredComposeDraft(OPEN_COMPOSE_LOCAL_ID);
+}
+
 /** File the open new message into Drafts and clear the composer buffer. */
 function parkOpenCompose() {
   if (!composeHasContent(state.compose)) {
     discardEmptyCompose();
     return;
   }
-  const id = openComposeDraftId ?? `local-draft:${crypto.randomUUID()}`;
+  let id = openComposeDraftId ?? `local-draft:${crypto.randomUUID()}`;
   const compose = cloneCompose(state.compose);
   const savedAt = new Date().toISOString();
+  if (id === OPEN_COMPOSE_LOCAL_ID) {
+    forgetComposeDraft(OPEN_COMPOSE_LOCAL_ID);
+    id = `local-draft:${crypto.randomUUID()}`;
+  }
   saveComposeDraft(id, compose, savedAt);
   const openLink = peekGmailDraftLink("compose:open");
   if (openLink?.draftId) {
@@ -1564,6 +1589,11 @@ export function getState() {
   return state;
 }
 
+/** Re-read label hotkeys after a remote settings apply. */
+export function reloadLabelHotkeysFromStorage(): void {
+  set({ labelHotkeys: loadLabelHotkeys() });
+}
+
 export function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -1733,7 +1763,7 @@ function admitConversationToMailbox(id: string, mailbox: Mailbox, inboxTab?: Inb
     keys.push("box:inbox", `box:tab:${inboxTab ?? conversation.inboxTab ?? "primary"}`);
   }
   if (mailbox !== "spam" && mailbox !== "trash") {
-    keys.push("q:all");
+    if (mailbox !== "archive") keys.push("q:all");
     if (conversation.unread) keys.push("q:unread");
   }
   admitToPrefixes(conversation.gmailThreadID, keys);
@@ -2059,7 +2089,7 @@ function placeConversation(cache: ListCache, conversation: Conversation, s: List
   // Snooze hides a thread from inbox-derived lists only. All Mail, labels,
   // Sent/Drafts and search still hold it, like Gmail.
   if (mailbox !== "spam" && mailbox !== "trash") {
-    if (onPrefixList(conversation, prefixSetOf(cache, "q:all"), "q:all", s)) add("all");
+    if (mailbox !== "archive" && onPrefixList(conversation, prefixSetOf(cache, "q:all"), "q:all", s)) add("all");
     if (!snoozed && conversation.unread && onPrefixList(conversation, prefixSetOf(cache, "q:unread"), "q:unread", s)) {
       add("unread");
     }
@@ -2536,8 +2566,8 @@ function inNav(
     return c.unread && c.mailbox !== "spam" && c.mailbox !== "trash";
   }
   if (resolved.kind === "all") {
-    // Gmail All Mail: every category and label, including archive, sent, and drafts. Spam and Trash stay on their own rows.
-    return c.mailbox !== "spam" && c.mailbox !== "trash";
+    // All Mail holds inbox, sent, and drafts. Archive, Spam, and Trash stay on their own rows.
+    return c.mailbox !== "spam" && c.mailbox !== "trash" && c.mailbox !== "archive";
   }
   if (resolved.kind === "waiting") {
     if (!getAppPrefs().waitingEnabled) return false;
@@ -2975,6 +3005,34 @@ function pickSelected(conversations: Conversation[], nav: Nav, current: string |
   return listed[0]?.id ?? null;
 }
 
+/** After a sync mailbox move, pick the neighbour the local archive path would open. */
+function syncMailboxMovePick(
+  conversations: Conversation[],
+  messages: AppState["messages"],
+  selectedBeforeSwap: string | null,
+  listPrefixes: AppState["listPrefixes"],
+): { movedOff: boolean; listedPick: string | null } {
+  const current = selectedBeforeSwap ? conversations.find((item) => item.id === selectedBeforeSwap) : undefined;
+  const previous = selectedBeforeSwap
+    ? state.conversations.find((item) => item.id === selectedBeforeSwap)
+    : undefined;
+  const next = { ...state, conversations, messages, listPrefixes };
+  const listed = listedConversations(next);
+  const stillListed = Boolean(current && listed.some((item) => item.id === current.id));
+  const movedOff = syncMovedOpenThreadOffList({
+    stillPresent: Boolean(current),
+    mailboxChanged: Boolean(previous && current && previous.mailbox !== current.mailbox),
+    stillListed,
+    modalOpen: state.settingsOpen || Boolean(state.contactPageEmail),
+    spacesOpen: state.spacesOpen,
+  });
+  if (!movedOff || !selectedBeforeSwap) return { movedOff, listedPick: null };
+  const neighbor = neighborAfter(listedConversations(state), selectedBeforeSwap);
+  const listedPick =
+    neighbor && listed.some((item) => item.id === neighbor) ? neighbor : (listed[0]?.id ?? null);
+  return { movedOff, listedPick };
+}
+
 const OPEN_THREAD_KEY = "z8l.openThread";
 
 /** Last thread this account had open. `id: null` means the reading pane was closed. */
@@ -3076,6 +3134,13 @@ export function leaveThreadHover(id: string) {
 /** What main last sent (before this window's overlays) and where it sits in the push stream. */
 let rawMail: RawMailbox | null = null;
 let mailSeq = 0;
+/** Bumped on every Connect / Cancel so a late snapshot cannot revive a canceled sign-in. */
+let googleSignInAttempt = 0;
+let suppressCanceledSignIn = false;
+
+function isCanceledSignInMessage(message: string | null | undefined): boolean {
+  return Boolean(message && /canceled|cancelled/i.test(message));
+}
 /** Banner click that arrived before the thread was in this window. */
 const notifiedOpen = new NotificationOpenQueue();
 
@@ -3205,6 +3270,7 @@ function checkScheduledSendFailures() {
 }
 
 function applySnapshot(boot: Bootstrap, resetSelection = false) {
+  if (!resetSelection && typeof boot.seq === "number" && boot.seq < mailSeq) return;
   if (boot.account || !boot.signingIn) noteAccountForLocalState(boot.account?.email ?? null);
   if (resetSelection) mailboxUndo.clear();
   checkScheduledSendFailures();
@@ -3223,6 +3289,12 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     ? { conversations: local.conversations, messages: local.messages, people: local.people, gmailLabels: boot.gmailLabels }
     : null;
   const flags = snapshotFlags(boot);
+  if (suppressCanceledSignIn && !boot.google) {
+    flags.signingIn = false;
+    if (isCanceledSignInMessage(boot.authError)) flags.authError = null;
+  } else if (!boot.signingIn) {
+    suppressCanceledSignIn = false;
+  }
 
   if (!showsMail(boot)) {
     resetMailNotifications();
@@ -3235,6 +3307,9 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
       remoteSearch: null,
       composing: false,
       compose: emptyCompose,
+      settingsOpen: false,
+      spacesOpen: false,
+      contactPageEmail: null,
     });
     return;
   }
@@ -3293,22 +3368,36 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
   } else if (state.spacesOpen && selectedBeforeSwap && conversations.some((item) => item.id === selectedBeforeSwap)) {
     selectedID = selectedBeforeSwap;
   } else {
+    const mailboxMove = syncMailboxMovePick(
+      conversations,
+      mail.messages,
+      selectedBeforeSwap,
+      boot.listPrefixes ?? state.listPrefixes,
+    );
     selectedID = selectedIdAfterSync({
       openId: selectedBeforeSwap,
       readingClosed,
-      stillPresent: Boolean(selectedBeforeSwap && conversations.some((item) => item.id === selectedBeforeSwap)),
-      listedPick: pickSelected(conversations, state.nav, selectedBeforeSwap),
+      stillPresent:
+        Boolean(selectedBeforeSwap && conversations.some((item) => item.id === selectedBeforeSwap)) &&
+        !mailboxMove.movedOff,
+      listedPick: mailboxMove.movedOff
+        ? mailboxMove.listedPick
+        : pickSelected(conversations, state.nav, selectedBeforeSwap),
       modalOpen: state.settingsOpen || state.spacesOpen || Boolean(state.contactPageEmail),
     });
   }
   if (followFocus || locked) readingClosed = false;
   const focused = followFocus && focusId ? conversations.find((item) => item.id === focusId) : undefined;
   const openedPop = Boolean(locked && locked !== state.selectedID);
+  const liveOpen = composeDraftById(OPEN_COMPOSE_LOCAL_ID);
+  const skipComposeId =
+    openComposeDraftId ??
+    (liveOpen && composeHasContent(liveOpen.compose) ? OPEN_COMPOSE_LOCAL_ID : null);
   const drafted = overlayComposeDrafts(
     conversations,
     mail.messages,
     boot.account?.email ?? state.account?.email ?? "",
-    openComposeDraftId,
+    skipComposeId,
   );
   const shownID = locked ?? openThreadID(selectedID);
   const keptLayout = locked
@@ -3333,6 +3422,7 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
     threadLayout: keptLayout,
     gmailLabels: remoteLabels.labels,
   });
+  if (!focused && !locked) restoreLiveOpenCompose();
   if (openedPop && locked && showsMail(boot)) {
     void desktopAPI()?.markRead(locked);
     void desktopAPI()?.hydrateThread(locked);
@@ -3589,20 +3679,33 @@ function applyDelta(delta: MailDelta) {
     Boolean(current) && !state.search.trim() && (state.spacesOpen || inNav(current!, state.nav, next));
   const popped = popThreadQuery();
   const locked = popped && conversations.some((item) => item.id === popped) ? popped : null;
+  const mailboxMove = syncMailboxMovePick(
+    conversations,
+    incomingMessages,
+    selectedBeforeSwap,
+    delta.listPrefixes ?? state.listPrefixes,
+  );
   // A sync used to treat "left this list" as "open the first row". That replaced the email
   // on screen while a reply was in progress (Unread after mark-read, a category change, a label).
+  // Archive, trash, and spam are mailbox moves: leave the thread, as a local archive does.
   const picked = selectedIdAfterSync({
     openId: selectedBeforeSwap,
     readingClosed,
-    stillPresent: Boolean(current),
-    listedPick: keepSelected ? selectedBeforeSwap : pickSelected(conversations, state.nav, selectedBeforeSwap),
+    stillPresent: Boolean(current) && !mailboxMove.movedOff,
+    listedPick: mailboxMove.movedOff
+      ? mailboxMove.listedPick
+      : keepSelected
+        ? selectedBeforeSwap
+        : pickSelected(conversations, state.nav, selectedBeforeSwap),
     modalOpen: state.settingsOpen || state.spacesOpen || Boolean(state.contactPageEmail),
   });
   const selectedID = locked ? locked : storedSelectedID(picked);
+  const layoutIDs = (id: string) =>
+    (present.has(id) || replacements.has(id)) && !(mailboxMove.movedOff && id === selectedBeforeSwap);
   const threadLayout = readingClosed
     ? null
     : state.threadLayout
-      ? retainLayout(state.threadLayout, (id) => present.has(id) || replacements.has(id))
+      ? retainLayout(state.threadLayout, layoutIDs)
       : state.threadLayout;
   ingestThreadBodies(delta.messages);
   const messages = pruneMessages(incomingMessages, openThreadID(locked ?? picked), threadLayout, conversations);
@@ -4274,26 +4377,38 @@ export function actions() {
         });
         return;
       }
+      const attempt = ++googleSignInAttempt;
+      suppressCanceledSignIn = false;
       set({ ...inSettings, signingIn: true, authError: null });
       try {
         const snapshot = await api.googleSignIn();
+        if (attempt !== googleSignInAttempt) {
+          if (snapshot.signingIn && !snapshot.google) void api.googleCancel();
+          return;
+        }
         applySnapshot(snapshot);
         if (snapshot.google) track("feature_used", { feature: "onboarding", result: "google_sign_in_completed" });
       } catch (error) {
+        if (attempt !== googleSignInAttempt) return;
+        const message = error instanceof Error ? error.message : String(error);
         set({
           signingIn: false,
-          authError: error instanceof Error ? error.message : String(error),
+          authError: isCanceledSignInMessage(message) ? null : message,
         });
       }
     },
 
     cancelGoogle() {
+      googleSignInAttempt += 1;
+      suppressCanceledSignIn = true;
+      set({ signingIn: false, authError: null });
       void desktopAPI()?.googleCancel();
     },
 
     async disconnectGoogle() {
       const api = desktopAPI();
       if (!api) return;
+      set({ settingsOpen: false, spacesOpen: false, contactPageEmail: null });
       const snapshot = await api.googleSignOut();
       applySnapshot(snapshot, true);
     },
@@ -5009,6 +5124,7 @@ export function actions() {
           : { ...emptyCompose },
         settingsOpen: false,
       });
+      persistOpenCompose();
     },
 
     /** Leave the new-message surface. Anything typed is filed in Drafts. */
@@ -5053,6 +5169,7 @@ export function actions() {
 
     patchCompose(patch: Partial<ComposeDraft>) {
       set({ compose: { ...state.compose, ...patch } });
+      persistOpenCompose();
     },
 
     sendNew(followUp?: ModifiedSendFollowUp) {

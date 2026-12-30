@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { UI_SETTING_KEYS } from "./uiSettingsMirror.ts";
 import {
   DEVICE_LOCAL_MAC_KEYS,
   canonicalPluginToMac,
@@ -211,8 +212,37 @@ test("extra Mac-only keys sync pinned reactions, locked names, and the Drive fol
   assert.deepEqual(JSON.parse(canonicalToMac({ scope: "global", setting_key: "drive.folder", value: { id: "folder-1", name: "Mail" } }, {}, ctx).writes[0].value ?? ""), { id: "folder-1", name: "Mail" });
 });
 
-test("device-local keys never sync", () => {
+test("session caches stay off sync", () => {
   for (const key of DEVICE_LOCAL_MAC_KEYS) assert.equal(isSyncedMacKey(key), false, key);
+});
+
+test("every mirrored preference syncs", () => {
+  const legacy = new Set(["z8l.unreadShowDot", "z8l.unreadShowBackground", "z8l.unreadBold", "z8l-signature"]);
+  for (const key of UI_SETTING_KEYS) {
+    if (legacy.has(key)) continue;
+    assert.equal(isSyncedMacKey(key), true, key);
+  }
+  assert.equal(isSyncedMacKey("z8l-shortcuts.v2"), true);
+  assert.equal(isSyncedMacKey("z8l.appIcon"), true);
+});
+
+test("every remaining preference maps to a cloud key", () => {
+  const snapshot = {
+    "z8l.unreadAccent": "purple",
+    "z8l.threadWidth": "wide",
+    "z8l.glassOpacity": "64",
+    "z8l-shortcuts.v2": JSON.stringify({ version: 1, bindings: { archive: { key: "e" } }, labels: {} }),
+    "z8l-editor-settings": JSON.stringify({ showBold: false, showUnderline: true, showItalic: true, showStrikethrough: true, showSize: true, defaultSize: "p" }),
+  };
+  const rows = macToCanonical(snapshot, ctx);
+  assert.equal(rows.find((row) => row.setting_key === "mac.unread_accent")?.value, "purple");
+  assert.equal(rows.find((row) => row.setting_key === "mac.thread_width")?.value, "wide");
+  assert.equal(rows.find((row) => row.setting_key === "mac.glass_opacity")?.value, 64);
+  assert.equal(canonicalToMac({ scope: "global", setting_key: "mac.unread_accent", value: "purple" }, {}, ctx).writes[0].value, "purple");
+  assert.equal(canonicalToMac({ scope: "global", setting_key: "mac.glass_opacity", value: 64 }, {}, ctx).writes[0].value, "64");
+  assert.equal(isSyncedMacKey("z8l.unreadAccent"), true);
+  assert.equal(isSyncedMacKey("z8l-shortcuts.v2"), true);
+  assert.equal(isSyncedMacKey("z8l.desktopNotificationsEnabled"), true);
 });
 
 test("plugin mapping covers every plugin both directions", () => {

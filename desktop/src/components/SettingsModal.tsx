@@ -147,7 +147,7 @@ export function SettingsModal({ open }: { open: boolean }) {
   const state = useAppSelector(
     (s) => s,
     // Frozen while keep-alive hidden: mail sync must not repaint a closed modal.
-    // The open flip re-reads the selector, so reopening still sees fresh state.
+    // Opening compares the live store again, so the last section does not stick.
     (a, b) => !open || SETTINGS_KEYS.every((key) => Object.is(a[key], b[key])),
   );
   return <SettingsModalView state={state} open={open} />;
@@ -633,9 +633,9 @@ function SettingsModalView({ state, open }: { state: AppState; open: boolean }) 
 
   // Keep-alive: after first open the shell/sidebar/General stay mounted hidden,
   // so reopening is a style flip. While closed it carries none of the marker
-  // classes other surfaces probe for (.settings-overlay/.settings-modal), is
-  // inert, and renders General only so polling sections (Stats/Devices/…)
-  // unmount instead of ticking behind the mail.
+  // classes other surfaces probe for (.settings-overlay/.settings-modal), no
+  // dialog role, is inert, and renders General only so polling sections
+  // (Stats/Devices/…) unmount instead of ticking behind the mail.
   const paneState = open ? state : { ...state, settingsSection: "general" as const };
   return createPortal(
     <div
@@ -657,8 +657,8 @@ function SettingsModalView({ state, open }: { state: AppState; open: boolean }) 
       <div
         ref={dialogRef}
         className={open ? "settings-modal" : "settings-keepalive-modal"}
-        role="dialog"
-        aria-modal="true"
+        role={open ? "dialog" : undefined}
+        aria-modal={open ? true : undefined}
         aria-labelledby="settings-modal-title"
         tabIndex={-1}
         onMouseDown={(event) => event.stopPropagation()}

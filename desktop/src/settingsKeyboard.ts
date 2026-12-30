@@ -141,7 +141,6 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "reading", label: "Sender icons", keywords: "avatar photo pfp site icon face circle fill profile pictures" },
   { section: "reading", label: "Collapse repeated messages", keywords: "long runs collapse same sender digest auto" },
   { section: "reading", label: "Width", keywords: "comfortable wide full column composer max width" },
-  { section: "reading", label: "Quotes", keywords: "quoted reply chips peek" },
   { section: "reading", label: "Collapse long messages after", keywords: "message preview length collapse long message" },
   { section: "reading", label: "Your team", keywords: "team members teammates domain work email alignment right side" },
   { section: "shortcuts", label: "What Copy writes", keywords: "copy thread link clipboard target" },
@@ -156,7 +155,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "review", label: "Notify me on Send early votes", keywords: "vote notification" },
   { section: "review", label: "Quiet hours", keywords: "window weekdays timezone send" },
   { section: "integrations", label: "Grok Bot", keywords: "integrations grok summarize" },
-  { section: "integrations", label: "Muse", keywords: "integrations muse summarize cmd shift m" },
+  { section: "integrations", label: "Muse", keywords: "integrations muse summarize summaries replies draft composer fast streaming cmd shift m" },
   { section: "integrations", label: "HubSpot", keywords: "integrations crm" },
   { section: "integrations", label: "Slack", keywords: "integrations slack channel" },
   { section: "integrations", label: "Linear", keywords: "integrations linear issue attach create team default" },
@@ -168,6 +167,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "accounts", label: "Vacation responder", keywords: "vacation auto reply out of office responder away" },
   { section: "accounts", label: "Local search", keywords: "search local hybrid semantic gmail index" },
   { section: "accounts", label: "Downloads", keywords: "download folder attachments save" },
+  { section: "accounts", label: "Import/export settings", keywords: "import export reset default transfer backup z8l file preferences settings" },
   { section: "integrations", label: "GoHighLevel", keywords: "integrations gohighlevel ghl highlevel crm contacts private integration token location" },
   { section: "integrations", label: "Sync plugin keys", keywords: "plugin keys sync recovery pairing qr iphone encryption e2ee ciphertext" },
   { section: "devices", label: "Paired devices", keywords: "phone sync pair pairing qr iphone mobile transfer wifi lan unpair add a phone" },
@@ -200,6 +200,7 @@ export function settingsFindsMatching(query: string): SettingsFind[] {
 const SETTINGS_TARGET_ALIASES: Record<string, string> = {
   slash: "slash-commands",
   team: "your-team",
+  settings: "import-export-settings",
 };
 
 export type SettingsUnfold = "muted-threads" | "muted-senders";

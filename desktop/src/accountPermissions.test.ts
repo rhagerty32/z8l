@@ -22,7 +22,8 @@ test("account permissions list mail, filters, contacts, calendar, and Drive", ()
     rows.map((row) => row.id),
     ["mail", "filters", "contacts", "calendar", "drive"],
   );
-  assert.equal(rows.find((row) => row.id === "filters")?.title, "Filters and forwarding");
+  assert.equal(rows.find((row) => row.id === "filters")?.title, "Filters");
+  assert.equal(rows.find((row) => row.id === "mail")?.detail, "Read and send your email");
 });
 
 test("an older sign-in without gmail.settings.basic leaves filters ungranted", () => {
@@ -32,7 +33,7 @@ test("an older sign-in without gmail.settings.basic leaves filters ungranted", (
   assert.equal(rows.find((row) => row.id === "contacts")?.granted, true);
   assert.equal(rows.find((row) => row.id === "calendar")?.granted, true);
   assert.equal(rows.find((row) => row.id === "drive")?.granted, true);
-  assert.equal(accountPermissionSummary(rows), "Filters and forwarding need access");
+  assert.equal(accountPermissionSummary(rows), "4 of 5 allowed");
 });
 
 test("a current sign-in with settings, calendar, and Drive marks every permission granted", () => {
@@ -42,7 +43,7 @@ test("a current sign-in with settings, calendar, and Drive marks every permissio
     "https://www.googleapis.com/auth/drive.file",
   ]);
   assert.equal(rows.every((row) => row.granted), true);
-  assert.equal(accountPermissionSummary(rows), "All permissions granted");
+  assert.equal(accountPermissionSummary(rows), "5 of 5 allowed");
 });
 
 test("preview scopes grant every listed permission", () => {

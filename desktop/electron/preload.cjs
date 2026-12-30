@@ -56,6 +56,9 @@ ipcRenderer.on("z8l:local-search-down", () => dropLocalSearchPort());
 
 contextBridge.exposeInMainWorld("z8l", {
   platform: process.platform,
+  // Main passes --z8l-dev-build for unpackaged launches. process.defaultApp is false
+  // when the local copy runs as z8l.app, so that flag cannot mark a dev build.
+  devBuild: Array.isArray(process.argv) && process.argv.includes("--z8l-dev-build"),
   bootstrap: () => ipcRenderer.invoke("z8l:bootstrap"),
   googleSignIn: () => ipcRenderer.invoke("z8l:google-sign-in"),
   googleSignOut: () => ipcRenderer.invoke("z8l:google-sign-out"),
@@ -307,6 +310,10 @@ contextBridge.exposeInMainWorld("z8l", {
   appIcon: () => ipcRenderer.invoke("z8l:app-icon"),
   setAppIcon: (style) => ipcRenderer.invoke("z8l:set-app-icon", style),
   appIconInfo: () => ipcRenderer.invoke("z8l:app-icon-info"),
+  exportSettings: (uiSettings) => ipcRenderer.invoke("z8l:export-settings", uiSettings),
+  importSettings: () => ipcRenderer.invoke("z8l:import-settings"),
+  resetSettings: () => ipcRenderer.invoke("z8l:reset-settings"),
+  reloadApp: () => ipcRenderer.invoke("z8l:reload-app"),
   loadUiSettings: () => ipcRenderer.invoke("z8l:ui-settings"),
   saveUiSettings: (settings, rev) => ipcRenderer.invoke("z8l:set-ui-settings", settings, rev),
   saveUiSettingsNow: (settings, rev) => ipcRenderer.sendSync("z8l:set-ui-settings-now", settings, rev),

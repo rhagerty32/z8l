@@ -70,7 +70,7 @@ export function museSetupMessage(config: MuseConfig): string {
     "",
     "Store the key in your Secure Credentials Store. Do not put the key in the hook script.",
     "Create a custom connector that can GET the jobs URL and POST the ack URL with Authorization Bearer and that key.",
-    "Create a hook that GETs the watch URL every 30 seconds. The watch URL needs no key. Stay silent when unread is 0. Wake only when has_unread is true.",
+    "Create a hook that GETs the watch URL every 5 seconds. The watch URL needs no key. Stay silent when unread is 0. Wake only when has_unread is true.",
     "When a job arrives, GET the jobs, open that Gmail thread, and do what the prompt says. Bring the result back to me in this chat. If the prompt asks for a reply, save a Gmail draft. Never send it. Then POST the job ids to the ack URL.",
     "If a job has test true, do not open Gmail. Reply to me that it worked, then ack the job.",
     "",

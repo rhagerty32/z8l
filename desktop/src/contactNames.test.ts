@@ -5,6 +5,7 @@ import {
   givenNameFrom,
   initialsFrom,
   isOwnMessage,
+  looksSharedAddress,
   naturalOrder,
   replyToTarget,
   selfEmailSet,
@@ -75,6 +76,24 @@ test("older messages without a header name fall back to the person", () => {
 
 test("a message with no sender address is labelled by its own name", () => {
   assert.equal(bubbleName({ from: "unknown:abc", fromName: "MAILER-DAEMON" }, undefined), "MAILER-DAEMON");
+});
+
+test("a no-reply webinar host uses this message's From name, not a sticky contact", () => {
+  assert.equal(looksSharedAddress("no-reply@zoom.us"), true);
+  assert.equal(looksSharedAddress("notifications@linear.app"), true);
+  assert.equal(looksSharedAddress("jen@acme.com"), false);
+  const zoom = person("ClickHouse Learning Team", {
+    email: "no-reply@zoom.us",
+    seenNames: ["ClickHouse Learning Team"],
+  });
+  assert.equal(
+    bubbleName({ from: zoom.email, fromName: "HubSpot Academy Onboarding" }, zoom),
+    "HubSpot Academy Onboarding",
+  );
+  assert.equal(
+    bubbleName({ from: zoom.email, fromName: "ClickHouse Learning Team" }, zoom),
+    "ClickHouse Learning Team",
+  );
 });
 
 // B7

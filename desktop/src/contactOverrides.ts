@@ -137,6 +137,10 @@ export function replaceContactOverrides(next: ContactOverrides): void {
   emit();
 }
 
+export function reloadContactOverrides(): void {
+  replaceContactOverrides(loadFromStorage());
+}
+
 export function setContactOverride(email: string, override: ContactOverride | null): void {
   const key = email.trim().toLowerCase();
   if (!key) return;

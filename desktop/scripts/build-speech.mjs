@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const src = path.join(root, "helpers", "SpeechCLI.swift");
+const src = path.join(root, "helpers", "speech-cli", "Sources", "z8l-speech", "SpeechCLI.swift");
 const packageDir = path.join(root, "helpers", "speech-cli");
 const out = path.join(root, "helpers", "z8l-speech");
 

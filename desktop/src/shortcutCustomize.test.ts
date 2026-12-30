@@ -276,6 +276,9 @@ test("router: unbinding Close menu stops Escape in menus", () => {
 
 test("router: the go menu has no letter aliases, so j stays Go to Spam", () => {
   assert.deepEqual(plan("go", { key: "j" }), { kind: "pass" });
+  assert.deepEqual(plan("go", { key: "x" }), { kind: "pass" });
+  assert.deepEqual(plan("go", { key: "i" }), { kind: "pass" });
+  assert.deepEqual(plan("go", { key: "d" }), { kind: "pass" });
 });
 
 test("router: every surface selector is covered by a route table", () => {

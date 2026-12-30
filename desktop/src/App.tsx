@@ -78,7 +78,7 @@ import { Sidebar } from "./components/Sidebar";
 import { ThreadInspector } from "./components/ThreadInspector";
 import { ThreadWorkspace } from "./components/ThreadWorkspace";
 import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
-import { eventMatchesBinding, eventMatchesShortcut, eventMatchesThreadDeleteKey, eventMatchesVimTrash, isCloseWindowEvent, isComposerEditorTarget, matchesAnyShortcut, getBinding, isRecordingShortcut, isTypingTarget, MENU_ACTION_FLAG } from "./shortcuts";
+import { eventMatchesBinding, eventMatchesShortcut, eventMatchesThreadDeleteKey, eventMatchesVimTrash, isCloseWindowEvent, isComposerEditorTarget, isShortcutOverlayOpen, matchesAnyShortcut, getBinding, isRecordingShortcut, isTypingTarget, MENU_ACTION_FLAG } from "./shortcuts";
 import { navForInboxShortcut, toggleFilterNav } from "./inboxSort";
 import { arriveAtNav } from "./mailboxLanding";
 import { copyForShortcut } from "./copyLinks";
@@ -585,16 +585,21 @@ export function App() {
           else actions().closeContactPage();
           return;
         }
+        if (
+          state.search.trim() &&
+          !typing &&
+          !isShortcutOverlayOpen() &&
+          !document.querySelector(".person-popover, .attach-preview-overlay")
+        ) {
+          e.preventDefault();
+          actions().setSearch("");
+          document.querySelector<HTMLElement>(".list-header-actions [aria-label='Search']")?.focus();
+          return;
+        }
         if (returnReadingFocusToList(e)) return;
         if (eventMatchesShortcut(e, "clearRowSelection") && getThreadMultiSelect().ids.length > 0) {
           e.preventDefault();
           clearRowSelection(state.selectedID);
-          return;
-        }
-        if (state.search.trim() && target?.closest(".list-pane")) {
-          e.preventDefault();
-          actions().setSearch("");
-          document.querySelector<HTMLElement>(".list-header-actions [aria-label='Search']")?.focus();
           return;
         }
         if (typing) target?.blur();
@@ -967,7 +972,7 @@ export function App() {
         if (e.repeat) return;
         if (typing) return;
         if (state.settingsOpen || goOpen) return;
-        if (document.querySelector("[data-z8l-menu], [data-z8l-snooze], [data-z8l-picker], [role='dialog'], [role='alertdialog']")) return;
+        if (isShortcutOverlayOpen()) return;
         const active = document.activeElement;
         const id = pinTargetConversationId(state.selectedID, active instanceof Element ? active : null);
         const ids = knownConversationIds(currentActionIds(id), state.conversations);
@@ -1113,7 +1118,6 @@ export function App() {
   }
 
   // Signed out (desktop app, nobody signed in with Google): the signed-out screen instead of the mail shell.
-  // SignedOutScreen is a placeholder until Brynn's designed screen is approved; swap its body then.
   if (isSignedOut(state)) {
     return (
       <>

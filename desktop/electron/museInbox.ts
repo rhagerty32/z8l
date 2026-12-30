@@ -26,6 +26,7 @@ export type MusePostPayload = {
 
 export type MusePostResult = {
   ok: boolean;
+  id?: string;
   status?: number;
   error?: string;
   failure?: "invalid" | "auth" | "not-found" | "rate-limit" | "server" | "timeout" | "network";
@@ -133,8 +134,9 @@ export async function postMuseJob(payload: MusePostPayload, fetchImpl: FetchLike
       signal: controller.signal,
       redirect: "error",
     });
+    const data = (await response.json().catch(() => null)) as { id?: string } | null;
     if (!response.ok) return { ok: false, status: response.status, ...failureFor(response.status) };
-    return { ok: true, status: response.status };
+    return { ok: true, status: response.status, id: typeof data?.id === "string" ? data.id : undefined };
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       return { ok: false, failure: "timeout", error: "The Muse inbox did not answer in time." };

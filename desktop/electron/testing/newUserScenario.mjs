@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 const [scenario, dist] = process.argv.slice(2);
 const home = process.env.Z8L_TEST_HOME;
-const userData = path.join(home, "appdata", "appData", "z8l-desktop");
+const userData = path.join(home, "appdata", "appData", "z8l-desktop-dev");
 const prefsFile = path.join(userData, "prefs.json");
 const readPrefs = () => { try { return JSON.parse(fs.readFileSync(prefsFile, "utf8")); } catch { return null; } };
 const timers = [];

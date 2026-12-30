@@ -4,6 +4,7 @@ import {
   conversationTitle,
   initialsFrom,
 } from "./format";
+import { bubbleName } from "./person";
 import { esignDocumentTitle, esignListLine, esignSenderName, parseEsignNotice } from "./esign/parse";
 import { getAppPrefs, isSenderMuted, isThreadMuted, requestDesktopNotifications } from "./appPrefs";
 import { foldedInboxTabs, inboxHoldsConversation, parkedInboxTabs, skipsHiddenCategory } from "./hiddenNotice";
@@ -252,7 +253,7 @@ async function notifyNewMail(
     if (!showLocal) continue;
     const docTitle = conversation.localTitle?.trim() ? null : esignDocumentTitle(conversation.subject);
     await showNativeNotification({
-      title: esign ? esignSenderName(latest.fromName, latest.from) : sender.name,
+      title: esign ? esignSenderName(latest.fromName, latest.from) : bubbleName(latest, sender),
       subtitle: docTitle || conversationTitle(conversation, input.people, selfEmails),
       body,
       iconDataURL: personAvatarDataURL(sender),

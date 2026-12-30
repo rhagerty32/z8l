@@ -92,7 +92,6 @@ import {
   highlightHtmlRoot,
   highlightHtmlTerms,
   highlightPlain,
-  quotedText,
   type ThreadFindHit,
 } from "../threadFind";
 import { searchHighlightTerms, splitHighlight } from "../searchHighlight";
@@ -107,13 +106,11 @@ import {
   bubbleSenderLabel,
   digestContaining,
   digestMinCount,
-  presentThreadQuote,
   presentTimeline,
   splitSignature,
   type PresentedItem,
   type RunRole,
   type SenderDigestItem,
-  type ThreadQuoteStyle,
   type ThreadRunStyle,
 } from "../threadDisplay";
 import {
@@ -129,7 +126,7 @@ import { isCalendarAttachment } from "../invites/inviteAttachments";
 import { HiddenInviteFileNote, MessageInviteCard, PendingInviteCard } from "../invites/MessageInviteCard";
 import { parseSmartCard } from "../../electron/smartCardParse.ts";
 import { MessageSmartCardBlock } from "../smartCards/MessageSmartCard";
-import { smartCardBodyPlan } from "../smartCards/smartCardBody";
+import { extractedDocumentCard, smartCardBlocksRichLayout, smartCardBodyPlan } from "../smartCards/smartCardBody";
 import {
   attachPreview,
   attachPreviewOpener,
@@ -155,6 +152,7 @@ import { hiddenRepeatsFor } from "../attachmentDedupe";
 import { DedupeContext, clearPendingReveal, onRevealAttachment, pendingRevealFor, useDedupe, useThreadDedupe } from "../attachmentDedupeState";
 import { notesVendorLogo, senderProductLogo } from "../smartCards/brands.tsx";
 import { Avatar } from "./Avatar";
+import { ThreadStartHeader } from "./ThreadStartHeader";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
 import { Composer, scheduleHelpFor } from "./Composer";
 import { getReplyDraft, replyDrafts, useReplyDraftExternal, useReplyDraftHasText } from "../replyDrafts";
@@ -177,7 +175,12 @@ import {
 import { pushActionToast } from "../actionToast";
 import { ParserFlagMenuItems, ParserFlagOtherPrompt } from "./ParserFlagMenu";
 import { commitParserFlag, parserFlagNeedsNote } from "../parserFlagMenu";
-import { captureParserFlagSnapshot, type ParserFlagCategory, type ParserFlagSnapshot } from "../parserFlagCapture";
+import {
+  captureForwardedParserFlagSnapshot,
+  captureParserFlagSnapshot,
+  type ParserFlagCategory,
+  type ParserFlagSnapshot,
+} from "../parserFlagCapture";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
 import { isHubSpotLoggingBccEmail } from "../hubspotStore";
 import { replyAllFromMessage, replyFromMessage, replyTargetsAreNoReply } from "../replyRecipients";
@@ -215,7 +218,7 @@ type ReplyComposerProps = Omit<ComponentProps<typeof Composer>, "value" | "onCha
 
 /**
  * The reply editor with its own text state. Keystrokes update this component and `replyDrafts`
- * (memory now, storage on a debounce); the rest of the app does not hear about them. Outside changes
+ * (memory and storage now); the rest of the app does not hear about them. Outside changes
  * (an AI draft, a restore after a failed send, a discard) arrive through `useReplyDraftExternal`.
  */
 function ReplyComposer({ conversationId, ...props }: ReplyComposerProps) {
@@ -2458,6 +2461,11 @@ export function Thread({
             />
           ) : (
             <>
+          <ThreadStartHeader
+            conversation={conversation}
+            selfEmails={selfEmails}
+            onOpenProfile={openHeaderProfile}
+          />
           {rangeStart > 0 && !showAllRows ? (
             <button
               type="button"
@@ -3533,11 +3541,8 @@ function BubbleView({
   const inviteNote = invitePlan.note;
   const inviteLike = invitePlan.card !== "none";
   const inviteCoversBody = inviteLike && inviteNote == null;
-  const smartCoversBody = smartPlan.card === "show" && smartPlan.plainOnly;
   const reviewNotice = useMemo(() => (supportTicket ? null : parseReviewNotice(fullHtml || "")), [supportTicket, fullHtml]);
   const otpCode = useMemo(() => (reviewNotice ? null : otpCodeInNotice(subject, message.body)), [reviewNotice, subject, message.body]);
-  const templateCoversBody = inviteCoversBody || smartCoversBody;
-  const stripTemplateHtml = invitePlan.plainOnly || smartPlan.plainOnly;
   const richLayout = useMemo(
     () =>
       !reviewNotice &&
@@ -3545,12 +3550,14 @@ function BubbleView({
       !forcePeeled &&
       !message.invite &&
       !holdForInvite &&
-      !message.smartCard &&
-      liveCard?.kind !== "notes" &&
       !esign &&
+      !smartCardBlocksRichLayout({ stored: message.smartCard, live: liveCard }) &&
       messageUsesRichPreview(message, subject),
     [reviewNotice, supportTicket, forcePeeled, message, subject, holdForInvite, esign, liveCard],
   );
+  const smartCoversBody = smartPlan.card === "show" && smartPlan.plainOnly && !richLayout;
+  const templateCoversBody = inviteCoversBody || smartCoversBody;
+  const stripTemplateHtml = (invitePlan.plainOnly || smartPlan.plainOnly) && !richLayout;
   const shownFiles = useMemo(() => {
     const siblingFiles = [...esignView.siblingIds, ...(supportTicket?.hiddenIds ?? [])].flatMap(
       (id) => threadMessages.find((item) => item.id === id)?.attachments ?? [],
@@ -3565,7 +3572,8 @@ function BubbleView({
     }
     return withFiles;
   }, [message, invitePlan.hideCalendarFiles, esignView.siblingIds, supportTicket, threadMessages]);
-  const filling = useShowAfter(Boolean(message.isPartial));
+  const [htmlPending, setHtmlPending] = useState(false);
+  const filling = useShowAfter(Boolean(message.isPartial) || htmlPending);
   const showName = (!grouped || Boolean(esign)) && !supportTicket;
   const scheduled = Boolean(message.scheduledAt);
   const scheduleRecord = scheduledSendForMessage(message.id);
@@ -4041,7 +4049,7 @@ function BubbleView({
           <MessageInviteCard message={message} threadMessages={threadMessages} />
         ) : invitePlan.card === "pending" ? (
           <PendingInviteCard />
-        ) : liveCard ? (
+        ) : liveCard && !(richLayout && extractedDocumentCard(liveCard)) ? (
           <MessageSmartCardBlock message={{ ...message, smartCard: liveCard }} />
         ) : null}
         <div
@@ -4051,7 +4059,7 @@ function BubbleView({
           data-raw-opener=""
           data-raw-html={htmlAvailable ? "1" : "0"}
           role="group"
-          aria-busy={Boolean(message.isPartial)}
+          aria-busy={Boolean(message.isPartial) || htmlPending}
           aria-label={`Message from ${bubbleSenderLabel(outgoing, who.name)}`}
           className={[
             "bubble",
@@ -4124,6 +4132,7 @@ function BubbleView({
               exactSignature={bodyHints.exactSignature}
               clamped={clamped}
               richLayout={richLayout}
+              onHtmlPending={setHtmlPending}
             />
           )}
           {richLayout && fullHtml ? (
@@ -4370,6 +4379,7 @@ function MessageBody({
   exactSignature,
   clamped = false,
   richLayout = false,
+  onHtmlPending,
 }: {
   message: Message;
   findQuery: string;
@@ -4380,14 +4390,27 @@ function MessageBody({
   exactSignature?: boolean;
   clamped?: boolean;
   richLayout?: boolean;
+  onHtmlPending?: (pending: boolean) => void;
 }) {
   const fade = clamped ? <div className="bubble-clamp-fade" /> : null;
   const searchTerms = useSearchTerms();
-  const prefs = useAppPrefs();
   const wrapClass = richLayout ? "bubble-rich-mail" : "message-clamp";
-  const quote = (
-    <ThreadQuoteBlock quoted={quotedText(message)} style={prefs.threadQuoteStyle} />
-  );
+  if (richLayout) {
+    const full = fullHtmlBody(message);
+    if (full) {
+      return (
+        <div className="bubble-rich-mail">
+          <RawHtmlViewer
+            html={full}
+            variant="inline"
+            onPendingChange={onHtmlPending}
+            reviewReply={{ conversationID: message.conversationID, to: message.from }}
+          />
+          {fade}
+        </div>
+      );
+    }
+  }
   const bodyHints = { hideSignature, senderName, knownSignature, exactSignature };
   const safe = messageBubbleHtml(message, bodyHints);
   if (safe) {
@@ -4402,7 +4425,6 @@ function MessageBody({
           senderName={senderName ?? message.from}
           sentAt={message.sentAt}
         />
-        {quote}
         {fade}
       </div>
     );
@@ -4429,35 +4451,7 @@ function MessageBody({
           <LinkedParts parts={parts} />
         </p>
       </div>
-      {quote}
       {fade}
-    </div>
-  );
-}
-
-function ThreadQuoteBlock({ quoted, style }: { quoted: string; style: ThreadQuoteStyle }) {
-  const shown = presentThreadQuote(quoted, style);
-  const [open, setOpen] = useState(false);
-  if (!shown.show) return null;
-  return (
-    <div className="quote-block">
-      <button
-        type="button"
-        className={shown.kind === "chips" ? "quote-chip" : "quote-toggle"}
-        data-z8l-quote-toggle=""
-        aria-expanded={open}
-        onClick={(event) => {
-          event.stopPropagation();
-          setOpen((value) => !value);
-        }}
-      >
-        {shown.label}
-      </button>
-      {open ? (
-        <div className="bubble-quote">
-          <p>{shown.quoted}</p>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -4637,6 +4631,7 @@ function ForwardedNotesView({
         <ForwardedBubble
           key={`${message.id}:fwd:${index}`}
           note={note}
+          noteIndex={index}
           source={message}
           people={people}
           compact={compact}
@@ -4653,6 +4648,7 @@ function ForwardedNotesView({
 
 function ForwardedBubble({
   note,
+  noteIndex,
   source,
   people,
   compact,
@@ -4660,6 +4656,7 @@ function ForwardedBubble({
   findHit,
 }: {
   note: ForwardedNote;
+  noteIndex: number;
   source: Message;
   people: Record<string, Person>;
   compact?: boolean;
@@ -4670,6 +4667,11 @@ function ForwardedBubble({
   const bubbleRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; returnTo: HTMLElement | null } | null>(null);
   const [rawSection, setRawSection] = useState<RawSection | null>(null);
+  const [flagOther, setFlagOther] = useState<{
+    snapshot: ParserFlagSnapshot;
+    x: number;
+    y: number;
+  } | null>(null);
   const known = note.email ? personForEmail(people, note.email) : undefined;
   const person: Person = known ?? {
     name: note.name,
@@ -4685,6 +4687,20 @@ function ForwardedBubble({
     const target = bubbleRef.current;
     closeMenu();
     if (target) restoreContextMenuFocus(target);
+  };
+  const flagParsingIssue = (category: ParserFlagCategory) => {
+    const snapshot = captureForwardedParserFlagSnapshot({
+      source,
+      note,
+      noteIndex,
+    });
+    const origin = menu ? { x: menu.x, y: menu.y } : { x: 0, y: 0 };
+    closeMenu();
+    if (parserFlagNeedsNote(category)) {
+      setFlagOther({ snapshot, ...origin });
+      return;
+    }
+    void commitParserFlag(snapshot, category, null);
   };
   return (
     <div
@@ -4760,7 +4776,17 @@ function ForwardedBubble({
           >
             View HTML
           </MenuItem>
+          <ParserFlagMenuItems onPick={flagParsingIssue} />
         </ContextMenu>
+      ) : null}
+      {flagOther ? (
+        <ParserFlagOtherPrompt
+          snapshot={flagOther.snapshot}
+          x={flagOther.x}
+          y={flagOther.y}
+          returnFocus={bubbleRef.current}
+          onClose={() => setFlagOther(null)}
+        />
       ) : null}
       {rawSection ? (
         <ForwardedRawSheet

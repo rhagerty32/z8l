@@ -25,6 +25,7 @@ test("keepLocalMailbox does not pin a restored Inbox thread back to Trash", () =
   assert.equal(shouldKeepLocalMailbox("archive", "inbox"), true);
   assert.equal(shouldKeepLocalMailbox("spam", "inbox"), true);
   assert.equal(shouldKeepLocalMailbox("inbox", "inbox"), false);
+  assert.equal(shouldKeepLocalMailbox("inbox", "archive"), false);
   assert.equal(shouldKeepLocalMailbox("trash", "inbox"), false);
   assert.equal(shouldKeepLocalMailbox("trash", "trash"), false);
   const conversation = { id: "c1", mailbox: "inbox", inboxTab: "primary" } as Conversation;

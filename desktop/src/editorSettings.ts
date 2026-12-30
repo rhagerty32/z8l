@@ -74,6 +74,11 @@ export function getEditorSettings() {
   return settings;
 }
 
+export function reloadEditorSettings(): void {
+  settings = loadSettings();
+  emit();
+}
+
 export function setEditorSettings(patch: Partial<EditorSettings>) {
   settings = { ...settings, ...patch };
   localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));

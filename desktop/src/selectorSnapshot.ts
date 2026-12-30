@@ -51,9 +51,10 @@ export function createSelectorReader<S, T>(
     },
     read(): T {
       const current = getState();
-      if (cache && cache.state === current) return cache.value;
       const next = selector()(current);
       stats.selected += 1;
+      // Recheck equality even when the store object is unchanged. A keep-alive
+      // view can freeze a snapshot, then open again on that same store object.
       if (cache && isEqual()(cache.value, next)) {
         stats.kept += 1;
         cache = { state: current, value: cache.value };

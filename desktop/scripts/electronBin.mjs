@@ -64,7 +64,7 @@ function productIconPng(desktopRoot) {
   };
   let style = "system";
   try {
-    const prefsPath = path.join(os.homedir(), "Library/Application Support/z8l-desktop/prefs.json");
+    const prefsPath = path.join(os.homedir(), "Library/Application Support/z8l-desktop-dev/prefs.json");
     const prefs = JSON.parse(fs.readFileSync(prefsPath, "utf8"));
     if (prefs.appIcon === "light" || prefs.appIcon === "dark" || prefs.appIcon === "clear" || prefs.appIcon === "system") {
       style = prefs.appIcon;
@@ -213,6 +213,62 @@ export function resolveElectronBinary(desktopRoot, stockBinary) {
   return binary;
 }
 
+const LSOF = "/usr/sbin/lsof";
+
+function sleepMs(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * PIDs whose executable is this Electron binary.
+ * After LaunchServices starts the copy, macOS shows the process as `z8l`,
+ * so matching argv against the binary path finds nothing.
+ */
+export function pidsForElectronBinary(binary) {
+  if (!binary || process.platform !== "darwin" || !fs.existsSync(LSOF)) return [];
+  const result = spawnSync(LSOF, ["-a", "-d", "txt", "-t", binary], { encoding: "utf8" });
+  const pids = [];
+  for (const token of (result.stdout || "").trim().split(/\s+/)) {
+    const pid = Number(token);
+    if (Number.isInteger(pid) && pid > 1) pids.push(pid);
+  }
+  return [...new Set(pids)];
+}
+
+export function signalElectronBinary(binary, signal = "SIGTERM") {
+  let hit = false;
+  for (const pid of pidsForElectronBinary(binary)) {
+    try {
+      process.kill(pid, signal);
+      hit = true;
+    } catch {
+      /* already gone */
+    }
+  }
+  return hit;
+}
+
+function waitForElectronBinaryExit(binary, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (pidsForElectronBinary(binary).length === 0) return true;
+    sleepMs(50);
+  }
+  return pidsForElectronBinary(binary).length === 0;
+}
+
+/**
+ * Stop every process running this binary. `open -n` always starts another
+ * copy, so a leftover instance becomes a second Dock icon.
+ */
+export function stopElectronBinary(binary, { termMs = 1500 } = {}) {
+  if (pidsForElectronBinary(binary).length === 0) return true;
+  signalElectronBinary(binary, "SIGTERM");
+  if (waitForElectronBinaryExit(binary, termMs)) return true;
+  signalElectronBinary(binary, "SIGKILL");
+  return waitForElectronBinaryExit(binary, 1000);
+}
+
 /**
  * Launch the dev app through LaunchServices instead of exec-ing the binary.
  *
@@ -243,6 +299,10 @@ export function spawnElectron(binary, args, { cwd, env } = {}) {
       passEnv[key] = value;
     }
   }
+  // `open -n` is required so this bundle starts even when /Applications/z8l.app
+  // is already running. Stop leftovers of THIS binary first, or each launch
+  // adds another Dock icon.
+  stopElectronBinary(binary);
   const openArgs = ["-W", "-n", "--stdout", logPath, "--stderr", logPath];
   for (const [key, value] of Object.entries(passEnv)) openArgs.push("--env", `${key}=${value}`);
   openArgs.push("-a", appPath, "--args", ...args.map((a) => (a === "." ? cwd : a)));
@@ -266,9 +326,8 @@ export function spawnElectron(binary, args, { cwd, env } = {}) {
   child.on("exit", () => clearInterval(tail));
   const kill = child.kill.bind(child);
   child.kill = (signal = "SIGTERM") => {
-    const sig = signal === "SIGKILL" ? "-KILL" : "-TERM";
-    const hit = spawnSync("pkill", [sig, "-f", `^${binary}( |$)`]);
-    if (hit.status !== 0) return kill(signal);
+    const hit = signalElectronBinary(binary, signal === "SIGKILL" ? "SIGKILL" : "SIGTERM");
+    if (!hit) return kill(signal);
     return true;
   };
   return child;

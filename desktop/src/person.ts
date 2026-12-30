@@ -61,12 +61,26 @@ export function givenNameFrom(name: string): string {
   return clean(ordered.split(/\s+/)[0] ?? ordered) || name;
 }
 
+/** Same address pattern as electron `looksSharedSender`: a no-reply or notification mailbox. */
+const SHARED_ADDRESS = /(^|[._+-])(no-?reply|do-?not-?reply|notifications?|mailer-daemon|postmaster|bounces?)([._+@-]|$)/i;
+
+export function looksSharedAddress(email: string): boolean {
+  return SHARED_ADDRESS.test(email);
+}
+
 /**
  * Shared senders (mailing lists, notification services) write a different name on each message,
  * so the name belongs to the message, not the address.
  */
-export function isSharedSender(person: Pick<Person, "seenNames"> | undefined, message: Pick<Message, "fromShared">): boolean {
-  return Boolean(message.fromShared) || (person?.seenNames?.length ?? 0) >= 2;
+export function isSharedSender(
+  person: Pick<Person, "seenNames"> | undefined,
+  message: Pick<Message, "fromShared"> & { from?: string },
+): boolean {
+  return (
+    Boolean(message.fromShared) ||
+    (person?.seenNames?.length ?? 0) >= 2 ||
+    Boolean(message.from && looksSharedAddress(message.from))
+  );
 }
 
 /**

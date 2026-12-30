@@ -1198,6 +1198,11 @@ function AppIconPicker() {
               onClick={() => {
                 pickedRef.current = true;
                 setAppIcon(option.id);
+                try {
+                  localStorage.setItem("z8l.appIcon", option.id);
+                } catch {
+                  /* storage blocked */
+                }
                 void api?.setAppIcon?.(option.id);
               }}
             >

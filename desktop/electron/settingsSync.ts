@@ -82,7 +82,61 @@ const FIRST_SYNC_DEFAULTS: Record<string, unknown> = {
   "display.avatar_fill": true,
   "home.labels_on_home": false,
   "appearance.theme_mode": "dark",
+  "mac.sidebar_open": true,
+  "mac.conversation_list_open": true,
+  "mac.inspector_open": true,
+  "mac.sidebar_width": 216,
+  "mac.conversation_list_width": 360,
+  "mac.inspector_width": 220,
+  "mac.desktop_notifications": true,
+  "mac.dock_unread_badge": true,
+  "mac.unread_accent": "blue",
+  "mac.outgoing_accent": "z8l",
+  "mac.legacy_sent_mailbox": false,
+  "mac.thread_run_style": "spine",
+  "mac.thread_width": "comfortable",
+  "mac.thread_auto_digest": true,
+  "mac.inbox_sort_mode": "z8l",
+  "mac.waiting_dismiss_control": "done",
+  "mac.thread_split_ratio": 0.5,
+  "mac.thread_split_col1": 1 / 3,
+  "mac.thread_split_row": 0.5,
+  "mac.copy_shortcut_target": "thread",
+  "mac.thread_double_click": "none",
+  "mac.thread_middle_click": "none",
+  "mac.collapsed_label_ids": [],
+  "mac.row_quick_actions": { top: "archive", bottom: "todo" },
+  "mac.layout_mode": "horizontal",
+  "mac.layout_trigger": "display",
+  "mac.layout_manual_vertical": false,
+  "mac.layout_width_breakpoint": 1200,
+  "mac.vertical_split_ratio": 0.4,
+  "mac.backfill": { mode: "threads", threads: 5000 },
+  "mac.glass_opacity": 80,
+  "mac.drive_folder_mode": "always",
+  "mac.composer_during_preview": true,
+  "mac.crash_reports": false,
+  "mac.usage_stats": false,
+  "mac.telemetry_consent_version": 0,
+  "mac.traffic_lights": false,
+  "mac.label_hotkeys": {},
+  "mac.plugin_header_order": [],
+  "mac.editor_settings": { showBold: true, showUnderline: true, showItalic: true, showStrikethrough: true, showSize: true, defaultSize: "p" },
+  "mac.shortcuts": { version: 1, bindings: {}, labels: {} },
+  "mac.contact_overrides": {},
+  "mac.contact_notes": {},
+  "mac.app_icon": "system",
 };
+
+const MAX_SETTING_BYTES = 65536;
+
+function settingFits(value: unknown): boolean {
+  try {
+    return JSON.stringify(value).length <= MAX_SETTING_BYTES;
+  } catch {
+    return false;
+  }
+}
 
 function looksUnset(settingKey: string, value: unknown): boolean {
   if (value == null) return true;
@@ -98,7 +152,13 @@ function looksUnset(settingKey: string, value: unknown): boolean {
 
 function pluginLooksSet(row: { enabled: boolean; settings: Record<string, unknown> }): boolean {
   if (row.enabled) return true;
-  return Object.values(row.settings).some((value) => typeof value === "string" && value.trim().length > 0);
+  const settings = row.settings;
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+  if (["postUrl", "watchUrl", "jobsUrl", "ackUrl", "bccAddress", "defaultTeamId", "teamId", "locationId", "workspace", "user", "channel", "channelId", "list", "listId"].some((key) => text(settings[key]))) {
+    return true;
+  }
+  const bots = Array.isArray(settings.bots) ? settings.bots : [];
+  return bots.some((bot) => bot && typeof bot === "object" && text((bot as { postUrl?: unknown }).postUrl));
 }
 
 function asSetting(row: Record<string, unknown>): CloudSettingRow | null {
@@ -203,7 +263,8 @@ export class SettingsSync {
     const previousLocal = this.local;
     this.local = payload;
     if (payload.held) this.state.held = { ...this.state.held, ...payload.held };
-    if (payload.reason !== "edit") {
+    // The first payload is a baseline. Boot writes must not mark every key dirty.
+    if (payload.reason !== "edit" || !previousLocal) {
       this.rememberBaseline(payload);
       this.persist();
       return;
@@ -258,11 +319,11 @@ export class SettingsSync {
       this.lastError = null;
     } catch (error) {
       this.lastError = "sync failed";
-      this.deps.log?.("settings-sync pull/push failed");
+      const detail = error instanceof Error ? error.message : String(error);
+      this.deps.log?.(`settings-sync pull/push failed: ${detail}`);
       const wait = BACKOFF_MS[Math.min(this.backoff, BACKOFF_MS.length - 1)];
       this.backoff += 1;
       this.schedule(wait);
-      void error;
     } finally {
       this.running = false;
       if (this.rerunRequested) {
@@ -291,8 +352,10 @@ export class SettingsSync {
   }
 
   private async pullThenPush(): Promise<void> {
-    const settingRows = (await this.deps.cloud.pullSettings(this.state.cursorSettings)).map(asSetting).filter((row): row is CloudSettingRow => Boolean(row));
-    const pluginRows = (await this.deps.cloud.pullPlugins(this.state.cursorPlugins)).map(asPlugin).filter((row): row is CloudPluginRow => Boolean(row));
+    const settingsCursor = this.state.firstSyncDone ? this.state.cursorSettings : "";
+    const pluginsCursor = this.state.firstSyncDone ? this.state.cursorPlugins : "";
+    const settingRows = (await this.deps.cloud.pullSettings(settingsCursor)).map(asSetting).filter((row): row is CloudSettingRow => Boolean(row));
+    const pluginRows = (await this.deps.cloud.pullPlugins(pluginsCursor)).map(asPlugin).filter((row): row is CloudPluginRow => Boolean(row));
     // Cursors advance only after apply+push succeed below. Advancing in
     // memory first meant a concurrent persist (an edit landing mid-sync)
     // saved the new cursor even when the sync then failed, and the
@@ -308,6 +371,11 @@ export class SettingsSync {
       const id = keyId(cloud.scope, cloud.setting_key);
       const localState = this.state.keys[id] ?? null;
       const localRow = localById.get(id);
+      if (!this.state.firstSyncDone) {
+        applySettings.push(cloud);
+        this.state.keys[id] = { updatedAt: cloud.updated_at, dirty: false };
+        continue;
+      }
       if (isListKey(cloud.setting_key) && localRow) {
         const merged = mergeListValues(localRow.value, cloud.value);
         applySettings.push({ ...cloud, value: merged, deleted: false });
@@ -344,7 +412,7 @@ export class SettingsSync {
       if (winner === "cloud" || winner === "none") {
         applySettings.push(cloud);
         this.state.keys[id] = { updatedAt: cloud.updated_at, dirty: false };
-      } else if (localRow) {
+      } else if (localRow && localRow.value != null) {
         pushSettings.push({
           scope: localRow.scope,
           setting_key: localRow.setting_key,
@@ -362,8 +430,23 @@ export class SettingsSync {
       const localState = this.state.keys[id];
       if (cloudIds.has(id)) continue;
       const firstUpload = !this.state.firstSyncDone && !looksUnset(row.setting_key, row.value);
-      if (!localState?.dirty && !firstUpload) continue;
+      const newKey = !localState && !looksUnset(row.setting_key, row.value);
+      if (!localState?.dirty && !firstUpload && !newKey) continue;
       if (!this.state.firstSyncDone && looksUnset(row.setting_key, row.value) && !this.state.touched.includes(row.setting_key)) continue;
+      // A new device must not seed the account with its own untouched local values.
+      if (!this.state.firstSyncDone && settingRows.length > 0 && !this.state.touched.includes(row.setting_key) && !localState?.dirty) continue;
+      if (row.value == null) {
+        pushSettings.push({
+          scope: row.scope,
+          setting_key: row.setting_key,
+          value: {},
+          updated_at: localState?.updatedAt ?? this.deps.nowIso(),
+          updated_by_device: this.state.deviceId,
+          deleted: true,
+        });
+        continue;
+      }
+      if (!settingFits(row.value)) continue;
       pushSettings.push({
         scope: row.scope,
         setting_key: row.setting_key,
@@ -379,24 +462,23 @@ export class SettingsSync {
     const localPlugins = new Map((this.local?.plugins ?? []).map((row) => [row.plugin_id, row]));
     for (const cloud of pluginRows) {
       const localState = this.state.pluginKeys[cloud.plugin_id] ?? null;
+      const local = localPlugins.get(cloud.plugin_id);
+      const localUnset = !local || !pluginLooksSet(local);
       const winner = lastWriteWins(
         localState ? { updatedAt: localState.updatedAt, device: this.state.deviceId, dirty: localState.dirty } : null,
         cloud,
       );
-      if (winner !== "local") {
+      if (!this.state.firstSyncDone || winner !== "local" || (localUnset && pluginLooksSet(cloud))) {
         applyPlugins.push(cloud);
         this.state.pluginKeys[cloud.plugin_id] = { updatedAt: cloud.updated_at, dirty: false };
-      } else {
-        const local = localPlugins.get(cloud.plugin_id);
-        if (local) {
-          pushPlugins.push({
-            plugin_id: local.plugin_id,
-            enabled: local.enabled,
-            settings: local.settings,
-            updated_at: localState?.updatedAt ?? this.deps.nowIso(),
-            updated_by_device: this.state.deviceId,
-          });
-        }
+      } else if (local) {
+        pushPlugins.push({
+          plugin_id: local.plugin_id,
+          enabled: local.enabled,
+          settings: local.settings,
+          updated_at: localState?.updatedAt ?? this.deps.nowIso(),
+          updated_by_device: this.state.deviceId,
+        });
       }
     }
     for (const local of this.local?.plugins ?? []) {
@@ -408,7 +490,7 @@ export class SettingsSync {
         plugin_id: local.plugin_id,
         enabled: local.enabled,
         settings: local.settings,
-        updated_at: localState.updatedAt,
+        updated_at: localState?.updatedAt ?? this.deps.nowIso(),
         updated_by_device: this.state.deviceId,
       });
     }
@@ -435,7 +517,7 @@ export class SettingsSync {
         updated_at: row.updated_at,
         updated_by_device: row.updated_by_device ?? this.state.deviceId,
         deleted: row.deleted === true,
-      })),
+      })).filter((row) => row.deleted || settingFits(row.value)),
     );
     await this.deps.cloud.pushPlugins(
       pushPlugins.map((row) => ({

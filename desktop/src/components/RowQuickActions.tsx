@@ -78,7 +78,7 @@ export function runRowQuick(
   return true;
 }
 
-/** Two stacked icon buttons, absolutely placed in the row's 30px left gutter. Never in the tab order; never moves layout. */
+/** Two stacked icon buttons in the row gutter. The gutter is on the left while the sidebar is open, and on the right while it is closed. Never in the tab order; never moves layout. */
 export function RowQuickActions({ conversation }: { conversation: Conversation }) {
   const prefs = useAppPrefs();
   const { gmailLabels } = useAppPick(["gmailLabels"]);

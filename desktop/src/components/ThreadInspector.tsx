@@ -5,7 +5,7 @@ import {
 } from "../appPrefs";
 import { labelSwatch } from "../labelStorage";
 import { inspectorKeyAction, type InspectorCommand } from "../inspectorNav";
-import { initialsFrom } from "../person";
+import { bubbleName, initialsFrom, selfEmailSet } from "../person";
 import { shownThreadMessages } from "../reactionRules";
 import { actions, conversationWaitingStatus, useDeferredAppPick, type AppState } from "../store";
 import { alignLabel, alignMute, bulkWaiting, idsTouching } from "../threadBulk";
@@ -14,7 +14,6 @@ import { labelDisplayPath } from "../labelTree";
 import { waitingDismissLabel } from "./WaitingDismissControl";
 import { normalizeEmail } from "../teamAlignment";
 import { withAccountPhoto } from "../format";
-import { selfEmailSet } from "../person";
 import type { Attachment, Message, Person } from "../types";
 import { personPreview, personPreviewOpener } from "../uiPreview";
 import { useAttachmentHashes } from "../attachmentHashStore";
@@ -352,7 +351,7 @@ export const ThreadInspector = memo(function ThreadInspector({ open }: { open: b
                     file={file}
                     copies={copies}
                     message={message}
-                    senderName={personFor(state, message.from).name}
+                    senderName={bubbleName(message, personFor(state, message.from))}
                     selected={selectedKey === key}
                     onSelect={() => setSelectedKey(key)}
                   />

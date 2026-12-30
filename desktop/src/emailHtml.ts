@@ -2,7 +2,7 @@ import { BoundedCache } from "./boundedCache.ts";
 import { remoteImagesAllowed } from "./remoteImages.ts";
 import { editorPlainText } from "./editorSettings.ts";
 import { isMentionLink, mentionAddress, MENTION_CLASS } from "./mentions.ts";
-import { isRichLayoutEmail, marketingHitCount, type RichLayoutHints } from "./emailLayout.ts";
+import { isRichLayoutEmail, type RichLayoutHints } from "./emailLayout.ts";
 import { htmlToText, peelDisplayChrome, peelEmail, peelPlainSignature, type PeelHints } from "./emailPeel.ts";
 import type { Message } from "./types.ts";
 
@@ -133,9 +133,11 @@ export function looksLikeHtml(value: string): boolean {
  * Designed posters stay cards. A mail that peels to a data table sits in a
  * normal bubble. Transactional templates (login notices, receipts) keep the
  * card even when the only image was a header logo the bubble would drop.
+ * An unsubscribe footer is not a reason to flatten a designed letter.
  */
 export function messageUsesRichPreview(message: Message, subject?: string): boolean {
-  const html = message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
+  const html =
+    message.rawHtmlBody?.trim() || message.htmlBody?.trim() || (looksLikeHtml(message.body) ? message.body : "");
   if (!html) return false;
   const hints = { subject, plainBody: message.body, from: message.from };
   if (!isRichLayoutEmail(html, hints)) return false;
@@ -144,9 +146,8 @@ export function messageUsesRichPreview(message: Message, subject?: string): bool
   if (/<img[\s>/]/i.test(peeled)) return true;
   // A data table stays in the note. It does not put the note on a card.
   if (/z8l-grid/.test(peeled)) return false;
-  // Marketing letters peel to text. Designed notifications keep the card.
-  const haystack = `${subject ?? ""}\n${hints.plainBody ?? ""}\n${htmlToText(html)}`;
-  if (marketingHitCount(haystack) >= 1) return false;
+  // An unsubscribe footer is a designed-mail signal, not a reason to flatten
+  // the letter. The in-thread card renders the original HTML.
   return true;
 }
 
@@ -773,12 +774,13 @@ const RAW_QUOTE_SELECTOR = ".gmail_quote_container, .gmail_quote, .yahoo_quoted,
  */
 export function emailHtmlForRawDocument(
   html: string,
-  options?: { gmailQuotes?: boolean; inlineQuotes?: boolean },
+  options?: { gmailQuotes?: boolean; inlineQuotes?: boolean; dropQuotes?: boolean },
 ): string {
   const doc = new DOMParser().parseFromString(html, "text/html");
   dropTags(doc, RAW_DROP_TAGS);
   sanitizeRawTree(doc.documentElement);
-  if (options?.gmailQuotes || options?.inlineQuotes) installGmailQuoteToggles(doc);
+  if (options?.dropQuotes) dropQuotedSubtrees(doc);
+  else if (options?.gmailQuotes || options?.inlineQuotes) installGmailQuoteToggles(doc);
   reserveDocumentImages(doc);
   const head = doc.head ?? doc.createElement("head");
   if (!doc.head) doc.documentElement.prepend(head);

@@ -17,17 +17,22 @@ import {
 } from "../threadSummary";
 
 /**
- * Apple Intelligence summary peek: a glassy strip peeking above the
- * composer, same material as the composer card. No button, no popover —
- * a cached summary fades in on thread open; an uncached one generates on
- * open behind a skeleton strip. Nothing-to-summarize, unavailable, and
- * errors show no strip (logged only). Hover lifts it out with refresh /
- * dismiss; click pins it lifted; dismiss hides it for this thread until
- * a new message arrives. Generation and caching live in the main process
- * (electron/summaries.ts); summaries are on-device and never leave the Mac.
+ * Summary peek: a glassy strip peeking above the composer, same material
+ * as the composer card. No button, no popover — a cached summary fades in
+ * on thread open; an uncached one generates on open behind a skeleton
+ * strip. Nothing-to-summarize, unavailable, and errors show no strip
+ * (logged only). Hover lifts it out with refresh / dismiss; click pins it
+ * lifted; dismiss hides it for this thread until a new message arrives.
+ *
+ * Apple Intelligence on-device (electron/summaries.ts) writes the summary.
+ * The text never leaves the Mac.
  */
-export function useThreadSummary(conversationID: string, threadKey: string, noReply = false) {
-  // Settings › Compose › Apple Intelligence › Summaries, and never on a
+export function useThreadSummary(
+  conversationID: string,
+  threadKey: string,
+  noReply = false,
+) {
+  // Settings › Compose › On-device AI › Summaries, and never on a
   // no-reply thread (the peek would sit above a composer that cannot send).
   const summariesEnabled = appleIntelligenceOnThread(
     useAppPrefs().appleIntelligence,
@@ -154,8 +159,8 @@ export function useThreadSummary(conversationID: string, threadKey: string, noRe
   }, [conversationID, lastMessageID, readDismissals]);
 
   // Refresh must regenerate, not re-serve the cache: force bypasses the
-  // matching cache row in the main process, so the model actually reruns
-  // and the loading state is visible while it does.
+  // matching cache row, so the model actually reruns and the loading
+  // state is visible while it does.
   const refresh = useCallback(() => {
     attemptedRef.current = threadKey;
     void generate(true);

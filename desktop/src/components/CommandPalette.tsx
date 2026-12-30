@@ -654,7 +654,9 @@ function CommandPaletteView({
   const activeIndex = rows.length === 0 ? 0 : Math.min(active, rows.length - 1);
 
   useEffect(() => {
-    inputRef.current?.focus();
+    const el = inputRef.current;
+    el?.focus();
+    if (el?.value) el.select();
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Tab") return;
       const palette = document.querySelector(".command-palette");
@@ -2776,7 +2778,7 @@ function paletteCommands(
           {
             id: "toggle-all-messages",
             title: "Expand or collapse all",
-            subtitle: "Expand every message, quote, and collapsed group, or collapse them",
+            subtitle: "Expand every message and collapsed group, or collapse them",
             shortcut: "toggleAllMessages" as const,
             icon: <Icon name="chevronDown" size={14} />,
             group: "thread" as const,
@@ -2841,7 +2843,7 @@ function paletteCommands(
     {
       id: "nav-all",
       title: "Go to All Mail",
-      subtitle: "Every message except Spam and Trash",
+      subtitle: "Every message except Archive, Spam, and Trash",
       icon: <Icon name="allMail" size={14} />,
       home: true,
       keepFocus: true,

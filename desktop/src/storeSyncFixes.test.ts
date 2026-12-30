@@ -85,8 +85,8 @@ test("forward child stands alone where its parent is not listed", () => {
   const all = [parent, child];
   assert.deepEqual(listed(all, { kind: "tab", tab: "primary" }), [child.id]);
   assert.deepEqual(listed(all, { kind: "unread" }), [child.id]);
-  // In All Mail the parent is listed, so the child nests under it there.
-  assert.deepEqual(listed(all, { kind: "all" }), [parent.id]);
+  // Archive leaves All Mail, so the child stands alone there too.
+  assert.deepEqual(listed(all, { kind: "all" }), [child.id]);
   // Search finds the child on its own; with the parent also matching it nests.
   assert.deepEqual(listed(all, { kind: "all" }, {}, {}, child.subject), [child.id]);
   // Parent back in the inbox: child nests instead of duplicating.
@@ -125,6 +125,18 @@ test("first prefix establishment evicts non-members from a small label list", ()
   assert.equal(listed([member, stale], nav, {}).length, 2);
   // Prefix establishes naming only one: the other must leave the list.
   assert.deepEqual(listed([member, stale], nav, { "label:Label_work": [member.gmailThreadID!] }), [member.id]);
+});
+
+test("archive leaves All Mail the same way trash does", () => {
+  const inbox = convo({ mailbox: "inbox" });
+  const sent = convo({ mailbox: "sent", inboxTab: null });
+  const drafts = convo({ mailbox: "drafts", inboxTab: null });
+  const archived = convo({ mailbox: "archive", inboxTab: null });
+  const trashed = convo({ mailbox: "trash", inboxTab: null });
+  const spam = convo({ mailbox: "spam", inboxTab: null });
+  const all = [inbox, sent, drafts, archived, trashed, spam];
+  assert.deepEqual(listed(all, { kind: "all" }).sort(), [inbox.id, sent.id, drafts.id].sort());
+  assert.deepEqual(listed(all, { kind: "mailbox", mailbox: "archive" }), [archived.id]);
 });
 
 test("snoozed mail leaves inbox lists but stays in All Mail and labels; badge subtracts it", () => {

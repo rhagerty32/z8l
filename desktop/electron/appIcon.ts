@@ -15,6 +15,8 @@ import {
 } from "./appIconChoice.js";
 import { bundledAppIcon, helperBinary } from "./config.js";
 import { prefsStore } from "./mailStore.js";
+import { stampDevBadge } from "./devBadge.js";
+import { isDevBuild } from "./devBuild.js";
 
 export type { AppIconStyle };
 export { isAppIconStyle };
@@ -61,7 +63,10 @@ function loadPlatedIcon(icon: PlatedIcon): NativeImage | undefined {
   const image = nativeImage.createFromPath(file);
   if (image.isEmpty()) return undefined;
   // Brand icons are already composed on the 1024 Apple icon grid.
-  return image;
+  if (!isDevBuild({ isPackaged: app.isPackaged, defaultApp: process.defaultApp })) return image;
+  const size = image.getSize();
+  const stamped = stampDevBadge(image.toBitmap(), size.width, size.height);
+  return nativeImage.createFromBitmap(stamped, size);
 }
 
 /** The picture for windows on Windows and Linux, and for the Dock when there is no layered icon. */

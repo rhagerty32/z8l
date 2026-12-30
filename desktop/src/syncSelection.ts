@@ -32,3 +32,20 @@ export function selectedIdAfterSync(input: {
   if (input.openId && input.stillPresent && (input.modalOpen || !input.readingClosed)) return input.openId;
   return input.listedPick;
 }
+
+/**
+ * A sync that archives, trashes, or spams the open thread must leave it, the same
+ * way a local mailbox move does. Mark-read, a category change, and a label change
+ * keep the email on screen even when it drops off the current list.
+ */
+export function syncMovedOpenThreadOffList(input: {
+  stillPresent: boolean;
+  mailboxChanged: boolean;
+  stillListed: boolean;
+  modalOpen?: boolean;
+  spacesOpen?: boolean;
+}): boolean {
+  if (!input.stillPresent || !input.mailboxChanged || input.stillListed) return false;
+  if (input.modalOpen || input.spacesOpen) return false;
+  return true;
+}

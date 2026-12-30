@@ -8,6 +8,7 @@ export function faceMessages(conversation: Conversation): Message[] {
       id: `${conversation.id}:face`,
       conversationID: conversation.id,
       from: conversation.lastFrom || conversation.participantEmails[0] || "",
+      fromName: conversation.lastFromName,
       sentAt: conversation.scheduledAt || conversation.lastMessageAt,
       body: conversation.preview ?? "",
       recipientEmails: [],

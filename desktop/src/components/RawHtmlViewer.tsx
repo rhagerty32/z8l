@@ -88,7 +88,7 @@ export function RawHtmlViewer({ html, variant = "sheet", onPendingChange, onMark
   const srcDoc = useMemo(() => {
     const doc = emailHtmlForRawDocument(
       html,
-      variant === "inline" ? { inlineQuotes: true } : { gmailQuotes: true },
+      variant === "inline" ? { dropQuotes: true } : { gmailQuotes: true },
     );
     if (!frameHidesOwnScroll(variant)) return doc;
     return doc.replace(

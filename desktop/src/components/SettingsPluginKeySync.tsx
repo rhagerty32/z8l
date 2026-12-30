@@ -106,12 +106,6 @@ export function PluginKeySyncSection({
         <span className={`plugin-key-status is-${view.badgeTone}`}>{view.badge}</span>
       </div>
 
-      {view.fingerprint ? (
-        <p className="plugin-key-fingerprint">
-          Key <span>{view.fingerprint}</span>
-        </p>
-      ) : null}
-
       {view.banner ? (
         <p
           className={view.banner.tone === "danger" ? "status-callout is-danger" : "status-callout"}
@@ -130,7 +124,7 @@ export function PluginKeySyncSection({
       {view.showEnable ? (
         <div className="plugin-key-actions">
           <button className="primary-chip plugin-key-primary" type="button" disabled={busy} onClick={onEnable}>
-            {busy ? "Turning on…" : "Turn on sync plugin keys"}
+            {busy ? "Turning on…" : "Turn on"}
           </button>
         </div>
       ) : null}
@@ -143,7 +137,7 @@ export function PluginKeySyncSection({
           onClick={onToggleRecovery}
         >
           {recoveryOpen ? <ChevronDown size={14} strokeWidth={1.75} aria-hidden /> : <ChevronRight size={14} strokeWidth={1.75} aria-hidden />}
-          Already synced on another device? Enter recovery key
+          Already on another device? Enter the recovery key
         </button>
       ) : null}
 
@@ -158,7 +152,7 @@ export function PluginKeySyncSection({
           <label className="plugin-field">
             <span>Recovery key</span>
             <span className="general-settings-note" style={{ fontWeight: 400 }}>
-              From the device where sync is already on
+              Copy this from a device that already has sync on
             </span>
             <div className="settings-field-row">
               <input
@@ -190,15 +184,21 @@ export function PluginKeySyncSection({
             </button>
           ) : (
             <button className="settings-save" type="button" disabled={busy} onClick={onShowRecovery}>
-              Show recovery key
+              Recovery key
             </button>
           )}
           {resetConfirm ? null : (
-            <button className="settings-save plugin-key-reset" type="button" disabled={busy} onClick={onAskReset}>
-              Reset sync key
+            <button className="plugin-key-reset-link" type="button" disabled={busy} onClick={onAskReset}>
+              Reset
             </button>
           )}
         </div>
+      ) : null}
+
+      {view.showPairedActions && !qr && !recovery && !resetConfirm ? (
+        <p className="plugin-settings-note">
+          Pair iPhone shows a QR code. Use the recovery key on a new Mac.
+        </p>
       ) : null}
 
       {view.showPairedActions && qr ? (
@@ -208,7 +208,7 @@ export function PluginKeySyncSection({
           </div>
           <div className="plugin-key-qr-side">
             <p className="plugin-settings-note">
-              Scan with z8l on your iPhone. Anyone who sees this code can read your synced plugin keys.
+              Scan this with z8l on your iPhone. Anyone who sees the code can read your plugin keys.
             </p>
             <div className="plugin-key-actions">
               <button className="settings-save" type="button" onClick={onPair}>
@@ -235,22 +235,27 @@ export function PluginKeySyncSection({
             {copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy"}
           </button>
           <p className="plugin-settings-note">
-            Save in a password manager. Never email or chat it.
+            Save this in a password manager. Do not email or chat it.
           </p>
+          {view.fingerprint ? (
+            <p className="plugin-key-fingerprint">
+              Key ID <span>{view.fingerprint}</span>
+            </p>
+          ) : null}
         </div>
       ) : null}
 
       {resetConfirm ? (
         <div className="plugin-key-reset-confirm" ref={resetRef} role="group" aria-label="Confirm reset sync key">
           <p className="plugin-settings-note">
-            Deletes synced keys from the cloud. This device keeps its keys; others must pair again.
+            This removes synced keys from the cloud. This Mac keeps its keys. Other devices must pair again.
           </p>
           <div className="plugin-key-actions">
             <button className="settings-save" type="button" disabled={busy} onClick={onCancelReset}>
               Cancel
             </button>
             <button className="settings-save plugin-key-reset is-confirm" type="button" disabled={busy} onClick={onReset}>
-              {busy ? "Resetting…" : "Reset sync key"}
+              {busy ? "Resetting…" : "Reset"}
             </button>
           </div>
         </div>
@@ -315,6 +320,8 @@ export function SettingsPluginKeySync() {
     setError(null);
     try {
       await fn();
+      const { refreshAfterPluginSync } = await import("../settingsSyncApply");
+      await refreshAfterPluginSync();
     } catch {
       setError("Could not update plugin key sync. Try again.");
     } finally {
@@ -388,12 +395,15 @@ export function SettingsPluginKeySync() {
       onEnterRecovery={() => {
         setError(null);
         void api.pluginKeySyncEnterRecovery?.(entry, status?.mismatch === true)
-          .then((next) => {
+          .then(async (next) => {
             setStatus(next);
             setEntry("");
             setRecoveryOpen(false);
             setQr(null);
             setRecovery(null);
+            await live?.settingsSyncNow?.();
+            const { refreshAfterPluginSync } = await import("../settingsSyncApply");
+            await refreshAfterPluginSync();
           })
           .catch(() => setError("That recovery key is not valid."));
       }}

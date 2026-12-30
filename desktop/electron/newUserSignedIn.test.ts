@@ -93,7 +93,7 @@ test("fresh install: signed out at launch, then sign-in shows Syncing… and the
 test("stuck user from an older build (signed in, prefs say dummy) sees their saved mail on relaunch", () => {
   const home = profile();
   run("stuck-setup", home);
-  const prefsFile = path.join(home, "appdata", "appData", "z8l-desktop", "prefs.json");
+  const prefsFile = path.join(home, "appdata", "appData", "z8l-desktop-dev", "prefs.json");
   assert.equal(JSON.parse(fs.readFileSync(prefsFile, "utf8")).dataMode, "dummy");
 
   const r = run("stuck-relaunch", home);

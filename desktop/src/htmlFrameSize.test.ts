@@ -38,8 +38,7 @@ test("a rich mail bubble clamps bubble-rich-mail, and overflow measures that sam
   const thread = readFileSync(new URL("./components/Thread.tsx", import.meta.url), "utf8");
   assert.match(thread, /richLayout \? "bubble-rich-mail" : "message-clamp"/);
   assert.match(thread, /richLayout\s*\?\s*root\.querySelector<HTMLElement>\("\.bubble-rich-mail"\)/);
-  assert.match(thread, /presentThreadQuote/);
-  assert.match(thread, /threadQuoteStyle/);
+  assert.doesNotMatch(thread, /Quoted/);
 });
 
 test("a collapsed HTML card is tall enough for a newsletter's headline, and matches the CSS", () => {
@@ -61,9 +60,9 @@ test("a clipped bubble shows a Show more button, not just a fade", () => {
   assert.match(thread, /"Show full email"/);
 });
 
-test("the scrolling thread does not mount a sandboxed HTML document", () => {
+test("a designed HTML card mounts the sandboxed document in the thread", () => {
   const thread = readFileSync(new URL("./components/Thread.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(thread, /variant="inline"/);
+  assert.match(thread, /variant="inline"/);
   assert.match(thread, /View original/);
   assert.doesNotMatch(css, /\.bubble-col \{[^}]*content-visibility/);
   assert.match(css, /\.bubble\.is-clamped:not\(\.is-rich-mail\) \.message-clamp \{[^}]*mask-image:\s*linear-gradient/);

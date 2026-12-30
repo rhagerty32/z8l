@@ -34,8 +34,9 @@ const GMAIL_WROTE = new RegExp(
 const ROLE_LOCAL =
   /^(info|hello|hi|hey|team|news|newsletter|support|help|billing|invoices?|receipts?|orders?|shipping|shipment|noreply|no-?reply|notifications?|notify|mailer|updates?|digest|contact|sales|marketing|promo|offers?|alerts?|mail|email|feedback|success|bookings?|calendar|invites?|robot|bots?|daemon|bounce|postmaster|do-?not-?reply|payments?|tracking)$/i;
 
-const OUTLOOK_COMPOSE =
-  /WordSection|MsoNormal|class=["']?Mso|urn:schemas-microsoft-com:office:word/i;
+/** Word/Outlook compose chrome. The xmlns:w office:word namespace is also used by designed
+ * transactional templates, so it is not a compose signal on its own. */
+const OUTLOOK_COMPOSE = /WordSection|MsoNormal|class=["']?Mso/i;
 
 /**
  * True when HTML is a designed layout (invoice, receipt, marketing) that should
@@ -48,8 +49,15 @@ export function looksTransactional(subject: string, text: string): boolean {
   return TRANSACTION_SUBJECT.test(subject) || TRANSACTION_BODY.test(`${subject}\n${text}`);
 }
 
+/** Distinct marketing phrases, so one footer copied into body and HTML still counts once. */
 export function marketingHitCount(text: string): number {
-  return countMatches(MARKETING, text);
+  const global = new RegExp(MARKETING.source, MARKETING.flags.includes("g") ? MARKETING.flags : `${MARKETING.flags}g`);
+  const seen = new Set<string>();
+  for (const match of text.matchAll(global)) {
+    const key = match[0].replace(/\s+/g, " ").trim().toLowerCase();
+    if (key) seen.add(key);
+  }
+  return seen.size;
 }
 
 export function looksLikeQuotedConversation(text: string): boolean {
@@ -144,7 +152,7 @@ function detectRichLayout(html: string, hints?: RichLayoutHints): boolean {
   ).length;
   const mso = /<!--\s*\[if\s+(?:mso|IE)/i.test(source);
 
-  const images = [...root.querySelectorAll("img")];
+  const images = contentImages(root);
   const remoteImages = images.filter((img) => isRemoteContentImage(img)).length;
   const logoHero = hasLogoHero(images);
   // A designed poster is real HTML even when the from-address looks like a person.
@@ -160,7 +168,7 @@ function detectRichLayout(html: string, hints?: RichLayoutHints): boolean {
   const haystack = `${hints?.subject ?? ""}\n${visiblePlain}\n${text}`;
   const subjectHit = TRANSACTION_SUBJECT.test(hints?.subject ?? "");
   const bodyHit = TRANSACTION_BODY.test(haystack);
-  const marketingHits = countMatches(MARKETING, haystack);
+  const marketingHits = marketingHitCount(haystack);
 
   const chromeHeavy = htmlLen > 2500 && textLen / htmlLen < 0.18;
   const outlookCompose = OUTLOOK_COMPOSE.test(raw) || OUTLOOK_COMPOSE.test(source);
@@ -295,6 +303,25 @@ function isMjmlTemplate(source: string, presentationTables: number, nestedDepth:
   return nestedDepth >= 2 || presentationTables >= 2;
 }
 
+/** Images in a Gmail/Outlook card are contact chrome, not a marketing poster. */
+function contentImages(root: Element): Element[] {
+  return [...root.querySelectorAll("img")].filter((img) => !isInsideSignature(img));
+}
+
+function isInsideSignature(el: Element): boolean {
+  let node: Element | null = el;
+  while (node) {
+    const id = (node.id ?? "").toLowerCase();
+    const cls = (node.getAttribute("class") ?? "").toLowerCase();
+    const smart = (node.getAttribute("data-smartmail") ?? "").toLowerCase();
+    if (smart === "gmail_signature") return true;
+    if (id === "signature" || /(^|[_-])signature$/.test(id)) return true;
+    if (/\b(gmail_signature|moz-signature|apple-mail-signature|hs_signature)\b/.test(cls)) return true;
+    node = node.parentElement;
+  }
+  return false;
+}
+
 /** Logo plus hero, or a stack of tracked images. A presentation table alone is layout, not a poster. */
 function isPosterLayout(_root: Element, images: Element[]): boolean {
   if (hasPosterLogoHero(images)) return true;
@@ -311,8 +338,8 @@ function isTrackedImageLink(img: Element): boolean {
 }
 
 function hasPosterLogoHero(images: Element[]): boolean {
-  let logo = false;
-  let hero = false;
+  let logo: Element | null = null;
+  let hero: Element | null = null;
   for (const img of images) {
     if (!isRemoteContentImage(img)) continue;
     const src = img.getAttribute("src") ?? "";
@@ -322,10 +349,11 @@ function hasPosterLogoHero(images: Element[]): boolean {
     const named = /logo|brand|wordmark|lockup/i.test(`${src} ${alt}`);
     const bar = width !== null && height !== null && height <= 96 && width >= 140 && width > height * 1.4;
     const heroSize = (width !== null && width >= 360) || (height !== null && height >= 160 && !(bar));
-    if (named || bar) logo = true;
-    if (heroSize && !bar) hero = true;
+    if ((named || bar) && !logo) logo = img;
+    // A square signature logo is not also the hero. A poster has two images.
+    if (heroSize && !bar && img !== logo) hero = img;
   }
-  return logo && hero;
+  return Boolean(logo && hero);
 }
 
 function isRemoteContentImage(img: Element): boolean {
@@ -353,11 +381,6 @@ function hasLogoHero(images: Element[]): boolean {
     if ((width !== null && width >= 400) || (height !== null && height >= 180)) hero = true;
   }
   return logo && hero;
-}
-
-function countMatches(re: RegExp, text: string): number {
-  const global = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
-  return text.match(global)?.length ?? 0;
 }
 
 function parseDim(value: string | null): number | null {

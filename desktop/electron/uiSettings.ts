@@ -2,7 +2,7 @@
 
 const KEY = /^z8l[.-][A-Za-z0-9._-]{0,80}$/;
 const MAX_VALUE = 200_000;
-const MAX_KEYS = 80;
+const MAX_KEYS = 120;
 
 export function sanitizeUiSettings(value: unknown): Record<string, string> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};

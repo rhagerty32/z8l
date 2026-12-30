@@ -857,11 +857,9 @@ function ComposerView({
     setFormatState(readEditorFormatState());
   };
 
-  // Typing used to serialize the whole editor (innerHTML + normalize), emit
-  // to the parent/store, and force a resize layout read on every keystroke.
-  // The emit is now coalesced (100ms trailing, 500ms max wait); discrete
-  // actions (paste, format, slash/mention insert) still emit immediately,
-  // and send/schedule/blur/discard/minimize/pagehide flush first.
+  // Typing serializes the editor and writes the local draft on every keystroke,
+  // so a crash keeps the latest text. Resize still waits for the next frame.
+  // send/schedule/blur/discard/minimize/pagehide still flush any pending emit.
   const lastEmittedHasContent = useRef(editorHasContent(value));
   const emitHtmlChangeRef = useRef<() => void>(() => {});
   if (!pendingEmitRef.current) {
@@ -1150,16 +1148,9 @@ function ComposerView({
     });
   };
 
-  /** Typing path: coalesce the serialize/emit, keep caret-adjacent UI live. */
+  /** Typing path: write the draft on every keystroke, and keep caret-adjacent UI live. */
   const emitTypingChange = () => {
-    const root = ref.current;
-    const hasContent = Boolean(root && (root.textContent?.trim() || root.querySelector("img")));
-    if (hasContent !== lastEmittedHasContent.current) {
-      // Empty <-> non-empty flips drive send/discard/suggestion state: now.
-      emitChange();
-      return;
-    }
-    pendingEmitRef.current?.schedule();
+    emitChange();
     scheduleResize();
     syncFormatState();
     refreshSlash();

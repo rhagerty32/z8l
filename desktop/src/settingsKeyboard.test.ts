@@ -44,6 +44,8 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsFindsMatching("otp")[0]?.label, "Sign-in codes");
   assert.equal(settingsFindsMatching("attachment preview")[0]?.label, "Composer during preview");
   assert.equal(settingsFindsMatching("downloads")[0]?.section, "accounts");
+  assert.equal(settingsFindsMatching("export")[0]?.label, "Import/export settings");
+  assert.equal(settingsFindsMatching("export")[0]?.section, "accounts");
   assert.equal(settingsFindsMatching("github")[0]?.label, "Updates");
   assert.equal(settingsFindsMatching("github")[0]?.section, "general");
   assert.equal(settingsFindsMatching("updates")[0]?.label, "Updates");
@@ -52,6 +54,8 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsFindsMatching("auto-fill")[0]?.label, "On-device AI");
   assert.equal(settingsFindsMatching("dark mode")[0]?.label, "Color mode");
   assert.equal(settingsFindsMatching("signature")[0]?.section, "compose");
+  assert.equal(settingsFindsMatching("short")[0]?.label, "Send shortcut");
+  assert.equal(settingsFindsMatching("short")[0]?.section, "compose");
   assert.equal(settingsFindsMatching("integrations").length > 0, true);
   assert.equal(settingsFindsMatching("recovery")[0]?.label, "Sync plugin keys");
   assert.equal(settingsFindsMatching("recovery")[0]?.section, "integrations");
@@ -66,6 +70,8 @@ test("a settings target id opens that row, and an old id follows the rename", ()
   assert.equal(resolveSettingsTarget("slash")?.section, "compose");
   assert.equal(resolveSettingsTarget("team")?.label, "Your team");
   assert.equal(resolveSettingsTarget("team")?.section, "reading");
+  assert.equal(resolveSettingsTarget("settings")?.label, "Import/export settings");
+  assert.equal(resolveSettingsTarget("settings")?.section, "accounts");
   assert.equal(resolveSettingsTarget("no-such-row"), null);
   assert.equal(settingsFindUnfold(resolveSettingsTarget("muted-threads")!), "muted-threads");
   assert.equal(settingsFindUnfold(resolveSettingsTarget("quiet-hours")!), null);

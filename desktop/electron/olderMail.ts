@@ -251,7 +251,12 @@ export function admitToPrefixes(
     if (conversation.inSpam && conversation.mailbox !== "spam") add("box:spam", id);
     if (conversation.inTrash && conversation.mailbox !== "trash") add("box:trash", id);
     if (conversation.mailbox === "inbox" && conversation.inboxTab) add(`box:tab:${conversation.inboxTab}`, id);
-    if (conversation.mailbox !== "spam" && conversation.mailbox !== "trash" && conversation.mailbox !== "drafts") {
+    if (
+      conversation.mailbox !== "spam" &&
+      conversation.mailbox !== "trash" &&
+      conversation.mailbox !== "drafts" &&
+      conversation.mailbox !== "archive"
+    ) {
       add("q:all", id);
     }
     if (conversation.unread && conversation.mailbox !== "spam" && conversation.mailbox !== "trash") add("q:unread", id);
@@ -273,7 +278,9 @@ function olderQueryFor(request: unknown): OlderQuery | null {
   if (kind === "z8l") return box("box:inbox", ["INBOX"]);
   // Every unread thread in the account. Spam and trash stay on their own lists.
   if (kind === "unread") return { key: "q:unread", query: "is:unread -in:spam -in:trash", pageSize: PAGE_SIZE };
-  if (kind === "all") return { key: "q:all", query: "-in:spam -in:trash", pageSize: PAGE_SIZE };
+  if (kind === "all") {
+    return { key: "q:all", query: "{in:inbox in:sent in:drafts} -in:spam -in:trash", pageSize: PAGE_SIZE };
+  }
   if (kind === "mailbox") {
     const mailbox = (request as { mailbox?: unknown }).mailbox;
     if (mailbox === "archive") {

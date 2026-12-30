@@ -21,7 +21,7 @@ Nothing in this folder creates anything by itself. `supabase link`, `db push`, `
 | `functions/notification-dismiss` | `{ email, threadId, unreadCount? }` broadcasts `notification-dismiss` on the same private `gmail:<id>` channel and sends a silent APNs push to that mailbox's iOS tokens. |
 | `functions/gmail-register` | The app sends its Google token. The function verifies it with Google (tokeninfo for an access token, JWKS for an ID token), requires it was issued to one of **our** OAuth client ids and the email is verified, then returns `{channel, topic, jwt, expiresAt, watchTopic}`. |
 | `functions/typing-join` | The app sends its Google token and the open thread's Message-IDs. Returns a one-hour JWT that can send and receive typing broadcasts on the opaque rooms for those ids. |
-| `functions/muse-inbox` | z8l opens an inbox with the user's Google token, then POSTs jobs. Muse polls `GET /watch/<token>` for a count, then reads and acks jobs with the inbox key. |
+| `functions/muse-inbox` | z8l opens an inbox with the user's Google token, then POSTs jobs. Muse polls `GET /watch/<token>` for a count, then reads and acks jobs with the inbox key. Fast summary/reply jobs (opt-in) carry cached thread context and stream partial results back. |
 | `functions/_shared` | The logic both functions use, plus the tests (`relay.test.ts`, `node:test`, Google and Supabase mocked). |
 | `migrations/20261128000000_gmail_push_channels.sql` | The RLS policy on `realtime.messages` that decides who may join which channel. |
 | `config.toml` | `verify_jwt = false` for both functions (neither takes a Supabase JWT; each verifies a Google token itself). |
@@ -219,7 +219,7 @@ supabase functions deploy linear-oauth --no-verify-jwt
 supabase functions deploy scheduled-mail --no-verify-jwt
 ```
 
-Muse needs the job inbox. The app opens it with the signed-in Google token. Muse polls the watch URL. Mail bodies stay on the Mac; the inbox stores a Gmail thread id and a prompt.
+Muse needs the job inbox. The app opens it with the signed-in Google token. Muse polls the watch URL. By default mail bodies stay on the Mac; the inbox stores only a Gmail thread id and a prompt.
 
 ```bash
 supabase db push

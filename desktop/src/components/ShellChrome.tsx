@@ -10,7 +10,9 @@ import { getSidebarSections, subscribeSidebarSections } from "../sidebarSections
 import { liveSpaces } from "../spaces/spaceCloud";
 import { matchSpace } from "../spaces/spaceMatch";
 import { spaceSource, useSpaces } from "../spaces/spacesStore";
-import { actions, unreadIdsByNav, useAppPick, useDeferredAppPick, useListInputsVersion, waitingCount, type AppState } from "../store";
+import { actions, listedConversations, unreadIdsByNav, useAppPick, useDeferredAppPick, useListInputsVersion, waitingCount, type AppState } from "../store";
+import { selectAllVisibleRows } from "../threadBulk";
+import { useThreadMultiSelect } from "../threadMultiSelect";
 import { sidebarUserLabels } from "../todo";
 import { isMultiLayout } from "../threadLayout";
 import { findPreview, findPreviewFocusKey, syncPreview } from "../uiPreview";
@@ -54,7 +56,13 @@ export const ShellChrome = memo(function ShellChrome({ bare = false }: { bare?: 
             <Icon name="sidebar" />
           </button>
         )}
-        {bare ? null : <InboxPulse />}
+        {bare ? null : (
+          <div className="shell-chrome-cluster">
+            <InboxPulse />
+            <ChromeCompose />
+            <ChromeSelectAll />
+          </div>
+        )}
         {bare ? null : <PushHealthIndicator />}
         {bare ? null : <div id="shell-select-actions" className="shell-select-slot" />}
       </div>
@@ -107,6 +115,38 @@ export const ShellChrome = memo(function ShellChrome({ bare = false }: { bare?: 
     </div>
   );
 });
+
+function ChromeCompose() {
+  return (
+    <button
+      className="icon-btn shell-compose"
+      type="button"
+      title="New message"
+      aria-label="New message"
+      onClick={() => actions().beginCompose()}
+    >
+      <Icon name="compose" />
+    </button>
+  );
+}
+
+function ChromeSelectAll() {
+  const selectedID = useAppPick(["selectedID"]).selectedID;
+  const multi = useThreadMultiSelect();
+  useListInputsVersion();
+  if (multi.ids.length > 0 || listedConversations().length === 0) return null;
+  return (
+    <button
+      className="shell-select-all"
+      type="button"
+      title="Select all"
+      aria-label="Select all"
+      onClick={() => selectAllVisibleRows(selectedID)}
+    >
+      Select all
+    </button>
+  );
+}
 
 function InboxPulse() {
   const state: PulseState = useDeferredAppPick(PULSE_KEYS);

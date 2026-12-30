@@ -600,6 +600,14 @@ test("HubSpot contact icon alts are not promoted into signature text", () => {
   assert.match(promoted, /Acme Logo/);
 });
 
+test("Word auto-generated image alts are not promoted into signature text", () => {
+  const html =
+    '<img alt="Logo, company name Description automatically generated"><img alt="A group of blue stars on a black background AI-generated content may be incorrect.">';
+  const promoted = promoteAltText(html);
+  assert.doesNotMatch(promoted, /automatically generated/i);
+  assert.doesNotMatch(promoted, /AI-generated/i);
+});
+
 test("a trailing company-boast line peels with the card", () => {
   const text = [
     "Hi Jordan, thanks for the intro to the parking guide.",
@@ -636,4 +644,56 @@ test("Outlook Signature wrapping reply prose recovers the body and peels the car
   assert.doesNotMatch(peeled.visible, /sam@northline\.test/);
   assert.match(peeled.signature, /Senior Auditor/);
   assert.match(peeled.signature, /mailto:sam@northline\.test/);
+});
+
+const outlookCard = { senderName: "Jordan Lee", senderEmail: "jlee@exampleparking.test" };
+
+function outlookContactTable(body: string): string {
+  return [
+    `<p class="MsoNormal">${body}</p>`,
+    '<p class="MsoNormal">Warm Regards,</p>',
+    '<table class="MsoNormalTable" border="0" cellspacing="0" cellpadding="0">',
+    "<tr>",
+    "<td>",
+    "<p><b>Jordan D. Lee</b></p>",
+    "<p><b>Chief Financial Officer</b></p>",
+    "<p>Example Parking &amp; Guest Services</p>",
+    "<p>Corporate Office:</p>",
+    "<p>100 Main St., Ste 250</p>",
+    "<p>Tampa, Florida 33607</p>",
+    "<p>Mobile: (555) 010-7376</p>",
+    "<p>Office: (555) 010-5650</p>",
+    '<p><a href="http://www.exampleparking.test/">www.ExampleParking.test</a></p>',
+    '<p><a href="https://exampleparking.test/careers/">We’re Hiring - Visit our Careers Page</a></p>',
+    "</td>",
+    "<td>",
+    '<img alt="Logo, company name Description automatically generated" width="207" height="146" src="https://cdn.example.test/logo.png">',
+    "</td>",
+    "</tr>",
+    "</table>",
+    "<p><b>Please experience our Video at: https://vimeo.com/123456789</b></p>",
+    "<p><b>Offices: Tampa Bay Area, Chicago, Miami, Houston, Atlanta</b></p>",
+    "<p>Please consider the environment before printing this email.</p>",
+  ].join("");
+}
+
+test("an Outlook contact table with a website href peels without mailto or tel", () => {
+  const peeled = peelHtmlSignature(outlookContactTable("6613"), outlookCard);
+  assert.match(peeled.visible, /6613/);
+  assert.doesNotMatch(peeled.visible, /Warm Regards/);
+  assert.doesNotMatch(peeled.visible, /Chief Financial Officer/);
+  assert.doesNotMatch(peeled.visible, /010-7376/);
+  assert.match(peeled.signature, /Warm Regards/);
+  assert.match(peeled.signature, /Chief Financial Officer/);
+  assert.match(peeled.signature, /exampleparking\.test/);
+});
+
+test("an Outlook contact table keeps a company-name reply above the card", () => {
+  const body = "Example Parking &amp; Guest Services LLC<br>12-345XXXX";
+  const peeled = peelHtmlSignature(outlookContactTable(body), outlookCard);
+  assert.match(peeled.visible, /Example Parking &amp; Guest Services LLC/);
+  assert.match(peeled.visible, /12-345XXXX/);
+  assert.doesNotMatch(peeled.visible, /Warm Regards/);
+  assert.doesNotMatch(peeled.visible, /Chief Financial Officer/);
+  assert.match(peeled.signature, /Jordan D\. Lee/);
 });

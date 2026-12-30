@@ -184,6 +184,11 @@ export function planKeyRoute(
 
 export function surfaceForTarget(target: EventTarget | null): RouterSurface | null {
   if (!(target instanceof Element)) return null;
+  // The go-to chooser owns its list. An inner listbox or dialog role must not be
+  // classified as a generic menu, or G then J/X would remap to arrows/space.
+  if (target.closest(".go-hint")) return "go";
+  // Closed Settings keep-alive is still in the tree; it must not own keys.
+  if (target.closest(".settings-keepalive")) return null;
   // The innermost surface wins: a menu inside the Settings window is a menu, not Settings.
   let best: { surface: RouterSurface; el: Element } | null = null;
   for (const [surface, selector] of ROUTER_SURFACE_SELECTORS) {

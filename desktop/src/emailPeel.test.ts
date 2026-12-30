@@ -643,3 +643,57 @@ test("a real paragraph margin still keeps Thank you in the letter", () => {
   assert.match(peeled.visibleText, /Thank you!/);
   assert.doesNotMatch(peeled.visibleText, /555-0100/);
 });
+
+function outlookWebsiteCard(bodyHtml: string): string {
+  return [
+    "<div class=\"WordSection1\">",
+    bodyHtml,
+    "<p>Warm Regards,</p>",
+    "<table class=\"MsoNormalTable\" border=\"0\">",
+    "<tr><td>",
+    "<p><b>Jordan D. Lee</b></p>",
+    "<p><b>Chief Financial Officer</b></p>",
+    "<p>Example Parking &amp; Guest Services</p>",
+    "<p>Corporate Office:</p>",
+    "<p>100 Main St., Ste 250</p>",
+    "<p>Tampa, Florida 33607</p>",
+    "<p>Mobile: (555) 010-7376</p>",
+    "<p>Office: (555) 010-5650</p>",
+    '<p><a href="http://www.exampleparking.test/">www.ExampleParking.test</a></p>',
+    '<p><a href="https://exampleparking.test/careers/">We’re Hiring - Visit our Careers Page</a></p>',
+    '<p><img alt="Logo, company name Description automatically generated" width="207" height="146" src="https://cdn.example.test/logo.png"></p>',
+    "</td></tr></table>",
+    "<p><b>Please experience our Video at: https://vimeo.com/123456789</b></p>",
+    "<p><b>Offices: Tampa Bay Area, Chicago, Miami, Houston, Atlanta</b></p>",
+    "<p>Please consider the environment before printing this email.</p>",
+    "</div>",
+  ].join("");
+}
+
+test("a short Outlook reply keeps the code and peels the website contact card", () => {
+  const peeled = peelEmail(outlookWebsiteCard("<p>6613</p>"), {
+    senderName: "Jordan Lee",
+    senderEmail: "jlee@exampleparking.test",
+  });
+  assert.equal(peeled.visibleText.trim(), "6613");
+  assert.doesNotMatch(peeled.visibleHtml, /Warm Regards/);
+  assert.doesNotMatch(peeled.visibleHtml, /Chief Financial Officer/);
+  assert.doesNotMatch(peeled.visibleHtml, /vimeo/);
+  assert.doesNotMatch(peeled.visibleHtml, /<img/i);
+  assert.match(peeled.signature, /Warm Regards/);
+  assert.match(peeled.signature, /Chief Financial Officer/);
+});
+
+test("an Outlook EIN reply keeps the company name and peels the card", () => {
+  const html = outlookWebsiteCard("<p>Example Parking &amp; Guest Services LLC</p><p>12-345XXXX</p>");
+  const peeled = peelEmail(html, {
+    senderName: "Jordan Lee",
+    senderEmail: "jlee@exampleparking.test",
+  });
+  assert.match(peeled.visibleText, /Example Parking & Guest Services LLC/);
+  assert.match(peeled.visibleText, /12-345XXXX/);
+  assert.doesNotMatch(peeled.visibleText, /Warm Regards/);
+  assert.doesNotMatch(peeled.visibleText, /Chief Financial Officer/);
+  assert.doesNotMatch(peeled.visibleText, /010-7376/);
+  assert.match(peeled.signature, /Jordan D\. Lee/);
+});

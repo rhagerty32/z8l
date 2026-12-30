@@ -87,6 +87,17 @@ function onPortMessage(port: PortLike, data: RendererToSearch): void {
     port.postMessage(caps);
     return;
   }
+  if (data.type === "click") {
+    toIndexer({
+      type: "search-click",
+      q: data.q,
+      conversationId: data.conversationId,
+      gmailThreadId: data.gmailThreadId,
+      fromAddr: data.fromAddr,
+      rank: data.rank,
+    });
+    return;
+  }
   if (data.type === "cancel") {
     if ((latest.get(port) ?? 0) <= data.requestId) latest.set(port, data.requestId + 0.5);
     pending.delete(port);
@@ -124,9 +135,9 @@ async function drain(): Promise<void> {
           stages: request.stages,
           isStale: () => latest.get(port) !== request.requestId,
           yieldToLoop,
-          emit: (stage, hits, tookMs, postFilters) => {
+          emit: (stage, hits, tookMs, postFilters, answer) => {
             if (latest.get(port) !== request.requestId) return;
-            port.postMessage({ type: "results", requestId: request.requestId, stage, hits, tookMs, postFilters } satisfies SearchToRenderer);
+            port.postMessage({ type: "results", requestId: request.requestId, stage, hits, tookMs, postFilters, answer } satisfies SearchToRenderer);
           },
         });
       } catch (error) {

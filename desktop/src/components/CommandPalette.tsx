@@ -1,5 +1,6 @@
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useCacheUncached, useLocalSearch } from "../localSearch/useLocalSearch.ts";
+import { sendLocalClick } from "../localSearch/port.ts";
 import { toLocalMail, type LocalMail } from "../localSearch/toPaletteMail.ts";
 import { createPortal } from "react-dom";
 import { AppWindow, Bell, BellOff, Baseline, Bold, Check, Clock, Copy, FileCode, Forward, Italic, Keyboard, Link2, MailMinus, Moon, Monitor, Paperclip, Pencil, Quote, Redo2, RefreshCw, Reply, ReplyAll, Settings, Sparkles, Star, Ban, Printer, FileDown, Sun, Trash2, Type, Underline, Undo2, Users } from "lucide-react";
@@ -759,7 +760,18 @@ function CommandPaletteView({
     if (row.kind === "command") {
       rememberPaletteCommand(row.item.id);
       row.item.run();
-    } else actions().openConversation(row.item.conversation.id);
+    } else {
+      // Local-only click feedback for search ranking.
+      if (local.ready && query.trim()) {
+        sendLocalClick({
+          q: query,
+          conversationId: row.item.conversation.id,
+          gmailThreadId: row.item.conversation.gmailThreadID ?? "",
+          rank: index,
+        });
+      }
+      actions().openConversation(row.item.conversation.id);
+    }
   };
 
   useEffect(() => {
@@ -952,6 +964,36 @@ function CommandPaletteView({
             />
           ) : (
             <div className="command-palette-list" id="command-palette-list" role="listbox" aria-label="Commands and mail">
+              {local.answer && local.query === query ? (
+                <div className="command-palette-answer">
+                  <div className="command-palette-section">Answer</div>
+                  <p>{local.answer.text}</p>
+                  <div className="command-palette-answer-cites">
+                    {local.answer.citations.map((cite) => (
+                      <button
+                        key={cite.gmailThreadId}
+                        type="button"
+                        tabIndex={-1}
+                        onMouseDown={(ev) => ev.preventDefault()}
+                        onClick={() => {
+                          if (query.trim()) rememberRecentSearch(query);
+                          sendLocalClick({
+                            q: query,
+                            conversationId: cite.conversationId,
+                            gmailThreadId: cite.gmailThreadId,
+                            rank: 0,
+                          });
+                          onClose();
+                          actions().openConversation(cite.conversationId);
+                        }}
+                      >
+                        {cite.subject || "(no subject)"}
+                        {cite.fromName ? ` — ${cite.fromName}` : ""}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               {rows.map((row, index) => {
                 const selected = index === activeIndex;
                 const group = groupOf(row);

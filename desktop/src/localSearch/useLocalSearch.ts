@@ -8,6 +8,7 @@ import {
   subscribeCapabilities,
   type Hit,
   type PostFilters,
+  type SearchAnswer,
 } from "./port.ts";
 import { stableMerge } from "./toPaletteMail.ts";
 
@@ -20,11 +21,12 @@ export type LocalSearchState = {
   exactHits: Hit[] | null;
   finalHits: Hit[] | null;
   postFilters?: PostFilters;
+  answer?: SearchAnswer;
   /** Pin the row under the cursor so `final` doesn't move it (conversation id, or null). */
   anchor: { current: string | null };
 };
 
-type Held = { requestId: number; query: string; exact: Hit[] | null; final: Hit[] | null; postFilters?: PostFilters };
+type Held = { requestId: number; query: string; exact: Hit[] | null; final: Hit[] | null; postFilters?: PostFilters; answer?: SearchAnswer };
 
 /**
  * Sends every change of the (deferred) query to the search process, with no debounce: the worker
@@ -50,7 +52,7 @@ export function useLocalSearch(deferredQuery: string): LocalSearchState {
                 : { requestId: message.requestId, query: sentQuery.current, exact: null, final: null };
             if (message.stage === "exact") return { ...base, exact: message.hits, postFilters: message.postFilters };
             const merged = stableMerge(base.exact ?? prev?.final ?? [], message.hits, anchor.current);
-            return { ...base, final: merged, postFilters: message.postFilters };
+            return { ...base, final: merged, postFilters: message.postFilters, answer: message.answer };
           });
         });
       }),
@@ -77,6 +79,7 @@ export function useLocalSearch(deferredQuery: string): LocalSearchState {
     exactHits: held?.exact ?? null,
     finalHits: held?.final ?? null,
     postFilters: held?.postFilters,
+    answer: held?.answer,
     anchor,
   };
 }

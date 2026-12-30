@@ -4,9 +4,9 @@
  * (types only), so nothing here adds weight to the renderer bundle.
  */
 import { desktopAPI } from "../desktopApi.ts";
-import type { Capabilities, Hit, PostFilters, ResultsMsg, SearchToRenderer, Stage } from "../../search-worker/protocol.ts";
+import type { Capabilities, Hit, PostFilters, ResultsMsg, SearchAnswer, SearchToRenderer, Stage } from "../../search-worker/protocol.ts";
 
-export type { Capabilities, Hit, PostFilters, ResultsMsg, Stage };
+export type { Capabilities, Hit, PostFilters, ResultsMsg, SearchAnswer, Stage };
 
 export const OFFLINE: Capabilities = {
   type: "capabilities",
@@ -159,6 +159,20 @@ export function cacheUncachedThreads(gmailThreadIds: string[]): void {
   if (fresh.length === 0) return;
   for (const id of fresh) requested.add(id);
   void bridge.cacheThreads(fresh).catch(() => {});
+}
+
+/** Log an opened result for local ranking feedback. Never leaves this Mac. */
+export function sendLocalClick(click: {
+  q: string;
+  conversationId: string;
+  gmailThreadId: string;
+  fromAddr?: string;
+  rank: number;
+}): void {
+  ensureSubscribed();
+  const bridge = api();
+  if (!bridge?.connected()) return;
+  bridge.query({ type: "click", ...click });
 }
 
 /** Test hook. */

@@ -5773,7 +5773,7 @@ button.theme-color-swatch:focus-visible {
   margin: 26px 0 2px;
   font-size: 11px;
   font-weight: 650;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-3);
 }
@@ -12599,6 +12599,15 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   transform: scale(1.08);
 }
 
+.thread-face-tip,
+.rc-pop {
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
+  border-radius: 6px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-2);
+}
+
 .thread-face-tip {
   position: absolute;
   top: calc(100% + 6px);
@@ -12612,11 +12621,6 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   width: max-content;
   max-width: min(240px, calc(100vw - 16px));
   padding: 4px 7px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
-  border-radius: 6px;
-  background: var(--bg-elev);
-  box-shadow: var(--shadow-popover);
-  color: var(--text-2);
   font-size: var(--type-kicker);
   font-weight: 560;
   line-height: 1.3;
@@ -12680,6 +12684,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   .thread-face-tip {
     transition: none;
   }
+
 }
 
 .thread-people-btn,
@@ -15810,6 +15815,116 @@ a.person-popover-row:hover span {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
 }
+
+/* Sender name + Cc/Bcc badge: one hover hitbox. Negative margins cancel the
+   padding, so the name and time sit exactly where they did and opening the
+   recipients popover shifts nothing. */
+.rc-hit {
+  margin: -3px -7px;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+}
+
+.rc-hit:hover,
+.rc-hit.is-open,
+.rc-hit:focus-visible {
+  background: var(--hover);
+}
+
+.rc-hit:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.rc-badge,
+.rc-pill,
+.rc-you {
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.rc-badge,
+.rc-pill {
+  background: var(--accent-soft);
+  color: var(--action-text);
+}
+
+.rc-badge {
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 6px;
+}
+
+.rc-pill {
+  font-size: var(--type-kicker);
+}
+
+.rc-pill.is-plain {
+  background: var(--hover);
+  color: var(--text-2);
+  box-shadow: none;
+}
+
+.rc-you {
+  padding: 2.5px 7px;
+  font-size: 10px;
+  background: var(--action);
+  color: var(--action-ink);
+}
+
+/* Recipients popover: the .thread-face-tip surface above, sized for a list.
+   Plain rounded rect, no caret tail. */
+.rc-pop {
+  position: fixed;
+  z-index: 100;
+  width: min(356px, calc(100vw - 16px));
+  max-height: min(440px, calc(100vh - 16px));
+  overflow-y: auto;
+  padding: 10px 6px 6px;
+  animation: summary-peek-fade 120ms var(--ease-out);
+}
+
+
+.rc-pop-head {
+  justify-content: space-between;
+  padding-bottom: 4px;
+  color: var(--text);
+  font-weight: 650;
+}
+
+.rc-sec {
+  padding-top: 8px;
+  padding-bottom: 3px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+
+.rc-row {
+  padding-block: 5px;
+  border-radius: 6px;
+}
+
+.rc-row.is-you {
+  background: var(--selected);
+}
+
+.rc-who b {
+  color: var(--text);
+  font-size: var(--type-body);
+  font-weight: 600;
+}
+
+.rc-mail {
+  color: var(--text-3);
+  font-size: var(--type-kicker);
+}
+
 
 .bubble-hover-time {
   position: absolute;

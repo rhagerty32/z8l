@@ -40,6 +40,7 @@ import { scheduledSendForMessage } from "../scheduledSends";
 import { beginSplitDrag, consumeSplitDragClick, listCardRect, useSplitDrag } from "../threadSplitDrag";
 import { Icon } from "../icons";
 import { TodoToggle } from "./TodoToggle";
+import { RecipientName } from "./RecipientName";
 import { stepPersonItem } from "../personPopoverNav";
 import { bubbleName, givenNameFrom, initialsFrom, isOwnMessage, selfEmailSet } from "../person";
 import { queuedIDForMessage, sentMessageRenderKey } from "../pendingSendOverlay";
@@ -3987,9 +3988,13 @@ function BubbleView({
                   }}
                 />
               ) : (
-                <strong
-                  className="bubble-name"
-                  title={outgoing ? "You" : "Click for profile · Double-click to edit name"}
+                <RecipientName
+                  message={message}
+                  people={state.people}
+                  account={state.account}
+                  google={state.google}
+                  outgoing={outgoing}
+                  label={bubbleSenderLabel(outgoing, who.name)}
                   onClick={openProfile}
                   onDoubleClick={(event) => {
                     event.preventDefault();
@@ -4001,7 +4006,7 @@ function BubbleView({
                   }}
                 >
                   <HighlightedText text={bubbleSenderLabel(outgoing, who.name)} terms={searchTerms} />
-                </strong>
+                </RecipientName>
               )
             ) : null}
             {showTime ? (

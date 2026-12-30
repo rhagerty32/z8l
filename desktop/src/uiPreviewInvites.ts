@@ -117,6 +117,9 @@ type Thread = {
   body: string;
   unread?: boolean;
   count?: number;
+  /** Recipient lanes, for the header Cc badge / recipients popover shots. */
+  to?: string[];
+  cc?: string[];
   invites?: MessageInvite[];
   face?: ConversationInvite;
   files?: Attachment[];
@@ -243,10 +246,13 @@ export function invitesPreviewSnapshot(mode: string): Bootstrap {
       unread: mode !== "meet",
       body: "Hi all, following up on last week's call. Agenda: the v4 revenue-share model, the signed fee schedule, and DoubleTree install dates. Same Meet link every Thursday.",
       invites: [meet],
+      // Ryan is only Ccd here: badge by Carlys name, popover says so.
+      to: [ashley.email, lorenzo.email],
+      cc: [ME, dana.email],
       face: face(meet, "request"),
       files: [ics()],
     },
-    { id: "inv-ashley", subject: "Signed portal fee schedule", from: ashley, at: ago(0, 8, 47), unread: true, count: 3, body: "Signed copy attached. Countersign when you get a sec." },
+    { id: "inv-ashley", subject: "Signed portal fee schedule", from: ashley, at: ago(0, 8, 47), unread: true, count: 3, body: "Signed copy attached. Countersign when you get a sec.", to: [ME], cc: [lorenzo.email] },
     {
       id: "inv-teams",
       subject: teamsGoing ? "Invitation: DoubleTree Nashville install check-in" : "Updated invitation: DoubleTree Nashville check-in",
@@ -315,7 +321,9 @@ export function invitesPreviewSnapshot(mode: string): Bootstrap {
         fromName: thread.from.name,
         sentAt,
         body: last ? thread.body : "Earlier note in this thread.",
-        recipientEmails: [ME],
+        recipientEmails: [...(thread.to ?? [ME]), ...(thread.cc ?? [])],
+        ...(thread.to ? { toEmails: thread.to } : {}),
+        ...(thread.cc ? { ccEmails: thread.cc } : {}),
         attachments: withInvite && thread.files ? thread.files.map((f) => ({ ...f, id: `${f.id}-${i}` })) : [],
         gmailMessageID: `g-${thread.id}-${i + 1}`,
         ...(withInvite ? { invite } : {}),
@@ -328,7 +336,7 @@ export function invitesPreviewSnapshot(mode: string): Bootstrap {
       mailbox: "inbox",
       inboxTab: "primary",
       subject: thread.subject,
-      participantEmails: [thread.from.email, ME],
+      participantEmails: [...new Set([thread.from.email, ME, ...(thread.to ?? []), ...(thread.cc ?? [])])],
       lastMessageAt: thread.at,
       unread: thread.unread ?? false,
       localTitle: null,

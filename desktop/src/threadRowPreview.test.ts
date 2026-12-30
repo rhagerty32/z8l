@@ -77,9 +77,11 @@ test("narrow rows: sender truncates before the status pill, never under it", () 
   // Sender always shrinkable (avatar-first layouts included).
   assert.match(css, /\.tl-sender \{[^}]*flex: 0 1 auto;/);
   assert.doesNotMatch(css, /flex: 0 0\.001 auto/);
-  // Lane sides clip instead of painting over the other side.
-  assert.match(css, /\.tl-lane-side\{[^}]*overflow:hidden\}/);
-  assert.match(css, /\.tl-lane-side\.is-left\{flex:1 1 auto\}/);
+  // Lane sides are display:contents: text flexes directly in the lane and
+  // expands into available space; the spacer collapses before it truncates.
+  assert.match(css, /\.tl-lane-side\{display:contents\}/);
+  assert.match(css, /\.tl-spacer\{flex:1 1 0;min-width:0\}/);
+  assert.doesNotMatch(css, /\.tl-sender\{max-width:140px\}/);
 });
 
 test("rows reserve no action rail; hover pill overlays instead", () => {

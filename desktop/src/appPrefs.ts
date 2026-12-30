@@ -28,14 +28,24 @@ import { sanitizeSidebarIdOrder, sanitizeSidebarItems, sanitizeSidebarMailboxOrd
 import type { InboxSortMode } from "./types";
 import {
   DEFAULT_THREAD_LIST,
-  applyThreadListPreset,
+  THREAD_LIST_PRESETS,
   migrateThreadList,
-  patchThreadList,
-  resetThreadList,
   sanitizeThreadList,
   type ThreadListPresetId,
   type ThreadListSettings,
 } from "./threadListSettings";
+import {
+  DEFAULT_ROW_LAYOUT,
+  ROW_LAYOUT_PRESETS,
+  cloneLayout,
+  layoutFromThreadList,
+  legacyKeysFromLayout,
+  matchingLayoutPreset,
+  normalizeThreadRowLayout,
+  normalizeThreadRowLayoutPref,
+  type ThreadRowLayout,
+  type ThreadRowLayoutPref,
+} from "./threadRowLayout";
 import { DEFAULT_ROW_QUICK, sanitizeRowQuick, type RowQuickAction, type RowQuickSlots } from "./rowQuickActions";
 import {
   DEFAULT_BACKFILL,
@@ -97,8 +107,10 @@ export type AppPrefs = {
   mutedThreadIDs: string[];
   mutedSenders: string[];
   messagePreviewLength: MessagePreviewLength;
-  /** Settings › Thread list. Global: every account, normal and wide rows. Owns the unread style. */
+  /** Settings › Thread list. Global: every account, normal and wide rows. Owns density and the unread style. */
   threadList: ThreadListSettings;
+  /** Settings › Thread list › Customize. Lane layout for each row; the source of truth for what a row shows. */
+  threadRowLayout: ThreadRowLayoutPref;
   unreadAccent: UnreadAccent;
   outgoingAccent: OutgoingAccent;
   legacySentMailbox: boolean;
@@ -196,6 +208,7 @@ export const PREF_KEYS = {
   mutedSenders: "z8l.mutedSenders",
   messagePreviewLength: "z8l.messagePreviewLength",
   threadList: "z8l.threadList",
+  threadRowLayout: "z8l.threadRowLayout",
   unreadAccent: "z8l.unreadAccent",
   outgoingAccent: "z8l.outgoingAccent",
   legacySentMailbox: "z8l.legacySentMailbox",
@@ -314,6 +327,7 @@ const DEFAULTS: AppPrefs = {
   mutedSenders: [],
   messagePreviewLength: "medium",
   threadList: DEFAULT_THREAD_LIST,
+  threadRowLayout: { layout: DEFAULT_ROW_LAYOUT, preset: "classic", setAt: 0 },
   unreadAccent: "blue",
   outgoingAccent: "z8l",
   legacySentMailbox: false,
@@ -430,6 +444,7 @@ function readStoredWidth(key: string, panel: "sidebar" | "conversationList" | "i
 }
 
 function loadPrefs(): AppPrefs {
+  const threadList = readThreadList();
   const mutedThreadIDs = readJSON<string[]>(PREF_KEYS.mutedThreadIDs, []);
   const mutedSenders = readJSON<string[]>(PREF_KEYS.mutedSenders, []);
   const teamEmails = readJSON<string[]>(PREF_KEYS.teamEmails, []);
@@ -452,7 +467,8 @@ function loadPrefs(): AppPrefs {
       PREVIEW_LENGTHS.map((item) => item.id),
       DEFAULTS.messagePreviewLength,
     ),
-    threadList: readThreadList(),
+    threadList,
+    threadRowLayout: readThreadRowLayout(threadList),
     unreadAccent: readString(
       PREF_KEYS.unreadAccent,
       UNREAD_ACCENTS.map((item) => item.id),
@@ -559,6 +575,26 @@ function readThreadList(): ThreadListSettings {
     unreadShowBackground: readOptionalBool(LEGACY_UNREAD_KEYS.unreadShowBackground),
     unreadBold: readOptionalBool(LEGACY_UNREAD_KEYS.unreadBold),
   });
+}
+
+/**
+ * Stored row layout, or derived once from the old preset keys and saved, so the
+ * migration happens exactly once and later preset-key changes cannot move rows.
+ */
+function readThreadRowLayout(tl: ThreadListSettings): ThreadRowLayoutPref {
+  const derived: ThreadRowLayoutPref = {
+    layout: layoutFromThreadList(tl),
+    preset: matchingLayoutPreset(layoutFromThreadList(tl)) ?? "custom",
+    setAt: 0,
+  };
+  try {
+    const raw = localStorage.getItem(PREF_KEYS.threadRowLayout);
+    if (raw) return normalizeThreadRowLayoutPref(JSON.parse(raw), derived);
+    localStorage.setItem(PREF_KEYS.threadRowLayout, JSON.stringify(derived));
+  } catch {
+    /* ignore */
+  }
+  return derived;
 }
 
 function readStoredString(key: string): string | null {
@@ -725,7 +761,17 @@ function commit(next: AppPrefs) {
     verticalSplitRatio: sanitizeVerticalRatio(next.verticalSplitRatio),
     backfill: sanitizeBackfill(next.backfill),
     appleIntelligence: sanitizeAppleIntelligencePrefs(next.appleIntelligence),
-    threadList: sanitizeThreadList(next.threadList),
+    threadRowLayout: normalizeThreadRowLayoutPref(next.threadRowLayout, DEFAULTS.threadRowLayout),
+    threadList: (() => {
+      const layoutPref = normalizeThreadRowLayoutPref(next.threadRowLayout, DEFAULTS.threadRowLayout);
+      const base = sanitizeThreadList(next.threadList);
+      return {
+        ...base,
+        ...legacyKeysFromLayout(layoutPref.layout),
+        preset: layoutPref.preset,
+        customBase: layoutPref.preset === "custom" ? base.customBase : layoutPref.preset,
+      };
+    })(),
   };
   prefs = next;
   persistBool(PREF_KEYS.sidebarOpen, next.sidebarOpen);
@@ -744,6 +790,7 @@ function commit(next: AppPrefs) {
   }
   persistString(PREF_KEYS.messagePreviewLength, next.messagePreviewLength);
   persistJSON(PREF_KEYS.threadList, next.threadList);
+  persistJSON(PREF_KEYS.threadRowLayout, next.threadRowLayout);
   persistString(PREF_KEYS.unreadAccent, next.unreadAccent);
   persistString(PREF_KEYS.outgoingAccent, next.outgoingAccent);
   persistBool(PREF_KEYS.legacySentMailbox, next.legacySentMailbox);
@@ -1039,17 +1086,43 @@ subscribeLocalStateAccount((account, previous) => {
   });
 });
 
-/** Settings › Thread list: change row keys (switches to Custom when a row key changes). */
+/** Settings › Thread list: density, unread style and unread fill. Layout lives in threadRowLayout. */
 export function patchThreadListPrefs(patch: Partial<ThreadListSettings>) {
-  patchAppPrefs((prev) => ({ ...prev, threadList: patchThreadList(prev.threadList, patch) }));
+  patchAppPrefs((prev) => ({
+    ...prev,
+    threadList: {
+      ...prev.threadList,
+      ...(patch.density !== undefined ? { density: patch.density } : {}),
+      ...(patch.unread !== undefined ? { unread: patch.unread } : {}),
+      ...(patch.unreadFill !== undefined ? { unreadFill: patch.unreadFill } : {}),
+    },
+  }));
 }
 
-/** Settings › Thread list: pick a preset. Presets overwrite every row key. */
+/** Settings › Thread list › Customize: a drag, form change or spacer. Applies live; any change is Custom unless it lands back on a preset. */
+export function setThreadRowLayout(layout: ThreadRowLayout) {
+  const normalized = normalizeThreadRowLayout(layout);
+  patchAppPrefs({
+    threadRowLayout: { layout: normalized, preset: matchingLayoutPreset(normalized) ?? "custom", setAt: Date.now() },
+  });
+}
+
+/** Settings › Thread list: pick a preset layout, with its density and unread style. */
 export function setThreadListPreset(preset: ThreadListPresetId) {
-  patchAppPrefs((prev) => ({ ...prev, threadList: applyThreadListPreset(prev.threadList, preset) }));
+  patchAppPrefs((prev) => {
+    if (preset === "custom") {
+      return { ...prev, threadRowLayout: { ...prev.threadRowLayout, preset: "custom" as const, setAt: Date.now() } };
+    }
+    const row = THREAD_LIST_PRESETS[preset];
+    return {
+      ...prev,
+      threadList: { ...prev.threadList, density: row.density, unread: row.unread },
+      threadRowLayout: { layout: cloneLayout(ROW_LAYOUT_PRESETS[preset]), preset, setAt: Date.now() },
+    };
+  });
 }
 
-/** Settings › Thread list › Reset to default (Classic). */
+/** Settings › Thread list › Reset to default (Classic layout, density and unread style). */
 export function resetThreadListPrefs() {
-  patchAppPrefs((prev) => ({ ...prev, threadList: resetThreadList(prev.threadList) }));
+  setThreadListPreset("classic");
 }

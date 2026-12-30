@@ -1,14 +1,27 @@
 import type { ReactNode } from "react";
-import { MessageSquare } from "lucide-react";
+import { BellOff, MessageSquare } from "lucide-react";
 import { Icon } from "../icons";
-import { rowShape, type ThreadListRow } from "../threadListSettings";
+import type { ThreadListRow } from "../threadListSettings";
+import {
+  ROW_VISIBLE_LANES,
+  entryForm,
+  entryId,
+  itemVisible,
+  laneHeight,
+  type RowItemId,
+  type RowLane,
+  type ThreadRowLayout,
+} from "../threadRowLayout";
 import { LiveInviteChip } from "../invites/InviteChip";
 import type { ConversationInvite } from "../types";
 
 export type ThreadRowBodyProps = {
   tl: ThreadListRow;
+  layout: ThreadRowLayout;
   wide: boolean;
   sender: ReactNode;
+  /** Shown after the name when the sender item's form is name+email. */
+  senderEmail?: string;
   /** Fork icon, split slot and similar marks that trail the sender. */
   senderMarks?: ReactNode;
   subject: ReactNode;
@@ -20,240 +33,225 @@ export type ThreadRowBodyProps = {
   timeTitle?: string;
   attachCount: number;
   messageCount: number;
-  /** Label chips. Always shown when the thread has labels. */
+  /** Label chips, shown when the labels item's form is chips. */
   labels?: ReactNode;
+  labelsCount?: number;
+  /** Marks that ride with the labels item, such as the search Trash chip. */
+  labelMarks?: ReactNode;
   avatar?: ReactNode;
-  /** Draw the avatar even when the list setting has faces off. Used for a child thread. */
+  /** Draw the avatar even when the layout hides it. Used for a child thread. */
   showAvatar?: boolean;
-  /** A mark before the avatar, such as the child-thread elbow. */
+  /** A mark before the lanes, such as the child-thread elbow. */
   mark?: ReactNode;
   more?: ReactNode;
+  unread?: boolean;
+  pinned?: boolean;
+  muted?: boolean;
+  todoOn?: boolean;
+  /** To-do linger chip; takes the to-do ring item's place while it shows. */
+  todoNode?: ReactNode;
   /**
-   * The thread's calendar invite. Its time line (mark + "Thu, Dec 10 · 2:00 PM") takes the preview
-   * slot and its status pill sits with the counts, so row heights never change. With previews off
-   * the time line moves next to the pill.
+   * The thread's calendar invite. Its time line takes the preview item's place and
+   * its status pill sits with the labels, so row heights never change.
    */
   invite?: ConversationInvite;
 };
 
-function renderCounts({
-  tl,
-  attachCount,
-  messageCount,
-  labels,
-  invite,
-  pill,
-}: Pick<ThreadRowBodyProps, "tl" | "attachCount" | "messageCount" | "labels"> & { invite?: ReactNode; pill?: ReactNode }): ReactNode {
-  const attach = tl.attachmentCount && attachCount > 0;
-  const replies = tl.replyCount && messageCount > 1;
-  if (!attach && !replies && !labels && !invite && !pill) return null;
-  return (
-    <span className="tl-counts conv-glyphs">
-      {invite}
-      {labels}
-      {attach ? (
-        <span
-          className="conv-count"
-          title={`${attachCount} ${attachCount === 1 ? "attachment" : "attachments"}`}
-          aria-label={`${attachCount} ${attachCount === 1 ? "attachment" : "attachments"}`}
-        >
-          <Icon name="paperclip" size={11} />
-          {attachCount}
-        </span>
-      ) : null}
-      {replies ? (
-        <span className="conv-count" title={`${messageCount} messages`} aria-label={`${messageCount} messages`}>
-          <MessageSquare size={11} strokeWidth={1.75} aria-hidden="true" />
-          {messageCount}
-        </span>
-      ) : null}
-      {pill}
-    </span>
-  );
-}
-
 /**
- * What goes inside a conversation row, laid out from Settings › Thread list. The list, the settings
- * preview and the preset cards all use this, so a row looks the same everywhere. Truncation is CSS:
- * the preview gives way first (and hides under 24 px), then the subject, then the sender.
+ * What goes inside a conversation row, laid out from Settings › Thread list ›
+ * Customize. The list, Spaces, the settings preview and the editor preview all use
+ * this, so a row looks the same everywhere. Lanes in the layout are always rendered
+ * and reserved — every thread is the same height, whatever it carries. Truncation
+ * is CSS: the preview gives way first (and hides under 24 px), then the subject,
+ * then the sender.
  */
 export function ThreadRowBody(props: ThreadRowBodyProps) {
-  const { tl, wide } = props;
-  const shape = rowShape(tl);
-  const senderTop = tl.topLine === "sender";
-  const other = tl.secondary === "hidden" ? null : senderTop ? "subject" : "sender";
+  const { tl, layout, wide } = props;
   const face = props.invite;
-  const invite = face ? <LiveInviteChip invite={face} part="when" wide={wide && senderTop} /> : null;
+  const inviteWhen = face ? <LiveInviteChip invite={face} part="when" wide={wide} /> : null;
   const invitePill = face ? <LiveInviteChip invite={face} part="pill" /> : null;
-  const previewOn = tl.preview > 0 && (props.hasPreview || Boolean(invite));
+  const previewVisible = itemVisible(layout, "preview");
+  const labelsVisible = itemVisible(layout, "labels");
+  const timeVisible = itemVisible(layout, "time");
+  const nonEmpty = ROW_VISIBLE_LANES.filter((lane) => layout[lane].length > 0);
+  const oneLine = nonEmpty.length <= 1;
+  const firstLane: RowLane = nonEmpty[0] ?? "top";
 
-  const senderEl = (
-    <span className="tl-sender" key="sender">
-      <span className="tl-sender-text">{props.sender}</span>
-      {props.senderMarks}
-    </span>
-  );
-  const subjectEl = (top: boolean) => (
-    <span
-      key="subject"
-      className={["tl-subject", "conv-title", top ? "is-top" : "", props.subjectEmpty ? "is-empty" : ""].filter(Boolean).join(" ")}
-    >
-      {props.subject}
-    </span>
-  );
-  const timeEl = (inline: boolean) => (
-    <span
-      key="time"
-      className={["tl-time", "conv-time", inline ? "is-inline" : "", props.timeClassName ?? ""].filter(Boolean).join(" ")}
-      title={props.timeTitle}
-    >
-      {props.time}
-    </span>
-  );
-  const previewEl = (lines: number) =>
-    invite && previewOn ? (
-      <span key="preview" className="tl-preview is-invite">
-        {invite}
-      </span>
-    ) : previewOn ? (
-      <span key="preview" className={lines === 2 ? "tl-preview is-two" : "tl-preview"}>
-        <span className="tl-preview-text conv-snippet">{props.preview}</span>
-      </span>
-    ) : null;
-  const field = (which: "sender" | "subject", top: boolean) => (which === "sender" ? senderEl : subjectEl(top));
-  const counts = renderCounts({
-    tl,
-    attachCount: props.attachCount,
-    messageCount: props.messageCount,
-    labels: props.labels,
-    invite: tl.preview === 0 ? invite : undefined,
-    pill: invitePill,
-  });
-  const end = (withTime: boolean) => (
-    <span className="tl-end conv-top-end" key="end">
-      {props.more}
-      {withTime ? timeEl(false) : null}
-    </span>
-  );
-  const avatar = (tl.avatars || props.showAvatar) && props.avatar ? <span className="tl-avatar">{props.avatar}</span> : null;
-
-  if (wide && senderTop) {
-    // One row: sender column, then the other field and the preview, counts, and the time column.
-    const twoLine = tl.preview === 2 && previewOn && !invite;
-    const inner =
-      other === "subject" && twoLine ? (
-        <span className="tl-preview is-two">
-          <span className="tl-preview-text conv-snippet">
-            <span className="tl-subject conv-title is-inline">{props.subject}</span> {props.preview}
+  const renderItem = (entry: string, key: string): ReactNode => {
+    const id = entryId(entry) as RowItemId;
+    const form = entryForm(entry);
+    switch (id) {
+      case "spacer":
+        return <span key={key} className="tl-spacer" aria-hidden="true" />;
+      case "avatar":
+        return (
+          <span key={key} className="tl-avatar tl-avatar-inline">
+            {props.avatar ?? <span className="tl-avatar-placeholder" aria-hidden="true" />}
           </span>
-        </span>
-      ) : (
-        <>
-          {other === "subject" ? subjectEl(false) : null}
-          {previewEl(twoLine ? 2 : 1)}
-        </>
-      );
-    return (
-      <div className={`tl-body is-wide is-one-line${face?.state === "canceled" ? " is-invite-canceled" : ""}`} data-tl-shape="wide-columns">
-        {props.mark}
-        {avatar}
-        <div className="tl-wide-grid">
-          <span className="tl-col-sender">{senderEl}</span>
-          <span className="tl-line tl-col-body">{inner}</span>
-          {counts ?? <span />}
-          <span className="tl-col-time">{end(true)}</span>
-        </div>
-      </div>
-    );
-  }
-
-  if (wide) {
-    // Subject on top, then sender (· time) and a one-line preview.
-    return (
-      <div className={`tl-body is-wide${face?.state === "canceled" ? " is-invite-canceled" : ""}`} data-tl-shape="wide-subject">
-        {props.mark}
-        {avatar}
-        <div className="tl-lines">
-          <div className="tl-line is-top">
-            {subjectEl(true)}
-            {counts}
-            {end(tl.time === "end" || other !== "sender")}
-          </div>
-          <div className="tl-line">
-            {other === "sender" ? senderEl : null}
-            {other === "sender" && tl.time === "inline" ? timeEl(true) : null}
-            {previewEl(1)}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // Normal width.
-  const previewOnTop = tl.secondary === "topLine" && tl.preview === 1;
-  const secondBlockSingle =
-    tl.secondary === "ownLine" || (tl.secondary === "withPreview" && tl.preview <= 1) || (tl.preview === 1 && !previewOnTop);
-  const countsOnTop = shape.oneLine || !secondBlockSingle;
-  const senderOn = senderTop || other === "sender";
-  const timeInline = tl.time === "inline" && senderOn;
-  const withTime = (el: ReactNode, isSender: boolean) =>
-    isSender && timeInline ? [el, timeEl(true)] : el;
-
-  const top: ReactNode[] = [withTime(field(tl.topLine, true), senderTop)];
-  if (other && tl.secondary === "topLine") top.push(withTime(field(other, false), other === "sender"));
-  if (previewOnTop) top.push(previewEl(1));
-  if (countsOnTop) top.push(counts);
-  top.push(end(!timeInline));
-
-  const blocks: ReactNode[] = [];
-  if (other && tl.secondary === "ownLine") {
-    blocks.push(
-      <div className="tl-line" key="own">
-        {withTime(field(other, false), other === "sender")}
-        {!countsOnTop && blocks.length === 0 ? counts : null}
-      </div>,
-    );
-  }
-  if (tl.secondary === "withPreview" && other) {
-    if (tl.preview === 2 && previewOn && !invite) {
-      blocks.push(
-        <div className="tl-line is-preview-two" key="pv">
-          <span className="tl-preview is-two">
-            <span className="tl-preview-text conv-snippet">
-              {other === "subject" ? <span className="tl-subject conv-title is-inline">{props.subject}</span> : props.sender}{" "}
-              {props.preview}
+        );
+      case "unreadDot":
+        return <span key={key} className={props.unread ? "unread-dot tl-unread-dot" : "unread-dot tl-unread-dot is-off"} aria-hidden="true" />;
+      case "sender":
+        return (
+          <span className="tl-sender" key={key}>
+            <span className="tl-sender-text">{props.sender}</span>
+            {form === "name+email" && props.senderEmail ? <span className="tl-sender-email">{props.senderEmail}</span> : null}
+            {props.senderMarks}
+          </span>
+        );
+      case "subject":
+        return (
+          <span
+            key={key}
+            className={["tl-subject", "conv-title", form === "wrap" ? "is-wrap" : "", props.subjectEmpty ? "is-empty" : ""]
+              .filter(Boolean)
+              .join(" ")}
+          >
+            {props.subject}
+          </span>
+        );
+      case "preview": {
+        if (inviteWhen) {
+          return (
+            <span key={key} className="tl-preview is-invite">
+              {inviteWhen}
             </span>
+          );
+        }
+        if (!props.hasPreview) return <span key={key} className="tl-preview is-empty" aria-hidden="true" />;
+        return (
+          <span key={key} className={form === "2" ? "tl-preview is-two" : "tl-preview"}>
+            <span className="tl-preview-text conv-snippet">{props.preview}</span>
           </span>
-        </div>,
-      );
-    } else {
-      blocks.push(
-        <div className="tl-line" key="pv">
-          {withTime(field(other, false), other === "sender")}
-          {tl.preview === 1 || invite ? previewEl(1) : null}
-          {!countsOnTop ? counts : null}
-        </div>,
-      );
+        );
+      }
+      case "time":
+        return (
+          <span key={key} className="tl-time-wrap">
+            {!labelsVisible && invitePill ? invitePill : null}
+            <span className={["tl-time", "conv-time", props.timeClassName ?? ""].filter(Boolean).join(" ")} title={props.timeTitle}>
+              {props.time}
+            </span>
+            {props.more}
+          </span>
+        );
+      case "labels":
+        return (
+          <span key={key} className="tl-labels-item">
+            {props.labelMarks}
+            {!previewVisible && inviteWhen ? inviteWhen : null}
+            {form === "count" ? (
+              props.labelsCount ? (
+                <span className="conv-count" title={`${props.labelsCount} ${props.labelsCount === 1 ? "label" : "labels"}`}>
+                  <Icon name="tag" size={11} />
+                  {props.labelsCount}
+                </span>
+              ) : null
+            ) : (
+              props.labels
+            )}
+            {invitePill}
+          </span>
+        );
+      case "attachmentCount":
+        return (
+          <span key={key} className="tl-count-slot">
+            {props.attachCount > 0 ? (
+              <span
+                className="conv-count"
+                title={`${props.attachCount} ${props.attachCount === 1 ? "attachment" : "attachments"}`}
+                aria-label={`${props.attachCount} ${props.attachCount === 1 ? "attachment" : "attachments"}`}
+              >
+                <Icon name="paperclip" size={11} />
+                {props.attachCount}
+              </span>
+            ) : null}
+          </span>
+        );
+      case "replyCount":
+        return (
+          <span key={key} className="tl-count-slot">
+            {props.messageCount > 1 ? (
+              <span className="conv-count" title={`${props.messageCount} messages`} aria-label={`${props.messageCount} messages`}>
+                <MessageSquare size={11} strokeWidth={1.75} aria-hidden="true" />
+                {props.messageCount}
+              </span>
+            ) : null}
+          </span>
+        );
+      case "pinned":
+        return (
+          <span key={key} className="tl-mark-slot" title={props.pinned ? "Pinned" : undefined} aria-label={props.pinned ? "Pinned" : undefined}>
+            {props.pinned ? <Icon name="pin" size={12} /> : null}
+          </span>
+        );
+      case "muted":
+        return (
+          <span key={key} className="tl-mark-slot" title={props.muted ? "Muted" : undefined} aria-label={props.muted ? "Muted" : undefined}>
+            {props.muted ? <BellOff size={12} strokeWidth={1.75} aria-hidden="true" /> : null}
+          </span>
+        );
+      case "todoRing":
+        return (
+          <span key={key} className="tl-mark-slot is-todo" title={props.todoOn ? "To do" : undefined} aria-label={props.todoOn ? "To do" : undefined}>
+            {props.todoNode ?? (props.todoOn ? <Icon name="todoCircleCheck" size={14} /> : null)}
+          </span>
+        );
     }
-  } else if (tl.preview > 0 && !previewOnTop) {
-    blocks.push(
-      <div className={tl.preview === 2 && !invite ? "tl-line is-preview-two" : "tl-line"} key="pv">
-        {previewEl(tl.preview)}
-        {!countsOnTop && blocks.length === 0 ? counts : null}
-      </div>,
-    );
-  }
+  };
 
   return (
     <div
-      className={[shape.oneLine ? "tl-body is-one-line" : "tl-body", face?.state === "canceled" ? "is-invite-canceled" : ""].filter(Boolean).join(" ")}
-      data-tl-shape={shape.oneLine ? "one-line" : `${shape.lines}-lines`}
+      className={["tl-body", oneLine ? "is-one-line" : "", wide ? "is-wide" : "", face?.state === "canceled" ? "is-invite-canceled" : ""]
+        .filter(Boolean)
+        .join(" ")}
+      data-tl-shape={nonEmpty.join("-") || "empty"}
     >
       {props.mark}
-      {avatar}
       <div className="tl-lines">
-        <div className={tl.topLine === "subject" ? "tl-line is-top is-headline" : "tl-line is-top"}>{top}</div>
-        {blocks}
+        {ROW_VISIBLE_LANES.map((lane) => {
+          const entries = layout[lane];
+          const height = laneHeight(layout, lane, tl.density);
+          const tall = entries.some(
+            (entry) => (entryId(entry) === "preview" && entryForm(entry) === "2") || (entryId(entry) === "subject" && entryForm(entry) === "wrap"),
+          );
+          const items: ReactNode[] = [];
+          if (lane === firstLane && props.showAvatar && props.avatar && !itemVisible(layout, "avatar")) {
+            items.push(
+              <span key="forced-avatar" className="tl-avatar tl-avatar-inline">
+                {props.avatar}
+              </span>,
+            );
+          }
+          entries.forEach((entry, index) => items.push(renderItem(entry, `${lane}-${index}-${entry}`)));
+          if (lane === firstLane && !timeVisible && props.more) {
+            items.push(
+              <span key="more" className="tl-time-wrap">
+                {props.more}
+              </span>,
+            );
+          }
+          if (lane === firstLane && !previewVisible && !labelsVisible && inviteWhen) {
+            items.push(
+              <span key="invite-when" className="tl-preview is-invite">
+                {inviteWhen}
+              </span>,
+            );
+          }
+          return (
+            <div
+              key={lane}
+              data-tl-lane={lane}
+              aria-hidden={entries.length === 0 || undefined}
+              className={["tl-line", lane === "top" ? "is-top" : "", tall ? "is-tall" : "", entries.length === 0 ? "is-empty-lane" : ""]
+                .filter(Boolean)
+                .join(" ")}
+              style={{ height }}
+            >
+              {items}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

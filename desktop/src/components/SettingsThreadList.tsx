@@ -9,15 +9,16 @@ import { INBOX_SORT_MODES, resolveNav } from "../inboxSort";
 import { accountPerson, personForEmail, relativeListTime, snippet } from "../format";
 import { initialsFrom, selfEmailSet } from "../person";
 import { settingsFindId } from "../settingsKeyboard";
-import { actions, type AppState } from "../store";
+import { actions, userLabelsOn, type AppState } from "../store";
+import { labelSwatch } from "../labelStorage";
+import { conversationHasTodo, resolveTodoLabelId } from "../todo";
+import { layoutRowGeometry } from "../threadRowLayout";
 import {
   THREAD_LIST_PRESETS,
   THREAD_LIST_PRESET_COPY,
   THREAD_LIST_PRESET_ORDER,
   THREAD_LIST_UNREAD,
   TL_AVATAR,
-  changedFromBase,
-  threadRowGeometry,
   threadsOnScreen,
   type ThreadListPresetId,
   type ThreadListRow,
@@ -30,6 +31,7 @@ import { ReviewFieldMenu } from "./ReviewBar";
 import { resolveQuick } from "./RowQuickActions";
 import { SettingsRowQuick } from "./SettingsRowQuick";
 import { ThreadRowBody } from "./ThreadRowBody";
+import { ThreadRowEditor } from "./ThreadRowEditor";
 
 /** One preview row: the user's real thread, or a fixture when the mailbox is empty. */
 export type PreviewThread = {
@@ -42,6 +44,10 @@ export type PreviewThread = {
   unread: boolean;
   attachCount: number;
   messageCount: number;
+  labels: { name: string; color: string }[];
+  pinned?: boolean;
+  muted?: boolean;
+  todo?: boolean;
   /** Calendar invite chip in place of the preview. */
   invite?: ConversationInvite;
 };
@@ -71,6 +77,8 @@ export const PREVIEW_FIXTURES: PreviewThread[] = [
     unread: true,
     attachCount: 2,
     messageCount: 4,
+    labels: [{ name: "Ops", color: "#45b06b" }],
+    todo: true,
   },
   {
     id: "fx-2",
@@ -82,6 +90,7 @@ export const PREVIEW_FIXTURES: PreviewThread[] = [
     unread: true,
     attachCount: 1,
     messageCount: 3,
+    labels: [{ name: "Finance", color: "#a55bd6" }],
   },
   {
     id: "fx-3",
@@ -93,6 +102,8 @@ export const PREVIEW_FIXTURES: PreviewThread[] = [
     unread: false,
     attachCount: 0,
     messageCount: 6,
+    labels: [],
+    pinned: true,
     invite: {
       uid: "fx-3-invite",
       title: "Hotel parking rollout",
@@ -106,7 +117,7 @@ export const PREVIEW_FIXTURES: PreviewThread[] = [
 ];
 
 /** The three newest threads in the account, newest first. Fixtures fill in when there are none. */
-export function newestPreviewThreads(state: Pick<AppState, "conversations" | "messages" | "people" | "account" | "google">): PreviewThread[] {
+export function newestPreviewThreads(state: Pick<AppState, "conversations" | "messages" | "people" | "account" | "google" | "gmailLabels">): PreviewThread[] {
   const self = selfEmailSet(state.account, state.google?.email);
   const newest = [...state.conversations]
     .filter((c) => c.mailbox !== "trash" && c.mailbox !== "spam")
@@ -147,6 +158,9 @@ export function newestPreviewThreads(state: Pick<AppState, "conversations" | "me
       unread: c.unread,
       attachCount: messages.length > 0 ? messages.reduce((n, m) => n + visibleAttachments(m).length, 0) : (c.attachmentCount ?? 0),
       messageCount: messages.length > 0 ? messages.length : (c.messageCount ?? 0),
+      labels: userLabelsOn(c, state.gmailLabels).map((label) => ({ name: label.name, color: labelSwatch(label) })),
+      pinned: Boolean(c.pinnedAt),
+      todo: conversationHasTodo(c, resolveTodoLabelId(state.gmailLabels)),
       invite: c.invite,
     };
   });
@@ -164,7 +178,8 @@ export function StaticThreadRow({
   thread: PreviewThread;
   showQuick?: boolean;
 }) {
-  const geo = threadRowGeometry(tl, wide);
+  const layout = useAppPrefs().threadRowLayout.layout;
+  const geo = layoutRowGeometry(layout, tl.density, wide);
   const size = TL_AVATAR[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1];
   return (
     <div
@@ -175,12 +190,18 @@ export function StaticThreadRow({
       style={{ "--conv-row-height": `${geo.height}px`, "--tl-pad": `${geo.pad}px`, "--tl-first-lh": `${geo.firstLine}px` } as CSSProperties}
       aria-hidden="true"
     >
-      <span className={thread.unread ? "unread-dot" : "unread-dot is-off"} />
+      <span aria-hidden="true" />
       {showQuick ? <PreviewQuick thread={thread} /> : null}
       <ThreadRowBody
         tl={tl}
+        layout={layout}
         wide={wide}
+        unread={thread.unread}
+        pinned={thread.pinned}
+        muted={thread.muted}
+        todoOn={thread.todo}
         sender={thread.sender}
+        senderEmail={thread.person.email}
         subject={thread.subject}
         subjectEmpty={thread.subject === "(no subject)"}
         preview={thread.preview}
@@ -189,6 +210,19 @@ export function StaticThreadRow({
         time={thread.time}
         attachCount={thread.attachCount}
         messageCount={thread.messageCount}
+        labels={
+          thread.labels.length > 0 ? (
+            <span className="conv-labels">
+              {thread.labels.slice(0, 3).map((label) => (
+                <span key={label.name} className="conv-label" title={label.name}>
+                  <span className="conv-label-dot" style={{ background: label.color }} />
+                </span>
+              ))}
+              {thread.labels.length > 3 ? <span className="conv-count">+{thread.labels.length - 3}</span> : null}
+            </span>
+          ) : undefined
+        }
+        labelsCount={thread.labels.length}
         avatar={<Avatar person={thread.person} size={size} />}
       />
     </div>
@@ -215,34 +249,11 @@ function PreviewQuick({ thread }: { thread: PreviewThread }) {
   );
 }
 
-const DENSITY_WORD = { compact: "compact", default: "default", comfy: "comfy" } as const;
-
-/** "Started from Classic, then changed: comfy density, avatars on, no reply count." */
+/** Custom layout summary for the preview card. */
 export function customSummary(tl: ThreadListSettings): string {
-  const changed = changedFromBase(tl);
   const base = THREAD_LIST_PRESET_COPY[tl.customBase].title;
-  if (changed.size === 0) return `Your own mix. Same as ${base} for now.`;
-  const parts: string[] = [];
-  for (const key of changed) {
-    if (key === "density") parts.push(`${DENSITY_WORD[tl.density]} density`);
-    else if (key === "avatars") parts.push(tl.avatars ? "avatars on" : "no avatars");
-    else if (key === "replyCount") parts.push(tl.replyCount ? "reply count on" : "no reply count");
-    else if (key === "attachmentCount") parts.push(tl.attachmentCount ? "attachment count on" : "no attachment count");
-    else if (key === "unread") parts.push(`unread as ${THREAD_LIST_UNREAD.find((u) => u.id === tl.unread)?.title.toLowerCase()}`);
-    else if (key === "topLine") parts.push(`${tl.topLine} on top`);
-    else if (key === "secondary") parts.push(SECONDARY_WORD[tl.secondary](tl.topLine === "sender" ? "subject" : "sender"));
-    else if (key === "preview") parts.push(tl.preview === 0 ? "no preview" : `${tl.preview}-line preview`);
-    else if (key === "time") parts.push(tl.time === "end" ? "time on the right" : "time after sender");
-  }
-  return `Your own mix. Started from ${base}, then changed: ${parts.join(", ")}.`;
+  return `Your own mix, started from ${base}. Open Customize to drag items between the top, middle, bottom and hidden lines.`;
 }
-
-const SECONDARY_WORD: Record<ThreadListRow["secondary"], (field: string) => string> = {
-  topLine: (f) => `${f} on the top line`,
-  ownLine: (f) => `${f} on its own line`,
-  withPreview: (f) => `${f} with the preview`,
-  hidden: (f) => `${f} hidden`,
-};
 
 function Segmented<T extends string | number>({
   label,
@@ -365,25 +376,6 @@ function useListHeight(): number {
 }
 
 const ROW_OPTIONS = {
-  topLine: [
-    { id: "sender", title: "Sender" },
-    { id: "subject", title: "Subject" },
-  ],
-  secondary: [
-    { id: "topLine", title: "Top line" },
-    { id: "ownLine", title: "Own line" },
-    { id: "withPreview", title: "With preview" },
-    { id: "hidden", title: "Hidden" },
-  ],
-  preview: [
-    { id: "0", title: "Off" },
-    { id: "1", title: "1 line" },
-    { id: "2", title: "2 lines" },
-  ],
-  time: [
-    { id: "end", title: "Right edge" },
-    { id: "inline", title: "After sender" },
-  ],
   density: [
     { id: "compact", title: "Compact" },
     { id: "default", title: "Default" },
@@ -402,14 +394,13 @@ function applyInboxSort(mode: InboxSortMode, nav: Nav) {
 export function SettingsThreadList({ state }: { state: AppState }) {
   const prefs = useAppPrefs();
   const tl = prefs.threadList;
-  const custom = tl.preset === "custom";
-  const changed = changedFromBase(tl);
+  const custom = prefs.threadRowLayout.preset === "custom";
+  const [editorOpen, setEditorOpen] = useState(false);
   const threads = newestPreviewThreads(state);
   const listHeight = useListHeight();
-  const geo = threadRowGeometry(tl, false);
+  const geo = layoutRowGeometry(prefs.threadRowLayout.layout, tl.density, false);
   const onScreen = threadsOnScreen(listHeight, geo.height);
-  const copy = THREAD_LIST_PRESET_COPY[tl.preset];
-  const otherField = tl.topLine === "sender" ? "Subject" : "Sender";
+  const copy = THREAD_LIST_PRESET_COPY[prefs.threadRowLayout.preset];
 
   return (
     <div className="settings-general tl-pane">
@@ -510,12 +501,17 @@ export function SettingsThreadList({ state }: { state: AppState }) {
                 <strong>{onScreen}</strong> threads on screen
               </p>
               <p className="tl-preview-foot">
-                {geo.height} px rows in a {listHeight} px list. Wide rows in vertical mode follow the same settings.
+                {geo.height} px rows in a {listHeight} px list. Every row is the same height, and wide rows in vertical mode follow the
+                same layout.
               </p>
+              <button type="button" className="tl-customize-btn" onClick={() => setEditorOpen(true)}>
+                Customize…
+              </button>
             </div>
           </div>
+          {editorOpen ? <ThreadRowEditor onClose={() => setEditorOpen(false)} /> : null}
 
-          <SectionHead title="Layout" aside="Pick a starting point" />
+          <SectionHead title="Layout" aside="Pick a starting point, then Customize to drag items" />
           <div className="tl-presets" role="radiogroup" aria-label="Thread list layout">
             {THREAD_LIST_PRESET_ORDER.map((id: ThreadListPresetId) => {
               const on = tl.preset === id;
@@ -542,51 +538,16 @@ export function SettingsThreadList({ state }: { state: AppState }) {
             })}
           </div>
 
-          <SectionHead title="Row" aside="Changing any option switches to Custom" />
-          <div className="tl-group">
-            <OptionRow title="Top line" changed={changed.has("topLine")}>
-              <Segmented label="Top line" value={tl.topLine} options={[...ROW_OPTIONS.topLine]} onChange={(topLine) => patchThreadListPrefs({ topLine })} />
-            </OptionRow>
-            <OptionRow title={otherField} changed={changed.has("secondary")}>
-              <Segmented
-                label={otherField}
-                value={tl.secondary}
-                options={[...ROW_OPTIONS.secondary]}
-                onChange={(secondary) => patchThreadListPrefs({ secondary })}
-              />
-            </OptionRow>
-            <OptionRow title="Preview" changed={changed.has("preview")}>
-              <Segmented
-                label="Preview"
-                value={String(tl.preview) as "0" | "1" | "2"}
-                options={[...ROW_OPTIONS.preview]}
-                onChange={(value) => patchThreadListPrefs({ preview: Number(value) as 0 | 1 | 2 })}
-              />
-            </OptionRow>
-            <OptionRow title="Time" changed={changed.has("time")}>
-              <Segmented label="Time" value={tl.time} options={[...ROW_OPTIONS.time]} onChange={(time) => patchThreadListPrefs({ time })} />
-            </OptionRow>
-          </div>
-
           <SectionHead title="Details" />
           <div className="tl-group">
-            <OptionRow title="Density" info="Changes row height and text size together." changed={changed.has("density")}>
+            <OptionRow title="Density" info="Changes row height and text size together.">
               <Segmented label="Density" value={tl.density} options={[...ROW_OPTIONS.density]} onChange={(density) => patchThreadListPrefs({ density })} />
             </OptionRow>
-            <OptionRow title="Unread" changed={changed.has("unread")}>
+            <OptionRow title="Unread">
               <Segmented label="Unread" value={tl.unread} options={THREAD_LIST_UNREAD} onChange={(unread) => patchThreadListPrefs({ unread })} />
             </OptionRow>
             <OptionRow title="Unread background" info="Light theme-colored wash behind unread rows.">
               <PrefSwitch label="Unread background" on={tl.unreadFill} onChange={(unreadFill) => patchThreadListPrefs({ unreadFill })} />
-            </OptionRow>
-            <OptionRow title="Avatars" changed={changed.has("avatars")}>
-              <PrefSwitch label="Avatars" on={tl.avatars} onChange={(avatars) => patchThreadListPrefs({ avatars })} />
-            </OptionRow>
-            <OptionRow title="Attachment count" changed={changed.has("attachmentCount")}>
-              <PrefSwitch label="Attachment count" on={tl.attachmentCount} onChange={(attachmentCount) => patchThreadListPrefs({ attachmentCount })} />
-            </OptionRow>
-            <OptionRow title="Reply count" changed={changed.has("replyCount")}>
-              <PrefSwitch label="Reply count" on={tl.replyCount} onChange={(replyCount) => patchThreadListPrefs({ replyCount })} />
             </OptionRow>
           </div>
         </div>

@@ -852,6 +852,116 @@ test("a Gmail reply with a signature logo stays a chat bubble, not a designed ca
   assert.doesNotMatch(bubble, /pretty solid/);
 });
 
+test("an image-heavy gift card from a reward mailbox stays a rich HTML card", () => {
+  const html = `
+    <html xmlns:o="urn:schemas-microsoft-com:office:office">
+      <body style="background:#f2f8ff">
+        <table role="presentation" width="100%" style="background:#f2f8ff">
+          <tr><td style="padding:40px 0">
+            <table role="presentation" width="600" align="center" bgcolor="#ffffff">
+              <tr><td align="center" style="padding:20px 80px 40px">
+                <img alt="Cafe logo" src="https://cdn.example.test/product_images/CARD01/card" width="150" height="150" style="border-radius:16px">
+                <p>Your $100.00 USD</p>
+                <p>Cafe gift card has arrived</p>
+                <a href="https://rewards.example.test/view"><img src="https://cdn.example.test/view-card.png" alt="View Gift Card" width="220" height="44"></a>
+              </td></tr>
+            </table>
+          </td></tr>
+        </table>
+      </body>
+    </html>
+  `;
+  const message = {
+    id: "gift-card-arrived",
+    from: "rewards@reward.gifts.test",
+    body: "Your $100.00 USD Cafe gift card has arrived. View Gift Card.",
+    htmlBody: html,
+    rawHtmlBody: html,
+  } as Message;
+  const subject = "Your $100.00 USD Cafe card has arrived";
+  assert.equal(isRichLayoutEmail(html, { subject, plainBody: message.body, from: message.from }), true);
+  assert.equal(messageUsesRichPreview(message, subject), true);
+});
+
+test("an image-only gift poster still uses the original HTML as the card", () => {
+  const html = `
+    <html>
+      <body>
+        <table role="presentation" width="600" align="center">
+          <tr><td align="center" style="padding:40px">
+            <img alt="Cafe logo" src="https://cdn.example.test/product_images/CARD01/card" width="150" height="150">
+            <a href="https://rewards.example.test/view"><img src="https://cdn.example.test/view-card.png" alt="View Gift Card" width="220" height="44"></a>
+          </td></tr>
+        </table>
+      </body>
+    </html>
+  `;
+  const message = {
+    id: "gift-card-images-only",
+    from: "rewards@reward.gifts.test",
+    body: "Your $100.00 USD Cafe gift card has arrived. View Gift Card.",
+    htmlBody: html,
+    rawHtmlBody: html,
+  } as Message;
+  const subject = "Your $100.00 USD Cafe card has arrived";
+  assert.equal(isRichLayoutEmail(html, { subject, plainBody: message.body, from: message.from }), true);
+  assert.equal(messageUsesRichPreview(message, subject), true);
+});
+
+test("a completed signing letter from a product mailbox stays a rich HTML card", () => {
+  const html = `
+    <body>
+      <table role="presentation" width="640" align="center">
+        <tr><td align="center" style="background-color:#125c86;padding:28px">
+          <img src="https://cdn.example.test/check.png" width="48" height="48" alt="">
+          <h1 style="color:#ffffff">Your document has been completed</h1>
+          <a href="https://sign.example.test/view" style="color:#ffffff">View Completed Documents</a>
+        </td></tr>
+        <tr><td style="padding:24px">
+          <p>All parties have completed Example Engagement Form (4401).</p>
+        </td></tr>
+      </table>
+    </body>
+  `;
+  const message = {
+    id: "esign-complete",
+    from: "dse_na3@esign-vendor.test",
+    body: "Your document has been completed. View Completed Documents.",
+    htmlBody: html,
+    rawHtmlBody: html,
+  } as Message;
+  const subject = "Completed: Please sign: Example Engagement Form (4401)";
+  assert.equal(isRichLayoutEmail(html, { subject, plainBody: message.body, from: message.from }), true);
+  assert.equal(messageUsesRichPreview(message, subject), true);
+});
+
+test("a Christmas payout letter from a reward mailbox keeps its designed HTML", () => {
+  const html = `
+    <body>
+      <table role="presentation" width="600" align="center" bgcolor="#ffffff">
+        <tr><td style="padding:32px">
+          <p>Merry Christmas! Thank you for all your hard work this year.</p>
+          <table role="presentation"><tr><td style="background:#111;color:#fff;padding:12px 24px">
+            <a href="https://rewards.example.test/redeem" style="color:#fff">Redeem $100.00 USD</a>
+          </td></tr></table>
+          <p>Payout expiration: March 12, 2028</p>
+        </td></tr>
+      </table>
+    </body>
+  `;
+  const message = {
+    id: "holiday-payout",
+    from: "rewards@reward.gifts.test",
+    body: "Merry Christmas! Redeem $100.00 USD. Payout expiration: March 12, 2028",
+    htmlBody: html,
+    rawHtmlBody: html,
+  } as Message;
+  const subject = "A Christmas gift from Example Co $100.00 USD!";
+  assert.equal(isRichLayoutEmail(html, { subject, plainBody: message.body, from: message.from }), true);
+  assert.equal(messageUsesRichPreview(message, subject), true);
+  assert.match(messageBubbleHtml(message), /Redeem \$100\.00 USD/);
+});
+
 test("plain shared text drops the signature and the extra outlook breaks", () => {
   const plain = messageBubblePlain(
     {

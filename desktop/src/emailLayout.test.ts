@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Window } from "happy-dom";
-import { isRichLayoutEmail, marketingHitCount } from "./emailLayout.ts";
+import { isRichLayoutEmail, looksLikeHumanMailbox, marketingHitCount } from "./emailLayout.ts";
 
 const win = new Window();
 Object.assign(globalThis, {
@@ -160,5 +160,74 @@ test("a Gmail reply with a signature logo stays a chat bubble", () => {
       from: "alex@exampleparking.test",
     }),
     false,
+  );
+});
+
+test("product and reward mailboxes are not treated as a person", () => {
+  assert.equal(looksLikeHumanMailbox("alex@exampleparking.test"), true);
+  assert.equal(looksLikeHumanMailbox("jane2@northline.test"), true);
+  assert.equal(looksLikeHumanMailbox("jane2smith@northline.test"), true);
+  assert.equal(looksLikeHumanMailbox("dse_na3@esign-vendor.test"), false);
+  assert.equal(looksLikeHumanMailbox("a2p10dlc@notify-vendor.test"), false);
+  assert.equal(looksLikeHumanMailbox("rewards@reward.gifts.test"), false);
+  assert.equal(looksLikeHumanMailbox("messages-noreply@linkedin.test"), false);
+});
+
+test("a completed signing notice from a product mailbox stays designed HTML", () => {
+  const html = `
+    <body style="font-family:Helvetica,Arial">
+      <div style="background-color:#125c86;height:4px"></div>
+      <table role="presentation" align="center" width="640">
+        <tr><td align="center" style="padding:28px 24px">
+          <img src="https://cdn.example.test/esign-logo.png" alt="ExampleSign" width="160" height="36">
+        </td></tr>
+        <tr><td>
+          <table role="presentation" width="100%" style="background-color:#125c86;border-radius:16px">
+            <tr><td align="center" style="padding:28px 10px;color:#ffffff">
+              <h1>Your document has been completed</h1>
+              <a href="https://sign.example.test/view">View Completed Documents</a>
+            </td></tr>
+          </table>
+        </td></tr>
+        <tr><td style="padding:24px">
+          <p>All parties have completed Example Engagement Form (4401).</p>
+        </td></tr>
+      </table>
+    </body>
+  `;
+  assert.equal(
+    isRichLayoutEmail(html, {
+      subject: "Completed: Please sign: Example Engagement Form (4401)",
+      from: "dse_na3@esign-vendor.test",
+      plainBody: "Your document has been completed. View Completed Documents.",
+    }),
+    true,
+  );
+});
+
+test("a people-you-may-know mail with an unsubscribe footer stays designed HTML", () => {
+  const html = `
+    <table role="presentation" width="512" align="center" style="background-color:#ffffff">
+      <tr><td align="center" style="padding:24px">
+        <a href="https://social.example.test/home"><img src="https://cdn.example.test/social-logo.png" alt="Social" width="101" height="37"></a>
+      </td></tr>
+      <tr><td align="center">
+        <h2>Do you know Jordan?</h2>
+        <img src="https://cdn.example.test/avatar.png" alt="" width="96" height="96">
+        <a href="https://social.example.test/connect">Connect</a>
+      </td></tr>
+      <tr><td style="padding:24px">
+        <a href="https://social.example.test/unsubscribe">Unsubscribe</a>
+        · Help
+      </td></tr>
+    </table>
+  `;
+  assert.equal(
+    isRichLayoutEmail(html, {
+      subject: "Someone at Northline you may know",
+      from: "messages-noreply@social.example.test",
+      plainBody: "Do you know Jordan? Unsubscribe · Help",
+    }),
+    true,
   );
 });

@@ -142,7 +142,11 @@ export function messageUsesRichPreview(message: Message, subject?: string): bool
   const hints = { subject, plainBody: message.body, from: message.from };
   if (!isRichLayoutEmail(html, hints)) return false;
   const peeled = messageBubbleHtml(message);
-  if (!peeled.trim()) return false;
+  if (!peeled.trim()) {
+    // Image-only posters drop every logo in the bubble. The original document
+    // is still the card.
+    return /<img[\s>/]/i.test(html);
+  }
   if (/<img[\s>/]/i.test(peeled)) return true;
   // A data table stays in the note. It does not put the note on a card.
   if (/z8l-grid/.test(peeled)) return false;

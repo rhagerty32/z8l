@@ -39,6 +39,23 @@ test("a network reason code is left alone", () => {
   assert.equal(otpCodeInNotice("Your code is 4837"), null);
 });
 
+test("a document access hex and a campaign timestamp are not copy codes", () => {
+  assert.equal(
+    otpCodeInNotice(
+      "Completed: Please sign the engagement form",
+      "Visit the portal, click Access Documents, and enter the security code:\n 0123456789ABCDEF0123456789ABCDEF0",
+    ),
+    null,
+  );
+  assert.equal(
+    otpCodeInNotice(
+      "Action required: campaign was rejected",
+      "Submitted: 2025-11-03T14:17:42.008Z\n\nCTA Verification Issue: We were unable to verify your Call-to-Action.\nError 39901",
+    ),
+    null,
+  );
+});
+
 test("an order number, a zip, and a year are left alone", () => {
   assert.equal(otpCodeInNotice("Order 482913 has shipped"), null);
   assert.equal(otpCodeInNotice("The zip code is 84101"), null);

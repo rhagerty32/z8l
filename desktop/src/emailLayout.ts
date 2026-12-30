@@ -10,10 +10,10 @@ export type RichLayoutHints = {
 };
 
 const TRANSACTION_SUBJECT =
-  /\b(invoice|tax\s*invoice|e-?receipt|receipt|billing\s+statement|account\s+statement|e-?statement|order\s*(confirmation|#|no\.?|number)|payment\s+(received|confirmation|receipt)|purchase\s+(confirmation|receipt)|shipping\s+(confirmation|update)|your\s+(order|bill|receipt|invoice)|amount\s+due|refund\s+(confirmation|receipt)|out\s+for\s+delivery|package\s+(delivered|shipped)|monthly\s+bill|bill\s+from)\b/i;
+  /\b(invoice|tax\s*invoice|e-?receipt|receipt|billing\s+statement|account\s+statement|e-?statement|order\s*(confirmation|#|no\.?|number)|payment\s+(received|confirmation|receipt)|purchase\s+(confirmation|receipt)|shipping\s+(confirmation|update)|your\s+(order|bill|receipt|invoice)|amount\s+due|refund\s+(confirmation|receipt)|out\s+for\s+delivery|package\s+(delivered|shipped)|monthly\s+bill|bill\s+from|gift\s+card)\b/i;
 
 const TRANSACTION_BODY =
-  /\b(invoice\s*(#|no\.?|number)|receipt\s*(#|no\.?|number)|amount\s+due|balance\s+due|billed\s+to|order\s*(#|no\.?|number)|payment\s+of\s+\$|view\s+your\s+(invoice|receipt)|download\s+(your\s+)?(invoice|receipt)|transaction\s+(id|#)|account\s+statement|tax\s+invoice)\b/i;
+  /\b(invoice\s*(#|no\.?|number)|receipt\s*(#|no\.?|number)|amount\s+due|balance\s+due|billed\s+to|order\s*(#|no\.?|number)|payment\s+of\s+\$|view\s+your\s+(invoice|receipt)|download\s+(your\s+)?(invoice|receipt)|transaction\s+(id|#)|account\s+statement|tax\s+invoice|gift\s+card\s+has\s+arrived|redeem\s+\$|document has been completed)\b/i;
 
 const MARKETING =
   /unsubscribe|un-subscribe|opt[-\s]?out|view\s+(this\s+)?(email\s+)?in\s+(your\s+)?browser|view\s+as\s+(a\s+)?web\s*page|manage\s+(your\s+)?(email\s+)?preferences|update\s+your\s+preferences|email\s+preferences|too\s+many\s+emails|safeunsubscribe|list-unsubscribe/i;
@@ -32,7 +32,11 @@ const GMAIL_WROTE = new RegExp(
 );
 
 const ROLE_LOCAL =
-  /^(info|hello|hi|hey|team|news|newsletter|support|help|billing|invoices?|receipts?|orders?|shipping|shipment|noreply|no-?reply|notifications?|notify|mailer|updates?|digest|contact|sales|marketing|promo|offers?|alerts?|mail|email|feedback|success|bookings?|calendar|invites?|robot|bots?|daemon|bounce|postmaster|do-?not-?reply|payments?|tracking)$/i;
+  /^(info|hello|hi|hey|team|news|newsletter|support|help|billing|invoices?|receipts?|orders?|shipping|shipment|noreply|no-?reply|notifications?|notify|mailer|updates?|digest|contact|sales|marketing|promo|offers?|alerts?|mail|email|feedback|success|bookings?|calendar|invites?|robot|bots?|daemon|bounce|postmaster|do-?not-?reply|payments?|tracking|rewards?|gifts?|compliance)$/i;
+
+/** First label of reward.example.com, notify.vendor.test, and similar mail hosts. */
+const SERVICE_SUBDOMAIN =
+  /^(reward|rewards|notify|notifications|mailer|bounce|noreply|no-?reply|donotreply)$/i;
 
 /** Word/Outlook compose chrome. The xmlns:w office:word namespace is also used by designed
  * transactional templates, so it is not a compose signal on its own. */
@@ -69,6 +73,18 @@ export function stripQuotedHistory(text: string): string {
   return splitPlainQuote(text).visible.trim();
 }
 
+/**
+ * Product mailboxes look like dse_na3 or a2p10dlc. A trailing number on a name
+ * (jane2, ryan32) is still a person.
+ */
+function looksLikeServiceLocal(local: string): boolean {
+  // dse_na3, notify_1 — a separator plus a digit.
+  if (/[_-].*\d|\d.*[_-]/.test(local)) return true;
+  // a2p10dlc — two digit runs mixed with letters. jane2 and jane2smith stay people.
+  if (!/[a-z]/i.test(local)) return false;
+  return (local.match(/\d+/g) ?? []).length >= 2;
+}
+
 function isAutomatedMailbox(email: string): boolean {
   const key = email.trim().toLowerCase();
   const at = key.lastIndexOf("@");
@@ -78,6 +94,9 @@ function isAutomatedMailbox(email: string): boolean {
   if (/(?:^|[._+-])(noreply|no-reply|no_reply|donotreply|mailer-daemon|newsletter|digest)(?:[._+-]|$)/i.test(local)) {
     return true;
   }
+  if (looksLikeServiceLocal(local)) return true;
+  const labels = domain.split(".");
+  if (labels.length >= 3 && SERVICE_SUBDOMAIN.test(labels[0] ?? "")) return true;
   if (domain.endsWith("linkedin.com") && (local === "updates" || local.startsWith("messages-") || local.includes("noreply"))) {
     return true;
   }
@@ -93,7 +112,7 @@ export function looksLikeHumanMailbox(email: string): boolean {
   const local = (key.slice(0, at).split("+")[0] ?? "").trim();
   if (!local || ROLE_LOCAL.test(local)) return false;
   if (local.includes("noreply") || local.includes("no-reply") || local.includes("newsletter")) return false;
-  if (/\b(shipping|shipment|tracking|billing|invoice|receipt|notify|mailer)\b/i.test(local.replace(/[-_.]/g, " "))) {
+  if (/\b(shipping|shipment|tracking|billing|invoice|receipt|notify|mailer|reward)\b/i.test(local.replace(/[-_.]/g, " "))) {
     return false;
   }
   return /[a-z]/i.test(local);

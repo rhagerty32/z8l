@@ -10,10 +10,10 @@
  * is a credential; a number near the word "code" alone is not.
  */
 const KEYWORD =
-  /(?<![\p{L}])(?:otp|2fa|mfa|two[-\s]factor|multi[-\s]factor|one[-\s]?time(?:\s+(?:password|code|passcode|pin))?|verification(?:\s+code)?|security\s+code|login\s+code|sign[-\s]?in\s+code|auth(?:entication)?\s+code|apple\s+id\s+code|temporary\s+(?:password|code|pin)|code\s+to\s+(?:sign\s+in|log\s+in|verify|confirm)|(?:sign\s+in|log\s+in|verify|confirm)\s+(?:with|using)\s+(?:this\s+)?code|enter\s+(?:this\s+)?(?:verification\s+)?code|confirm\s+your\s+(?:identity|account|email)|verify\s+your\s+(?:identity|account|email|sign[-\s]?in|login))(?![\p{L}])/iu;
+  /(?<![\p{L}])(?:otp|2fa|mfa|two[-\s]factor|multi[-\s]factor|one[-\s]?time(?:\s+(?:password|code|passcode|pin))?|verification(?:\s+(?:code|number|pin|otp))|security\s+code|login\s+code|sign[-\s]?in\s+code|auth(?:entication)?\s+code|apple\s+id\s+code|temporary\s+(?:password|code|pin)|code\s+to\s+(?:sign\s+in|log\s+in|verify|confirm)|(?:sign\s+in|log\s+in|verify|confirm)\s+(?:with|using)\s+(?:this\s+)?code|enter\s+(?:this\s+)?(?:verification\s+)?code|confirm\s+your\s+(?:identity|account|email)|verify\s+your\s+(?:identity|account|email|sign[-\s]?in|login))(?![\p{L}])/iu;
 
-/** A whole number, including "482 193". A longer run (a phone, a meeting id) is not a slice of it. */
-const DIGIT_RUN = /(?<!\d)(\d+(?:[ \t-]\d+)*)(?!\d)/g;
+/** A whole number, including "482 193". Digits inside a longer hex token are not a slice of it. */
+const DIGIT_RUN = /(?<![A-Za-z0-9])(\d+(?:[ \t-]\d+)*)(?![A-Za-z0-9])/g;
 const MIXED = /\b([A-Za-z0-9]{5,8})\b/g;
 
 /** True for a code this module would copy. */
@@ -96,8 +96,17 @@ function normalize(raw: string): string | null {
     return isOtpCode(raw) ? raw : null;
   }
   const digits = raw.replace(/[\s-]/g, "");
-  if (!/^\d{4,8}$/.test(digits) || year(digits)) return null;
+  if (!/^\d{4,8}$/.test(digits) || year(digits) || dateLike(raw, digits)) return null;
   return digits;
+}
+
+/** ISO dates and compact YYYYMMDD next to "verification" are not sign-in codes. */
+function dateLike(raw: string, digits: string): boolean {
+  if (/^\d{4}[./-]\d{1,2}([./-]\d{1,2})?$/.test(raw.trim())) return true;
+  if (digits.length !== 8 || !/^20\d{6}$/.test(digits)) return false;
+  const month = Number(digits.slice(4, 6));
+  const day = Number(digits.slice(6, 8));
+  return month >= 1 && month <= 12 && day >= 1 && day <= 31;
 }
 
 function keywordNear(text: string, index: number, length: number): boolean {

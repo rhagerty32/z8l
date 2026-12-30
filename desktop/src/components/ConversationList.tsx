@@ -12,12 +12,15 @@ import { getAppPrefs, isThreadMuted, useAppPrefs, type ThreadDoubleClick, type T
 import {
   accountPerson,
   conversationTitle,
+  listSenderName,
   messageTime,
   personForEmail,
   relativeListTime,
+  rowPeopleFor,
   snippet,
   presentReactionPreview,
   withAccountPhoto,
+  type RowPeople,
 } from "../format";
 import { bubbleName, initialsFrom, selfEmailSet } from "../person";
 import { visibleThreadMessages } from "../reactionRules";
@@ -230,9 +233,6 @@ const LIST_KEYS = [
   "labelCounts",
   "listPrefixes",
 ] as const;
-
-/** What a row needs to name people. Changes only when the roster or the account does. */
-type RowPeople = Pick<AppState, "account" | "google" | "people">;
 
 export const ConversationList = memo(function ConversationList({ onSearch }: { onSearch: () => void }) {
   const state = useDeferredAppPick(LIST_KEYS);
@@ -1382,7 +1382,7 @@ const PinCell = memo(function PinCell({
           <SplitSlotIcon kind={slot.kind} index={slot.index} stack={slot.stack} size={13} />
         </span>
       ) : null}
-      <PinnedAvatarCluster people={pinPeopleFor(state, conversation)} diameter={46} />
+      <PinnedAvatarCluster people={rowPeopleFor(state, conversation)} diameter={46} />
       <span className="pin-title">
         {showDraftIcon ? <DraftMark /> : null}
         {conversation.forkParentID ? <Icon name="fork" size={11} /> : null}
@@ -1518,7 +1518,7 @@ const ConversationRow = memo(function ConversationRow({
   const geometry = { avatar: ([20, 22, 28] as const)[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1] };
   const fromEmail = (last?.from || conversation.lastFrom || "").trim();
   const subPerson = sub ? forwardSenderFace(state, fromEmail) : null;
-  const face = subPerson ?? (itemVisible(layout, "avatar") ? (pinPeopleFor(state, conversation)[0] ?? null) : null);
+  const face = subPerson ?? (itemVisible(layout, "avatar") ? (rowPeopleFor(state, conversation)[0] ?? null) : null);
   const open = () => {
     if (conversation.forwardParentID) openForwardFromList(conversation);
     else if (!closeOpenForward(conversation.id)) actions().selectConversation(conversation.id);
@@ -1698,26 +1698,6 @@ const ConversationRow = memo(function ConversationRow({
   );
 });
 
-function listSenderName(state: RowPeople, conversation: Conversation, last?: Message): string {
-  const people = pinPeopleFor(state, conversation);
-  if (people.length === 0) return "You";
-  const first = (person: Person) => person.name.split(/\s+/)[0] || person.name;
-  if (people.length === 1) {
-    const person = people[0];
-    const message =
-      last ??
-      (conversation.lastFrom
-        ? { from: conversation.lastFrom, fromName: conversation.lastFromName }
-        : undefined);
-    if (message && message.from.toLowerCase() === person.email.toLowerCase()) {
-      return bubbleName(message, person);
-    }
-    return person.name;
-  }
-  if (people.length === 2) return `${first(people[0])}, ${first(people[1])}`;
-  return `${first(people[0])}, ${first(people[1])} +${people.length - 2}`;
-}
-
 function ListLabelChips({ labels }: { labels: GmailLabel[] }) {
   if (labels.length === 0) return null;
   const shown = labels.slice(0, 3);
@@ -1868,27 +1848,6 @@ function beginRowSplitDrag(
     },
     event.nativeEvent,
   );
-}
-
-function pinPeopleFor(state: RowPeople, conversation: Conversation): Person[] {
-  const self = selfEmailSet(state.account, state.google?.email);
-  const others = conversation.participantEmails
-    .filter((email) => !self.has(email.toLowerCase()))
-    .map((email) => personForEmail(state.people, email))
-    .filter((person): person is Person => Boolean(person));
-  if (others.length > 0) return others;
-  if (state.account) {
-    return [
-      withAccountPhoto(
-        personForEmail(state.people, state.account.email, accountPerson(state.account)) ??
-          accountPerson(state.account),
-        state.account,
-        state.google,
-        state.people,
-      ),
-    ];
-  }
-  return [];
 }
 
 type EmptyActionKind = "compose" | "inbox" | "accounts" | "retry" | "clearSearch";

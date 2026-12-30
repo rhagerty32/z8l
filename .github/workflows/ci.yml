@@ -41,7 +41,17 @@ jobs:
         run: npm run typecheck
 
       - name: Test
-        run: npm test
+        # Surface failing test names as check annotations: job logs need
+        # admin rights to download, annotations are readable via public API.
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee /tmp/z8l-test.log || {
+            grep -E "^[[:space:]]*(✖|not ok)" /tmp/z8l-test.log | head -20 | while IFS= read -r line; do
+              echo "::error title=Failing test::$line"
+            done
+            grep -A5 "failing tests" /tmp/z8l-test.log | head -30 >> "$GITHUB_STEP_SUMMARY" || true
+            exit 1
+          }
 
       - name: Build
         run: npm run build

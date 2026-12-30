@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, CircleHelp, History, X } from "lucide-react";
+import { AlertTriangle, CalendarClock, Check, CircleHelp, History, X } from "lucide-react";
 import type { ConversationInvite } from "../types";
 import { chipLabel, chipWhen, invitePill, PROVIDER_NAME, rowWhen, shortWhen, type CalendarAccessLevel, type InvitePill } from "./inviteFormat";
 import { ProviderMark } from "./ProviderMark";
@@ -52,6 +52,7 @@ export function InviteWhen({
 }
 
 const PILL_ICON: Partial<Record<InvitePill["kind"], typeof Check>> = {
+  rsvp: CalendarClock,
   conflict: AlertTriangle,
   going: Check,
   replied: Check,
@@ -65,9 +66,11 @@ export function InviteStatusPill({ invite, pill }: { invite: ConversationInvite;
   if (!pill.label) return null;
   const Icon = PILL_ICON[pill.kind];
   return (
-    <span className={`inv-pill is-${pill.kind} is-${invite.provider}`}>
+    <span className={`inv-pill is-${pill.kind} is-${invite.provider}`} title={pill.label} aria-label={pill.label} role="img">
       {Icon ? <Icon width={11} height={11} strokeWidth={2} aria-hidden /> : null}
-      {pill.label}
+      <span className="inv-pill-label" aria-hidden="true">
+        <span>{pill.label}</span>
+      </span>
     </span>
   );
 }

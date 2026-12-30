@@ -1,6 +1,6 @@
 import { editorPlainText } from "./editorSettings.ts";
 import { decodeHtmlEntities } from "./htmlEntities.ts";
-import { initialsFrom } from "./person.ts";
+import { bubbleName, initialsFrom, selfEmailSet } from "./person.ts";
 import { listPreviewText, presentReactionPreview } from "./reactionPreview.ts";
 import { visibleThreadMessages } from "./reactionRules.ts";
 import type { Account, Conversation, Message, Person } from "./types";
@@ -66,6 +66,56 @@ export function personForEmail(
 }
 
 export { initialsFrom };
+
+/** What a thread row needs to name people: the account, the Google profile, the roster. */
+export type RowPeople = {
+  account: Account | null;
+  google: { email: string; displayName: string; pictureURL?: string } | null;
+  people: Record<string, Person>;
+};
+
+/** The people a thread row shows: everyone but you, or you when the thread is only yours. */
+export function rowPeopleFor(state: RowPeople, conversation: Conversation): Person[] {
+  const self = selfEmailSet(state.account, state.google?.email);
+  const others = conversation.participantEmails
+    .filter((email) => !self.has(email.toLowerCase()))
+    .map((email) => personForEmail(state.people, email))
+    .filter((person): person is Person => Boolean(person));
+  if (others.length > 0) return others;
+  if (state.account) {
+    return [
+      withAccountPhoto(
+        personForEmail(state.people, state.account.email, accountPerson(state.account)) ??
+          accountPerson(state.account),
+        state.account,
+        state.google,
+        state.people,
+      ),
+    ];
+  }
+  return [];
+}
+
+/** The sender line for a thread row: one name, two first names, or "A, B +n". */
+export function listSenderName(state: RowPeople, conversation: Conversation, last?: Message): string {
+  const people = rowPeopleFor(state, conversation);
+  if (people.length === 0) return "You";
+  const first = (person: Person) => person.name.split(/\s+/)[0] || person.name;
+  if (people.length === 1) {
+    const person = people[0];
+    const message =
+      last ??
+      (conversation.lastFrom
+        ? { from: conversation.lastFrom, fromName: conversation.lastFromName }
+        : undefined);
+    if (message && message.from.toLowerCase() === person.email.toLowerCase()) {
+      return bubbleName(message, person);
+    }
+    return person.name;
+  }
+  if (people.length === 2) return `${first(people[0])}, ${first(people[1])}`;
+  return `${first(people[0])}, ${first(people[1])} +${people.length - 2}`;
+}
 
 export function conversationTitle(
   conversation: Conversation,

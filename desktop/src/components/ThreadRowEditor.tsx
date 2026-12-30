@@ -1,7 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { BellOff, Circle, CircleUser, Clock, Mail, MessageSquare, Paperclip, Plus, RefreshCw, Reply, RotateCcw, Tag, Type, X } from "lucide-react";
-import { patchAppPrefs, patchThreadListPrefs, setThreadListPreset, setThreadRowLayout, useAppPrefs } from "../appPrefs";
+import { isThreadMuted, patchAppPrefs, patchThreadListPrefs, setThreadListPreset, setThreadRowLayout, useAppPrefs } from "../appPrefs";
+import { presentEsignList } from "../esign/parse";
+import { EsignListStatus } from "../esign/SignatureCard";
+import { listSenderName, messageTime, presentReactionPreview, relativeListTime, rowPeopleFor, type RowPeople } from "../format";
+import { inviteRowTitle } from "../invites/inviteFormat";
+import { labelSwatch } from "../labelStorage";
+import { listedConversations, useAppPick, userLabelsOn } from "../store";
+import { previewThreads, previewUsesRealThreads } from "../threadRowPreview";
+import { conversationHasTodo, resolveTodoLabelId } from "../todo";
 import { Icon } from "../icons";
 import { initialsFrom } from "../person";
 import { ROW_QUICK_ACTIONS, type RowQuickAction } from "../rowQuickActions";
@@ -14,6 +22,7 @@ import {
   entryForm,
   entryId,
   hoverLanesFromSlots,
+  itemVisible,
   layoutRowGeometry,
   moveHoverAction,
   moveRowItem,
@@ -25,7 +34,7 @@ import {
   type RowLane,
   type ThreadRowLayout,
 } from "../threadRowLayout";
-import type { Conversation, Person, PersonColor } from "../types";
+import type { Conversation, GmailLabel, Person, PersonColor } from "../types";
 import { Avatar } from "./Avatar";
 import { PrefSwitch } from "./SettingsGeneral";
 import { resolveQuick } from "./RowQuickActions";
@@ -35,6 +44,13 @@ import { ThreadRowBody } from "./ThreadRowBody";
  * Settings › Thread list › Customize. T3-style lane editor: live preview, drag
  * items between Top / Middle / Bottom / Hidden, hover actions below. Everything
  * applies live; Done just closes. Rows are always one height — no fit choice.
+ *
+ * The preview shows the mailbox list itself when an account is signed in —
+ * real senders, subjects and times, scrollable, hoverable exactly like the
+ * list — but inert: clicks, context menus and drags do nothing, and the hover
+ * buttons only paint. The UI-preview shell and a signed-out mailbox fall back
+ * to sample threads. Nothing leaves the machine; the rows come from the store
+ * the list already loaded.
  */
 
 // ---------- Sample threads for the preview ----------
@@ -73,31 +89,106 @@ function samplePerson(sample: SampleThread): Person {
   return { name: sample.sender, email: sample.email, initials: initialsFrom(sample.sender), color: sample.color };
 }
 
-function SampleRow({ sample, wide, showQuick }: { sample: SampleThread; wide: boolean; showQuick: boolean }) {
+/** The meatball, as it appears on hover. Inert here: it only paints. */
+function InertMore() {
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-hidden="true"
+      className="conv-more"
+      data-row-action="more"
+      title="Conversation actions"
+      onClick={(event) => event.preventDefault()}
+    >
+      <Icon name="more" size={14} />
+    </button>
+  );
+}
+
+/**
+ * One preview row: the same chrome as a list row (hover quick actions in the
+ * gutter, meatball overlay by the time) with every action inert. The first
+ * row keeps its quick actions shown so the gutter is visible at rest, as
+ * before; every row reveals them on hover when the toggle is on.
+ */
+function PreviewRow({
+  conversation,
+  todoLabelId,
+  wide,
+  showHover,
+  forceQuick,
+  unread,
+  selected,
+  children,
+}: {
+  conversation: Conversation;
+  todoLabelId: string | null;
+  wide: boolean;
+  showHover: boolean;
+  forceQuick: boolean;
+  unread: boolean;
+  selected?: boolean;
+  children: ReactNode;
+}) {
   const prefs = useAppPrefs();
   const tl = prefs.threadList;
   const layout = prefs.threadRowLayout.layout;
   const geo = layoutRowGeometry(layout, tl.density, wide);
-  const size = TL_AVATAR[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1];
-  const conversation = { id: sample.id, unread: sample.unread, mailbox: "inbox", pinnedAt: sample.pinned ? "x" : null } as Conversation;
-  const top = showQuick ? resolveQuick(prefs.rowQuickActions.top, conversation, null) : null;
-  const bottom = showQuick ? resolveQuick(prefs.rowQuickActions.bottom, conversation, null) : null;
+  const top = showHover ? resolveQuick(prefs.rowQuickActions.top, conversation, todoLabelId) : null;
+  const bottom = showHover ? resolveQuick(prefs.rowQuickActions.bottom, conversation, todoLabelId) : null;
   return (
     <div
-      className={["conv-row", "tl-row", wide ? "is-wide" : "", sample.unread ? "is-unread" : "", showQuick ? "is-quick-shown" : ""].filter(Boolean).join(" ")}
+      className={[
+        "conv-row",
+        "tl-row",
+        wide ? "is-wide" : "",
+        unread ? "is-unread" : "",
+        selected ? "is-selected" : "",
+        forceQuick ? "is-quick-shown" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       data-tl-density={tl.density}
       data-tl-unread={tl.unread}
-      data-tl-quick={showQuick ? geo.quick : undefined}
+      data-tl-quick={showHover ? geo.quick : undefined}
       style={{ "--conv-row-height": `${geo.height}px`, "--tl-pad": `${geo.pad}px`, "--tl-first-lh": `${geo.firstLine}px` } as CSSProperties}
       aria-hidden="true"
     >
       <span aria-hidden="true" />
-      {showQuick && (top || bottom) ? (
+      {showHover && (top || bottom) ? (
         <div className="conv-quick">
-          <span className={top ? `conv-quick-btn${top.tone ? " is-danger" : ""}` : "conv-quick-btn is-empty"}>{top?.icon}</span>
-          <span className={bottom ? `conv-quick-btn${bottom.tone ? " is-danger" : ""}` : "conv-quick-btn is-empty"}>{bottom?.icon}</span>
+          <span className={top ? `conv-quick-btn${top.tone ? " is-danger" : ""}` : "conv-quick-btn is-empty"} title={top?.label}>
+            {top?.icon}
+          </span>
+          <span className={bottom ? `conv-quick-btn${bottom.tone ? " is-danger" : ""}` : "conv-quick-btn is-empty"} title={bottom?.label}>
+            {bottom?.icon}
+          </span>
         </div>
       ) : null}
+      {children}
+    </div>
+  );
+}
+
+function SampleRow({
+  sample,
+  wide,
+  showHover,
+  forceQuick,
+}: {
+  sample: SampleThread;
+  wide: boolean;
+  showHover: boolean;
+  forceQuick: boolean;
+}) {
+  const prefs = useAppPrefs();
+  const tl = prefs.threadList;
+  const layout = prefs.threadRowLayout.layout;
+  const size = TL_AVATAR[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1];
+  const conversation = { id: sample.id, unread: sample.unread, mailbox: "inbox", pinnedAt: sample.pinned ? "x" : null } as Conversation;
+  return (
+    <PreviewRow conversation={conversation} todoLabelId={null} wide={wide} showHover={showHover} forceQuick={forceQuick} unread={sample.unread}>
       <ThreadRowBody
         tl={tl}
         layout={layout}
@@ -129,8 +220,131 @@ function SampleRow({ sample, wide, showQuick }: { sample: SampleThread; wide: bo
         }
         labelsCount={sample.labels.length}
         avatar={<Avatar person={samplePerson(sample)} size={size} />}
+        more={showHover ? <InertMore /> : undefined}
       />
-    </div>
+    </PreviewRow>
+  );
+}
+
+/**
+ * A real thread, rendered from its list face — the same fields the list row
+ * uses before a thread's messages load. No handlers: the preview container
+ * swallows clicks, and nothing here can select, archive or open anything.
+ */
+function RealRow({
+  conversation,
+  people,
+  labels,
+  selected,
+  wide,
+  showHover,
+  forceQuick,
+}: {
+  conversation: Conversation;
+  people: RowPeople;
+  labels: GmailLabel[];
+  selected: boolean;
+  wide: boolean;
+  showHover: boolean;
+  forceQuick: boolean;
+}) {
+  const prefs = useAppPrefs();
+  const tl = prefs.threadList;
+  const layout = prefs.threadRowLayout.layout;
+  const size = TL_AVATAR[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1];
+  const rawPreview = presentReactionPreview(conversation.preview ?? "");
+  const esignList = presentEsignList({
+    subject: conversation.subject,
+    preview: rawPreview,
+    localTitle: conversation.localTitle,
+    stored: conversation.esign,
+  });
+  const preview = esignList?.preview ?? rawPreview;
+  const senderName = listSenderName(people, conversation);
+  const sender = esignList ? senderName.replace(/\s*\(via Google Workspace eSignatures\)\s*$/i, "") : senderName;
+  const subject = conversation.invite
+    ? inviteRowTitle(conversation)
+    : esignList?.title || conversation.localTitle?.trim() || conversation.subject.trim();
+  const detail = subject || preview || "(no subject)";
+  const rowLabels = userLabelsOn(conversation, labels);
+  const todoLabelId = resolveTodoLabelId(labels);
+  const face = itemVisible(layout, "avatar") ? (rowPeopleFor(people, conversation)[0] ?? null) : null;
+  const scheduled = Boolean(conversation.scheduledAt);
+  const draft = Boolean(conversation.hasDraft) && !scheduled;
+  return (
+    <PreviewRow
+      conversation={conversation}
+      todoLabelId={todoLabelId}
+      wide={wide}
+      showHover={showHover}
+      forceQuick={forceQuick}
+      unread={conversation.unread}
+      selected={selected}
+    >
+      <ThreadRowBody
+        tl={tl}
+        layout={layout}
+        wide={wide}
+        unread={conversation.unread}
+        pinned={Boolean(conversation.pinnedAt)}
+        muted={isThreadMuted(conversation.id)}
+        todoOn={conversationHasTodo(conversation, todoLabelId)}
+        sender={sender}
+        senderEmail={conversation.lastFrom || undefined}
+        senderMarks={
+          conversation.hasDraft && !draft && !scheduled ? (
+            <span className="conv-draft-mark" title="Draft" aria-label="Draft">
+              <Icon name="drafts" size={12} />
+            </span>
+          ) : undefined
+        }
+        subject={detail}
+        subjectEmpty={!detail || detail === "(no subject)"}
+        preview={esignList ? <EsignListStatus mark={esignList.mark} /> : preview}
+        hasPreview={Boolean(esignList) || (Boolean(preview) && preview !== detail)}
+        invite={conversation.invite}
+        timeClassName={scheduled ? "is-scheduled" : draft ? "is-draft" : undefined}
+        timeTitle={
+          scheduled
+            ? `Scheduled to send ${new Date(conversation.scheduledAt ?? "").toLocaleString()}`
+            : draft
+              ? "Draft"
+              : undefined
+        }
+        time={
+          scheduled ? (
+            <>
+              <Icon name="snooze" size={11} />
+              {messageTime(conversation.scheduledAt ?? conversation.lastMessageAt)}
+            </>
+          ) : draft ? (
+            <>
+              <Icon name="drafts" size={11} />
+              Draft
+            </>
+          ) : (
+            relativeListTime(conversation.lastMessageAt)
+          )
+        }
+        attachCount={conversation.attachmentCount ?? 0}
+        messageCount={conversation.messageCount ?? 0}
+        labels={
+          rowLabels.length > 0 ? (
+            <span className="conv-labels" aria-label={rowLabels.map((label) => label.name).join(", ")}>
+              {rowLabels.slice(0, 3).map((label) => (
+                <span key={label.id} className="conv-label" title={label.name}>
+                  <span className="conv-label-dot" style={{ background: labelSwatch(label) }} />
+                </span>
+              ))}
+              {rowLabels.length > 3 ? <span className="conv-count">+{rowLabels.length - 3}</span> : null}
+            </span>
+          ) : undefined
+        }
+        labelsCount={rowLabels.length}
+        avatar={face ? <Avatar person={face} size={size} /> : null}
+        more={showHover ? <InertMore /> : undefined}
+      />
+    </PreviewRow>
   );
 }
 
@@ -478,6 +692,22 @@ const ITEM_ICON: Partial<Record<RowItemId, ReactNode>> = {
 const LANE_TITLES: Record<RowLane, string> = { top: "Top", middle: "Middle", bottom: "Bottom", hidden: "Hidden" };
 const PRESET_IDS: ThreadListPresetId[] = ["classic", "subjectFirst", "compact", "conversation", "custom"];
 
+/** Everything `listedConversations` reads, plus what the preview rows name. */
+const PREVIEW_MAIL_KEYS = [
+  "account",
+  "google",
+  "people",
+  "conversations",
+  "messages",
+  "gmailLabels",
+  "nav",
+  "search",
+  "remoteSearch",
+  "listPrefixes",
+  "selectedID",
+  "uiPreview",
+] as const;
+
 export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
   const prefs = useAppPrefs();
   const layout = prefs.threadRowLayout.layout;
@@ -487,7 +717,22 @@ export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
   const [seed, setSeed] = useState(0);
   const [announcement, setAnnouncement] = useState("");
   const dialogRef = useRef<HTMLDivElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
+
+  // The mailbox list as it stands. While Settings is open the store pick is
+  // held at the snapshot from when it opened, so background sync cannot
+  // repaint the preview mid-edit; layout prefs still apply live.
+  const mail = useAppPick(PREVIEW_MAIL_KEYS);
+  const listed = useMemo(() => listedConversations(mail), [mail]);
+  const useReal = previewUsesRealThreads({
+    hasAccount: Boolean(mail.account),
+    uiPreview: mail.uiPreview,
+    listedCount: listed.length,
+  });
+  const realRows = useMemo(() => previewThreads(listed, seed), [listed, seed]);
+  const rowPeople: RowPeople = { account: mail.account, google: mail.google, people: mail.people };
+  const previewGeo = layoutRowGeometry(layout, prefs.threadList.density, wide);
 
   const samples = useMemo(() => {
     const pool = [...SAMPLES];
@@ -501,7 +746,12 @@ export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
       const j = Math.floor(rand() * (i + 1));
       [pool[i], pool[j]] = [pool[j], pool[i]];
     }
-    return pool.slice(0, 5);
+    return pool;
+  }, [seed]);
+
+  // A shuffled set starts at the top, wherever the last set was scrolled to.
+  useEffect(() => {
+    if (previewRef.current) previewRef.current.scrollTop = 0;
   }, [seed]);
 
   useEffect(() => {
@@ -653,15 +903,54 @@ export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
               </span>
               Hover actions
             </button>
-            <button type="button" className="tl-editor-randomize" onClick={() => setSeed((value) => value + 1)}>
+            <button
+              type="button"
+              className="tl-editor-randomize"
+              title={useReal ? "Shuffle which of your threads the preview shows" : "Shuffle the sample threads"}
+              onClick={() => {
+                setSeed((value) => value + 1);
+                announce(useReal ? "Preview shuffled — a different set of your threads." : "Sample threads shuffled.");
+              }}
+            >
               <RefreshCw size={12} aria-hidden="true" /> Randomize
             </button>
           </div>
           <div className="tl-editor-well">
-            <div className={wide ? "tl-editor-preview is-wide tl-static-rows" : "tl-editor-preview tl-static-rows"}>
-              {samples.map((sample, index) => (
-                <SampleRow key={sample.id} sample={sample} wide={wide} showQuick={showQuick && index === 0} />
-              ))}
+            <div className="tl-editor-preview-wrap">
+              <div
+                ref={previewRef}
+                className={wide ? "tl-editor-preview is-wide tl-static-rows" : "tl-editor-preview tl-static-rows"}
+                role="region"
+                aria-label={useReal ? "Preview of your threads" : "Preview with sample threads"}
+                tabIndex={0}
+                style={{ maxHeight: previewGeo.height * 5 }}
+                onClick={(event) => event.preventDefault()}
+                onDoubleClick={(event) => event.preventDefault()}
+                onContextMenu={(event) => event.preventDefault()}
+                onDragStart={(event) => event.preventDefault()}
+              >
+                {useReal
+                  ? realRows.map((conversation, index) => (
+                      <RealRow
+                        key={conversation.id}
+                        conversation={conversation}
+                        people={rowPeople}
+                        labels={mail.gmailLabels}
+                        selected={conversation.id === mail.selectedID}
+                        wide={wide}
+                        showHover={showQuick}
+                        forceQuick={showQuick && index === 0}
+                      />
+                    ))
+                  : samples.map((sample, index) => (
+                      <SampleRow key={sample.id} sample={sample} wide={wide} showHover={showQuick} forceQuick={showQuick && index === 0} />
+                    ))}
+              </div>
+              <p className="tl-editor-preview-note">
+                {useReal
+                  ? `Your threads${listed.length > realRows.length ? `, first ${realRows.length}` : ""} — scroll and hover to check the actions. Clicking a row here does nothing.`
+                  : "Sample threads — scroll and hover to check the actions. Clicking a row here does nothing."}
+              </p>
             </div>
           </div>
 
@@ -673,7 +962,7 @@ export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
               className="tl-editor-spacer-btn"
               onClick={() => {
                 setThreadRowLayout(addSpacer(layout, "top"));
-                announce("Spacer added to the top line. Drag it where you want the gap.");
+                announce("Spacer added to the top line. Items before it stay left, items after it stay right.");
               }}
             >
               <Plus size={12} aria-hidden="true" /> Spacer

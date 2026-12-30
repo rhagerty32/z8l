@@ -677,69 +677,59 @@ html.electron .settings-pane {
   opacity: 0.8;
 }
 
-.parser-flag-prompt {
-  position: fixed;
-  z-index: 60;
+.parser-flag-other {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 8px;
-  width: min(268px, calc(100vw - 24px));
-  padding: 10px;
-  border-radius: 12px;
-  background: var(--bg-elev);
-  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
-  box-shadow: var(--shadow-popover);
-  color: var(--text);
-  outline: none;
+  padding: 2px 8px;
+  min-height: 32px;
+  border-radius: 7px;
 }
 
-.parser-flag-prompt-kicker {
-  padding: 0 2px;
-  font-size: var(--type-kicker);
-  font-weight: 640;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: color-mix(in srgb, var(--text-3) 86%, transparent);
-  line-height: 1.2;
+.parser-flag-other:hover .menu-icon,
+.parser-flag-other:focus-within .menu-icon {
+  color: var(--text-2);
 }
 
-.parser-flag-prompt input {
-  height: 30px;
-  width: 100%;
+.parser-flag-other input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
   padding: 0 8px;
   border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 8px;
   background: var(--bg-list);
   color: var(--text);
   font: inherit;
-  font-size: var(--type-caption);
+  font-size: var(--type-body);
+  letter-spacing: -0.015em;
   outline: none;
 }
 
-.parser-flag-prompt input::placeholder {
+.parser-flag-other input::placeholder {
   color: var(--text-3);
 }
 
-.parser-flag-prompt input:hover {
+.parser-flag-other input:hover {
   border-color: color-mix(in srgb, var(--border) 60%, var(--text) 10%);
 }
 
-.parser-flag-prompt input:focus,
-.parser-flag-prompt input:focus-visible {
+.parser-flag-other input:focus,
+.parser-flag-other input:focus-visible {
   border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
 }
 
-.parser-flag-prompt input[aria-invalid="true"] {
+.parser-flag-other input[aria-invalid="true"] {
   border-color: color-mix(in srgb, var(--danger, #c44) 55%, var(--border));
 }
 
-.parser-flag-prompt input:disabled {
+.parser-flag-other input:disabled {
   opacity: 0.55;
 }
 
-.parser-flag-prompt-error {
+.parser-flag-error {
   margin: 0;
-  padding: 0 2px;
+  padding: 2px 8px 2px 32px;
   font-size: var(--type-caption);
   line-height: 1.35;
   color: var(--danger, #c44);
@@ -5783,7 +5773,7 @@ button.theme-color-swatch:focus-visible {
   margin: 26px 0 2px;
   font-size: 11px;
   font-weight: 650;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-3);
 }
@@ -8458,7 +8448,8 @@ button.list-search-title:focus-visible {
   background: var(--bg-list);
 }
 
-.conv-row.is-forward-sub .tl-line.is-top > .tl-sender:first-child {
+.conv-row.is-forward-sub .tl-line.is-top > .tl-sender:first-child,
+.conv-row.is-forward-sub .tl-lane-side.is-left > .tl-sender:first-child {
   max-width: 70%;
 }
 
@@ -12608,6 +12599,15 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   transform: scale(1.08);
 }
 
+.thread-face-tip,
+.rc-pop {
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
+  border-radius: 6px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-2);
+}
+
 .thread-face-tip {
   position: absolute;
   top: calc(100% + 6px);
@@ -12621,11 +12621,6 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   width: max-content;
   max-width: min(240px, calc(100vw - 16px));
   padding: 4px 7px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
-  border-radius: 6px;
-  background: var(--bg-elev);
-  box-shadow: var(--shadow-popover);
-  color: var(--text-2);
   font-size: var(--type-kicker);
   font-weight: 560;
   line-height: 1.3;
@@ -12689,6 +12684,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   .thread-face-tip {
     transition: none;
   }
+
 }
 
 .thread-people-btn,
@@ -15819,6 +15815,116 @@ a.person-popover-row:hover span {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
 }
+
+/* Sender name + Cc/Bcc badge: one hover hitbox. Negative margins cancel the
+   padding, so the name and time sit exactly where they did and opening the
+   recipients popover shifts nothing. */
+.rc-hit {
+  margin: -3px -7px;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+}
+
+.rc-hit:hover,
+.rc-hit.is-open,
+.rc-hit:focus-visible {
+  background: var(--hover);
+}
+
+.rc-hit:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.rc-badge,
+.rc-pill,
+.rc-you {
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.rc-badge,
+.rc-pill {
+  background: var(--accent-soft);
+  color: var(--action-text);
+}
+
+.rc-badge {
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 6px;
+}
+
+.rc-pill {
+  font-size: var(--type-kicker);
+}
+
+.rc-pill.is-plain {
+  background: var(--hover);
+  color: var(--text-2);
+  box-shadow: none;
+}
+
+.rc-you {
+  padding: 2.5px 7px;
+  font-size: 10px;
+  background: var(--action);
+  color: var(--action-ink);
+}
+
+/* Recipients popover: the .thread-face-tip surface above, sized for a list.
+   Plain rounded rect, no caret tail. */
+.rc-pop {
+  position: fixed;
+  z-index: 100;
+  width: min(356px, calc(100vw - 16px));
+  max-height: min(440px, calc(100vh - 16px));
+  overflow-y: auto;
+  padding: 10px 6px 6px;
+  animation: summary-peek-fade 120ms var(--ease-out);
+}
+
+
+.rc-pop-head {
+  justify-content: space-between;
+  padding-bottom: 4px;
+  color: var(--text);
+  font-weight: 650;
+}
+
+.rc-sec {
+  padding-top: 8px;
+  padding-bottom: 3px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+
+.rc-row {
+  padding-block: 5px;
+  border-radius: 6px;
+}
+
+.rc-row.is-you {
+  background: var(--selected);
+}
+
+.rc-who b {
+  color: var(--text);
+  font-size: var(--type-body);
+  font-weight: 600;
+}
+
+.rc-mail {
+  color: var(--text-3);
+  font-size: var(--type-kicker);
+}
+
 
 .bubble-hover-time {
   position: absolute;
@@ -35834,6 +35940,7 @@ button.pks-disclosure:focus-visible,
   align-items: center;
   gap: 6px;
   min-width: 0;
+  container-type: inline-size;
   height: var(--tl-line-lh);
   font-size: var(--tl-line-size);
   line-height: var(--tl-line-lh);
@@ -35881,12 +35988,14 @@ button.pks-disclosure:focus-visible,
 }
 
 /* Two-line rows: the sender shares its line only with the time, so it can take the room. */
-.tl-line.is-top > .tl-sender:first-child {
+.tl-line.is-top > .tl-sender:first-child,
+.tl-line.is-top .tl-lane-side.is-left > .tl-sender:first-child {
   flex-shrink: 1;
 }
 
 /* One-line rows cap the sender so the subject never disappears. */
-.tl-body.is-one-line:not(.is-wide) .tl-line.is-top > .tl-sender:first-child {
+.tl-body.is-one-line:not(.is-wide) .tl-line.is-top > .tl-sender:first-child,
+.tl-body.is-one-line:not(.is-wide) .tl-line.is-top .tl-lane-side.is-left > .tl-sender:first-child {
   flex-shrink: 0.001;
   max-width: 140px;
 }
@@ -36080,7 +36189,7 @@ button.pks-disclosure:focus-visible,
 }
 
 /* Subject → preview is 8 px; the rest of a line is 6 px. */
-.tl-line > .tl-subject + .tl-preview {
+.tl-line .tl-subject + .tl-preview {
   margin-left: 2px;
 }
 
@@ -37949,14 +38058,14 @@ a.contact-page-link:hover {
 
 /* Thread-row layout items + Customize editor (lanes always reserved: one row height). */
 .tl-line.is-empty-lane{overflow:hidden}.tl-line.is-tall{align-items:flex-start}
-.tl-spacer{flex:1 1 0;min-width:0}.tl-unread-dot{align-self:center}
+.tl-spacer{flex:1 1 0;min-width:0}.tl-lane-side{display:inline-flex;align-items:center;gap:6px;min-width:0}.tl-lane-side.is-left{flex:0 1 auto}.tl-lane-side.is-right{flex:none;margin-left:auto}.tl-lane-side>.tl-preview{flex:0 1 auto}.tl-lane-side.is-right>.tl-preview{max-width:220px}.tl-unread-dot{align-self:center}
 .conv-row.tl-row.tl-row[data-tl-unread="bold"] .tl-unread-dot{display:none}
 .tl-avatar-inline{margin-right:0;align-self:center}
 .tl-avatar-placeholder{width:var(--tl-avatar,22px);height:var(--tl-avatar,22px);border-radius:50%;background:color-mix(in srgb,var(--text) 10%,transparent)}
-.tl-body.is-one-line:not(.is-wide) .tl-line.is-top>.tl-sender{max-width:140px}
+.tl-body.is-one-line:not(.is-wide) .tl-line.is-top .tl-sender{max-width:140px}
 .tl-sender-email{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400;color:var(--text-2)}
 .conv-row.tl-row .tl-subject.conv-title.is-wrap{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;word-break:break-word}
-.tl-time-wrap,.tl-labels-item{flex:none;display:inline-flex;align-items:center;gap:6px;min-width:0}
+.tl-time-wrap{position:relative}.tl-time-wrap,.tl-labels-item{flex:none;display:inline-flex;align-items:center;gap:6px;min-width:0}
 .tl-count-slot{flex:none;display:inline-flex;align-items:center;justify-content:flex-end;min-width:20px;color:var(--text-2)}
 .tl-mark-slot{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:14px;color:var(--text-2)}
 .tl-mark-slot.is-todo{color:var(--accent)}
@@ -37976,7 +38085,7 @@ a.contact-page-link:hover {
 .tl-editor-randomize,.tl-editor-spacer-btn{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border:1px solid var(--tl-hair);border-radius:7px;background:transparent;color:var(--text);font:inherit;font-size:12px;cursor:default}
 .tl-editor-randomize{margin-left:auto}
 .tl-editor-well{display:flex;justify-content:center;padding:18px 16px;border:1px solid var(--tl-hair);border-radius:10px;background:color-mix(in srgb,var(--text) 3.5%,var(--bg));overflow:hidden}
-.tl-editor-preview{width:360px;max-width:100%;border:1px solid var(--tl-hair);border-radius:8px;background:var(--bg-list);overflow:hidden}
+.tl-editor-preview{width:360px;max-width:100%;border:1px solid var(--tl-hair);border-radius:8px;background:var(--bg-list);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain}
 .tl-editor-preview.is-wide{width:640px}
 .tl-editor-preview .conv-row.is-quick-shown{background:color-mix(in srgb,var(--text) 4.5%,transparent)}
 .tl-editor-preview .conv-row.is-quick-shown>.conv-quick{opacity:1}
@@ -38012,3 +38121,23 @@ a.contact-page-link:hover {
 .tl-chip-grip i{width:3px;height:3px;border-radius:50%;background:currentColor;opacity:.65}
 .tl-chip-form{height:20px;max-width:86px;border:0;border-radius:5px;background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--text-2);font:inherit;font-size:11px;padding:0 4px;cursor:default}
 .tl-chip-remove{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--text-2);cursor:default}
+
+/* Hover meatball: an overlay just left of the time, never in flow, so the
+   sender, subject and time cannot move when it fades in. The quick-action
+   gutter is already absolute; this was the last in-flow hover control.
+   Keyboard access is unchanged: the button reveals on focus, the row menu
+   key opens the same menu, and rename hides it. */
+.tl-more-wrap{margin-left:auto}
+.conv-row .conv-more[data-row-action="more"]{position:absolute;right:calc(100% + 2px);top:50%;z-index:3;width:20px;height:20px;margin:0;border-radius:6px;background:color-mix(in srgb,var(--bg-list) 92%,var(--text) 8%);box-shadow:0 0 0 1px color-mix(in srgb,var(--border) 85%,transparent),0 2px 8px rgb(0 0 0/.14);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-50%) scale(.92);transition:opacity 120ms ease-out,transform 120ms ease-out,visibility 0s linear 120ms}
+.conv-row:hover .conv-more[data-row-action="more"],.conv-row.is-actions-open .conv-more[data-row-action="more"],.conv-more[data-row-action="more"]:focus,.conv-more[data-row-action="more"]:focus-visible{opacity:1;visibility:visible;pointer-events:auto;color:var(--text-2);transform:translateY(-50%) scale(1);transition:opacity 120ms ease-out,transform 120ms ease-out,visibility 0s}
+.conv-row .conv-more[data-row-action="more"]:hover,.conv-row .conv-more[data-row-action="more"]:focus-visible,.conv-row .conv-more[data-row-action="more"].is-on{background:color-mix(in srgb,var(--bg-list) 84%,var(--text) 16%);color:var(--text)}
+.conv-row:has(.name-rename) .conv-more[data-row-action="more"]{opacity:0;visibility:hidden;pointer-events:none}
+@media (prefers-reduced-motion: reduce){.conv-more[data-row-action="more"]{transition:none}.conv-row .conv-more[data-row-action="more"]{transform:translateY(-50%)}}
+
+/* Customize preview rows are hoverable (quick actions + meatball, exactly as
+   in the list) but inert: clicks are swallowed in ThreadRowEditor. The
+   preview is its own scroll region, five rows tall. */
+.tl-editor-preview .conv-row.tl-row{pointer-events:auto;cursor:default}
+.tl-editor-preview-wrap{max-width:100%}
+.tl-editor-preview:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.tl-editor-preview-note{margin:8px 2px 0;font-size:11px;line-height:1.45;color:var(--text-2);text-align:center}

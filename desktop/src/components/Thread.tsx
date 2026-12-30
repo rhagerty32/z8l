@@ -40,6 +40,7 @@ import { scheduledSendForMessage } from "../scheduledSends";
 import { beginSplitDrag, consumeSplitDragClick, listCardRect, useSplitDrag } from "../threadSplitDrag";
 import { Icon } from "../icons";
 import { TodoToggle } from "./TodoToggle";
+import { RecipientName } from "./RecipientName";
 import { stepPersonItem } from "../personPopoverNav";
 import { bubbleName, givenNameFrom, initialsFrom, isOwnMessage, selfEmailSet } from "../person";
 import { queuedIDForMessage, sentMessageRenderKey } from "../pendingSendOverlay";
@@ -174,13 +175,12 @@ import {
   type ReactionViewer,
 } from "../reactionRules";
 import { pushActionToast } from "../actionToast";
-import { ParserFlagMenuItems, ParserFlagOtherPrompt } from "./ParserFlagMenu";
+import { ParserFlagMenuItems } from "./ParserFlagMenu";
 import { commitParserFlag, parserFlagNeedsNote } from "../parserFlagMenu";
 import {
   captureForwardedParserFlagSnapshot,
   captureParserFlagSnapshot,
   type ParserFlagCategory,
-  type ParserFlagSnapshot,
 } from "../parserFlagCapture";
 import { inferReplyMode, replyAddressing, uniquedEmails } from "./RecipientEditor";
 import { isHubSpotLoggingBccEmail } from "../hubspotStore";
@@ -3514,11 +3514,6 @@ function BubbleView({
   });
   const [htmlPreviewOpen, setHtmlPreviewOpen] = useState(false);
   const htmlOpenerRef = useRef<HTMLButtonElement>(null);
-  const [flagOther, setFlagOther] = useState<{
-    snapshot: ParserFlagSnapshot;
-    x: number;
-    y: number;
-  } | null>(null);
   const signatureSource = who.signatureLocked
     ? [message.body, message.signatureBody].filter(Boolean).join("\n")
     : message.body;
@@ -3716,15 +3711,21 @@ function BubbleView({
       hasSmartCard: Boolean(liveCard || message.smartCard),
       hasInvite: Boolean(message.invite || message.inviteHint),
     });
-  const flagParsingIssue = (category: ParserFlagCategory) => {
+  const flagParsingIssue = async (category: ParserFlagCategory, note?: string) => {
     const snapshot = captureFlagSnapshot();
-    const origin = menu ? { x: menu.x, y: menu.y } : { x: 0, y: 0 };
-    close();
     if (parserFlagNeedsNote(category)) {
-      setFlagOther({ snapshot, ...origin });
-      return;
+      let failure: string | null = null;
+      const ok = await commitParserFlag(snapshot, category, note, {
+        onError: (message) => {
+          failure = message;
+        },
+      });
+      if (ok) close();
+      return ok ? null : (failure ?? "Couldn't save the flag.");
     }
+    close();
     void commitParserFlag(snapshot, category, null);
+    return null;
   };
 
   const openMenu = (x: number, y: number, returnTo: HTMLElement | null) => {
@@ -3987,9 +3988,13 @@ function BubbleView({
                   }}
                 />
               ) : (
-                <strong
-                  className="bubble-name"
-                  title={outgoing ? "You" : "Click for profile · Double-click to edit name"}
+                <RecipientName
+                  message={message}
+                  people={state.people}
+                  account={state.account}
+                  google={state.google}
+                  outgoing={outgoing}
+                  label={bubbleSenderLabel(outgoing, who.name)}
                   onClick={openProfile}
                   onDoubleClick={(event) => {
                     event.preventDefault();
@@ -4001,7 +4006,7 @@ function BubbleView({
                   }}
                 >
                   <HighlightedText text={bubbleSenderLabel(outgoing, who.name)} terms={searchTerms} />
-                </strong>
+                </RecipientName>
               )
             ) : null}
             {showTime ? (
@@ -4225,15 +4230,6 @@ function BubbleView({
             onClose={() => setHtmlPreviewOpen(false)}
             onMarkSignature={(text) => actions().lockSignature(message.from, text, message.conversationID, message.id)}
             reviewReply={{ conversationID: message.conversationID, to: message.from }}
-          />
-        ) : null}
-        {flagOther ? (
-          <ParserFlagOtherPrompt
-            snapshot={flagOther.snapshot}
-            x={flagOther.x}
-            y={flagOther.y}
-            returnFocus={bubbleRef.current}
-            onClose={() => setFlagOther(null)}
           />
         ) : null}
       </div>
@@ -4691,11 +4687,6 @@ function ForwardedBubble({
   const bubbleRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; returnTo: HTMLElement | null } | null>(null);
   const [rawSection, setRawSection] = useState<RawSection | null>(null);
-  const [flagOther, setFlagOther] = useState<{
-    snapshot: ParserFlagSnapshot;
-    x: number;
-    y: number;
-  } | null>(null);
   const known = note.email ? personForEmail(people, note.email) : undefined;
   const person: Person = known ?? {
     name: note.name,
@@ -4712,19 +4703,25 @@ function ForwardedBubble({
     closeMenu();
     if (target) restoreContextMenuFocus(target);
   };
-  const flagParsingIssue = (category: ParserFlagCategory) => {
+  const flagParsingIssue = async (category: ParserFlagCategory, noteText?: string) => {
     const snapshot = captureForwardedParserFlagSnapshot({
       source,
       note,
       noteIndex,
     });
-    const origin = menu ? { x: menu.x, y: menu.y } : { x: 0, y: 0 };
-    closeMenu();
     if (parserFlagNeedsNote(category)) {
-      setFlagOther({ snapshot, ...origin });
-      return;
+      let failure: string | null = null;
+      const ok = await commitParserFlag(snapshot, category, noteText, {
+        onError: (message) => {
+          failure = message;
+        },
+      });
+      if (ok) closeMenu();
+      return ok ? null : (failure ?? "Couldn't save the flag.");
     }
+    closeMenu();
     void commitParserFlag(snapshot, category, null);
+    return null;
   };
   return (
     <div
@@ -4802,15 +4799,6 @@ function ForwardedBubble({
           </MenuItem>
           <ParserFlagMenuItems onPick={flagParsingIssue} />
         </ContextMenu>
-      ) : null}
-      {flagOther ? (
-        <ParserFlagOtherPrompt
-          snapshot={flagOther.snapshot}
-          x={flagOther.x}
-          y={flagOther.y}
-          returnFocus={bubbleRef.current}
-          onClose={() => setFlagOther(null)}
-        />
       ) : null}
       {rawSection ? (
         <ForwardedRawSheet

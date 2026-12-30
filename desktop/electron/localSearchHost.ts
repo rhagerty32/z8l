@@ -22,6 +22,7 @@ import {
   writeLocalSearchEnabled,
   type LocalSearchPref,
 } from "./localSearchFlag.js";
+import { searchExitAction } from "./localSearchRestart.js";
 import { LocalSearchPump, type LocalCorpus, type PowerMode, type PumpIn, type PumpOut, type PumpState, type StoredSearchThread } from "./localSearchPump.js";
 import type { Conversation, Message } from "./types.js";
 
@@ -48,8 +49,8 @@ let child: UtilityProcess | null = null;
 let childAccount: string | null = null;
 /** The model choice the running child was spawned with. Null when no child is running. */
 let childLargerModel: boolean | null = null;
-/** A model switch is waiting for the old child to exit before spawning its replacement. */
-let restartAfterExit = false;
+/** A model switch is waiting for this specific child to exit before spawning its replacement. */
+let restartAfterExitFor: UtilityProcess | null = null;
 let restarts = 0;
 let stopping = false;
 let pump: LocalSearchPump | null = null;
@@ -266,7 +267,16 @@ function spawn(account: string): void {
   proc.stderr?.on("data", (chunk: Buffer) => process.stderr.write(`[z8l-search] ${chunk}`));
   proc.on("message", (msg: ChildMsg) => onChildMessage(msg));
   proc.on("exit", (code) => {
-    if (child !== proc && !restartAfterExit) return;
+    // Only the specific process a model switch is replacing may trigger
+    // the replacement spawn. A stale process exiting first (stopped for
+    // an account change, say) must not spawn a second indexer while the
+    // switch target is still alive.
+    const action = searchExitAction({ exited: proc, current: child, restartAfterExitFor });
+    if (action === "ignore" || action === "already-replaced") {
+      if (action === "already-replaced") restartAfterExitFor = null;
+      return;
+    }
+    if (action === "spawn-replacement") restartAfterExitFor = null;
     child = null;
     childLargerModel = null;
     pump?.stop();
@@ -275,15 +285,11 @@ function spawn(account: string): void {
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send("z8l:local-search-down");
     }
-    if (stopping || !allowed) {
-      restartAfterExit = false;
-      return;
-    }
-    if (restartAfterExit) {
+    if (stopping || !allowed) return;
+    if (action === "spawn-replacement") {
       // Model switch: the old indexer is gone, so the replacement can take the index safely.
-      restartAfterExit = false;
       const current = safeAccount();
-      if (current) spawn(current);
+      if (current && !child) spawn(current);
       return;
     }
     // Until it is back, the renderer falls back to the existing in-memory search.
@@ -366,7 +372,7 @@ function tellSearchDown(): void {
 }
 
 function checkAccount(): void {
-  if (!allowed || restartAfterExit) return;
+  if (!allowed || restartAfterExitFor) return;
   const account = safeAccount();
   if (account === childAccount && (child || !account)) return;
   if (!account) {
@@ -486,13 +492,13 @@ export function currentLocalSearchPref(): LocalSearchPref {
 export function applyLargerSearchModel(on: boolean): void {
   writeLargerSearchModel(userDataDir(), on);
   // A switch is already restarting the child; it spawns with the value just written.
-  if (!started || !allowed || stopping || restartAfterExit) return;
+  if (!started || !allowed || stopping || restartAfterExitFor) return;
   if (!child) {
     checkAccount();
     return;
   }
   if (childLargerModel === on) return;
-  restartAfterExit = true;
+  restartAfterExitFor = child;
   restarts = 0;
   stopChild();
   tellSearchDown();

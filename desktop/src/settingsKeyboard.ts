@@ -62,6 +62,26 @@ export function subscribeSettingsNav(listener: () => void) {
   };
 }
 
+/**
+ * Which highlight a settings nav row shows. The open section (active) and
+ * the keyboard/hover cursor (selected) used to fill at the same weight, so
+ * Labs open with the cursor resting on General showed two highlighted rows.
+ * Only one row fills: the cursor when it sits on a section, otherwise the
+ * open section. `aria-current` still marks the open section either way.
+ */
+export function settingsNavRowHighlight(
+  sectionId: string,
+  activeId: string,
+  selectedKey: string | null | undefined,
+): "active" | "selected" | "both" | null {
+  const active = sectionId === activeId;
+  const selected = selectedKey === sectionId;
+  if (active && selected) return "both";
+  if (selected) return "selected";
+  if (active && (selectedKey == null || selectedKey === "close" || selectedKey === "filter")) return "active";
+  return null;
+}
+
 export type SettingsEscapeAction = "ignore" | "clear-query" | "back-to-filter" | "close";
 
 /** ⎋ backs out one level: a nested editor, the open section, a filter query, then the modal. */

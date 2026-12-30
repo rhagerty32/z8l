@@ -15,10 +15,12 @@ test("question detection", () => {
 });
 
 test("extractive answer quotes matching sentences with citations", () => {
-  const answer = composeAnswer("when is the invoice payment due?", [source({})]);
+  const answer = composeAnswer("when is the invoice payment due?", [source({ fromAddr: "dakota@x.com" })]);
   assert.ok(answer);
   assert.match(answer.text, /\$1,240/);
   assert.equal(answer.citations[0]!.gmailThreadId, "t1");
+  // Citation clicks feed search_clicks.from_addr; the address must ride along.
+  assert.equal(answer.citations[0]!.fromAddr, "dakota@x.com");
 });
 
 test("no confident extract means no answer", () => {

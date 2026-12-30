@@ -150,11 +150,38 @@ const MONTHS: Record<string, number> = {
 };
 const MONTH_RE = Object.keys(MONTHS).join("|");
 
+const OPERATOR_NAMES =
+  "from|to|cc|bcc|subject|label|has|is|in|type|filename|before|after|older_than|newer_than|larger|smaller|list|category|deliveredto|rfc822msgid";
+
+/**
+ * Mask quoted phrases and operator values so natural-date extraction only
+ * sees free text: `"last march"` is a phrase to match, not a date bound,
+ * and `subject:"last week"` / `label:last` name literal text. Masked spans
+ * become private-use placeholders and are restored verbatim afterwards.
+ */
+function maskProtectedSpans(query: string): { masked: string; restore: (text: string) => string } {
+  const spans: string[] = [];
+  let marker = "\uE000";
+  while (query.includes(marker)) marker += "\uE000";
+  const protectedRe = new RegExp(
+    `(^|\\s)(-?(?:(?:${OPERATOR_NAMES}):)?"(?:[^"]*)"?|-?(?:${OPERATOR_NAMES}):[^\\s"]+)`,
+    "gi",
+  );
+  const masked = query.replace(protectedRe, (_match, lead: string, span: string) => {
+    spans.push(span);
+    return `${lead}${marker}${spans.length - 1}\uE001`;
+  });
+  const restore = (text: string) =>
+    text.replace(new RegExp(`${marker}(\\d+)\\uE001`, "g"), (_match, index: string) => spans[Number(index)] ?? "");
+  return { masked, restore };
+}
+
 /**
  * Natural-date phrases -> sent_at bounds. Deterministic given `now`.
  * Handles: last week/month/year, last <month>, in <month> <year>,
  * before/after <month> <year>, before/after <month> (most recent such month).
- * Returns the query with the phrase removed.
+ * Returns the query with the phrase removed. Quoted phrases and operator
+ * values are masked first and never extracted.
  */
 export function extractNaturalDates(
   query: string,
@@ -162,7 +189,8 @@ export function extractNaturalDates(
 ): { query: string; sentAfter: number | null; sentBefore: number | null } {
   let sentAfter: number | null = null;
   let sentBefore: number | null = null;
-  let q = ` ${query} `;
+  const { masked, restore } = maskProtectedSpans(query);
+  let q = ` ${masked} `;
   const day = 86_400_000;
   const rel = new RegExp(`\\blast (week|month|year)\\b`, "i").exec(q);
   if (rel) {
@@ -200,7 +228,7 @@ export function extractNaturalDates(
     else sentAfter = monthStart(year, month + 1);
     q = q.replace(bound[0], " ");
   }
-  return { query: q.trim().replace(/\s+/g, " "), sentAfter, sentBefore };
+  return { query: restore(q.trim().replace(/\s+/g, " ")), sentAfter, sentBefore };
 }
 
 export function parseQuery(query: string, now: number = Date.now()): ParsedQuery {

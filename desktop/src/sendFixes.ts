@@ -16,6 +16,24 @@ export function claimSendOnce(claims: Set<string>, key: string): boolean {
   return true;
 }
 
+/**
+ * What boot recovery does with one listed queued send. A result that settled
+ * while the list was in flight is remembered, but only a sent one may be
+ * skipped outright: a failed send that settled before recovery adopted it
+ * has had no draft restore or banner yet (the result handler had no job to
+ * settle), so recovery must still restore + banner + ack it — whether the
+ * listed record already says "failed" or the snapshot still says
+ * "sending"/"queued" and only the terminal result knows.
+ */
+export function queuedSendRecovery(
+  recordState: "queued" | "sending" | "failed",
+  terminalStatus: "sent" | "failed" | "offline" | undefined,
+): "adopt" | "restore-failed" | "skip" {
+  if (terminalStatus === "sent") return "skip";
+  if (recordState === "failed" || terminalStatus === "failed") return "restore-failed";
+  return "adopt";
+}
+
 /** Put the composer From alias on a send or schedule payload. */
 export function stampPreferredFrom<T extends { fromEmail?: string }>(
   payload: T,

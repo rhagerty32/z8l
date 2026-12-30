@@ -12,8 +12,9 @@ import { localInboxFromSnapshot } from "./coldStart";
 import { preferredFromEmail } from "./sendAs";
 import {
   attachmentsExceedGmailLimit,
-  claimSendOnce,
   attachmentsFromSendPayload,
+  claimSendOnce,
+  queuedSendRecovery,
   reviewedRecipientLanes,
   sameAttachmentSnapshot,
   stampPreferredFrom,
@@ -856,9 +857,12 @@ async function recoverQueuedSends() {
   for (const record of records) {
     if (!record?.payload || queuedSends.has(record.id)) continue;
     // Settled while the list was in flight; adopting it would strand the
-    // job in the sending phase with no result left to settle it.
-    if (terminalSendResults.has(record.id)) continue;
-    if (record.state === "failed") {
+    // job in the sending phase with no result left to settle it. A sent
+    // result is simply skipped, but a failed one still needs its draft
+    // restore, banner, and ack below — nothing else will surface it.
+    const recovery = queuedSendRecovery(record.state, terminalSendResults.get(record.id)?.status);
+    if (recovery === "skip") continue;
+    if (recovery === "restore-failed") {
       if (restoredFailedSendIDs.has(record.id)) continue;
       restoredFailedSendIDs.add(record.id);
       failedSendCount += 1;

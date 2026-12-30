@@ -42,6 +42,8 @@ export type AnswerCitation = {
   gmailThreadId: string;
   subject: string;
   fromName: string;
+  /** Bare lowercase sender address, for click feedback (search_clicks.from_addr). */
+  fromAddr?: string;
   sentAt: number;
   quote: string;
 };

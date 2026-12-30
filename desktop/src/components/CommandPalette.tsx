@@ -767,6 +767,8 @@ function CommandPaletteView({
           q: query,
           conversationId: row.item.conversation.id,
           gmailThreadId: row.item.conversation.gmailThreadID ?? "",
+          fromAddr:
+            paletteSender(row.item.conversation, state.messages[row.item.conversation.id] ?? []) ?? undefined,
           rank: index,
         });
       }
@@ -981,6 +983,7 @@ function CommandPaletteView({
                             q: query,
                             conversationId: cite.conversationId,
                             gmailThreadId: cite.gmailThreadId,
+                            fromAddr: cite.fromAddr,
                             rank: 0,
                           });
                           onClose();

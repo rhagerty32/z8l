@@ -7,6 +7,7 @@ import {
   settingsFindId,
   settingsFindUnfold,
   settingsFindsMatching,
+  settingsNavRowHighlight,
   settingsQueryMatches,
   getSettingsTarget,
 } from "./settingsKeyboard.ts";
@@ -79,4 +80,16 @@ test("a settings target id opens that row, and an old id follows the rename", ()
   assert.equal(getSettingsTarget(), "slash-commands");
   requestSettingsTarget(null);
   assert.equal(getSettingsTarget(), null);
+});
+
+test("settings nav fills one row: cursor wins over the open section", () => {
+  // Labs open, cursor resting on General: only General fills (the old
+  // double-highlight showed both at the same weight).
+  assert.equal(settingsNavRowHighlight("labs", "labs", "general"), null);
+  assert.equal(settingsNavRowHighlight("general", "labs", "general"), "selected");
+  // Cursor on the open section, or no section cursor: the open section fills.
+  assert.equal(settingsNavRowHighlight("labs", "labs", "labs"), "both");
+  assert.equal(settingsNavRowHighlight("labs", "labs", null), "active");
+  assert.equal(settingsNavRowHighlight("labs", "labs", "close"), "active");
+  assert.equal(settingsNavRowHighlight("general", "labs", null), null);
 });

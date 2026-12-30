@@ -11,6 +11,7 @@ export type AnswerSource = {
   gmailThreadId: string;
   subject: string;
   fromName: string;
+  fromAddr?: string;
   sentAt: number;
   text: string;
 };
@@ -69,6 +70,7 @@ export function composeAnswer(q: string, sources: AnswerSource[]): SearchAnswer 
       gmailThreadId: p.source.gmailThreadId,
       subject: p.source.subject,
       fromName: p.source.fromName,
+      fromAddr: p.source.fromAddr,
       sentAt: p.source.sentAt,
       quote: p.quote,
     })),

@@ -161,6 +161,18 @@ export function cacheUncachedThreads(gmailThreadIds: string[]): void {
   void bridge.cacheThreads(fresh).catch(() => {});
 }
 
+/**
+ * Bare lowercase sender address for click feedback, matching how the index
+ * stores `docs.from_addr` — the sender-click ranking signal joins on it, so
+ * a display-name form ("Dakota <dakota@x.com>") would never match.
+ */
+export function normalizeClickFromAddr(raw: string | null | undefined): string | undefined {
+  const text = (raw ?? "").trim();
+  const angled = /<([^<>\s]+@[^<>\s]+)>/.exec(text)?.[1];
+  const addr = (angled ?? text).trim().toLowerCase();
+  return addr.includes("@") ? addr : undefined;
+}
+
 /** Log an opened result for local ranking feedback. Never leaves this Mac. */
 export function sendLocalClick(click: {
   q: string;
@@ -172,7 +184,7 @@ export function sendLocalClick(click: {
   ensureSubscribed();
   const bridge = api();
   if (!bridge?.connected()) return;
-  bridge.query({ type: "click", ...click });
+  bridge.query({ type: "click", ...click, fromAddr: normalizeClickFromAddr(click.fromAddr) });
 }
 
 /** Test hook. */

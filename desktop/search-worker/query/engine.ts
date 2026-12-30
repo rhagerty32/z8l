@@ -242,18 +242,19 @@ export class QueryEngine {
     try {
       const sources: AnswerSource[] = [];
       const stmt = this.db.prepare(
-        `SELECT c.clean_text AS text, d.subject, d.from_name, d.sent_at
+        `SELECT c.clean_text AS text, d.subject, d.from_name, d.from_addr, d.sent_at
          FROM chunks c JOIN docs d ON d.id = c.doc_id
          WHERE c.thread_id = ? ORDER BY c.ordinal LIMIT 3`,
       );
       for (const hit of hits.slice(0, 5)) {
-        const rows = stmt.all(hit.gmailThreadId) as { text: string; subject: string; from_name: string; sent_at: number }[];
+        const rows = stmt.all(hit.gmailThreadId) as { text: string; subject: string; from_name: string; from_addr: string; sent_at: number }[];
         for (const row of rows) {
           sources.push({
             conversationId: hit.conversationId,
             gmailThreadId: hit.gmailThreadId,
             subject: row.subject,
             fromName: row.from_name,
+            fromAddr: row.from_addr || undefined,
             sentAt: Number(row.sent_at),
             text: row.text,
           });

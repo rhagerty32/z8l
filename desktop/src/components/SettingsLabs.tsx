@@ -18,7 +18,7 @@ export function SettingsLabs() {
       <div className="settings-body settings-general-body">
         <GeneralSection
           kicker="Larger search model"
-          note="Slightly better search by meaning, from a bigger model that runs on this Mac. Turning it on downloads about 110 MB, then re-indexes your mail in the background — until that finishes, search matches exact words only. Turning it off switches back the same way."
+          note="Slightly better search by meaning, from a bigger model that runs on this Mac. Turning it on downloads about 81 MB (about 110 MB on disk), then re-indexes your mail in the background — meaning-based results return gradually as that runs, alongside exact-word matches. Turning it off switches back the same way."
           extra={
             <PrefSwitch
               label="Larger search model"

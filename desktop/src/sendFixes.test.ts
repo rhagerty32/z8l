@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   attachmentsExceedGmailLimit,
   claimSendOnce,
+  queuedSendRecovery,
   attachmentsFromSendPayload,
   composerHasToRecipient,
   composerSendBlockReason,
@@ -250,6 +251,29 @@ test("forward and reviewed sends claim exactly-once before minting ids", () => {
   assert.match(reviewedNew, /claimSendOnce\(queueingSends, "review:new"\)/);
   assert.match(reviewedNew, /claimSendOnce\(queueingSends, key\)/);
   assert.match(reviewedNew, /publishing\.finally/);
+});
+
+test("boot recovery restores a send that failed while the queue list was in flight", () => {
+  // Settled failed before recovery adopted it: no job existed to restore
+  // the draft or raise the banner, so recovery must do it — from either
+  // the listed state or the terminal result alone.
+  assert.equal(queuedSendRecovery("failed", "failed"), "restore-failed");
+  assert.equal(queuedSendRecovery("sending", "failed"), "restore-failed");
+  assert.equal(queuedSendRecovery("queued", "failed"), "restore-failed");
+  assert.equal(queuedSendRecovery("failed", undefined), "restore-failed");
+  // Sent while listing: skip, never adopt a settled job.
+  assert.equal(queuedSendRecovery("sending", "sent"), "skip");
+  assert.equal(queuedSendRecovery("queued", "sent"), "skip");
+  // Still live (or merely offline): adopt so undo/failure handling returns.
+  assert.equal(queuedSendRecovery("queued", undefined), "adopt");
+  assert.equal(queuedSendRecovery("sending", undefined), "adopt");
+  assert.equal(queuedSendRecovery("sending", "offline"), "adopt");
+  // The store wires the decision to draft restore + banner + ack.
+  const store = readFileSync(new URL("./store.ts", import.meta.url), "utf8");
+  const recover = sliceFn(store, "async function recoverQueuedSends(", "function recordSendUndo(");
+  assert.match(recover, /queuedSendRecovery\(record\.state, terminalSendResults\.get\(record\.id\)\?\.status\)/);
+  assert.match(recover, /recovery === "restore-failed"[\s\S]*failedSendCount \+= 1[\s\S]*restoreDraftFromPayload\(record\.payload\)[\s\S]*ackFailedSend/);
+  assert.doesNotMatch(recover, /if \(terminalSendResults\.has\(record\.id\)\) continue/);
 });
 
 test("failed and ambiguous restores raise the persistent sidebar notice", () => {

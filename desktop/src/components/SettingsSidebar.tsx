@@ -1,5 +1,5 @@
 import { BookOpen, ChartColumn, CircleUser, FlaskConical, Funnel, Keyboard, List, PanelLeft, PenLine, Plug, SlidersHorizontal, Smartphone, SunMoon, Tag, Users } from "lucide-react";
-import { settingsFindId, settingsFindsMatching, settingsQueryMatches, type SettingsFind } from "../settingsKeyboard";
+import { settingsFindId, settingsFindsMatching, settingsNavRowHighlight, settingsQueryMatches, type SettingsFind } from "../settingsKeyboard";
 import { actions, type AppState, type SettingsSection } from "../store";
 import { preloadSettingsSection } from "./settingsSections";
 
@@ -70,10 +70,13 @@ function SettingsNavRow({
   const Icon = section.icon;
   const active = state.settingsSection === section.id;
   const selected = selectedKey === section.id;
+  // One filled row at a time: while the cursor sits on another section,
+  // the open section keeps aria-current but drops its fill.
+  const highlight = settingsNavRowHighlight(section.id, state.settingsSection, selectedKey);
   const tabStop = selected || ((selectedKey == null || selectedKey === "close") && active);
   return (
     <button
-      className={["settings-nav-row", active ? "is-active" : "", selected ? "is-selected" : ""].filter(Boolean).join(" ")}
+      className={["settings-nav-row", highlight === "active" || highlight === "both" ? "is-active" : "", highlight === "selected" || highlight === "both" ? "is-selected" : ""].filter(Boolean).join(" ")}
       type="button"
       tabIndex={tabStop ? 0 : -1}
       data-settings-nav=""

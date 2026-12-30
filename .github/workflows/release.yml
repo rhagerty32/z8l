@@ -105,12 +105,19 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION=$(node -p "require('./desktop/package.json').version")
-          {
-            echo "Apple Silicon macOS build."
-            echo "Download the \`arm64\` \`.dmg\`. The \`.zip\` is used by the in-app updater."
-            echo
-            gh api -X POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f tag_name="v${VERSION}" --jq .body || true
-          } > release-notes.md
+          # Consumer notes live in the repo, written before tagging, so the
+          # GitHub release and z8l.email/releases are right the first time.
+          # First line is the website headline; keep download boilerplate last.
+          if [ -f "docs/release-notes/v${VERSION}.md" ]; then
+            cp "docs/release-notes/v${VERSION}.md" release-notes.md
+          else
+            {
+              gh api -X POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f tag_name="v${VERSION}" --jq .body || true
+              echo
+              echo "Apple Silicon macOS build."
+              echo "Download the \`arm64\` \`.dmg\`. The \`.zip\` is used by the in-app updater."
+            } > release-notes.md
+          fi
           # A failed earlier attempt can leave a draft on this tag. Drop those before creating one release.
           gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=20" --jq ".[] | select(.tag_name == \"v${VERSION}\" and .draft == true) | .id" | while read -r id; do
             [ -n "$id" ] && gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${id}"

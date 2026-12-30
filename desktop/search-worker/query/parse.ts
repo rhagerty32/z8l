@@ -10,6 +10,8 @@ export type FtsColumn = "subject" | "filename";
 
 export type FtsTerm = {
   text: string;
+  /** Synonym expansions matched as an OR group with the term. Free words only. */
+  alternatives?: string[];
   /** Quoted by the user, or an identifier. Phrases never trigger the semantic stage. */
   phrase: boolean;
   /** The word still being typed: matched as a prefix. */
@@ -31,6 +33,9 @@ export type QueryFilters = {
   unread: boolean | null;
   /** `in:anywhere`: every mailbox, including trash and spam. */
   anywhere: boolean;
+  /** Natural-date bounds on sent_at (ms), from phrases like "last march". */
+  sentAfter: number | null;
+  sentBefore: number | null;
 };
 
 export type ParsedQuery = {
@@ -114,10 +119,91 @@ function uniquePrefix<T extends string>(options: readonly T[], needle: string): 
 }
 
 function emptyFilters(): QueryFilters {
-  return { from: [], to: [], label: [], hasAttachment: false, fileTypes: [], mailbox: [], unread: null, anywhere: false };
+  return {
+    from: [], to: [], label: [], hasAttachment: false, fileTypes: [], mailbox: [],
+    unread: null, anywhere: false, sentAfter: null, sentBefore: null,
+  };
 }
 
-export function parseQuery(query: string): ParsedQuery {
+/** Small domain synonym map: free-text terms expand to an OR group. Phrases/identifiers never expand. */
+export const SYNONYMS: Record<string, string[]> = {
+  invoice: ["bill", "receipt"],
+  bill: ["invoice", "receipt"],
+  receipt: ["invoice", "bill"],
+  meeting: ["call", "sync"],
+  call: ["meeting"],
+  contract: ["agreement"],
+  agreement: ["contract"],
+  flight: ["airline", "boarding"],
+  hotel: ["lodging", "reservation"],
+  salary: ["payroll", "compensation"],
+  refund: ["reimbursement"],
+  reimbursement: ["refund"],
+  password: ["login", "credentials"],
+  resume: ["cv"],
+};
+
+const MONTHS: Record<string, number> = {
+  january: 0, february: 1, march: 2, april: 3, may: 4, june: 5,
+  july: 6, august: 7, september: 8, october: 9, november: 10, december: 11,
+  jan: 0, feb: 1, mar: 2, apr: 3, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11,
+};
+const MONTH_RE = Object.keys(MONTHS).join("|");
+
+/**
+ * Natural-date phrases -> sent_at bounds. Deterministic given `now`.
+ * Handles: last week/month/year, last <month>, in <month> <year>,
+ * before/after <month> <year>, before/after <month> (most recent such month).
+ * Returns the query with the phrase removed.
+ */
+export function extractNaturalDates(
+  query: string,
+  now: number,
+): { query: string; sentAfter: number | null; sentBefore: number | null } {
+  let sentAfter: number | null = null;
+  let sentBefore: number | null = null;
+  let q = ` ${query} `;
+  const day = 86_400_000;
+  const rel = new RegExp(`\\blast (week|month|year)\\b`, "i").exec(q);
+  if (rel) {
+    const span = rel[1]!.toLowerCase() === "week" ? 7 * day : rel[1]!.toLowerCase() === "month" ? 30 * day : 365 * day;
+    sentAfter = now - span;
+    q = q.replace(rel[0], " ");
+  }
+  const monthStart = (year: number, month: number) => new Date(year, month, 1).getTime();
+  const lastMonth = new RegExp(`\\blast (${MONTH_RE})\\b`, "i").exec(q);
+  if (lastMonth) {
+    const month = MONTHS[lastMonth[1]!.toLowerCase()]!;
+    const d = new Date(now);
+    let year = d.getFullYear();
+    if (month >= d.getMonth()) year -= 1;
+    sentAfter = monthStart(year, month);
+    sentBefore = monthStart(year, month + 1);
+    q = q.replace(lastMonth[0], " ");
+  }
+  const inMonth = new RegExp(`\\bin (${MONTH_RE}) (\\d{4})\\b`, "i").exec(q);
+  if (inMonth) {
+    const month = MONTHS[inMonth[1]!.toLowerCase()]!;
+    const year = Number(inMonth[2]);
+    sentAfter = monthStart(year, month);
+    sentBefore = monthStart(year, month + 1);
+    q = q.replace(inMonth[0], " ");
+  }
+  const bound = new RegExp(`\\b(before|after) (${MONTH_RE})(?: (\\d{4}))?\\b`, "i").exec(q);
+  if (bound) {
+    const month = MONTHS[bound[2]!.toLowerCase()]!;
+    const d = new Date(now);
+    let year = bound[3] ? Number(bound[3]) : d.getFullYear();
+    if (!bound[3] && month > d.getMonth()) year -= 1;
+    const start = monthStart(year, month);
+    if (bound[1]!.toLowerCase() === "before") sentBefore = start;
+    else sentAfter = monthStart(year, month + 1);
+    q = q.replace(bound[0], " ");
+  }
+  return { query: q.trim().replace(/\s+/g, " "), sentAfter, sentBefore };
+}
+
+export function parseQuery(query: string, now: number = Date.now()): ParsedQuery {
   const result: ParsedQuery = {
     terms: [],
     excludes: [],
@@ -143,7 +229,10 @@ export function parseQuery(query: string): ParsedQuery {
     result.empty = false;
     return result;
   }
-  let tokens = lexQuery(query);
+  const dated = extractNaturalDates(query, now);
+  result.filters.sentAfter = dated.sentAfter;
+  result.filters.sentBefore = dated.sentBefore;
+  let tokens = lexQuery(dated.query);
   // An empty trailing operator ("from:") is ignored when other tokens remain, like mailMatches.
   const last = tokens[tokens.length - 1];
   if (last && last.op && !last.text && tokens.length > 1) tokens = tokens.slice(0, -1);
@@ -176,7 +265,12 @@ export function parseQuery(query: string): ParsedQuery {
     const identifier = !token.quoted && isIdentifier(value);
     const phrase = token.quoted || identifier;
     const prefix = typing && isLast && (!token.quoted || !token.closed);
-    result.terms.push({ text: value, phrase, prefix, ...(identifier ? { identifier: true } : {}) });
+    const alternatives = !phrase && !prefix ? SYNONYMS[value.toLowerCase()] : undefined;
+    result.terms.push({
+      text: value, phrase, prefix,
+      ...(identifier ? { identifier: true } : {}),
+      ...(alternatives ? { alternatives } : {}),
+    });
     if (phrase) exactOnly = true;
     else free.push(value);
   });
@@ -195,6 +289,8 @@ export function parseQuery(query: string): ParsedQuery {
     f.fileTypes.length === 0 &&
     f.mailbox.length === 0 &&
     f.unread === null &&
+    f.sentAfter === null &&
+    f.sentBefore === null &&
     !f.anywhere &&
     !result.postFilters.pinned &&
     !result.postFilters.snoozed &&

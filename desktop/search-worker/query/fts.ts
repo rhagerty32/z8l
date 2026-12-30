@@ -8,7 +8,10 @@ export function ftsLiteral(text: string): string {
 
 function termExpr(term: FtsTerm): string {
   const body = ftsLiteral(term.text.trim()) + (term.prefix ? "*" : "");
-  return term.column ? `${term.column} : ${body}` : body;
+  const scoped = term.column ? `${term.column} : ${body}` : body;
+  if (!term.alternatives?.length || term.column) return scoped;
+  const alts = term.alternatives.map((alt) => ftsLiteral(alt)).join(" OR ");
+  return `(${scoped} OR ${alts})`;
 }
 
 /** AND of every positive term, or null when there are none. */
@@ -64,6 +67,8 @@ export function filterSql(parsed: ParsedQuery, selfEmails: string[]): SqlPart {
     where.push("d.file_types LIKE ?");
     params.push(`% ${type} %`);
   }
+  if (f.sentAfter !== null) { where.push("d.sent_at >= ?"); params.push(f.sentAfter); }
+  if (f.sentBefore !== null) { where.push("d.sent_at < ?"); params.push(f.sentBefore); }
   if (f.unread === true) where.push("d.label_ids LIKE '% UNREAD %'");
   if (f.unread === false) where.push("d.label_ids NOT LIKE '% UNREAD %'");
   if (!f.anywhere) {
@@ -104,7 +109,9 @@ export function hasDocFilters(parsed: ParsedQuery): boolean {
     f.hasAttachment ||
     f.fileTypes.length > 0 ||
     f.mailbox.length > 0 ||
-    f.unread !== null
+    f.unread !== null ||
+    f.sentAfter !== null ||
+    f.sentBefore !== null
   );
 }
 
@@ -119,6 +126,8 @@ export function onlyDefaultScope(parsed: ParsedQuery): boolean {
     f.fileTypes.length === 0 &&
     f.mailbox.length === 0 &&
     f.unread === null &&
+    f.sentAfter === null &&
+    f.sentBefore === null &&
     parsed.excludes.length === 0
   );
 }
@@ -135,6 +144,8 @@ export type ChunkHit = {
   source: "email" | "attachment";
   filename?: string;
   automated: boolean;
+  fromAddr?: string;
+  labelIds?: string;
 };
 
 type ChunkRow = {
@@ -148,10 +159,12 @@ type ChunkRow = {
   source_type: "email" | "attachment";
   filename: string | null;
   automated: number;
+  from_addr: string;
+  label_ids: string;
 };
 
 const SELECT_COLS =
-  "c.id, c.thread_id, d.conversation_id, c.doc_id, c.sent_at, c.source_type, d.filename, d.automated";
+  "c.id, c.thread_id, d.conversation_id, c.doc_id, c.sent_at, c.source_type, d.filename, d.automated, d.from_addr, d.label_ids";
 
 function toHit(row: ChunkRow): ChunkHit {
   return {
@@ -165,6 +178,8 @@ function toHit(row: ChunkRow): ChunkHit {
     source: row.source_type,
     filename: row.source_type === "attachment" ? row.filename ?? undefined : undefined,
     automated: row.automated === 1,
+    fromAddr: row.from_addr || undefined,
+    labelIds: row.label_ids || undefined,
   };
 }
 

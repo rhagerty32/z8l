@@ -138,3 +138,26 @@ test("OR and brace groups abstain locally instead of matching literally", () => 
   assert.equal(parseQuery("{from:a from:b}").impossible, true);
   assert.equal(parseQuery('"this OR that"').impossible, false);
 });
+
+test("natural dates become sent_at bounds", () => {
+  const now = new Date(2026, 11, 29).getTime(); // Dec 29, 2026 local
+  const lastMarch = parseQuery("invoice last march", now);
+  assert.equal(lastMarch.filters.sentAfter, new Date(2026, 2, 1).getTime());
+  assert.equal(lastMarch.filters.sentBefore, new Date(2026, 3, 1).getTime());
+  assert.deepEqual(lastMarch.terms.map((t) => t.text), ["invoice"]);
+  const lastWeek = parseQuery("invoice last week", now);
+  assert.equal(lastWeek.filters.sentAfter, now - 7 * 86_400_000);
+  const before = parseQuery("contract before april 2026", now);
+  assert.equal(before.filters.sentBefore, new Date(2026, 3, 1).getTime());
+  const inMonth = parseQuery("receipt in june 2025", now);
+  assert.equal(inMonth.filters.sentAfter, new Date(2025, 5, 1).getTime());
+  assert.equal(inMonth.filters.sentBefore, new Date(2025, 6, 1).getTime());
+});
+
+test("synonyms expand free terms only, as an OR group", () => {
+  const parsed = parseQuery("invoice ");
+  assert.deepEqual(parsed.terms[0]?.alternatives, ["bill", "receipt"]);
+  assert.match(buildMatch(parsed.terms) ?? "", /\("invoice" OR "bill" OR "receipt"\)/);
+  const phrase = parseQuery('"invoice" ');
+  assert.equal(phrase.terms[0]?.alternatives, undefined);
+});

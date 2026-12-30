@@ -872,6 +872,17 @@ export function MenuSubmenu({
   const leaveSub = (event: React.PointerEvent) => {
     const trigger = triggerRef.current;
     const menu = menuRef.current;
+    // A text field inside the submenu (the parser-flag "Other" row) keeps it
+    // open while typing, even if the pointer drifts off the menu.
+    const focused = document.activeElement;
+    if (
+      menu &&
+      focused instanceof HTMLElement &&
+      menu.contains(focused) &&
+      (focused.tagName === "INPUT" || focused.tagName === "TEXTAREA" || focused.isContentEditable)
+    ) {
+      return;
+    }
     if (movingWithinSub(event)) {
       clearSubmenuGrace(trigger);
       return;

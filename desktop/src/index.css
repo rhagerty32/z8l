@@ -677,69 +677,59 @@ html.electron .settings-pane {
   opacity: 0.8;
 }
 
-.parser-flag-prompt {
-  position: fixed;
-  z-index: 60;
+.parser-flag-other {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 8px;
-  width: min(268px, calc(100vw - 24px));
-  padding: 10px;
-  border-radius: 12px;
-  background: var(--bg-elev);
-  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
-  box-shadow: var(--shadow-popover);
-  color: var(--text);
-  outline: none;
+  padding: 2px 8px;
+  min-height: 32px;
+  border-radius: 7px;
 }
 
-.parser-flag-prompt-kicker {
-  padding: 0 2px;
-  font-size: var(--type-kicker);
-  font-weight: 640;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: color-mix(in srgb, var(--text-3) 86%, transparent);
-  line-height: 1.2;
+.parser-flag-other:hover .menu-icon,
+.parser-flag-other:focus-within .menu-icon {
+  color: var(--text-2);
 }
 
-.parser-flag-prompt input {
-  height: 30px;
-  width: 100%;
+.parser-flag-other input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
   padding: 0 8px;
   border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 8px;
   background: var(--bg-list);
   color: var(--text);
   font: inherit;
-  font-size: var(--type-caption);
+  font-size: var(--type-body);
+  letter-spacing: -0.015em;
   outline: none;
 }
 
-.parser-flag-prompt input::placeholder {
+.parser-flag-other input::placeholder {
   color: var(--text-3);
 }
 
-.parser-flag-prompt input:hover {
+.parser-flag-other input:hover {
   border-color: color-mix(in srgb, var(--border) 60%, var(--text) 10%);
 }
 
-.parser-flag-prompt input:focus,
-.parser-flag-prompt input:focus-visible {
+.parser-flag-other input:focus,
+.parser-flag-other input:focus-visible {
   border-color: color-mix(in srgb, var(--focus-accent) 46%, var(--border));
 }
 
-.parser-flag-prompt input[aria-invalid="true"] {
+.parser-flag-other input[aria-invalid="true"] {
   border-color: color-mix(in srgb, var(--danger, #c44) 55%, var(--border));
 }
 
-.parser-flag-prompt input:disabled {
+.parser-flag-other input:disabled {
   opacity: 0.55;
 }
 
-.parser-flag-prompt-error {
+.parser-flag-error {
   margin: 0;
-  padding: 0 2px;
+  padding: 2px 8px 2px 32px;
   font-size: var(--type-caption);
   line-height: 1.35;
   color: var(--danger, #c44);

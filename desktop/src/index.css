@@ -36068,9 +36068,9 @@ button.pks-disclosure:focus-visible,
   font-style: italic;
 }
 
-/* Preview: natural width, gives way first. Under 24 px it hides (no lone "…"). */
+/* Preview: zero basis + huge grow, so sender/subject take natural width first and the preview fills only what is left (shrinking to nothing before text truncates). Under 24 px it hides (no lone "…"). */
 .tl-preview {
-  flex: 0 100 auto;
+  flex: 100 1 0;
   min-width: 0;
   container-type: inline-size;
   overflow: hidden;

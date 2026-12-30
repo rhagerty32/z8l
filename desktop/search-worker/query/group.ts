@@ -38,7 +38,12 @@ export function decayedClickWeight(clickedAt: number, now: number): number {
   return Math.pow(0.5, ageDays / 90);
 }
 
+/** A sender the query named ("dakota invoice"): strong but bounded, never a hard filter. */
+export const NAMED_SENDER_MULTIPLIER = 1.5;
+
 export type RankingSignals = {
+  /** from_addr (lowercase) the query appears to name; boosted, not filtered to. */
+  namedSenders?: Set<string>;
   now?: number;
   /** from_addr (lowercase) -> inbound message count. */
   senderInbound?: Map<string, number>;
@@ -89,6 +94,7 @@ export function groupThreads(
       if (from && signals.senderInbound) score *= affinityMultiplier(signals.senderInbound.get(from) ?? 0);
       if (signals.threadClicks) score *= clickMultiplier(signals.threadClicks.get(group.best.threadId) ?? 0);
       if (from && signals.senderClicks) score *= clickMultiplier(signals.senderClicks.get(from) ?? 0) ** 0.5;
+      if (from && signals.namedSenders?.has(from)) score *= NAMED_SENDER_MULTIPLIER;
     }
     hits.push({
       conversationId: group.best.conversationId,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { filterSql } from "./fts.ts";
+import { buildMatch, buildMatchOr, filterSql } from "./fts.ts";
 import { parseQuery } from "./parse.ts";
 
 test("plain FTS search excludes spam and includes trash", () => {
@@ -27,4 +27,18 @@ test("in:spam keeps spam and does not add a spam exclusion", () => {
   assert.match(spam.sql, /d\.mailbox IN/);
   assert.deepEqual(spam.params.slice(0, 1), ["spam"]);
   assert.doesNotMatch(spam.sql, /d\.mailbox <> 'spam'/);
+});
+
+test("stopwords drop from AND match when content terms remain", () => {
+  const match = buildMatch(parseQuery("the invoice from march ").terms)!;
+  assert.doesNotMatch(match, /"the"/);
+  assert.match(match, /"invoice"/);
+  // All-stopword query keeps its terms rather than matching everything.
+  assert.ok(buildMatch(parseQuery("the ").terms));
+});
+
+test("OR fallback match uses content terms only", () => {
+  const match = buildMatchOr(parseQuery("the invoice from march ").terms)!;
+  assert.match(match, /"invoice".*OR "march"/);
+  assert.equal(buildMatchOr(parseQuery("invoice ").terms), null);
 });

@@ -45,3 +45,15 @@ test("signals reorder equal-score threads: recent, known sender, clicked wins", 
   const plain = groupThreads([old, fresh], { limit: 10 });
   assert.equal(plain[0]!.score, plain[1]!.score);
 });
+
+test("named sender boost is bounded and never filters others out", () => {
+  const named = chunk({ id: 1, threadId: "named", conversationId: "cn", fromAddr: "dakota@x.com" });
+  const other = chunk({ id: 2, threadId: "other", conversationId: "co", fromAddr: "stranger@x.com" });
+  const hits = groupThreads([other, named], {
+    limit: 10,
+    signals: { now: NOW, namedSenders: new Set(["dakota@x.com"]) },
+  });
+  assert.equal(hits.length, 2);
+  assert.equal(hits[0]!.gmailThreadId, "named");
+  assert.ok(Math.abs(hits[0]!.score / hits[1]!.score - 1.5) < 1e-9);
+});

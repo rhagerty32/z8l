@@ -14,10 +14,27 @@ function termExpr(term: FtsTerm): string {
   return `(${scoped} OR ${alts})`;
 }
 
-/** AND of every positive term, or null when there are none. */
+/** Function words that carry no retrieval signal; ANDing them kills natural-language queries. */
+export const STOPWORDS = new Set(
+  "the a an and or of to in on for with from at by is are was were be been it its this that these those i you he she we they my your his her our their me him them us as into about over after before when where who whom what which how why not no do does did have has had will would can could should".split(" "),
+);
+
+/** AND of every positive term (stopwords dropped when content terms remain), or null. */
 export function buildMatch(terms: FtsTerm[]): string | null {
-  const parts = terms.filter((term) => /[\p{L}\p{N}]/u.test(term.text)).map(termExpr);
+  const usable = terms.filter((term) => /[\p{L}\p{N}]/u.test(term.text));
+  const content = usable.filter(
+    (term) => term.phrase || term.column || !STOPWORDS.has(term.text.toLowerCase()),
+  );
+  const parts = (content.length ? content : usable).map(termExpr);
   return parts.length ? parts.join(" AND ") : null;
+}
+
+/** OR of content terms: partial-match fallback when AND finds almost nothing. */
+export function buildMatchOr(terms: FtsTerm[]): string | null {
+  const parts = terms
+    .filter((term) => !term.phrase && !term.column && term.text.length >= 3 && !STOPWORDS.has(term.text.toLowerCase()))
+    .map(termExpr);
+  return parts.length >= 2 ? `(${parts.join(" OR ")})` : null;
 }
 
 export type SqlPart = { sql: string; params: SQLInputValue[] };
@@ -218,10 +235,10 @@ const EXACT_MAX_PAGES = 20;
 
 type Ranked = { id: number; r: number };
 
-export function exactChunks(db: DatabaseSync, parsed: ParsedQuery, selfEmails: string[], limit = 200): ChunkHit[] {
+export function exactChunks(db: DatabaseSync, parsed: ParsedQuery, selfEmails: string[], limit = 200, matchOverride?: string | null): ChunkHit[] {
   if (parsed.empty || parsed.impossible) return [];
   const filters = filterSql(parsed, selfEmails);
-  const match = buildMatch(parsed.terms);
+  const match = matchOverride === undefined ? buildMatch(parsed.terms) : matchOverride;
   if (match) {
     try {
       const fullMatch = parsed.excludes.length ? `(${match}) NOT (${parsed.excludes.map((text) => ftsLiteral(text)).join(" OR ")})` : match;

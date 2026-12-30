@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Hit, PostFilters, Stage } from "../protocol.ts";
-import { allowedChunkIds, chunksByIds, exactChunks, hasDocFilters, type ChunkHit } from "./fts.ts";
+import { allowedChunkIds, buildMatchOr, chunksByIds, exactChunks, hasDocFilters, type ChunkHit } from "./fts.ts";
 import { decayedClickWeight, groupThreads, type RankingSignals, type ScoredChunk } from "./group.ts";
 import type { SearchAnswer } from "../protocol.ts";
 import { parseQuery, type ParsedQuery } from "./parse.ts";
@@ -21,7 +21,7 @@ export type RunOptions = {
   emit: (stage: Stage, hits: Hit[], tookMs: number, postFilters?: PostFilters, answer?: SearchAnswer) => void;
 };
 
-export type RunTimings = { parse: number; exact: number; embed: number; scan: number; fuse: number; total: number };
+export type RunTimings = { parse: number; exact: number; embed: number; scan: number; fuse: number; answer: number; total: number };
 
 const FTS_LIMIT = 200;
 const RRF_TAKE = 50;
@@ -142,39 +142,73 @@ export class QueryEngine {
   }
 
   /**
-   * Person resolution: a bare name term that matches a known sender's first or
-   * last name (with other terms present) becomes a from: filter on their
-   * most frequent address. `from:Name` already matches from_name in filterSql.
+   * Person resolution as a soft boost, never a filter. A query term that is a
+   * person-like sender's first or last name AND rare as content marks that
+   * sender for a bounded ranking boost (NAMED_SENDER_MULTIPLIER); the term
+   * stays in the query, so recall can never be destroyed by a wrong guess
+   * ("parking" matching "Parking Services" hijacked whole queries when this
+   * was a hard from: filter). Explicit from:Name stays a hard filter.
+   * Rarity gate: the term must appear in <2% of indexed chunks, so common
+   * words that coincide with names (will, bill, mark, parking) don't boost.
    */
-  private resolvePeople(parsed: ParsedQuery): void {
-    if (parsed.terms.length < 2 || parsed.filters.from.length) return;
-    for (let i = 0; i < parsed.terms.length; i++) {
-      const term = parsed.terms[i]!;
-      // Only a capitalized name resolves to a person. A lowercase word is content, even when it
-      // happens to match a sender's name ("parking" must not become from:"Parking Services").
-      if (term.phrase || term.column || term.text.length < 3 || !/^[A-Z][a-z]+$/.test(term.text)) continue;
-      try {
-        const row = this.db
-          .prepare(
-            `SELECT from_addr, COUNT(*) AS c FROM docs
-             WHERE source_type='email' AND from_addr <> ''
-               AND from_name LIKE '% %'
-               AND lower(from_name) NOT LIKE '%services%' AND lower(from_name) NOT LIKE '%support%'
-               AND lower(from_name) NOT LIKE '%team%' AND lower(from_name) NOT LIKE '%notifications%'
-               AND (lower(from_name) LIKE ? OR lower(from_name) LIKE ?)
-             GROUP BY from_addr ORDER BY c DESC LIMIT 1`,
-          )
-          .get(`${term.text.toLowerCase()} %`, `% ${term.text.toLowerCase()}`) as
-          | { from_addr: string; c: number }
-          | undefined;
-        if (row && Number(row.c) >= 2) {
-          parsed.filters.from.push(row.from_addr.toLowerCase());
-          parsed.terms.splice(i, 1);
-          parsed.freeText = parsed.terms.filter((t) => !t.phrase).map((t) => t.text).join(" ");
-          return;
+  private peopleCache: { generation: number; byName: Map<string, string[]> } | null = null;
+
+  /** First/last name -> sender addresses for person-like senders, built once per index generation. */
+  private peopleByName(): Map<string, string[]> {
+    if (this.peopleCache?.generation === this.generation) return this.peopleCache.byName;
+    const byName = new Map<string, string[]>();
+    try {
+      const rows = this.db
+        .prepare(
+          `SELECT from_name, lower(from_addr) AS f, COUNT(*) AS c FROM docs
+           WHERE source_type='email' AND from_addr <> '' AND from_name LIKE '% %'
+           GROUP BY from_name, f HAVING c >= 2`,
+        )
+        .all() as { from_name: string; f: string; c: number }[];
+      const org = /\b(services|support|team|notifications|inc|llc|corp|company|group|systems|solutions)\b/i;
+      for (const row of rows) {
+        if (org.test(row.from_name)) continue;
+        const parts = row.from_name.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+        for (const part of [parts[0], parts[parts.length - 1]]) {
+          if (!part || part.length < 3) continue;
+          const list = byName.get(part) ?? [];
+          if (!list.includes(row.f) && list.length < 3) list.push(row.f);
+          byName.set(part, list);
         }
-      } catch { return; }
-    }
+      }
+    } catch { /* person boost is optional */ }
+    this.peopleCache = { generation: this.generation, byName };
+    return byName;
+  }
+
+  private namedSenders(parsed: ParsedQuery): Set<string> {
+    const named = new Set<string>();
+    if (parsed.terms.length < 2 || parsed.filters.from.length) return named;
+    const byName = this.peopleByName();
+    if (!byName.size) return named;
+    try {
+      const total = Number(
+        (this.db.prepare("SELECT COUNT(*) AS c FROM chunks").get() as { c: number }).c,
+      );
+      if (!total) return named;
+      for (const term of parsed.terms) {
+        if (term.phrase || term.column || term.text.length < 3) continue;
+        const word = term.text.toLowerCase();
+        const addrs = byName.get(word);
+        if (!addrs) continue;
+        // Rarity gate, checked only for actual name matches: common content
+        // words that coincide with names (will, bill, parking) don't boost.
+        const cap = Math.floor(total * 0.02) + 1;
+        const freq = Number(
+          (this.db
+            .prepare("SELECT COUNT(*) AS c FROM (SELECT 1 FROM chunks_fts WHERE chunks_fts MATCH ? LIMIT ?)")
+            .get(`"${word}"`, cap) as { c: number }).c,
+        );
+        if (freq >= cap) continue;
+        for (const addr of addrs) named.add(addr);
+      }
+    } catch { /* person boost is optional */ }
+    return named;
   }
 
   private allowed(parsed: ParsedQuery): Set<number> {
@@ -222,13 +256,14 @@ export class QueryEngine {
     const stale = options.isStale ?? (() => false);
     const pause = options.yieldToLoop ?? (async () => {});
     const parsed = parseQuery(q);
-    this.resolvePeople(parsed);
+    const named = this.namedSenders(parsed);
     const postFilters: PostFilters | undefined =
       parsed.postFilters.pinned || parsed.postFilters.snoozed || parsed.postFilters.rendererMatch
         ? parsed.postFilters
         : undefined;
     const tParse = performance.now();
     let ftsChunks = exactChunks(this.db, parsed, this.selfEmails, FTS_LIMIT);
+    let ftsOrFallback = false;
     if (ftsChunks.length < 3 && parsed.terms.some((t) => !t.phrase && !t.column)) {
       // Typo tolerance: correct free terms against indexed vocabulary and retry once.
       const vocab = this.vocab();
@@ -248,11 +283,20 @@ export class QueryEngine {
         if (retry.length > ftsChunks.length) ftsChunks = retry;
       }
     }
+    if (ftsChunks.length < 3) {
+      // Natural-language query: AND of every word matches nothing, so fall back to
+      // OR of content terms ranked by BM25. Fusion decides how much it counts.
+      const orMatch = buildMatchOr(parsed.terms);
+      if (orMatch) {
+        const orChunks = exactChunks(this.db, parsed, this.selfEmails, FTS_LIMIT, orMatch);
+        if (orChunks.length > ftsChunks.length) { ftsChunks = orChunks; ftsOrFallback = true; }
+      }
+    }
     const tExact = performance.now();
     const exactScored: ScoredChunk[] = ftsChunks.map((chunk) => ({ ...chunk, matchedBy: "exact" }));
     const exactHits = groupThreads(exactScored, { limit });
     if (stages.includes("exact")) options.emit("exact", exactHits, tExact - t0, postFilters);
-    const timings: RunTimings = { parse: tParse - t0, exact: tExact - tParse, embed: 0, scan: 0, fuse: 0, total: 0 };
+    const timings: RunTimings = { parse: tParse - t0, exact: tExact - tParse, embed: 0, scan: 0, fuse: 0, answer: 0, total: 0 };
     if (!stages.includes("final")) {
       timings.total = performance.now() - t0;
       this.lastTimings = timings;
@@ -263,7 +307,7 @@ export class QueryEngine {
 
     const embedder = this.embedder;
     if (!parsed.semantic || !embedder || this.matrix.size === 0) {
-      const hits = groupThreads(exactScored, { limit, demoteAutomated: true, signals: this.signals() });
+      const hits = groupThreads(exactScored, { limit, demoteAutomated: true, signals: { ...this.signals(), namedSenders: named } });
       timings.total = performance.now() - t0;
       options.emit("final", hits, timings.total, postFilters, this.answerFor(q, hits) ?? undefined);
       this.lastTimings = timings;
@@ -275,7 +319,7 @@ export class QueryEngine {
     try {
       queryVector = await embedder.embedQuery(parsed.freeText);
     } catch {
-      const hits = groupThreads(exactScored, { limit, demoteAutomated: true, signals: this.signals() });
+      const hits = groupThreads(exactScored, { limit, demoteAutomated: true, signals: { ...this.signals(), namedSenders: named } });
       timings.total = performance.now() - t0;
       options.emit("final", hits, timings.total, postFilters, this.answerFor(q, hits) ?? undefined);
       return timings;
@@ -302,7 +346,8 @@ export class QueryEngine {
     const fused = rrf(
       ftsChunks.map((chunk) => chunk.id),
       vecIds,
-      { take: RRF_TAKE },
+      // OR-fallback BM25 is weak evidence next to semantic: downweight it in fusion.
+      { take: RRF_TAKE, wFts: ftsOrFallback ? 0.15 : 1.0 },
     );
     const scored: ScoredChunk[] = [];
     for (const entry of fused) {
@@ -310,11 +355,13 @@ export class QueryEngine {
       if (!chunk) continue;
       scored.push({ ...chunk, score: entry.score, matchedBy: entry.fts && entry.vec ? "both" : entry.vec ? "semantic" : "exact" });
     }
-    const hits = groupThreads(scored, { limit, demoteAutomated: true, signals: this.signals() });
+    const hits = groupThreads(scored, { limit, demoteAutomated: true, signals: { ...this.signals(), namedSenders: named } });
     const tEnd = performance.now();
     timings.fuse = tEnd - tFuse0;
-    timings.total = tEnd - t0;
-    options.emit("final", hits, timings.total, postFilters, this.answerFor(q, hits) ?? undefined);
+    const answer = this.answerFor(q, hits) ?? undefined;
+    timings.answer = performance.now() - tEnd;
+    timings.total = performance.now() - t0;
+    options.emit("final", hits, timings.total, postFilters, answer);
     this.lastTimings = timings;
     return timings;
   }

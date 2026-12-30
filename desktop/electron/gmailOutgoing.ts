@@ -116,7 +116,9 @@ export function buildRfc822(args: Rfc822Args): Buffer {
   if (args.inReplyTo) headers.push(["In-Reply-To", angled(args.inReplyTo)]);
   if (args.references) headers.push(["References", args.references]);
 
-  const html = args.htmlBody?.trim();
+  // Preserve the HTML byte-for-byte (typed leading/trailing blank lines
+  // included); only a whitespace-only body counts as no HTML part.
+  const html = args.htmlBody?.trim() ? args.htmlBody : undefined;
   const altBoundary = `z8l_alt_${randomUUID().replaceAll("-", "")}`;
   const alternative = html ? alternativeParts(args.body, html, altBoundary) : undefined;
 

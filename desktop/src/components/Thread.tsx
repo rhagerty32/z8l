@@ -32,7 +32,7 @@ import { supportTicketInThread } from "../supportTicket";
 import { SupportTicketView } from "./SupportTicketView";
 import { decodeHtmlEntities } from "../htmlEntities.ts";
 import { HtmlPreviewModal, RawHtmlViewer } from "./lazyViews";
-import { editorPlainText } from "../editorSettings";
+import { editorPlainText, outgoingPlainText } from "../editorSettings";
 import { allowReplyFieldFocus } from "../replyFocus";
 import { accountAvatarPerson, conversationTitle, dateSeparator, messageTime, personForEmail, sameClockMinute, snippet, withAccountPhoto } from "../format";
 import { scheduledBubbleLabel } from "../sendFixes";
@@ -2228,7 +2228,7 @@ export function Thread({
     : others;
   const sendForwardNote = (followUp?: ModifiedSendFollowUp) => {
     if (!forwardPanel || !forwardKey || forwardChild) return;
-    const note = editorPlainText(getReplyDraft(forwardKey)).trim();
+    const note = outgoingPlainText(getReplyDraft(forwardKey));
     actions().sendForward({
       parentID: conversation.id,
       sourceIDs: forwardPanel.sourceIDs,

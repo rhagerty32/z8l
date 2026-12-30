@@ -1,6 +1,6 @@
 /** Build Gmail-format quoted thread history for outgoing replies. */
 
-import { editorPlainText } from "./editorSettings.ts";
+import { outgoingPlainText } from "./editorSettings.ts";
 import { htmlToText, looksLikeHtml, splitHtmlQuote, splitPlainQuote } from "./emailPeel.ts";
 import type { Message, Person } from "./types.ts";
 
@@ -222,8 +222,9 @@ function quotePlainLines(text: string): string {
 }
 
 function signedPlain(signed: string): string {
-  if (typeof DOMParser !== "undefined") return editorPlainText(signed);
-  return looksLikeHtml(signed) ? htmlToText(signed).trim() : signed.trim();
+  if (typeof DOMParser !== "undefined") return outgoingPlainText(signed);
+  const text = looksLikeHtml(signed) ? htmlToText(signed) : signed;
+  return text.endsWith("\n") ? text.slice(0, -1) : text;
 }
 
 function plainSignedHtml(signed: string): string {

@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   attachmentsExceedGmailLimit,
+  claimSendOnce,
+  queuedSendRecovery,
   attachmentsFromSendPayload,
   composerHasToRecipient,
   composerSendBlockReason,
@@ -186,7 +188,9 @@ test("queued send undo stays reachable from the toast and the sidebar", () => {
   const sidebar = readFileSync(new URL("./components/Sidebar.tsx", import.meta.url), "utf8");
   const undo = sliceFn(store, "function recordSendUndo(", "function recordScheduleUndo(");
   assert.match(undo, /silent: false/);
-  assert.match(undo, /ttlMs: SEND_UNDO_MS/);
+  // Toast lives for the remaining undo window (counted from the
+  // main-process deadline), never past the point unsend stops working.
+  assert.match(undo, /ttlMs: undoUntil \? Math\.max\(0, undoUntil - Date\.now\(\)\) : SEND_UNDO_MS/);
   assert.match(sidebar, /Unsend/);
   assert.match(sidebar, /unsend\(/);
 });
@@ -223,4 +227,82 @@ test("the thread time slot uses the scheduled failure label", () => {
   const thread = readFileSync(new URL("./components/Thread.tsx", import.meta.url), "utf8");
   assert.match(thread, /scheduledBubbleLabel/);
   assert.match(thread, /scheduledSendForMessage/);
+});
+
+test("claimSendOnce refuses a double-submit until the claim is released", () => {
+  const claims = new Set<string>();
+  assert.equal(claimSendOnce(claims, "forward:d1"), true, "first click claims");
+  assert.equal(claimSendOnce(claims, "forward:d1"), false, "double-click refused");
+  assert.equal(claimSendOnce(claims, "forward:d2"), true, "a different forward is unaffected");
+  claims.delete("forward:d1");
+  assert.equal(claimSendOnce(claims, "forward:d1"), true, "retry after settle works");
+});
+
+test("forward and reviewed sends claim exactly-once before minting ids", () => {
+  const store = readFileSync(new URL("./store.ts", import.meta.url), "utf8");
+  const forward = sliceFn(store, "sendForward(input: {", "scheduleReply(conversationID: string");
+  assert.match(forward, /claimSendOnce\(queueingSends, forwardKey\)/);
+  assert.ok(
+    forward.indexOf("claimSendOnce") < forward.indexOf("crypto.randomUUID()"),
+    "claim must precede id minting or click two gets fresh ids",
+  );
+  assert.match(forward, /endQueueing\(forwardKey\)/);
+  const reviewedNew = sliceFn(store, "sendReviewedNew() {", "reviewSendNow(id: string)");
+  assert.match(reviewedNew, /claimSendOnce\(queueingSends, "review:new"\)/);
+  assert.match(reviewedNew, /claimSendOnce\(queueingSends, key\)/);
+  assert.match(reviewedNew, /publishing\.finally/);
+});
+
+test("boot recovery restores a send that failed while the queue list was in flight", () => {
+  // Settled failed before recovery adopted it: no job existed to restore
+  // the draft or raise the banner, so recovery must do it — from either
+  // the listed state or the terminal result alone.
+  assert.equal(queuedSendRecovery("failed", "failed"), "restore-failed");
+  assert.equal(queuedSendRecovery("sending", "failed"), "restore-failed");
+  assert.equal(queuedSendRecovery("queued", "failed"), "restore-failed");
+  assert.equal(queuedSendRecovery("failed", undefined), "restore-failed");
+  // Sent while listing: skip, never adopt a settled job.
+  assert.equal(queuedSendRecovery("sending", "sent"), "skip");
+  assert.equal(queuedSendRecovery("queued", "sent"), "skip");
+  // Still live (or merely offline): adopt so undo/failure handling returns.
+  assert.equal(queuedSendRecovery("queued", undefined), "adopt");
+  assert.equal(queuedSendRecovery("sending", undefined), "adopt");
+  assert.equal(queuedSendRecovery("sending", "offline"), "adopt");
+  // The store wires the decision to draft restore + banner + ack.
+  const store = readFileSync(new URL("./store.ts", import.meta.url), "utf8");
+  const recover = sliceFn(store, "async function recoverQueuedSends(", "function recordSendUndo(");
+  assert.match(recover, /queuedSendRecovery\(record\.state, terminalSendResults\.get\(record\.id\)\?\.status\)/);
+  assert.match(recover, /recovery === "restore-failed"[\s\S]*failedSendCount \+= 1[\s\S]*restoreDraftFromPayload\(record\.payload\)[\s\S]*ackFailedSend/);
+  assert.doesNotMatch(recover, /if \(terminalSendResults\.has\(record\.id\)\) continue/);
+});
+
+test("failed and ambiguous restores raise the persistent sidebar notice", () => {
+  const store = readFileSync(new URL("./store.ts", import.meta.url), "utf8");
+  const result = sliceFn(store, "function handleSendResult(", "function restoreDraftFromPayload(");
+  assert.match(result, /event\.status === "failed"[\s\S]*failedSendCount \+= 1/);
+  const recover = sliceFn(store, "async function recoverQueuedSends(", "function recordSendUndo(");
+  assert.match(recover, /failedSendCount \+= 1/);
+  const sidebar = readFileSync(new URL("./components/Sidebar.tsx", import.meta.url), "utf8");
+  assert.match(sidebar, /View draft/);
+  assert.match(sidebar, /dismissFailedSends/);
+  // Send now must not silently clear the notice.
+  const flush = sliceFn(store, "flushSendQueue() {", "dismissFailedSends() {");
+  assert.doesNotMatch(flush, /failedSendCount = 0/);
+  // One surface only: no toast repeating the banner copy over it
+  // (the offline toast in handleSendResult is a different event).
+  assert.doesNotMatch(store, /may have gone through — check Sent/);
+  assert.doesNotMatch(store, /may have sent before the app closed/);
+  assert.doesNotMatch(recover, /pushActionToast/);
+});
+
+test("sendMail settles on Gmail accept; ingest runs in the background", () => {
+  const worker = readFileSync(new URL("../electron/syncWorker.ts", import.meta.url), "utf8");
+  const sendMail = sliceFn(worker, "async sendMail(payload: SendMailPayload)", "private async finishSentIngest(");
+  assert.doesNotMatch(sendMail, /await this\.ingestSentThread/);
+  assert.doesNotMatch(sendMail, /await this\.discardSentDraft/);
+  assert.match(sendMail, /void this\.finishSentIngest\(/);
+  assert.match(sendMail, /transport\.settled/);
+  const finish = sliceFn(worker, "private async finishSentIngest(", "queueSend(payload: SendMailPayload");
+  assert.match(finish, /await this\.ingestSentThread/);
+  assert.match(finish, /accountGen/);
 });

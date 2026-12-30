@@ -138,3 +138,49 @@ test("OR and brace groups abstain locally instead of matching literally", () => 
   assert.equal(parseQuery("{from:a from:b}").impossible, true);
   assert.equal(parseQuery('"this OR that"').impossible, false);
 });
+
+test("natural dates become sent_at bounds", () => {
+  const now = new Date(2026, 11, 29).getTime(); // Dec 29, 2026 local
+  const lastMarch = parseQuery("invoice last march", now);
+  assert.equal(lastMarch.filters.sentAfter, new Date(2026, 2, 1).getTime());
+  assert.equal(lastMarch.filters.sentBefore, new Date(2026, 3, 1).getTime());
+  assert.deepEqual(lastMarch.terms.map((t) => t.text), ["invoice"]);
+  const lastWeek = parseQuery("invoice last week", now);
+  assert.equal(lastWeek.filters.sentAfter, now - 7 * 86_400_000);
+  const before = parseQuery("contract before april 2026", now);
+  assert.equal(before.filters.sentBefore, new Date(2026, 3, 1).getTime());
+  const inMonth = parseQuery("receipt in june 2025", now);
+  assert.equal(inMonth.filters.sentAfter, new Date(2025, 5, 1).getTime());
+  assert.equal(inMonth.filters.sentBefore, new Date(2025, 6, 1).getTime());
+});
+
+test("natural dates never destroy quoted phrases or operator values", () => {
+  const now = new Date(2026, 11, 29).getTime();
+  const phrase = parseQuery('"last march" invoice ', now);
+  assert.equal(phrase.filters.sentAfter, null);
+  assert.equal(phrase.filters.sentBefore, null);
+  assert.deepEqual(phrase.terms.map((t) => t.text), ["last march", "invoice"]);
+  assert.equal(phrase.terms[0]?.phrase, true);
+  const subject = parseQuery('subject:"last week" ', now);
+  assert.equal(subject.filters.sentAfter, null);
+  assert.deepEqual(subject.terms.map((t) => t.text), ["last week"]);
+  assert.equal(subject.terms[0]?.column, "subject");
+  const label = parseQuery("label:last invoice ", now);
+  assert.equal(label.filters.sentAfter, null);
+  assert.deepEqual(label.filters.label, ["last"]);
+  const negated = parseQuery('-"in march 2025" invoice ', now);
+  assert.equal(negated.filters.sentAfter, null);
+  assert.deepEqual(negated.excludes, ["in march 2025"]);
+  // Free-text dates still extract alongside a protected phrase.
+  const mixed = parseQuery('"last march" invoice last week', now);
+  assert.equal(mixed.filters.sentAfter, now - 7 * 86_400_000);
+  assert.deepEqual(mixed.terms.map((t) => t.text), ["last march", "invoice"]);
+});
+
+test("synonyms expand free terms only, as an OR group", () => {
+  const parsed = parseQuery("invoice ");
+  assert.deepEqual(parsed.terms[0]?.alternatives, ["bill", "receipt"]);
+  assert.match(buildMatch(parsed.terms) ?? "", /\("invoice" OR "bill" OR "receipt"\)/);
+  const phrase = parseQuery('"invoice" ');
+  assert.equal(phrase.terms[0]?.alternatives, undefined);
+});

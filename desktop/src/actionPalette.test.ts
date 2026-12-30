@@ -107,7 +107,7 @@ test("CSS fallbacks match the computed default palette", () => {
 test("no primary button paints itself from raw --accent or the old clay", () => {
   const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
   assert.ok(!css.includes("--clay"));
-  for (const selector of [".settings-accounts .primary-chip {", ".reading-empty .primary-chip {", ".grok-bot-actions .primary-chip,", ".plugin-key-sync button.primary-chip {"]) {
+  for (const selector of [".settings-accounts .primary-chip {", ".reading-empty .primary-chip {", ".grok-bot-actions .primary-chip,", ".pks-primary {"]) {
     const at = css.indexOf(selector);
     assert.ok(at >= 0, selector);
     const block = css.slice(at, css.indexOf("}", at));

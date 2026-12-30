@@ -9,6 +9,7 @@ import {
   protectThreadBodies,
   rememberThreadBody,
   THREAD_BODY_CACHE_MAX,
+  THREAD_BODY_CACHE_MAX_CHARS,
   threadBodyCached,
   threadBodyReady,
 } from "./threadBodyCache.ts";
@@ -103,4 +104,25 @@ test("newest-inbox warming does not evict currently visible viewport threads", (
   assert.equal(threadBodyCached("view-b"), true);
   assert.equal(threadBodyCached("view-c"), true);
   assert.equal(threadBodyCached("new-0"), false);
+});
+
+test("the chars bound evicts oldest huge threads well before the count bound", () => {
+  const huge = "x".repeat(Math.floor(THREAD_BODY_CACHE_MAX_CHARS / 2) + 1);
+  rememberThreadBody("huge-a", [{ ...message("a"), htmlBody: huge }]);
+  rememberThreadBody("huge-b", [{ ...message("b"), htmlBody: huge }]);
+  rememberThreadBody("small", [message("s")]);
+  assert.equal(threadBodyCached("huge-a"), false);
+  assert.equal(threadBodyCached("huge-b"), true);
+  assert.equal(threadBodyCached("small"), true);
+});
+
+test("protected threads survive the chars bound; a lone huge thread is kept", () => {
+  const huge = "x".repeat(THREAD_BODY_CACHE_MAX_CHARS + 1);
+  rememberThreadBody("visible", [{ ...message("v"), htmlBody: huge }]);
+  protectThreadBodies(["visible"]);
+  rememberThreadBody("other", [message("o")]);
+  assert.equal(threadBodyCached("visible"), true);
+  clearThreadBodies();
+  rememberThreadBody("lone", [{ ...message("l"), htmlBody: huge }]);
+  assert.equal(threadBodyCached("lone"), true);
 });

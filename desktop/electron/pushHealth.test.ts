@@ -70,3 +70,24 @@ test("a drop that lasts past the grace period becomes visible until reconnect", 
   monitor.note("connected");
   assert.equal(monitor.snapshot().visible, false);
 });
+
+test("unchanged notes do not re-broadcast to renderers", () => {
+  let now = 1_000;
+  const seen: string[] = [];
+  const monitor = createPushHealthMonitor({
+    now: () => now,
+    graceMs: 8_000,
+    setTimer: () => 0,
+    clearTimer: () => undefined,
+    onChange: (snap) => seen.push(`${snap.state}:${snap.visible}`),
+  });
+  // The 2s health tick notes "connected" forever; only the first may emit.
+  for (let i = 0; i < 30; i++) { now += 2_000; monitor.note("connected"); }
+  assert.deepEqual(seen, ["connected:false"]);
+  monitor.note("reconnecting");
+  monitor.note("reconnecting");
+  assert.deepEqual(seen, ["connected:false", "reconnecting:false"]);
+  monitor.note("connected");
+  monitor.note("connected");
+  assert.deepEqual(seen, ["connected:false", "reconnecting:false", "connected:false"]);
+});

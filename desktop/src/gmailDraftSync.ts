@@ -8,7 +8,7 @@ import { forgetComposeDraft, noteComposeGmailDraft, listComposeDrafts } from "./
 import { desktopAPI, type SendMailAttachment } from "./desktopApi";
 import { configuredSignatureTexts } from "./draftSignatures";
 import { composeBodyShouldSync, gmailPayloadHasUserBody, isBlankGmailDraftError, replyBodyShouldSync } from "./draftUserContent";
-import { editorPlainText, emailHtmlFromEditor } from "./editorSettings";
+import { emailHtmlFromEditor, outgoingPlainText } from "./editorSettings";
 import {
   bumpGmailDraftEpoch,
   forgetGmailDraftLink,
@@ -369,7 +369,7 @@ async function pushReply(key: string, token: number) {
     cc,
     bcc,
     subject: conversation.subject,
-    text: editorPlainText(html),
+    text: outgoingPlainText(html),
     html: emailHtmlFromEditor(html) || undefined,
     inReplyTo: threading.inReplyTo,
     references: threading.references,
@@ -434,7 +434,7 @@ async function saveComposeBody(key: string, token: number, compose: ComposeDraft
     cc,
     bcc,
     subject: compose.subject.trim(),
-    text: editorPlainText(html),
+    text: outgoingPlainText(html),
     html: emailHtmlFromEditor(html) || undefined,
     attachments: outgoing(files),
     fingerprint,

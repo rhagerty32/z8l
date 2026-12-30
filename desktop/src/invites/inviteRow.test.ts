@@ -40,15 +40,18 @@ const { createElement } = await import("react");
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { ThreadRowBody } = await load<{ ThreadRowBody: (p: Record<string, unknown>) => unknown }>("../components/ThreadRowBody.tsx");
 const settings = await load<typeof import("../threadListSettings.ts")>("../threadListSettings.ts");
+const rowLayout = await load<typeof import("../threadRowLayout.ts")>("../threadRowLayout.ts");
 const access = await load<typeof import("./inviteAccess.ts")>("./inviteAccess.ts");
 
 const START = Date.now() + 2 * 86_400_000;
 const invite = (patch = {}) => ({ uid: "u1", title: "Fees & Revenue Share · follow-up", provider: "meet", startMs: START, endMs: START + 45 * 60_000, state: "request", ...patch });
 
 function row(tl: unknown, inv: unknown, wide = false): string {
+  const layout = rowLayout.layoutFromThreadList(settings.sanitizeThreadList(tl));
   return renderToStaticMarkup(
     createElement(ThreadRowBody as never, {
       tl,
+      layout,
       wide,
       sender: "Carly Ruiz",
       subject: "Fees & Revenue Share · follow-up",
@@ -69,7 +72,7 @@ test("row: the invite time line replaces the preview text; the pill sits with th
   assert.doesNotMatch(html, /following up on last week/);
   assert.match(html, /class="inv-rw is-meet"/);
   assert.match(html, /meet\.svg/);
-  assert.match(html, /class="tl-counts conv-glyphs"[^]*inv-pill is-rsvp is-meet[^]*RSVP\?/);
+  assert.match(html, /class="tl-labels-item"[^]*inv-pill is-rsvp is-meet[^]*RSVP\?/);
   assert.match(html, /aria-label="Google Meet invite, [^"]*reply needed"/);
 });
 
@@ -111,7 +114,7 @@ test("row: previews off moves the time line next to the pill", () => {
   const tl = { ...settings.THREAD_LIST_PRESETS.compact, preview: 0 };
   const html = row(tl, invite());
   assert.doesNotMatch(html, /tl-preview is-invite/);
-  assert.match(html, /class="tl-counts conv-glyphs"><span class="inv-rw/);
+  assert.match(html, /class="tl-labels-item"><span class="inv-rw/);
 });
 
 test("row: known conflicts turn the pill red", () => {

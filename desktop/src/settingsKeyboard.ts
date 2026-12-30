@@ -62,6 +62,26 @@ export function subscribeSettingsNav(listener: () => void) {
   };
 }
 
+/**
+ * Which highlight a settings nav row shows. The open section (active) and
+ * the keyboard/hover cursor (selected) used to fill at the same weight, so
+ * Labs open with the cursor resting on General showed two highlighted rows.
+ * Only one row fills: the cursor when it sits on a section, otherwise the
+ * open section. `aria-current` still marks the open section either way.
+ */
+export function settingsNavRowHighlight(
+  sectionId: string,
+  activeId: string,
+  selectedKey: string | null | undefined,
+): "active" | "selected" | "both" | null {
+  const active = sectionId === activeId;
+  const selected = selectedKey === sectionId;
+  if (active && selected) return "both";
+  if (selected) return "selected";
+  if (active && (selectedKey == null || selectedKey === "close" || selectedKey === "filter")) return "active";
+  return null;
+}
+
 export type SettingsEscapeAction = "ignore" | "clear-query" | "back-to-filter" | "close";
 
 /** ⎋ backs out one level: a nested editor, the open section, a filter query, then the modal. */
@@ -91,14 +111,14 @@ export type SettingsFindSection =
   | "stats"
   | "theme"
   | "shortcuts"
-  | "labels"
   | "filters"
   | "integrations"
   | "review"
   | "sidebar"
   | "threadlist"
   | "reading"
-  | "devices";
+  | "devices"
+  | "labs";
 
 export type SettingsFind = {
   section: SettingsFindSection;
@@ -119,7 +139,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "general", label: "Updates", keywords: "version build check github release" },
   { section: "compose", label: "Send shortcut", keywords: "modified send shift enter send archive unread todo mute pin done next review" },
   { section: "compose", label: "@ mentions", keywords: "mention cc remove deleted name" },
-  { section: "compose", label: "On-device AI", keywords: "ai apple intelligence summaries drafted replies draft on-device auto-fill autofill suggestions ghost tab dictation speech parakeet model download delete engine enhanced" },
+  { section: "labs", label: "On-device AI", keywords: "ai apple intelligence summaries drafted replies draft on-device auto-fill autofill suggestions ghost tab dictation speech parakeet model download delete engine enhanced" },
   { section: "compose", label: "Signature", keywords: "sign-off signoff template html" },
   { section: "compose", label: "Slash commands", keywords: "slash snippets built-in commands quote" },
   { section: "compose", label: "Built-in commands", keywords: "slash quote" },
@@ -128,25 +148,20 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "theme", label: "Color theme", keywords: "preset custom tokens gradient hue" },
   { section: "theme", label: "Layout", keywords: "horizontal vertical single pane breakpoint" },
   { section: "theme", label: "Composer glass", keywords: "opacity blur transparent sheet" },
-  { section: "theme", label: "Composer during preview", keywords: "attachment preview modal composer visible draft" },
+  { section: "labs", label: "Composer during preview", keywords: "attachment preview modal composer visible draft keep in view" },
   { section: "theme", label: "App icon", keywords: "dock light dark clear" },
   { section: "theme", label: "Window traffic lights", keywords: "close minimize zoom" },
   { section: "threadlist", label: "Inbox sort", keywords: "z8l gmail tabs primary social promotions updates forums behavior" },
   { section: "threadlist", label: "Double-click a thread", keywords: "rename archive unread pop out double click behavior" },
   { section: "threadlist", label: "Middle-click a thread", keywords: "middle click wheel aux read unread archive trash delete todo to do remind pin mute spam pop rename behavior" },
-  { section: "threadlist", label: "Hover actions", keywords: "gutter buttons archive read top bottom point hover behavior" },
-  { section: "threadlist", label: "Layout", keywords: "thread list preset classic subject first compact conversation custom rows appearance" },
-  { section: "threadlist", label: "Row", keywords: "top line sender subject preview time right edge after sender appearance" },
-  { section: "threadlist", label: "Details", keywords: "density unread dot bold background avatars initials attachment reply count read appearance" },
+  { section: "threadlist", label: "Customize thread appearance", keywords: "hover actions gutter buttons archive read layout row top middle bottom hidden sender subject preview time preset classic subject first compact conversation custom density unread dot bold background avatars attachment reply count appearance editor drag" },
   { section: "reading", label: "Sender icons", keywords: "avatar photo pfp site icon face circle fill profile pictures" },
   { section: "reading", label: "Collapse repeated messages", keywords: "long runs collapse same sender digest auto" },
   { section: "reading", label: "Width", keywords: "comfortable wide full column composer max width" },
   { section: "reading", label: "Collapse long messages after", keywords: "message preview length collapse long message" },
-  { section: "reading", label: "Your team", keywords: "team members teammates domain work email alignment right side" },
   { section: "shortcuts", label: "What Copy writes", keywords: "copy thread link clipboard target" },
   { section: "sidebar", label: "Fold hidden categories into Inbox", keywords: "unified inbox fold hidden category categories primary promotions updates social forums" },
   { section: "sidebar", label: "Separate Sent folder", keywords: "legacy sent mailbox folder mailboxes sidebar show hide" },
-  { section: "labels", label: "Your labels", keywords: "tags color hotkey sidebar show hide" },
   { section: "filters", label: "Filters & forwarding", keywords: "filters forwarding rules auto-forward archive spam" },
   { section: "filters", label: "Verified forwarding addresses", keywords: "forwarding verify gmail settings" },
   { section: "filters", label: "New filter", keywords: "filters rules archive spam auto-forward" },
@@ -169,9 +184,29 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "accounts", label: "Downloads", keywords: "download folder attachments save" },
   { section: "accounts", label: "Import/export settings", keywords: "import export reset default transfer backup z8l file preferences settings" },
   { section: "integrations", label: "GoHighLevel", keywords: "integrations gohighlevel ghl highlevel crm contacts private integration token location" },
-  { section: "integrations", label: "Sync plugin keys", keywords: "plugin keys sync recovery pairing qr iphone encryption e2ee ciphertext" },
+  { section: "labs", label: "Sync plugin keys", keywords: "plugin keys sync recovery pairing qr iphone encryption e2ee ciphertext" },
   { section: "devices", label: "Paired devices", keywords: "phone sync pair pairing qr iphone mobile transfer wifi lan unpair add a phone" },
+  { section: "labs", label: "Larger search model", keywords: "labs experimental larger search model semantic bge download reindex" },
 ];
+
+/** Labs subpages. Each experiment gets its own page inside Settings › Labs. */
+export type LabsPage = "ai" | "search" | "keys" | "composer";
+
+/** The Labs page a settings target lives on, so search drills straight into it. */
+export function labsPageForTarget(id: string | null | undefined): LabsPage | null {
+  switch (id) {
+    case "on-device-ai":
+      return "ai";
+    case "larger-search-model":
+      return "search";
+    case "sync-plugin-keys":
+      return "keys";
+    case "composer-during-preview":
+      return "composer";
+    default:
+      return null;
+  }
+}
 
 export function settingsFindId(label: string): string {
   return label
@@ -199,7 +234,6 @@ export function settingsFindsMatching(query: string): SettingsFind[] {
 /** Old target ids that still open the row they were renamed away from. */
 const SETTINGS_TARGET_ALIASES: Record<string, string> = {
   slash: "slash-commands",
-  team: "your-team",
   settings: "import-export-settings",
 };
 

@@ -32,7 +32,7 @@ import { supportTicketInThread } from "../supportTicket";
 import { SupportTicketView } from "./SupportTicketView";
 import { decodeHtmlEntities } from "../htmlEntities.ts";
 import { HtmlPreviewModal, RawHtmlViewer } from "./lazyViews";
-import { editorPlainText } from "../editorSettings";
+import { editorPlainText, outgoingPlainText } from "../editorSettings";
 import { allowReplyFieldFocus } from "../replyFocus";
 import { accountAvatarPerson, conversationTitle, dateSeparator, messageTime, personForEmail, sameClockMinute, snippet, withAccountPhoto } from "../format";
 import { scheduledBubbleLabel } from "../sendFixes";
@@ -51,6 +51,7 @@ import { richPreviewBodyCap } from "../htmlFrameSize";
 import { reportTyping, typerLabel, useThreadTypers } from "../typingStore";
 import { sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
+import { replyPlaceholderText } from "../replyPlaceholder";
 import { ArrowLeft, Check, ChevronUp, Copy, FileCode, Forward, Hash, Quote, Reply, ReplyAll } from "lucide-react";
 import { mailboxBackLabel } from "../inboxSort";
 import { headerMenuPoint, registerHeaderConversationMenu, THREAD_COMMAND, type ThreadCommand } from "../conversationActions";
@@ -2093,6 +2094,7 @@ export function Thread({
     setDraftError(null);
     try {
       const html = await generateReply(state, conversation, messages, getReplyDraft(conversation.id));
+      void desktopAPI()?.nerdCounter?.("ai_draft_inserted").catch(() => undefined);
       actions().setThreadDraft(conversation.id, html);
       setDismissed(true);
     } catch (error) {
@@ -2228,7 +2230,7 @@ export function Thread({
     : others;
   const sendForwardNote = (followUp?: ModifiedSendFollowUp) => {
     if (!forwardPanel || !forwardKey || forwardChild) return;
-    const note = editorPlainText(getReplyDraft(forwardKey)).trim();
+    const note = outgoingPlainText(getReplyDraft(forwardKey));
     actions().sendForward({
       parentID: conversation.id,
       sourceIDs: forwardPanel.sourceIDs,
@@ -2619,6 +2621,7 @@ export function Thread({
         suggestionPending={!noReplyThread && !forwardPanel && showsSuggestion && suggesting}
         onAcceptSuggestion={() => {
           if (!suggestedHTML) return;
+          void desktopAPI()?.nerdCounter?.("ai_draft_inserted").catch(() => undefined);
           actions().setThreadDraft(conversation.id, suggestedHTML);
           setDismissed(true);
         }}
@@ -4985,9 +4988,7 @@ function senderPerson(state: ThreadPaneState): Person | null {
 }
 
 function replyPlaceholder(others: Person[]): string {
-  if (others.length === 0) return "Reply…";
-  if (others.length === 1) return `Reply to ${others[0].name}…`;
-  return `Reply to ${others[0].name} and ${others.length - 1} other${others.length === 2 ? "" : "s"}…`;
+  return replyPlaceholderText(others);
 }
 
 export type RawSection = "headers" | "plain" | "mime" | "html";

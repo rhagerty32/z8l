@@ -7,8 +7,10 @@ import {
   settingsFindId,
   settingsFindUnfold,
   settingsFindsMatching,
+  settingsNavRowHighlight,
   settingsQueryMatches,
   getSettingsTarget,
+  labsPageForTarget,
 } from "./settingsKeyboard.ts";
 
 test("escape backs out of a section, then a filter, then closes", () => {
@@ -39,8 +41,8 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsFindsMatching("unified inbox")[0]?.label, "Fold hidden categories into Inbox");
   assert.equal(settingsFindsMatching("unified inbox")[0]?.section, "sidebar");
   assert.equal(settingsFindsMatching("quiet")[0]?.label, "Quiet hours");
-  assert.equal(settingsFindsMatching("teammates")[0]?.section, "reading");
-  assert.equal(settingsFindsMatching("apple intelligence")[0]?.section, "compose");
+  assert.equal(settingsFindsMatching("teammates").length, 0);
+  assert.equal(settingsFindsMatching("apple intelligence")[0]?.section, "labs");
   assert.equal(settingsFindsMatching("otp")[0]?.label, "Sign-in codes");
   assert.equal(settingsFindsMatching("attachment preview")[0]?.label, "Composer during preview");
   assert.equal(settingsFindsMatching("downloads")[0]?.section, "accounts");
@@ -50,7 +52,7 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsFindsMatching("github")[0]?.section, "general");
   assert.equal(settingsFindsMatching("updates")[0]?.label, "Updates");
   assert.equal(settingsFindsMatching("updates")[0]?.section, "general");
-  assert.equal(settingsFindsMatching("auto-fill")[0]?.section, "compose");
+  assert.equal(settingsFindsMatching("auto-fill")[0]?.section, "labs");
   assert.equal(settingsFindsMatching("auto-fill")[0]?.label, "On-device AI");
   assert.equal(settingsFindsMatching("dark mode")[0]?.label, "Color mode");
   assert.equal(settingsFindsMatching("signature")[0]?.section, "compose");
@@ -58,8 +60,15 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsFindsMatching("short")[0]?.section, "compose");
   assert.equal(settingsFindsMatching("integrations").length > 0, true);
   assert.equal(settingsFindsMatching("recovery")[0]?.label, "Sync plugin keys");
-  assert.equal(settingsFindsMatching("recovery")[0]?.section, "integrations");
+  assert.equal(settingsFindsMatching("recovery")[0]?.section, "labs");
   assert.equal(settingsFindsMatching("forwarding")[0]?.section, "filters");
+  // Labs search targets drill into their own page inside Labs.
+  assert.equal(labsPageForTarget("on-device-ai"), "ai");
+  assert.equal(labsPageForTarget("larger-search-model"), "search");
+  assert.equal(labsPageForTarget("sync-plugin-keys"), "keys");
+  assert.equal(labsPageForTarget("composer-during-preview"), "composer");
+  assert.equal(labsPageForTarget("notifications"), null);
+  assert.equal(labsPageForTarget(null), null);
   assert.equal(settingsFindsMatching("auto-forward")[0]?.section, "filters");
 });
 
@@ -68,8 +77,7 @@ test("a settings target id opens that row, and an old id follows the rename", ()
   assert.equal(resolveSettingsTarget("quiet-hours")?.section, "review");
   assert.equal(resolveSettingsTarget("slash")?.label, "Slash commands");
   assert.equal(resolveSettingsTarget("slash")?.section, "compose");
-  assert.equal(resolveSettingsTarget("team")?.label, "Your team");
-  assert.equal(resolveSettingsTarget("team")?.section, "reading");
+  assert.equal(resolveSettingsTarget("team"), null);
   assert.equal(resolveSettingsTarget("settings")?.label, "Import/export settings");
   assert.equal(resolveSettingsTarget("settings")?.section, "accounts");
   assert.equal(resolveSettingsTarget("no-such-row"), null);
@@ -79,4 +87,16 @@ test("a settings target id opens that row, and an old id follows the rename", ()
   assert.equal(getSettingsTarget(), "slash-commands");
   requestSettingsTarget(null);
   assert.equal(getSettingsTarget(), null);
+});
+
+test("settings nav fills one row: cursor wins over the open section", () => {
+  // Labs open, cursor resting on General: only General fills (the old
+  // double-highlight showed both at the same weight).
+  assert.equal(settingsNavRowHighlight("labs", "labs", "general"), null);
+  assert.equal(settingsNavRowHighlight("general", "labs", "general"), "selected");
+  // Cursor on the open section, or no section cursor: the open section fills.
+  assert.equal(settingsNavRowHighlight("labs", "labs", "labs"), "both");
+  assert.equal(settingsNavRowHighlight("labs", "labs", null), "active");
+  assert.equal(settingsNavRowHighlight("labs", "labs", "close"), "active");
+  assert.equal(settingsNavRowHighlight("general", "labs", null), null);
 });

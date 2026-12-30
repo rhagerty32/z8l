@@ -176,14 +176,15 @@ test("reveal: hover only, hidden on the j/k focused row while the keyboard is th
   assert.doesNotMatch(read("components/RowQuickActions.tsx"), /is-quick-cooldown/);
 });
 
-test("settings: hover actions and double-click sit on Threads", () => {
+test("settings: thread list page keeps sort, clicks and Customize", () => {
   const general = read("components/SettingsGeneral.tsx");
   const threads = read("components/SettingsThreadList.tsx");
   assert.equal(general.includes("SettingsRowQuick"), false);
   assert.equal(general.includes("Double-click a thread"), false);
-  const title = threads.indexOf(">Threads<");
-  assert.ok(threads.indexOf("Double-click a thread") > title);
+  assert.ok(threads.indexOf("Inbox sort") < threads.indexOf("Double-click a thread"));
   assert.ok(threads.indexOf("Middle-click a thread") > threads.indexOf("Double-click a thread"));
-  assert.ok(threads.indexOf("<SettingsRowQuick") > threads.indexOf("Middle-click a thread"));
-  assert.match(read("components/SettingsRowQuick.tsx"), /Hover actions/);
+  assert.ok(threads.indexOf("Customize thread appearance") > threads.indexOf("Middle-click a thread"));
+  assert.equal(threads.includes("SettingsRowQuick"), false);
+  assert.match(read("components/ThreadRowEditor.tsx"), /Hover actions/);
+  assert.match(read("components/ThreadRowEditor.tsx"), /Density/);
 });

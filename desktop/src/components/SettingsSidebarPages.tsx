@@ -78,10 +78,7 @@ export function SettingsSidebarPages({ state }: { state: AppState }) {
         <div>
           <h2>Sidebar</h2>
           <p>
-            Show/hide pages. Drag in the sidebar to reorder.{" "}
-            <button type="button" className="settings-cross-link" onClick={() => actions().selectSettingsSection("labels")}>
-              Label colors and hotkeys live in Labels →
-            </button>
+Show/hide pages. Drag in the sidebar to reorder. Label colors and hotkeys live on each label's right-click menu.
           </p>
         </div>
         {customized ? (

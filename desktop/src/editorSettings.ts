@@ -169,8 +169,10 @@ export function preserveEditorBreaks(html: string): string {
  * Paragraphs become divs, the shape Gmail's composer uses for each line.
  */
 export function emailHtmlFromEditor(html: string): string {
-  const source = preserveEditorBreaks(html).trim();
-  if (!source) return "";
+  // No trim: leading/trailing blank lines and spaces are typed content and
+  // must arrive as typed. Emptiness is judged on a trimmed copy only.
+  const source = preserveEditorBreaks(html);
+  if (!source.trim()) return "";
   const doc = new DOMParser().parseFromString(source, "text/html");
   for (const paragraph of [...doc.body.querySelectorAll("p")]) {
     const div = doc.createElement("div");
@@ -180,9 +182,15 @@ export function emailHtmlFromEditor(html: string): string {
     paragraph.replaceWith(div);
   }
   settleMentionLinks(doc.body);
-  const inner = doc.body.innerHTML.trim();
-  if (!inner) return "";
-  return `<div dir="ltr">${inner}</div>`;
+  const inner = doc.body.innerHTML;
+  if (!inner.trim()) return "";
+  // Tabs, indentation, runs of spaces, and trailing spaces collapse in
+  // ordinary HTML rendering. The composer shows them (pre-wrap), so the
+  // sent HTML asks for the same — but only when the body needs it, so
+  // ordinary mail keeps the plain Gmail-shaped wrapper.
+  const needsPreWrap = /\t| {2,}|^ | $/m.test(doc.body.textContent ?? "");
+  const style = needsPreWrap ? ' style="white-space:pre-wrap"' : "";
+  return `<div dir="ltr"${style}>${inner}</div>`;
 }
 
 export function editorPlainText(html: string) {
@@ -195,8 +203,25 @@ export function editorPlainText(html: string) {
   return text;
 }
 
+/**
+ * The text/plain body for an outgoing message: what was typed is what
+ * arrives. Unlike editorPlainText (previews, search, emptiness checks) this
+ * never trims — leading/trailing blank lines, trailing spaces, and tabs
+ * survive — and it keeps the structure plain text would otherwise lose:
+ * list markers, quote prefixes, and link URLs. Exactly one structural
+ * trailing newline (the last block's terminator) is removed, so each typed
+ * trailing blank line remains one "\n".
+ */
+export function outgoingPlainText(html: string): string {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const text = plainFrom(doc.body, { outgoing: true }).replace(/\u00a0/g, " ");
+  return text.endsWith("\n") ? text.slice(0, -1) : text;
+}
+
+type PlainOptions = { outgoing?: boolean; listDepth?: number };
+
 /** Line breaks from `<br>`, paragraphs, and newline characters. `textContent` drops the first two. */
-function plainFrom(node: Node): string {
+function plainFrom(node: Node, options: PlainOptions = {}): string {
   let out = "";
   for (const child of node.childNodes) {
     if (child.nodeType === Node.TEXT_NODE) {
@@ -208,11 +233,28 @@ function plainFrom(node: Node): string {
       out += "\n";
       continue;
     }
-    if (!BLOCK_TAGS.has(child.tagName)) {
-      out += plainFrom(child);
+    if (options.outgoing && child.tagName === "A") {
+      out += outgoingLinkText(child, options);
       continue;
     }
-    const inner = plainFrom(child);
+    if (!BLOCK_TAGS.has(child.tagName)) {
+      out += plainFrom(child, options);
+      continue;
+    }
+    let inner = plainFrom(child, {
+      ...options,
+      listDepth: (options.listDepth ?? 0) + (child.tagName === "UL" || child.tagName === "OL" ? 1 : 0),
+    });
+    if (options.outgoing && child.tagName === "LI") {
+      inner = `${listMarker(child, options.listDepth ?? 0)}${inner.replace(/\n$/, "")}`;
+    }
+    if (options.outgoing && child.tagName === "BLOCKQUOTE") {
+      inner = inner
+        .replace(/\n$/, "")
+        .split("\n")
+        .map((line) => (line ? `> ${line}` : ">"))
+        .join("\n");
+    }
     if (out && !out.endsWith("\n")) out += "\n";
     out += inner;
     const meaningful = (child.textContent ?? "").replace(/\u00a0/g, " ").trim().length > 0;
@@ -220,6 +262,33 @@ function plainFrom(node: Node): string {
     else if (meaningful && endsWithBreak(child)) out += "\n";
   }
   return out;
+}
+
+/** "- item" / "3. item", indented by nesting depth, for the text/plain part. */
+function listMarker(item: HTMLElement, depth: number): string {
+  const indent = "  ".repeat(Math.max(0, depth - 1));
+  const parent = item.parentElement;
+  if (parent?.tagName !== "OL") return `${indent}- `;
+  const siblings = [...parent.children].filter((el) => el.tagName === "LI");
+  const start = Number(parent.getAttribute("start")) || 1;
+  return `${indent}${start + Math.max(0, siblings.indexOf(item))}. `;
+}
+
+/**
+ * A link's text plus its URL when the two differ, so the text/plain part
+ * does not silently drop where the link goes. Mention chips keep the
+ * address: "Maya Chen <maya@northline.co>".
+ */
+function outgoingLinkText(anchor: HTMLElement, options: PlainOptions): string {
+  const text = plainFrom(anchor, options);
+  const href = anchor.getAttribute("href")?.trim() ?? "";
+  if (!href || href === text) return text;
+  if (/^mailto:/i.test(href)) {
+    const address = href.slice("mailto:".length).split("?")[0] ?? "";
+    return address && address !== text ? `${text} <${address}>` : text;
+  }
+  if (/^https?:\/\//i.test(href)) return text ? `${text} (${href})` : href;
+  return text;
 }
 
 function endsWithBreak(el: HTMLElement): boolean {

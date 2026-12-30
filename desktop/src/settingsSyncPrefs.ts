@@ -37,6 +37,21 @@ export const GENERIC_PREFS: GenericPref[] = [
   { local: "z8l.threadMiddleClick", setting: "mac.thread_middle_click", kind: "string", fallback: "none" },
   { local: "z8l.collapsedLabelIds", setting: "mac.collapsed_label_ids", kind: "json", fallback: [] },
   { local: "z8l.rowQuickActions", setting: "mac.row_quick_actions", kind: "json", fallback: { top: "archive", bottom: "todo" } },
+  {
+    local: "z8l.threadRowLayout",
+    setting: "mac.thread_row_layout",
+    kind: "json",
+    fallback: {
+      layout: {
+        top: ["unreadDot", "sender:name", "spacer", "time"],
+        middle: ["subject:truncate", "preview:1", "labels:chips", "todoRing", "attachmentCount", "replyCount"],
+        bottom: [],
+        hidden: ["avatar", "pinned", "muted"],
+      },
+      preset: "classic",
+      setAt: 0,
+    },
+  },
   { local: "z8l.layoutMode", setting: "mac.layout_mode", kind: "string", fallback: "horizontal" },
   { local: "z8l.layoutTrigger", setting: "mac.layout_trigger", kind: "string", fallback: "display" },
   { local: "z8l.layoutManualVertical", setting: "mac.layout_manual_vertical", kind: "bool", fallback: false },

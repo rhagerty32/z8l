@@ -3,6 +3,7 @@
  * quantized with round(x * 127), so an int8 dot product ranks like cosine similarity.
  */
 
+/** Default (bge-small) width. The Labs larger model is 768; VectorMatrix takes its dims from the selected model. */
 export const DIMS = 384;
 
 export function quantize(vector: Float32Array | number[]): Int8Array {
@@ -159,12 +160,14 @@ export class VectorMatrix {
       let s1 = 0;
       let s2 = 0;
       let s3 = 0;
-      for (let d = 0; d < dims; d += 4) {
+      const unrolled = dims - (dims % 4);
+      for (let d = 0; d < unrolled; d += 4) {
         s0 += data[base + d]! * q[d]!;
         s1 += data[base + d + 1]! * q[d + 1]!;
         s2 += data[base + d + 2]! * q[d + 2]!;
         s3 += data[base + d + 3]! * q[d + 3]!;
       }
+      for (let d = unrolled; d < dims; d++) s0 += data[base + d]! * q[d]!;
       const score = (s0 + s1 + s2 + s3) | 0;
       if (score > top.min) top.push(id, score);
     }

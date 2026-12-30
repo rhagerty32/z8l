@@ -16,7 +16,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel: string) => readFileSync(join(here, rel), "utf8");
 const css = read("index.css").replace(/\/\*[\s\S]*?\*\//g, "");
 const thread = read("components/Thread.tsx");
-const settings = read("components/SettingsTheme.tsx");
+const settings = read("components/SettingsLabs.tsx");
 const prefs = read("appPrefs.ts");
 
 test("pref key, default, persist, and load all agree", () => {

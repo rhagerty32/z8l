@@ -15,7 +15,7 @@ import {
   Paperclip,
   Plus,
   Quote,
-  Send,
+  ArrowUp,
   Tag,
   User,
   Users,
@@ -93,6 +93,7 @@ import {
 } from "../composerFields";
 import { clearComposerSendFailure, composerSendFailed, subscribeComposerSendFailure } from "../composerNotice";
 import { previewFromHTML } from "../replyDraft";
+import { replyPlaceholderText } from "../replyPlaceholder";
 import {
   applyBackground,
   applyBlockTag,
@@ -364,8 +365,17 @@ function normalizeHtml(html: string) {
   // sent mail carry the plain text only.
   const stripped = stripDictationHtml(html);
   const trimmed = stripped.trim();
-  if (!trimmed || trimmed === "<br>") return "";
+  if (trimmed === "<br>") return "";
+  // Whitespace the user typed (leading blank lines/spaces before any text)
+  // is content: what was typed is what arrives. Only a truly empty editor
+  // normalizes to "".
+  if (!trimmed && !hasOnlyTypedWhitespace(stripped)) return "";
   return stripped;
+}
+
+/** Editor HTML that is nothing but typed whitespace: breaks/spaces, no markup. */
+function hasOnlyTypedWhitespace(html: string): boolean {
+  return html.length > 0 && /^(\s|&nbsp;)+$/.test(html);
 }
 
 /** Headings, quotes, and code keep the browser's Enter so a new block can start. Lists are handled first. */
@@ -624,6 +634,9 @@ function ComposerView({
   const lineScroll = useRef<number | null>(null);
   const lineScrollFrame = useRef(0);
   const [formatState, setFormatState] = useState<FormatState>(defaultFormatState);
+  // iOS-style Aa toggle: formatting fades in only when asked for (default off,
+  // like the iOS composer). Keyboard format shortcuts work either way.
+  const [formatOn, setFormatOn] = useState(false);
   const [slashQueryText, setSlashQueryText] = useState<string | null>(null);
   const [slashHighlight, setSlashHighlight] = useState(0);
   const [mentionQueryText, setMentionQueryText] = useState<string | null>(null);
@@ -1352,7 +1365,7 @@ function ComposerView({
     const plainLocked =
       paintLocked.current && !wantedPaint.color && !wantedPaint.background && !wantedPaint.code;
     if (flagsEqual(wanted, actual) && !paintDiffers && !sticky && !plainLocked) return false;
-    if (isEmptyHtml(root.innerHTML)) {
+    if (isEmptyHtml(root.innerHTML) && !hasOnlyTypedWhitespace(root.innerHTML)) {
       root.innerHTML = "";
       placeCaretAtStart(root);
     }
@@ -1779,6 +1792,9 @@ function ComposerView({
   };
 
   const runModifiedSendRef = useRef<() => void>(() => {});
+  // Send / Schedule send / Review share one predicate (recipient + content);
+  // the ref lets the shortcut handlers above the predicate read it.
+  const sendReadyRef = useRef(false);
   const reviewData = useReviewWindow();
   const reviewDraft =
     reviewKey && accountId ? (reviewData.composer[reviewKey] ?? composerReview(reviewKey, accountId)) : null;
@@ -1798,7 +1814,7 @@ function ComposerView({
       if (eventMatchesShortcut(event, "toggleReview")) {
         event.preventDefault();
         event.stopPropagation();
-        toggleComposerReview(reviewKey, accountId);
+        if (sendReadyRef.current) toggleComposerReview(reviewKey, accountId);
         return;
       }
       if (eventMatchesShortcut(event, "sendWithReview")) {
@@ -1823,6 +1839,7 @@ function ComposerView({
     oversized,
   });
   const sendReady = !sendBlock && !scheduling && !queueing;
+  sendReadyRef.current = sendReady;
   const sendTitle = queueing ? "Queueing…" : scheduling ? "Scheduling…" : (sendBlock ?? (reviewOn ? "Send with review" : "Send"));
 
   useEffect(() => {
@@ -2087,7 +2104,7 @@ function ComposerView({
       if (name === "toggle-review") {
         const key = reviewKeyRef.current;
         const account = accountIdRef.current;
-        if (key && account) toggleComposerReview(key, account);
+        if (key && account && sendReadyRef.current) toggleComposerReview(key, account);
         return;
       }
       if (name === "send-reviewed") {
@@ -2112,12 +2129,31 @@ function ComposerView({
 
   const suggestionFits = replySuggestionsEnabled && replySuggestionFits(value);
   const suggestionReady = Boolean(suggestionHtml && suggestionFits);
+  const pendingPlaceholder = replyPlaceholderText(
+    uniquedEmails([...(addressing?.to ?? []), ...(addressing?.cc ?? []), ...(addressing ? [] : replyToEmails)]).map(
+      (email) => ({ email, name: people.find((person) => person.email.toLowerCase() === email.toLowerCase())?.name }),
+    ),
+  );
   const suggestionPlaceholder =
     suggestionPending && suggestionFits && !suggestionHtml
-      ? "Writing a reply…"
+      ? pendingPlaceholder
       : suggestionReady && suggestionHtml
         ? previewFromHTML(suggestionHtml).replace(/\s+/g, " ")
         : null;
+  // Outgoing "Reply to …" layer: blur-fades left-to-right as the draft wipes in.
+  const [outgoingPlaceholder, setOutgoingPlaceholder] = useState<string | null>(null);
+  const wasSuggestionPending = useRef(false);
+  useEffect(() => {
+    const arrived = wasSuggestionPending.current && Boolean(suggestionHtml) && suggestionFits;
+    wasSuggestionPending.current = suggestionPending && !suggestionHtml;
+    if (!arrived) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    setOutgoingPlaceholder(pendingPlaceholder);
+    const timer = window.setTimeout(() => setOutgoingPlaceholder(null), 600);
+    return () => window.clearTimeout(timer);
+    // pendingPlaceholder is captured at arrival; recipients changing mid-fade should not restart it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [suggestionHtml, suggestionPending, suggestionFits]);
   const shownPlaceholder = suggestionPlaceholder ?? placeholder;
   const parkedPreview = editorPlainText(value).replace(/\s+/g, " ").trim();
   const parkedText = parkedPreview || pendingAttachments[0]?.filename || "Write a reply";
@@ -2539,6 +2575,11 @@ function ComposerView({
                 document.body,
               )
             : null}
+          {outgoingPlaceholder && suggestionPlaceholder ? (
+            <span className="composer-ai-ph is-outgoing" aria-hidden>
+              <span className="composer-ai-ph-out">{outgoingPlaceholder}</span>
+            </span>
+          ) : null}
           {suggestionPlaceholder ? (
             <span
               className={suggestionPending && !suggestionHtml ? "composer-ai-ph is-pending" : "composer-ai-ph"}
@@ -2806,7 +2847,11 @@ function ComposerView({
               if (
                 root &&
                 !(root.textContent ?? "").replace(/\u00a0/g, " ").trim() &&
-                !root.querySelector("img")
+                !root.querySelector("img") &&
+                // Typed leading blank lines/spaces are content, not the
+                // browser's placeholder markup; clearing them here ate the
+                // first Enters in an empty composer.
+                !hasOnlyTypedWhitespace(root.innerHTML)
               ) {
                 root.innerHTML = "";
                 if (!paintLocked.current) {
@@ -3273,6 +3318,25 @@ function ComposerView({
                     </button>
                   ) : null}
                 </div>
+                <button
+                  className={formatOn ? "composer-tool composer-format-toggle is-active" : "composer-tool composer-format-toggle"}
+                  type="button"
+                  data-composer-tool=""
+                  title="Format"
+                  aria-label="Format"
+                  aria-pressed={formatOn}
+                  aria-expanded={formatOn}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setFormatOn((on) => !on)}
+                >
+                  <span aria-hidden>Aa</span>
+                </button>
+                <div
+                  className={formatOn ? "composer-format-reveal is-open" : "composer-format-reveal"}
+                  inert={!formatOn}
+                  aria-hidden={!formatOn}
+                >
+                  <div className="composer-format-reveal-inner">
                 {editorSettings.showBold ||
                 editorSettings.showItalic ||
                 editorSettings.showUnderline ||
@@ -3446,18 +3510,22 @@ function ComposerView({
                     />
                   </div>
                 </>
+                  </div>
+                </div>
               </div>
-              {reviewKey && accountId ? (
+              {reviewKey ? (
                 <div className="composer-review-actions">
                   {draftPhase !== "idle" ? (
                     <span className={`composer-draft-save is-${draftPhase}`} role="status">
                       {draftPhase === "saving" ? "Saving" : draftPhase === "saved" ? "Saved" : "Couldn’t save"}
                     </span>
                   ) : null}
+                  {accountId ? (
                   <ReviewMenu
                     accountId={accountId}
                     reviewKey={reviewKey}
                     reviewOn={reviewOn}
+                    disabled={!sendReady}
                     recipientEmails={uniquedEmails([
                       ...(addressing?.to ?? []),
                       ...(addressing?.cc ?? []),
@@ -3465,7 +3533,19 @@ function ComposerView({
                     ])}
                     people={people}
                   />
-                  <div className="composer-send-split">
+                  ) : null}
+                  {onScheduleLater ? (
+                    <SendLaterMenu
+                      disabled={!sendReady}
+                      unavailable={scheduleHelp}
+                      onSchedule={(sendAt) => {
+                        commitPendingRecipients();
+                        flushPendingEmit();
+                        collapseExpanded();
+                        onScheduleLater(sendAt);
+                      }}
+                    />
+                  ) : null}
                     <button
                       type="button"
                       className={queueing || scheduling ? "composer-send is-queueing" : "composer-send"}
@@ -3480,22 +3560,10 @@ function ComposerView({
                       {queueSpin ? (
                         <span className="composer-send-spin" aria-hidden />
                       ) : (
-                        <Send size={15} strokeWidth={1.75} aria-hidden />
+                        <ArrowUp size={16} strokeWidth={2.25} aria-hidden />
                       )}
                     </button>
-                    {onScheduleLater ? (
-                      <SendLaterMenu
-                        disabled={!sendReady}
-                        unavailable={scheduleHelp}
-                        onSchedule={(sendAt) => {
-                          commitPendingRecipients();
-                          flushPendingEmit();
-                          collapseExpanded();
-                          onScheduleLater(sendAt);
-                        }}
-                      />
-                    ) : null}
-                  </div>
+
                 </div>
               ) : null}
             </div>

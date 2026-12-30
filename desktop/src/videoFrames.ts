@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { BoundedCache } from "./boundedCache.ts";
 import { playableVideoSrc } from "./videoAttachment.ts";
 
 function bytesFromDataUrl(src: string): Blob | null {
@@ -69,7 +70,11 @@ export async function captureVideoFrame(video: HTMLVideoElement, time: number, w
   return drawVideoFrame(video, width);
 }
 
-const posterCache = new Map<string, string>();
+// Poster data URLs, bounded by count and retained chars; this was an unbounded Map.
+const posterCache = new BoundedCache<string, string>(64, {
+  maxWeight: 8_000_000,
+  weight: (poster) => poster.length,
+});
 
 export function useVideoPoster(src: string | null, filename: string, enabled: boolean): string | null {
   const [poster, setPoster] = useState<string | null>(() => (src ? posterCache.get(`${filename}:${src.length}`) ?? null : null));

@@ -5,12 +5,10 @@ import {
   type MessagePreviewLength,
 } from "../appPrefs";
 import { THREAD_WIDTHS } from "../threadDisplay";
-import type { AppState } from "../store";
 import { GeneralSection, PrefSwitch } from "./SettingsGeneral";
-import { SettingsTeamSection } from "./SettingsTeam";
 
-/** Settings › Reading: how an open thread looks, plus who sits on your side. */
-export function SettingsReading({ state }: { state: AppState }) {
+/** Settings › Reading: how an open thread looks. */
+export function SettingsReading() {
   const prefs = useAppPrefs();
 
   return (
@@ -18,7 +16,7 @@ export function SettingsReading({ state }: { state: AppState }) {
       <header className="settings-header">
         <div>
           <h2>Reading</h2>
-          <p>How an open thread looks, and who sits on your side of it.</p>
+          <p>How an open thread looks.</p>
         </div>
       </header>
       <div className="settings-body settings-general-body">
@@ -71,7 +69,6 @@ export function SettingsReading({ state }: { state: AppState }) {
           }
         />
 
-        <SettingsTeamSection state={state} />
       </div>
     </div>
   );

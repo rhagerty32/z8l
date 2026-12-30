@@ -1,5 +1,5 @@
 /**
- * On-device AI feature switches. Settings › Compose ›
+ * On-device AI feature switches. Settings › Labs ›
  * On-device AI. The master switch turns every on-device model
  * feature off; each feature can also be turned off on its own.
  */

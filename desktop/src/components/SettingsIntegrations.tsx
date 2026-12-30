@@ -17,7 +17,6 @@ import ticktickIcon from "../assets/ticktick.svg";
 import { desktopAPI } from "../desktopApi";
 import { InfoTip } from "./InfoTip";
 import { handleSwitchRowClick } from "./SettingsGeneral";
-import { SettingsPluginKeySync } from "./SettingsPluginKeySync";
 import { settingsFindId } from "../settingsKeyboard";
 import {
   hubspotAddressConfigured,
@@ -68,6 +67,8 @@ export function SettingsIntegrations() {
   const gohighlevel = useGoHighLevel();
   const paneRef = useRef<HTMLDivElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const hubScroll = useRef(0);
   const [page, setPage] = useState<PluginPageId | null>(null);
   const grokBase = useRef<GrokBotConfig>(grokBot);
   const revertHubSpot = useRef<(() => void) | null>(null);
@@ -132,8 +133,15 @@ export function SettingsIntegrations() {
     return () => input.removeEventListener("input", onInput);
   }, []);
 
+  const openPage = (next: PluginPageId) => {
+    hubScroll.current = bodyRef.current?.scrollTop ?? hubScroll.current;
+    setPage(next);
+  };
+
   useLayoutEffect(() => {
     if (page) backRef.current?.focus({ preventScroll: true });
+    // Back from a plugin page lands where the hub was, not at the top.
+    else if (bodyRef.current) bodyRef.current.scrollTop = hubScroll.current;
   }, [page]);
 
   const rememberGrok = () => {
@@ -197,59 +205,58 @@ export function SettingsIntegrations() {
               <h2>Plugins</h2>
             </div>
           </header>
-          <div className="settings-body settings-integrations-body">
+          <div ref={bodyRef} className="settings-body settings-integrations-body">
             <div className="plugin-rows">
               <PluginRow
                 icon={grokBotIcon}
                 name="Grok Bot"
                 detail="Send a thread and prompt to your Grok Bot"
                 status={grokStatus}
-                onOpen={() => setPage("grok")}
+                onOpen={() => openPage("grok")}
               />
               <PluginRow
                 icon={museIcon}
                 name="Muse"
                 detail="Send a thread and prompt to Muse"
                 status={museStatus}
-                onOpen={() => setPage("muse")}
+                onOpen={() => openPage("muse")}
               />
               <PluginRow
                 icon={hubspotIcon}
                 name="HubSpot"
                 detail="Track sent mail and attach CRM records"
                 status={hubspotStatus}
-                onOpen={() => setPage("hubspot")}
+                onOpen={() => openPage("hubspot")}
               />
               <PluginRow
                 icon={slackIcon}
                 name="Slack"
                 detail="Send a thread to a channel or DM"
                 status={slackStatus}
-                onOpen={() => setPage("slack")}
+                onOpen={() => openPage("slack")}
               />
               <PluginRow
                 icon={linearIcon}
                 name="Linear"
                 detail="Create or attach a Linear issue"
                 status={linearStatus}
-                onOpen={() => setPage("linear")}
+                onOpen={() => openPage("linear")}
               />
               <PluginRow
                 icon={ticktickIcon}
                 name="TickTick"
                 detail="Make a task from a thread"
                 status={ticktickStatus}
-                onOpen={() => setPage("ticktick")}
+                onOpen={() => openPage("ticktick")}
               />
               <PluginRow
                 icon={gohighlevelIcon}
                 name="GoHighLevel"
                 detail="Log mail and actions to contacts"
                 status={gohighlevelStatus}
-                onOpen={() => setPage("gohighlevel")}
+                onOpen={() => openPage("gohighlevel")}
               />
             </div>
-            <SettingsPluginKeySync />
           </div>
         </>
       ) : (

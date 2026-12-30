@@ -1,0 +1,762 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { BellOff, Circle, CircleUser, Clock, Mail, MessageSquare, Paperclip, Plus, RefreshCw, Reply, RotateCcw, Tag, Type, X } from "lucide-react";
+import { patchAppPrefs, patchThreadListPrefs, setThreadListPreset, setThreadRowLayout, useAppPrefs } from "../appPrefs";
+import { Icon } from "../icons";
+import { initialsFrom } from "../person";
+import { ROW_QUICK_ACTIONS, type RowQuickAction } from "../rowQuickActions";
+import { THREAD_LIST_PRESET_COPY, THREAD_LIST_UNREAD, TL_AVATAR, type ThreadListPresetId } from "../threadListSettings";
+import {
+  ROW_ITEM_FORMS,
+  ROW_ITEM_TITLE,
+  ROW_LANES,
+  addSpacer,
+  entryForm,
+  entryId,
+  hoverLanesFromSlots,
+  layoutRowGeometry,
+  moveHoverAction,
+  moveRowItem,
+  normalizeThreadRowLayout,
+  removeSpacer,
+  setItemForm,
+  slotsFromHover,
+  type RowItemId,
+  type RowLane,
+  type ThreadRowLayout,
+} from "../threadRowLayout";
+import type { Conversation, Person, PersonColor } from "../types";
+import { Avatar } from "./Avatar";
+import { PrefSwitch } from "./SettingsGeneral";
+import { resolveQuick } from "./RowQuickActions";
+import { ThreadRowBody } from "./ThreadRowBody";
+
+/**
+ * Settings › Thread list › Customize. T3-style lane editor: live preview, drag
+ * items between Top / Middle / Bottom / Hidden, hover actions below. Everything
+ * applies live; Done just closes. Rows are always one height — no fit choice.
+ */
+
+// ---------- Sample threads for the preview ----------
+
+type SampleThread = {
+  id: string;
+  sender: string;
+  email: string;
+  subject: string;
+  preview: string;
+  time: string;
+  unread: boolean;
+  attachCount: number;
+  messageCount: number;
+  labels: { name: string; color: string }[];
+  pinned?: boolean;
+  muted?: boolean;
+  todo?: boolean;
+  color: PersonColor;
+};
+
+const SAMPLES: SampleThread[] = [
+  { id: "s1", sender: "Dean Smith", email: "dean@example.com", subject: "Access Control Review", preview: "Walked the garage with facilities this morning. Two gates still fail the badge test at the east entrance, notes inside.", time: "9:42 AM", unread: true, attachCount: 2, messageCount: 4, labels: [{ name: "Ops", color: "#45b06b" }], todo: true, color: "green" },
+  { id: "s2", sender: "Cooper Young", email: "cooper@example.com", subject: "Revenue Share Update", preview: "November numbers are in. Net is up 11% after the rate change, and I split it out by property in the sheet.", time: "9:18 AM", unread: true, attachCount: 1, messageCount: 3, labels: [{ name: "Finance", color: "#a55bd6" }, { name: "Q4", color: "#ef8c1f" }], color: "purple" },
+  { id: "s3", sender: "Lorenzo Vitale", email: "lorenzo@example.com", subject: "Hotel parking rollout", preview: "The hotel wants to start the valet pilot on the 14th. Can we confirm signage and the QR codes by Friday?", time: "8:51 AM", unread: false, attachCount: 0, messageCount: 6, labels: [], pinned: true, color: "orange" },
+  { id: "s4", sender: "Priya Raman", email: "priya@example.com", subject: "Packaging dielines, round 2 — final files for the spring run", preview: "Attached the corrected dielines. The bleed on the back panel was off by two millimeters, all fixed now.", time: "Yesterday", unread: false, attachCount: 3, messageCount: 2, labels: [{ name: "Design", color: "#3d7a59" }], color: "green" },
+  { id: "s5", sender: "Marco Bellini", email: "marco@example.com", subject: "Hotel Alba quote: March offsite", preview: "They can hold the courtyard rooms until Thursday. Breakfast is included if we book twenty or more.", time: "Yesterday", unread: true, attachCount: 0, messageCount: 1, labels: [{ name: "Travel", color: "#5b9cff" }], muted: true, color: "purple" },
+  { id: "s6", sender: "Ana Ruiz", email: "ana@example.com", subject: "(no subject)", preview: "Sending the signed copy back now — let me know if the countersignature page came through clean.", time: "Tue", unread: false, attachCount: 1, messageCount: 5, labels: [], color: "orange" },
+  { id: "s7", sender: "Sam Allen", email: "sam@example.com", subject: "Open house sync moved to Thursday", preview: "Same time, new day. Robert can't make Wednesday, so we're shifting the whole group to Thursday morning.", time: "Tue", unread: true, attachCount: 0, messageCount: 8, labels: [{ name: "Meetings", color: "#ef8c1f" }, { name: "Team", color: "#45b06b" }, { name: "Later", color: "#94a3b8" }], todo: true, color: "green" },
+  { id: "s8", sender: "June Park", email: "june@example.com", subject: "Your receipt from Blue Bottle", preview: "Thanks for your order. Your total was $18.40 and your points balance is now 240.", time: "Mon", unread: false, attachCount: 0, messageCount: 1, labels: [{ name: "Receipts", color: "#94a3b8" }], color: "purple" },
+  { id: "s9", sender: "Theo Lindqvist", email: "theo@example.com", subject: "Re: Garage camera placement", preview: "Level two needs one more camera by the stairwell. The current angle misses the payment kiosk entirely.", time: "Mon", unread: false, attachCount: 4, messageCount: 12, labels: [{ name: "Ops", color: "#45b06b" }], pinned: true, color: "orange" },
+  { id: "s10", sender: "Maya Chen", email: "maya@example.com", subject: "Draft: spring launch notes", preview: "First pass is in the doc. I flagged the two claims legal still needs to look at before we ship anything.", time: "Sun", unread: true, attachCount: 0, messageCount: 2, labels: [], color: "green" },
+];
+
+function samplePerson(sample: SampleThread): Person {
+  return { name: sample.sender, email: sample.email, initials: initialsFrom(sample.sender), color: sample.color };
+}
+
+function SampleRow({ sample, wide, showQuick }: { sample: SampleThread; wide: boolean; showQuick: boolean }) {
+  const prefs = useAppPrefs();
+  const tl = prefs.threadList;
+  const layout = prefs.threadRowLayout.layout;
+  const geo = layoutRowGeometry(layout, tl.density, wide);
+  const size = TL_AVATAR[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1];
+  const conversation = { id: sample.id, unread: sample.unread, mailbox: "inbox", pinnedAt: sample.pinned ? "x" : null } as Conversation;
+  const top = showQuick ? resolveQuick(prefs.rowQuickActions.top, conversation, null) : null;
+  const bottom = showQuick ? resolveQuick(prefs.rowQuickActions.bottom, conversation, null) : null;
+  return (
+    <div
+      className={["conv-row", "tl-row", wide ? "is-wide" : "", sample.unread ? "is-unread" : "", showQuick ? "is-quick-shown" : ""].filter(Boolean).join(" ")}
+      data-tl-density={tl.density}
+      data-tl-unread={tl.unread}
+      data-tl-quick={showQuick ? geo.quick : undefined}
+      style={{ "--conv-row-height": `${geo.height}px`, "--tl-pad": `${geo.pad}px`, "--tl-first-lh": `${geo.firstLine}px` } as CSSProperties}
+      aria-hidden="true"
+    >
+      <span aria-hidden="true" />
+      {showQuick && (top || bottom) ? (
+        <div className="conv-quick">
+          <span className={top ? `conv-quick-btn${top.tone ? " is-danger" : ""}` : "conv-quick-btn is-empty"}>{top?.icon}</span>
+          <span className={bottom ? `conv-quick-btn${bottom.tone ? " is-danger" : ""}` : "conv-quick-btn is-empty"}>{bottom?.icon}</span>
+        </div>
+      ) : null}
+      <ThreadRowBody
+        tl={tl}
+        layout={layout}
+        wide={wide}
+        unread={sample.unread}
+        pinned={sample.pinned}
+        muted={sample.muted}
+        todoOn={sample.todo}
+        sender={sample.sender}
+        senderEmail={sample.email}
+        subject={sample.subject}
+        subjectEmpty={sample.subject === "(no subject)"}
+        preview={sample.preview}
+        hasPreview={Boolean(sample.preview)}
+        time={sample.time}
+        attachCount={sample.attachCount}
+        messageCount={sample.messageCount}
+        labels={
+          sample.labels.length > 0 ? (
+            <span className="conv-labels">
+              {sample.labels.slice(0, 3).map((label) => (
+                <span key={label.name} className="conv-label" title={label.name}>
+                  <span className="conv-label-dot" style={{ background: label.color }} />
+                </span>
+              ))}
+              {sample.labels.length > 3 ? <span className="conv-count">+{sample.labels.length - 3}</span> : null}
+            </span>
+          ) : undefined
+        }
+        labelsCount={sample.labels.length}
+        avatar={<Avatar person={samplePerson(sample)} size={size} />}
+      />
+    </div>
+  );
+}
+
+// ---------- Drag-and-drop lane board (pointer + keyboard, no library) ----------
+
+type Chip = {
+  key: string;
+  label: string;
+  icon?: ReactNode;
+  spacer?: boolean;
+  form?: { value: string; options: { form: string; title: string }[]; onChange: (form: string) => void };
+  onRemove?: () => void;
+};
+
+type BoardLane = { id: string; title: string; dashed?: boolean; placeholder?: string; items: Chip[] };
+
+type MoveOutcome = { ok: boolean; reason?: string };
+
+function Grip() {
+  return (
+    <span className="tl-chip-grip" aria-hidden="true">
+      {Array.from({ length: 6 }, (_, i) => (
+        <i key={i} />
+      ))}
+    </span>
+  );
+}
+
+function LaneBoard({
+  label,
+  lanes,
+  onMove,
+  onRestore,
+  announce,
+}: {
+  label: string;
+  lanes: BoardLane[];
+  onMove: (fromLane: string, fromIndex: number, toLane: string, toIndex: number) => MoveOutcome;
+  /** Esc while keyboard-grabbed: put the lanes back to these chip keys. */
+  onRestore: (snapshot: Record<string, string[]>) => void;
+  announce: (message: string) => void;
+}) {
+  const boardRef = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<{
+    lane: string;
+    index: number;
+    key: string;
+    label: string;
+    spacer?: boolean;
+    x: number;
+    y: number;
+    dx: number;
+    dy: number;
+    w: number;
+    targetLane: string;
+    targetIndex: number;
+  } | null>(null);
+  const [grabbed, setGrabbed] = useState<{ lane: string; index: number; key: string; snapshot: Record<string, string[]> } | null>(null);
+  const dragRef = useRef(drag);
+  dragRef.current = drag;
+  const lanesRef = useRef(lanes);
+  lanesRef.current = lanes;
+
+  const focusChip = (key: string) => {
+    requestAnimationFrame(() => {
+      boardRef.current?.querySelector<HTMLElement>(`[data-chip-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+    });
+  };
+
+  const targetAt = (x: number, y: number): { lane: string; index: number } | null => {
+    const board = boardRef.current;
+    if (!board) return null;
+    const laneEls = [...board.querySelectorAll<HTMLElement>("[data-dnd-lane]")];
+    let laneEl = laneEls.find((el) => {
+      const r = el.getBoundingClientRect();
+      return x >= r.left - 8 && x <= r.right + 8 && y >= r.top - 6 && y <= r.bottom + 6;
+    });
+    if (!laneEl) {
+      // Nearest lane by vertical distance, so a fast drag never loses its target.
+      let best = Number.POSITIVE_INFINITY;
+      for (const el of laneEls) {
+        const r = el.getBoundingClientRect();
+        const d = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+        if (d < best) {
+          best = d;
+          laneEl = el;
+        }
+      }
+    }
+    if (!laneEl) return null;
+    const chips = [...laneEl.querySelectorAll<HTMLElement>("[data-chip-key]")].filter(
+      (el) => el.dataset.chipKey !== dragRef.current?.key,
+    );
+    let index = chips.length;
+    for (let i = 0; i < chips.length; i += 1) {
+      const r = chips[i].getBoundingClientRect();
+      if (y < r.top - 2 || (y <= r.bottom + 2 && x < r.left + r.width / 2)) {
+        index = i;
+        break;
+      }
+    }
+    // The dragged chip still occupies its slot in the DOM order; convert the
+    // visual index (without it) to a post-removal index for onMove.
+    return { lane: laneEl.dataset.dndLane as string, index };
+  };
+
+  useEffect(() => {
+    if (!drag) return;
+    const move = (event: PointerEvent) => {
+      const current = dragRef.current;
+      if (!current) return;
+      const target = targetAt(event.clientX, event.clientY);
+      setDrag({
+        ...current,
+        x: event.clientX,
+        y: event.clientY,
+        targetLane: target?.lane ?? current.targetLane,
+        targetIndex: target?.index ?? current.targetIndex,
+      });
+    };
+    const up = () => {
+      const current = dragRef.current;
+      setDrag(null);
+      if (!current) return;
+      const outcome = onMove(current.lane, current.index, current.targetLane, current.targetIndex);
+      announce(
+        outcome.ok
+          ? `Dropped ${current.label} in ${laneTitle(current.targetLane)}, position ${current.targetIndex + 1}.`
+          : (outcome.reason ?? "That move isn't allowed."),
+      );
+      focusChip(current.key);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up, { once: true });
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drag !== null]);
+
+  const laneTitle = (id: string) => lanesRef.current.find((lane) => lane.id === id)?.title ?? id;
+
+  const onChipPointerDown = (lane: BoardLane, index: number, chip: Chip) => (event: ReactPointerEvent) => {
+    if (event.button !== 0) return;
+    if ((event.target as HTMLElement).closest("select, button")) return;
+    const el = event.currentTarget as HTMLElement;
+    const rect = el.getBoundingClientRect();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const begin = (moveEvent: PointerEvent) => {
+      if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 4) return;
+      window.removeEventListener("pointermove", begin);
+      setDrag({
+        lane: lane.id,
+        index,
+        key: chip.key,
+        label: chip.label,
+        spacer: chip.spacer,
+        x: moveEvent.clientX,
+        y: moveEvent.clientY,
+        dx: startX - rect.left,
+        dy: startY - rect.top,
+        w: rect.width,
+        targetLane: lane.id,
+        targetIndex: index,
+      });
+      announce(`Picked up ${chip.label}.`);
+    };
+    const cancel = () => window.removeEventListener("pointermove", begin);
+    window.addEventListener("pointermove", begin);
+    window.addEventListener("pointerup", cancel, { once: true });
+  };
+
+  const onChipKeyDown = (lane: BoardLane, index: number, chip: Chip) => (event: ReactKeyboardEvent) => {
+    if ((event.target as HTMLElement).closest("select, button")) return;
+    const isGrabbed = grabbed?.key === chip.key;
+    if (!isGrabbed) {
+      if (event.key === " " || event.key === "Enter") {
+        event.preventDefault();
+        const snapshot = Object.fromEntries(lanesRef.current.map((l) => [l.id, l.items.map((item) => item.key)]));
+        setGrabbed({ lane: lane.id, index, key: chip.key, snapshot });
+        announce(`Picked up ${chip.label}. Arrow keys move it, space drops it, escape cancels.`);
+      }
+      return;
+    }
+    const laneOrder = lanesRef.current.map((l) => l.id);
+    const laneAt = laneOrder.indexOf(grabbed.lane);
+    const tryMove = (toLane: string, toIndex: number) => {
+      const outcome = onMove(grabbed.lane, grabbed.index, toLane, toIndex);
+      if (outcome.ok) {
+        setGrabbed({ ...grabbed, lane: toLane, index: toIndex });
+        announce(`${chip.label}, ${laneTitle(toLane)}, position ${toIndex + 1}.`);
+        focusChip(chip.key);
+      } else {
+        announce(outcome.reason ?? "That move isn't allowed.");
+      }
+    };
+    switch (event.key) {
+      case " ":
+      case "Enter":
+        event.preventDefault();
+        setGrabbed(null);
+        announce(`Dropped ${chip.label} in ${laneTitle(grabbed.lane)}, position ${grabbed.index + 1}.`);
+        break;
+      case "Escape":
+        event.preventDefault();
+        event.stopPropagation();
+        onRestore(grabbed.snapshot);
+        setGrabbed(null);
+        announce(`Cancelled. ${chip.label} is back where it started.`);
+        focusChip(chip.key);
+        break;
+      case "ArrowLeft":
+        event.preventDefault();
+        if (grabbed.index > 0) tryMove(grabbed.lane, grabbed.index - 1);
+        break;
+      case "ArrowRight": {
+        event.preventDefault();
+        const count = lanesRef.current[laneAt]?.items.length ?? 0;
+        if (grabbed.index < count - 1) tryMove(grabbed.lane, grabbed.index + 1);
+        break;
+      }
+      case "ArrowUp":
+        event.preventDefault();
+        if (laneAt > 0) tryMove(laneOrder[laneAt - 1], Math.min(grabbed.index, lanesRef.current[laneAt - 1].items.length));
+        break;
+      case "ArrowDown":
+        event.preventDefault();
+        if (laneAt < laneOrder.length - 1)
+          tryMove(laneOrder[laneAt + 1], Math.min(grabbed.index, lanesRef.current[laneAt + 1].items.length));
+        break;
+      default:
+        break;
+    }
+  };
+
+  return (
+    <div className="tl-board" ref={boardRef} role="group" aria-label={label}>
+      {lanes.map((lane) => (
+        <div key={lane.id} className="tl-board-row">
+          <span className="tl-board-lane-label">{lane.title}</span>
+          <div
+            className={["tl-board-lane", lane.dashed ? "is-dashed" : "", drag?.targetLane === lane.id ? "is-target" : ""].filter(Boolean).join(" ")}
+            data-dnd-lane={lane.id}
+          >
+            {lane.items.length === 0 && !drag ? <span className="tl-board-placeholder">{lane.placeholder ?? "Empty"}</span> : null}
+            {lane.items.map((chip, index) => {
+              const isDragged = drag?.key === chip.key;
+              const filteredIndex = lane.items.slice(0, index).filter((item) => item.key !== drag?.key).length;
+              const showIndicatorBefore = drag && drag.targetLane === lane.id && drag.targetIndex === filteredIndex && !isDragged;
+              return (
+                <span key={chip.key} className="tl-chip-wrap">
+                  {showIndicatorBefore ? <span className="tl-drop-indicator" aria-hidden="true" /> : null}
+                  <span
+                    className={[
+                      "tl-chip",
+                      chip.spacer ? "is-spacer" : "",
+                      isDragged ? "is-dragging" : "",
+                      grabbed?.key === chip.key ? "is-grabbed" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                    data-chip-key={chip.key}
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`${chip.label}, ${lane.title}, position ${index + 1} of ${lane.items.length}. Press space to pick up, arrow keys to move.`}
+                    aria-pressed={grabbed?.key === chip.key}
+                    onPointerDown={onChipPointerDown(lane, index, chip)}
+                    onKeyDown={onChipKeyDown(lane, index, chip)}
+                  >
+                    <Grip />
+                    {chip.icon}
+                    <span className="tl-chip-label">{chip.label}</span>
+                    {chip.form ? (
+                      <select
+                        className="tl-chip-form"
+                        aria-label={`${chip.label} form`}
+                        value={chip.form.value}
+                        onChange={(event) => chip.form?.onChange(event.target.value)}
+                        onPointerDown={(event) => event.stopPropagation()}
+                      >
+                        {chip.form.options.map((option) => (
+                          <option key={option.form} value={option.form}>
+                            {option.title}
+                          </option>
+                        ))}
+                      </select>
+                    ) : null}
+                    {chip.onRemove ? (
+                      <button
+                        type="button"
+                        className="tl-chip-remove"
+                        aria-label={`Remove ${chip.label}`}
+                        onClick={chip.onRemove}
+                        onPointerDown={(event) => event.stopPropagation()}
+                      >
+                        <X size={11} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </span>
+                </span>
+              );
+            })}
+            {drag && drag.targetLane === lane.id && drag.targetIndex >= lane.items.filter((item) => item.key !== drag.key).length ? (
+              <span className="tl-drop-indicator" aria-hidden="true" />
+            ) : null}
+          </div>
+        </div>
+      ))}
+      {drag
+        ? createPortal(
+            <span
+              className={["tl-chip", "tl-chip-overlay", drag.spacer ? "is-spacer" : ""].filter(Boolean).join(" ")}
+              style={{ left: drag.x - drag.dx, top: drag.y - drag.dy, width: drag.w }}
+              aria-hidden="true"
+            >
+              <Grip />
+              <span className="tl-chip-label">{drag.label}</span>
+            </span>,
+            document.body,
+          )
+        : null}
+    </div>
+  );
+}
+
+// ---------- Editor modal ----------
+
+const ITEM_ICON: Partial<Record<RowItemId, ReactNode>> = {
+  avatar: <CircleUser size={13} aria-hidden="true" />,
+  sender: <Mail size={13} aria-hidden="true" />,
+  subject: <Type size={13} aria-hidden="true" />,
+  preview: <MessageSquare size={13} aria-hidden="true" />,
+  time: <Clock size={13} aria-hidden="true" />,
+  labels: <Tag size={13} aria-hidden="true" />,
+  unreadDot: <Circle size={9} fill="currentColor" aria-hidden="true" />,
+  attachmentCount: <Paperclip size={13} aria-hidden="true" />,
+  replyCount: <Reply size={13} aria-hidden="true" />,
+  pinned: <Icon name="pin" size={13} />,
+  muted: <BellOff size={13} aria-hidden="true" />,
+  todoRing: <Icon name="todoCircleCheck" size={13} />,
+};
+
+const LANE_TITLES: Record<RowLane, string> = { top: "Top", middle: "Middle", bottom: "Bottom", hidden: "Hidden" };
+const PRESET_IDS: ThreadListPresetId[] = ["classic", "subjectFirst", "compact", "conversation", "custom"];
+
+export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
+  const prefs = useAppPrefs();
+  const layout = prefs.threadRowLayout.layout;
+  const preset = prefs.threadRowLayout.preset;
+  const [wide, setWide] = useState(false);
+  const [showQuick, setShowQuick] = useState(true);
+  const [seed, setSeed] = useState(0);
+  const [announcement, setAnnouncement] = useState("");
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+
+  const samples = useMemo(() => {
+    const pool = [...SAMPLES];
+    // Deterministic shuffle per seed, so Randomize gives a new set each press.
+    let state = seed * 2654435761 + 97;
+    const rand = () => {
+      state = (state * 1103515245 + 12345) % 2147483648;
+      return state / 2147483648;
+    };
+    for (let i = pool.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(rand() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    return pool.slice(0, 5);
+  }, [seed]);
+
+  useEffect(() => {
+    returnFocus.current = document.activeElement as HTMLElement | null;
+    dialogRef.current?.querySelector<HTMLElement>(".tl-editor-done")?.focus({ preventScroll: true });
+    return () => returnFocus.current?.focus?.({ preventScroll: true });
+  }, []);
+
+  const announce = (message: string) => setAnnouncement(message);
+
+  const layoutLanes: BoardLane[] = ROW_LANES.map((lane) => {
+    let spacerCount = 0;
+    return {
+      id: lane,
+      title: LANE_TITLES[lane],
+      dashed: lane === "hidden",
+      placeholder: lane === "hidden" ? "Drop an item here to hide it." : "Empty — this line takes no room.",
+      items: layout[lane].map((entry, index) => {
+        const id = entryId(entry) as RowItemId;
+        if (id === "spacer") {
+          spacerCount += 1;
+          return {
+            key: `spacer#${spacerCount}`,
+            label: "space",
+            spacer: true,
+            onRemove: () => {
+              setThreadRowLayout(removeSpacer(layout, lane, index));
+              announce("Spacer removed.");
+            },
+          };
+        }
+        const forms = ROW_ITEM_FORMS[id];
+        return {
+          key: id,
+          label: ROW_ITEM_TITLE[id],
+          icon: ITEM_ICON[id],
+          form: forms
+            ? {
+                value: entryForm(entry) ?? forms[0].form,
+                options: forms,
+                onChange: (form: string) => {
+                  setThreadRowLayout(setItemForm(layout, id, form));
+                  announce(`${ROW_ITEM_TITLE[id]}: ${forms.find((f) => f.form === form)?.title}.`);
+                },
+              }
+            : undefined,
+        };
+      }),
+    };
+  });
+
+  const moveLayout = (fromLane: string, fromIndex: number, toLane: string, toIndex: number): MoveOutcome => {
+    const result = moveRowItem(layout, fromLane as RowLane, fromIndex, toLane as RowLane, toIndex);
+    if (result.ok) setThreadRowLayout(result.layout);
+    return result;
+  };
+
+  const restoreLayout = (snapshot: Record<string, string[]>) => {
+    const rebuilt: ThreadRowLayout = { top: [], middle: [], bottom: [], hidden: [] };
+    for (const lane of ROW_LANES) {
+      for (const key of snapshot[lane] ?? []) {
+        if (key.startsWith("spacer")) {
+          rebuilt[lane].push("spacer");
+        } else {
+          const id = key as RowItemId;
+          const current = ROW_LANES.flatMap((l) => layout[l]).find((entry) => entryId(entry) === id);
+          rebuilt[lane].push(current ?? id);
+        }
+      }
+    }
+    setThreadRowLayout(normalizeThreadRowLayout(rebuilt));
+  };
+
+  const hover = hoverLanesFromSlots(prefs.rowQuickActions);
+  const hoverChip = (id: RowQuickAction): Chip => ({
+    key: id,
+    label: ROW_QUICK_ACTIONS.find((action) => action.id === id)?.title ?? id,
+    icon: resolveQuick(id, { id: "editor", unread: true, mailbox: "inbox", pinnedAt: null } as Conversation, null)?.icon,
+  });
+  const hoverLanes: BoardLane[] = [
+    { id: "active", title: "Shown", placeholder: "No hover actions.", items: hover.active.map(hoverChip) },
+    { id: "hidden", title: "Hidden", dashed: true, placeholder: "Drop an action here to hide it.", items: hover.hidden.map(hoverChip) },
+  ];
+
+  const moveHover = (fromLane: string, fromIndex: number, toLane: string, toIndex: number): MoveOutcome => {
+    const result = moveHoverAction(hover, fromLane as "active" | "hidden", fromIndex, toLane as "active" | "hidden", toIndex);
+    if (result.ok) patchAppPrefs({ rowQuickActions: slotsFromHover(result.lanes.active) });
+    return result;
+  };
+
+  const restoreHover = (snapshot: Record<string, string[]>) => {
+    patchAppPrefs({ rowQuickActions: slotsFromHover((snapshot.active ?? []) as RowQuickAction[]) });
+  };
+
+  const isStock =
+    preset === "classic" && prefs.rowQuickActions.top === "archive" && prefs.rowQuickActions.bottom === "todo" &&
+    prefs.threadList.density === "default" && prefs.threadList.unread === "both" && !prefs.threadList.unreadFill;
+
+  return createPortal(
+    <div
+      className="tl-editor-overlay"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        className="tl-editor"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Thread rows"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.stopPropagation();
+            onClose();
+          }
+        }}
+      >
+        <header className="tl-editor-head">
+          <div>
+            <h2>Thread rows</h2>
+            <p>Choose what each thread row shows, and where. Every row stays the same height.</p>
+          </div>
+          <button type="button" className="tl-editor-close" aria-label="Close" onClick={onClose}>
+            <X size={15} aria-hidden="true" />
+          </button>
+        </header>
+
+        <div className="tl-editor-body">
+          <div className="tl-editor-preview-head">
+            <div className="tl-seg" role="radiogroup" aria-label="Preview width">
+              <button type="button" role="radio" aria-checked={!wide} className={!wide ? "is-on" : undefined} onClick={() => setWide(false)}>
+                Narrow
+              </button>
+              <button type="button" role="radio" aria-checked={wide} className={wide ? "is-on" : undefined} onClick={() => setWide(true)}>
+                Wide
+              </button>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showQuick}
+              className="tl-editor-switch"
+              onClick={() => setShowQuick((value) => !value)}
+            >
+              <span className={showQuick ? "tl-switch-track is-on" : "tl-switch-track"} aria-hidden="true">
+                <i />
+              </span>
+              Hover actions
+            </button>
+            <button type="button" className="tl-editor-randomize" onClick={() => setSeed((value) => value + 1)}>
+              <RefreshCw size={12} aria-hidden="true" /> Randomize
+            </button>
+          </div>
+          <div className="tl-editor-well">
+            <div className={wide ? "tl-editor-preview is-wide tl-static-rows" : "tl-editor-preview tl-static-rows"}>
+              {samples.map((sample, index) => (
+                <SampleRow key={sample.id} sample={sample} wide={wide} showQuick={showQuick && index === 0} />
+              ))}
+            </div>
+          </div>
+
+          <div className="tl-editor-section-head">
+            <h3>Layout</h3>
+            <span>Drag items to move them</span>
+            <button
+              type="button"
+              className="tl-editor-spacer-btn"
+              onClick={() => {
+                setThreadRowLayout(addSpacer(layout, "top"));
+                announce("Spacer added to the top line. Drag it where you want the gap.");
+              }}
+            >
+              <Plus size={12} aria-hidden="true" /> Spacer
+            </button>
+          </div>
+          <div className="tl-editor-presets" role="radiogroup" aria-label="Layout preset">
+            {PRESET_IDS.map((id) => (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={preset === id}
+                className={preset === id ? "is-on" : undefined}
+                onClick={() => {
+                  if (id !== "custom") setThreadListPreset(id);
+                }}
+              >
+                {THREAD_LIST_PRESET_COPY[id].title}
+              </button>
+            ))}
+          </div>
+          <LaneBoard label="Thread row layout" lanes={layoutLanes} onMove={moveLayout} onRestore={restoreLayout} announce={announce} />
+          <p className="tl-editor-note">
+            Sender and subject can't both be hidden — a row needs one of them. The unread dot also follows the Unread style in Details below: Bold hides it wherever it sits.
+          </p>
+
+          <div className="tl-editor-section-head">
+            <h3>Hover actions</h3>
+            <span>Up to two, in gutter order — first on top</span>
+          </div>
+          <LaneBoard label="Hover actions" lanes={hoverLanes} onMove={moveHover} onRestore={restoreHover} announce={announce} />
+
+          <div className="tl-editor-section-head">
+            <h3>Details</h3>
+            <span>Density and unread styling</span>
+          </div>
+          <div className="tl-group">
+            <div className="tl-option">
+              <div className="tl-option-text"><span className="tl-option-title">Density</span></div>
+              <div className="tl-seg" role="radiogroup" aria-label="Density">
+                {([["compact","Compact"],["default","Default"],["comfy","Comfy"]] as const).map(([id,title]) => (
+                  <button key={id} type="button" role="radio" aria-checked={prefs.threadList.density===id} className={prefs.threadList.density===id?"is-on":undefined} onClick={()=>patchThreadListPrefs({density:id})}>{title}</button>
+                ))}
+              </div>
+            </div>
+            <div className="tl-option">
+              <div className="tl-option-text"><span className="tl-option-title">Unread</span></div>
+              <div className="tl-seg" role="radiogroup" aria-label="Unread">
+                {THREAD_LIST_UNREAD.map((o)=>(
+                  <button key={o.id} type="button" role="radio" aria-checked={prefs.threadList.unread===o.id} className={prefs.threadList.unread===o.id?"is-on":undefined} onClick={()=>patchThreadListPrefs({unread:o.id})}>{o.title}</button>
+                ))}
+              </div>
+            </div>
+            <div className="tl-option">
+              <div className="tl-option-text"><span className="tl-option-title">Unread background</span></div>
+              <PrefSwitch label="Unread background" on={prefs.threadList.unreadFill} onChange={(unreadFill)=>patchThreadListPrefs({unreadFill})} />
+            </div>
+          </div>
+        </div>
+
+        <footer className="tl-editor-foot">
+          <button
+            type="button"
+            className="tl-editor-reset"
+            disabled={isStock}
+            onClick={() => {
+              setThreadListPreset("classic");
+              patchAppPrefs({ rowQuickActions: { top: "archive", bottom: "todo" } });
+              patchThreadListPrefs({ density: "default", unread: "both", unreadFill: false });
+              announce("Reset to the Classic layout and default hover actions.");
+            }}
+          >
+            <RotateCcw size={12} aria-hidden="true" /> Reset
+          </button>
+          <button type="button" className="tl-editor-done" onClick={onClose}>
+            Done
+          </button>
+        </footer>
+        <div className="sr-only" aria-live="polite">
+          {announcement}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}

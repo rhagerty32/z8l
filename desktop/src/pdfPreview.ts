@@ -5,7 +5,10 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 GlobalWorkerOptions.workerSrc = workerUrl;
 
 /** Full-page renders are multi-MB data URLs keyed by a multi-MB source: keep only the last few. */
-const cache = new BoundedCache<string, Promise<PdfPageImage[]>>(8);
+const cache = new BoundedCache<string, Promise<PdfPageImage[]>>(8, {
+  maxWeight: 24_000_000,
+  weight: (_value, key) => key.length,
+});
 const MAX_PAGES = 12;
 
 function bytesFromDataUrl(src: string): Uint8Array | null {
@@ -91,7 +94,10 @@ export function pdfPageImages(src: string): Promise<PdfPageImage[]> {
 }
 
 /** Search-result thumbnails: page 1 only, drawn at the size it is shown. Kept apart from the full-page cache above. */
-const thumbs = new BoundedCache<string, Promise<string>>(200);
+const thumbs = new BoundedCache<string, Promise<string>>(200, {
+  maxWeight: 16_000_000,
+  weight: (_value, key) => key.length,
+});
 const THUMB_PARALLEL = 2;
 let thumbRunning = 0;
 const thumbWaiting: (() => void)[] = [];

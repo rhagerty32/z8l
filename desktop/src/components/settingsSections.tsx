@@ -15,7 +15,6 @@ export const SettingsSidebarPages = lazyView(() => import("./SettingsSidebarPage
 export const SettingsThreadList = lazyView(() => import("./SettingsThreadList"), "SettingsThreadList");
 export const SettingsReading = lazyView(() => import("./SettingsThreads"), "SettingsReading");
 export const SettingsShortcuts = lazyView(() => import("./SettingsShortcuts"), "SettingsShortcuts");
-export const SettingsLabels = lazyView(() => import("./SettingsLabels"), "SettingsLabels");
 export const SettingsFilters = lazyView(() => import("./SettingsFilters"), "SettingsFilters");
 export const SettingsIntegrations = lazyView(() => import("./SettingsIntegrations"), "SettingsIntegrations");
 export const SettingsDevices = lazyView(
@@ -38,6 +37,7 @@ export const SettingsDevices = lazyView(
   </div>,
 );
 export const SettingsReview = lazyView(() => import("./SettingsReview"), "SettingsReview");
+export const SettingsLabs = lazyView(() => import("./SettingsLabs"), "SettingsLabs");
 
 const PRELOADERS: Partial<Record<SettingsSection, () => Promise<unknown>>> = {
   compose: SettingsCompose.preload,
@@ -48,11 +48,11 @@ const PRELOADERS: Partial<Record<SettingsSection, () => Promise<unknown>>> = {
   threadlist: SettingsThreadList.preload,
   reading: SettingsReading.preload,
   shortcuts: SettingsShortcuts.preload,
-  labels: SettingsLabels.preload,
   filters: SettingsFilters.preload,
   integrations: SettingsIntegrations.preload,
   devices: SettingsDevices.preload,
   review: SettingsReview.preload,
+  labs: SettingsLabs.preload,
 };
 
 /** Fetch one section's chunk ahead of the click (nav hover / focus). */

@@ -8,7 +8,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { createPortal } from "react-dom";
 import { CornerDownRight } from "lucide-react";
 import { useAttachmentDrop } from "../attachmentDrop";
-import { getAppPrefs, useAppPrefs, type ThreadDoubleClick, type ThreadMiddleClick } from "../appPrefs";
+import { getAppPrefs, isThreadMuted, useAppPrefs, type ThreadDoubleClick, type ThreadMiddleClick } from "../appPrefs";
 import {
   accountPerson,
   conversationTitle,
@@ -71,7 +71,8 @@ import { RowQuickActions, runRowQuick } from "./RowQuickActions";
 import { holdQuickRow } from "../rowQuickInput";
 import { Avatar } from "./Avatar";
 import { ThreadRowBody } from "./ThreadRowBody";
-import { threadRowGeometry, threadRowHeight, type ThreadListSettings } from "../threadListSettings";
+import type { ThreadListSettings } from "../threadListSettings";
+import { itemVisible, layoutRowGeometry, type ThreadRowLayout } from "../threadRowLayout";
 import { RawMessageSheet, type RawSection } from "./Thread";
 import { ContextMenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
 import { ConversationLabelMarks } from "./LabelTag";
@@ -335,9 +336,11 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   const [wideRows, setWideRows] = useState(false);
   // A wide pane uses column rows. Search keeps the Thread list shape from Settings.
   const rowsWide = wideRows && !searchQuery;
-  // Settings › Thread list decides the row height, for normal and wide (vertical-mode) rows alike.
+  // Settings › Thread list › Customize decides the row height, for normal and wide
+  // (vertical-mode) rows alike. One height for every thread in the list.
   const tl = prefs.threadList;
-  const rowHeight = threadRowHeight(tl, rowsWide);
+  const layout = prefs.threadRowLayout.layout;
+  const rowHeight = layoutRowGeometry(layout, tl.density, rowsWide).height;
   const rowHeightRef = useRef(rowHeight);
   rowHeightRef.current = rowHeight;
 
@@ -905,6 +908,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
 
   const rowCommon = {
     tl,
+    layout,
     wide: rowsWide,
     people: rowPeople,
     labels: state.gmailLabels,
@@ -1261,6 +1265,7 @@ function stopMiddleAutoscroll(event: ReactMouseEvent) {
 type RowProps = {
   conversation: Conversation;
   tl: ThreadListSettings;
+  layout: ThreadRowLayout;
   wide: boolean;
   people: RowPeople;
   labels: GmailLabel[];
@@ -1431,6 +1436,7 @@ function OverflowMoreButton({
 const ConversationRow = memo(function ConversationRow({
   conversation,
   tl,
+  layout,
   wide,
   messages,
   top,
@@ -1502,24 +1508,17 @@ const ConversationRow = memo(function ConversationRow({
         Trash
       </span>
     ) : null;
-  const otherLabels = todoLinger ? (
+  const todoNode = todoLinger ? (
     <span className="conv-todo-chip is-replied" title="Replied and removed from To do">
       <Icon name="todoCheck" size={10} />
       Replied · removed
     </span>
-  ) : todoOn ? (
-    <span className="conv-todo-chip" title="To do">
-      <Icon name="todoList" size={10} />
-      To do
-    </span>
-  ) : rowLabels.length > 0 ? (
-    <ListLabelChips labels={rowLabels} />
-  ) : null;
-  const geo = threadRowGeometry(tl, wide);
+  ) : undefined;
+  const geo = layoutRowGeometry(layout, tl.density, wide);
   const geometry = { avatar: ([20, 22, 28] as const)[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1] };
   const fromEmail = (last?.from || conversation.lastFrom || "").trim();
   const subPerson = sub ? forwardSenderFace(state, fromEmail) : null;
-  const face = subPerson ?? (tl.avatars ? (pinPeopleFor(state, conversation)[0] ?? null) : null);
+  const face = subPerson ?? (itemVisible(layout, "avatar") ? (pinPeopleFor(state, conversation)[0] ?? null) : null);
   const open = () => {
     if (conversation.forwardParentID) openForwardFromList(conversation);
     else if (!closeOpenForward(conversation.id)) actions().selectConversation(conversation.id);
@@ -1592,11 +1591,17 @@ const ConversationRow = memo(function ConversationRow({
       onDragLeave={attachDrop.onDragLeave}
       onDrop={attachDrop.onDrop}
     >
-      {unread ? <span className="unread-dot" /> : <span className="unread-dot is-off" />}
       <RowQuickActions conversation={conversation} />
       <ThreadRowBody
         tl={tl}
+        layout={layout}
         wide={wide}
+        unread={unread}
+        pinned={Boolean(conversation.pinnedAt)}
+        muted={isThreadMuted(conversation.id)}
+        todoOn={todoOn}
+        todoNode={todoNode}
+        senderEmail={fromEmail || undefined}
         sender={
           subLabel ? (
             <>
@@ -1675,14 +1680,9 @@ const ConversationRow = memo(function ConversationRow({
         }
         attachCount={attachCount}
         messageCount={messageCount}
-        labels={
-          trashChip || otherLabels ? (
-            <>
-              {trashChip}
-              {otherLabels}
-            </>
-          ) : undefined
-        }
+        labels={rowLabels.length > 0 ? <ListLabelChips labels={rowLabels} /> : undefined}
+        labelsCount={rowLabels.length}
+        labelMarks={trashChip ?? undefined}
         avatar={face ? <Avatar person={face} size={geometry.avatar} /> : null}
         showAvatar={Boolean(subPerson)}
         mark={

@@ -27,7 +27,6 @@ import { actions } from "../store";
 import { currentVerticalOn } from "../verticalSession";
 import { settingsFindId } from "../settingsKeyboard";
 import { InfoTip } from "./InfoTip";
-import { SettingsGroupHead } from "./SettingsGeneral";
 import {
   COLOR_PRESETS,
   COLOR_TOKENS,
@@ -197,26 +196,12 @@ export function SettingsTheme() {
 
         <AppIconPicker />
 
-        <SettingsGroupHead title="Composer" />
-
         <AppearanceWell
           kicker="Composer glass"
           info="Reply-sheet solidity. 80% default; lower shows more thread through blur."
         >
           <GlassOpacitySlider value={prefs.glassOpacity} />
         </AppearanceWell>
-
-        <AppearanceWell
-          kicker="Composer during preview"
-          note="Keep composer and summary visible over attachment previews."
-          extra={
-            <PrefSwitch
-              label="Composer during preview"
-              on={prefs.composerDuringPreview}
-              onChange={(on) => patchAppPrefs({ composerDuringPreview: on })}
-            />
-          }
-        />
 
       </div>
     </div>

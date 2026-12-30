@@ -116,7 +116,6 @@ test("the composer opts out of the focus ring", () => {
 const KEYCAP_ALLOWED = new Set([
   "ShortcutHint.tsx", // the keycap components themselves
   "SettingsShortcuts.tsx", // Settings > Keyboard shortcuts: the rebinding list
-  "SettingsLabels.tsx", // the label shortcut binder chip
   "KeyboardHelp.tsx", // the shortcut reference sheet
   "GoHint.tsx", // the go-to chooser: its keys are the choices
   "TodoToggle.tsx", // thread header To do pill: Figma shows the T keycap on the control

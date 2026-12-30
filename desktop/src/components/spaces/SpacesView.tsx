@@ -41,7 +41,8 @@ import { useAppPrefs } from "../../appPrefs";
 import { ThreadRowBody } from "../ThreadRowBody";
 import { Avatar } from "../Avatar";
 import { accountPerson, personForEmail, relativeListTime, snippet } from "../../format";
-import { threadRowGeometry, type ThreadListSettings } from "../../threadListSettings";
+import type { ThreadListSettings } from "../../threadListSettings";
+import { itemVisible, layoutRowGeometry } from "../../threadRowLayout";
 import { selfEmailSet } from "../../person";
 import { visibleThreadMessages } from "../../reactionRules";
 import { labelSwatch } from "../../labelStorage";
@@ -549,9 +550,10 @@ function SpaceMailRow({
   const subject = conv.invite ? inviteRowTitle(conv) : esignList?.title || conv.localTitle?.trim() || conv.subject.trim();
   const detail = subject || preview || "(no subject)";
   const faces = loopFaces(conv, data.people, mail.account, mail.google?.email);
-  const geo = threadRowGeometry(tl, false);
+  const layout = useAppPrefs().threadRowLayout.layout;
+  const geo = layoutRowGeometry(layout, tl.density, false);
   const avatarSize = ([20, 22, 28] as const)[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1];
-  const face = tl.avatars ? (faces[0] ?? null) : null;
+  const face = itemVisible(layout, "avatar") ? (faces[0] ?? null) : null;
   const attachCount = loaded ? messages.reduce((count, message) => count + visibleAttachments(message).length, 0) : (conv.attachmentCount ?? 0);
   const messageCount = loaded ? visibleThreadMessages(messages).length : (conv.messageCount ?? 0);
   const labels = userLabelsOn(conv, mail.gmailLabels);
@@ -569,10 +571,13 @@ function SpaceMailRow({
       onKeyDown={onKeyDown}
       onContextMenu={onContextMenu}
     >
-      {check ?? (conv.unread ? <span className="unread-dot" /> : <span className="unread-dot is-off" />)}
+      {check ?? <span aria-hidden="true" />}
       <ThreadRowBody
         tl={tl}
+        layout={layout}
         wide={false}
+        unread={conv.unread}
+        pinned={Boolean(conv.pinnedAt)}
         sender={loopSender(faces)}
         senderMarks={marks}
         subject={renaming ? <ThreadRenameField id={conv.id} value={conv.localTitle?.trim() || conv.subject.trim() || detail} wellClassName="conv-rename-well" /> : detail}
@@ -584,6 +589,7 @@ function SpaceMailRow({
         attachCount={attachCount}
         messageCount={messageCount}
         labels={labels.length ? <LoopLabels labels={labels} /> : undefined}
+        labelsCount={labels.length}
         avatar={face ? <Avatar person={face} size={avatarSize} /> : null}
         more={more}
       />

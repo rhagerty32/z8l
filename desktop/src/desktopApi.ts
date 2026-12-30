@@ -1,5 +1,7 @@
 import type { ContactHistory } from "../electron/contactHistory.ts";
 import type { StatsFacts } from "../electron/statsFacts.ts";
+import type { AdvancedStats, NerdEvent } from "../electron/advancedStatsTypes.ts";
+export type { AdvancedStats };
 
 export type { ContactFileRow, ContactHistory, ContactStats, ContactThreadRow } from "../electron/contactHistory.ts";
 import type { AttachmentFileStage } from "./attachmentFileDrag.ts";
@@ -342,6 +344,8 @@ export type SendResultEvent = {
   conversationID?: string;
   error?: string;
   ambiguous?: boolean;
+  /** Offline only: epoch ms of the next retry; undo stays available until then. */
+  deadline?: number;
 };
 
 export type FetchAttachmentPayload = {
@@ -781,6 +785,8 @@ export type DesktopAPI = {
     /** Saved choice. `locked` means `Z8L_LOCAL_SEARCH` is forcing the value. */
     status(): Promise<{ enabled: boolean; locked: boolean }>;
     setEnabled(on: boolean): Promise<{ enabled: boolean; locked: boolean }>;
+    /** Labs › Larger search model, published from appPrefs. Main restarts the search process on a change. */
+    setLargerModel?(on: boolean): Promise<void>;
   };
   /** Command-bar Files: one page of Gmail mail with files, cached into the mailbox. */
   searchFiles?: (request: SearchFilesRequest) => Promise<SearchFilesResult>;
@@ -789,6 +795,10 @@ export type DesktopAPI = {
   mailUsage?: () => Promise<{ threads: number; messages: number; bytes: number }>;
   /** Daily totals and local-hour counts. The messages stay in SQLite. */
   statsFacts?: (timeZone: string) => Promise<StatsFacts>;
+  /** Advanced stats aggregates, computed locally in the main process. */
+  advancedStats?: (accountEmail: string) => Promise<AdvancedStats>;
+  /** One allowlisted local-only counter event. Never uploaded. */
+  nerdCounter?: (event: NerdEvent, value?: number) => Promise<void>;
   /** Warm the next threads (visible rows, j/k, triage). Same fetch as hydrateThread, no mark-read. */
   prefetchThreads?: (
     ids: string[],

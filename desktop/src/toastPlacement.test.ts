@@ -10,6 +10,7 @@ import {
   TOAST_LEAVE_MS,
   TOAST_LIST_MAX_WIDTH_PX,
   TOAST_LIST_SELECTOR,
+  TOAST_SEND_QUEUE_SELECTOR,
   TOAST_SIDEBAR_MAX_WIDTH_PX,
   TOAST_SIDEBAR_MIN_WIDTH_PX,
   TOAST_SIDEBAR_SELECTOR,
@@ -127,4 +128,15 @@ test("ActionToasts measures the sidebar instead of the composer corner", () => {
   assert.match(TOAST_LIST_SELECTOR, /list-pane/);
   assert.match(TOAST_THREAD_SELECTOR, /thread-pane/);
   assert.match(TOAST_HEADER_SELECTOR, /thread-header/);
+});
+
+test("a queued-send row pushes the sidebar toast above Unsend / Send now", () => {
+  const sendQueue = { top: 716, right: 208, bottom: 744, left: 8 };
+  const frame = toastDockFrame(sidebar, account, thread, header, viewport, list, { sendQueue });
+  assert.equal(frame.place, "sidebar");
+  assert.equal(frame.bottom, viewport.height - sendQueue.top + TOAST_GAP_PX);
+  // Without the row the toast docks at the account chip as before.
+  const plain = toastDockFrame(sidebar, account, thread, header, viewport, list, { sendQueue: null });
+  assert.equal(plain.bottom, viewport.height - account.top + TOAST_GAP_PX);
+  assert.match(TOAST_SEND_QUEUE_SELECTOR, /sidebar-send-queue/);
 });

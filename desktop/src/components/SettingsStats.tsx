@@ -1,8 +1,6 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent } from "react";
 import {
   addressRows,
-  bucketMean,
   civilLabel,
   civilWeekday,
   heatLevel,
@@ -23,6 +21,8 @@ import { desktopAPI } from "../desktopApi";
 import { settingsFindId } from "../settingsKeyboard";
 import { InfoTip } from "./InfoTip";
 import { actions, type AppState } from "../store";
+import { AdvancedHub, AdvancedPageView, useAdvancedStats, type AdvancedPage } from "./SettingsStatsAdvanced";
+import { barAnchor, heatDetail, Legend, StatsBarChart, StatsTip, type ChartTip } from "./StatsBarChart";
 
 const LENSES: { id: StatsLens; label: string }[] = [
   { id: "all", label: "All" },
@@ -43,10 +43,6 @@ const HOUR_FACE = [
 
 function formatCount(value: number): string {
   return value.toLocaleString("en-US");
-}
-
-function formatAverage(value: number): string {
-  return value.toLocaleString("en-US", { maximumFractionDigits: 1 });
 }
 
 /** Monday-aligned year, the shape the all-time heatmap uses. */
@@ -167,6 +163,52 @@ export function SettingsStats({ state }: { state: AppState }) {
   const counted = rollup ? rollup.totals.received + rollup.totals.sent : 0;
   const colorTheme = useSyncExternalStore(subscribeColorTheme, getColorTheme, getColorTheme);
   const neutralAccent = accentIsGrayish(resolveColors(colorTheme, activeScheme()).selected);
+  const [advancedPage, setAdvancedPage] = useState<AdvancedPage | null>(null);
+  const advanced = useAdvancedStats(accountEmail, state.uiPreview);
+  const advancedBackRef = useRef<HTMLButtonElement>(null);
+  const advancedRestore = useRef<AdvancedPage | null>(null);
+  const statsBodyRef = useRef<HTMLDivElement>(null);
+  const statsScroll = useRef(0);
+  useLayoutEffect(() => {
+    if (advancedPage) {
+      advancedBackRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    // Back from an advanced page lands where the hub was, not at the top.
+    if (statsBodyRef.current) statsBodyRef.current.scrollTop = statsScroll.current;
+    if (advancedRestore.current) {
+      document
+        .querySelector<HTMLElement>(`[data-advanced-row="${advancedRestore.current}"]`)
+        ?.focus({ preventScroll: true });
+      advancedRestore.current = null;
+    }
+  }, [advancedPage]);
+  useEffect(() => {
+    if (!advancedPage) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setAdvancedPage(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [advancedPage]);
+
+  if (advancedPage) {
+    return (
+      <div className={neutralAccent ? "stats-nerds is-neutral" : "stats-nerds"}>
+        <AdvancedPageView
+          page={advancedPage}
+          stats={advanced.stats}
+          failed={advanced.failed}
+          names={names}
+          backRef={advancedBackRef}
+          onBack={() => setAdvancedPage(null)}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className={neutralAccent ? "stats-nerds is-neutral" : "stats-nerds"}>
@@ -229,7 +271,7 @@ export function SettingsStats({ state }: { state: AppState }) {
           </div>
         ) : null}
       </header>
-      <div className="settings-body stats-nerds-body" data-settings-find={settingsFindId("Stats for nerds")}>
+      <div ref={statsBodyRef} className="settings-body stats-nerds-body" data-settings-find={settingsFindId("Stats for nerds")}>
         {!state.account ? <p className="stats-note">Sign in to count mail on this Mac.</p> : null}
         {state.account && rollup && counted === 0 ? (
           <p className="stats-note">
@@ -248,6 +290,18 @@ export function SettingsStats({ state }: { state: AppState }) {
             names={names}
             filling={state.listFill !== null}
             span={span}
+          />
+        ) : null}
+        {state.account || state.uiPreview ? (
+          <AdvancedHub
+            stats={advanced.stats}
+            failed={advanced.failed}
+            hubRef={advanced.hubRef}
+            onOpen={(page) => {
+              statsScroll.current = statsBodyRef.current?.scrollTop ?? statsScroll.current;
+              advancedRestore.current = page;
+              setAdvancedPage(page);
+            }}
           />
         ) : null}
       </div>
@@ -448,7 +502,7 @@ function StatsBody({
             ))}
           </div>
         </div>
-        <BarChart buckets={buckets} lens={lens} pending={loading} />
+        <StatsBarChart buckets={buckets} lens={lens} pending={loading} />
       </section>
 
       <section className="stats-block">
@@ -510,37 +564,6 @@ function StatsBody({
       </section>
     </div>
   );
-}
-
-function heatDetail(received: number, sent: number, lens: StatsLens, averaged = false): string {
-  const format = averaged ? formatAverage : formatCount;
-  const suffix = averaged ? " a year" : "";
-  if (lens === "received") return `${format(received)} received${suffix}`;
-  if (lens === "sent") return `${format(sent)} sent${suffix}`;
-  if (received + sent === 0) return "No messages";
-  return `${format(received)} received · ${format(sent)} sent${suffix}`;
-}
-
-type ChartTip = { key: string; title: string; detail: string; left: number; top: number };
-
-function StatsTip({ tip }: { tip: ChartTip }) {
-  return createPortal(
-    <div className="stats-tip" style={{ left: tip.left, top: tip.top }} role="tooltip">
-      <strong>{tip.title}</strong>
-      <span>{tip.detail}</span>
-    </div>,
-    document.body,
-  );
-}
-
-/** Top of the tallest bar in a column. The tip sits above that and ignores the pointer. */
-function barAnchor(col: HTMLElement): { left: number; top: number } {
-  const colRect = col.getBoundingClientRect();
-  const bars = [...col.querySelectorAll<HTMLElement>(".stats-hour, .stats-stack")].filter(
-    (bar) => bar.getBoundingClientRect().height >= 1,
-  );
-  const top = bars.length ? Math.min(...bars.map((bar) => bar.getBoundingClientRect().top)) : colRect.bottom;
-  return { left: colRect.left + colRect.width / 2, top };
 }
 
 function HeatGrid({
@@ -640,86 +663,6 @@ function GhostRows({ count, columns }: { count: number; columns: number }) {
   );
 }
 
-function BarChart({ buckets, lens, pending = false }: { buckets: VolumeBucket[]; lens: StatsLens; pending?: boolean }) {
-  const mean = bucketMean(buckets, lens);
-  const peak = Math.max(1, mean, ...buckets.map((bucket) => lensCount(bucket, lens)));
-  const [tip, setTip] = useState<ChartTip | null>(null);
-  return (
-    <div
-      className="stats-plot"
-      role="img"
-      aria-label="Message counts"
-      onMouseOver={(event) => {
-        const hit = (event.target as HTMLElement).closest<HTMLElement>("[data-tip-key]");
-        const key = hit?.dataset.tipKey;
-        if (!hit || !key || key === tip?.key) return;
-        const col =
-          hit.classList.contains("stats-col")
-            ? hit
-            : (event.currentTarget.querySelector<HTMLElement>(`.stats-col[data-tip-key="${CSS.escape(key)}"]`) ?? hit);
-        const anchor = barAnchor(col);
-        setTip({
-          key,
-          title: hit.dataset.tipTitle ?? "",
-          detail: heatDetail(Number(hit.dataset.received ?? 0), Number(hit.dataset.sent ?? 0), lens),
-          left: anchor.left,
-          top: anchor.top,
-        });
-      }}
-      onMouseLeave={() => setTip(null)}
-    >
-      <div className="stats-plot-area">
-        {mean > 0 ? (
-          <div className="stats-mean" style={{ bottom: `${(mean / peak) * 100}%` }}>
-            <span>Mean {formatCount(mean)}</span>
-          </div>
-        ) : null}
-        {buckets.map((bucket, index) => {
-          const total = lensCount(bucket, lens);
-          return (
-            <div
-              key={bucket.key}
-              className={tip?.key === bucket.key ? "stats-col is-hot" : "stats-col"}
-              data-tip-key={pending ? undefined : bucket.key}
-              data-tip-title={bucket.label}
-              data-received={bucket.received}
-              data-sent={bucket.sent}
-            >
-              {pending ? null : (
-                <div
-                  className={total > 0 ? "stats-stack" : "stats-stack is-zero"}
-                  style={chartStyle({ "--bar-i": index }, { height: `${(total / peak) * 100}%` })}
-                >
-                  {lens !== "sent" ? <span className="is-received" style={{ flexGrow: bucket.received }} /> : null}
-                  {lens !== "received" ? (
-                    <span className={lens === "all" ? "is-sent" : "is-received"} style={{ flexGrow: bucket.sent }} />
-                  ) : null}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      <div className="stats-plot-labels">
-        {buckets.map((bucket) => (
-          <span
-            key={bucket.key}
-            className={tip?.key === bucket.key ? "stats-col-label is-hot" : "stats-col-label"}
-            data-tip-key={bucket.key}
-            data-tip-title={bucket.label}
-            data-received={bucket.received}
-            data-sent={bucket.sent}
-          >
-            {bucket.label}
-          </span>
-        ))}
-      </div>
-      {lens === "all" ? <Legend /> : null}
-      {tip ? <StatsTip tip={tip} /> : null}
-    </div>
-  );
-}
-
 function HourChart({ rollup, lens, pending = false }: { rollup: MailRollup | null; lens: StatsLens; pending?: boolean }) {
   const received = !rollup || lens === "sent" ? [] : rollup.hours.received;
   const sent = !rollup || lens === "received" ? [] : rollup.hours.sent;
@@ -785,19 +728,6 @@ function HourChart({ rollup, lens, pending = false }: { rollup: MailRollup | nul
       </div>
       {lens === "all" ? <Legend /> : null}
       {tip ? <StatsTip tip={tip} /> : null}
-    </div>
-  );
-}
-
-function Legend() {
-  return (
-    <div className="stats-series">
-      <span>
-        <i className="is-received" /> Received
-      </span>
-      <span>
-        <i className="is-sent" /> Sent
-      </span>
     </div>
   );
 }

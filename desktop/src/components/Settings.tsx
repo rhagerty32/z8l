@@ -6,7 +6,7 @@ import {
   SettingsDevices,
   SettingsFilters,
   SettingsIntegrations,
-  SettingsLabels,
+  SettingsLabs,
   SettingsReading,
   SettingsReview,
   SettingsShortcuts,
@@ -31,12 +31,12 @@ export function Settings({ state }: { state: AppState }) {
       {state.settingsSection === "theme" ? <SettingsTheme /> : null}
       {state.settingsSection === "sidebar" ? <SettingsSidebarPages state={state} /> : null}
       {state.settingsSection === "threadlist" ? <SettingsThreadList state={state} /> : null}
-      {state.settingsSection === "reading" ? <SettingsReading state={state} /> : null}
+      {state.settingsSection === "reading" ? <SettingsReading /> : null}
       {state.settingsSection === "shortcuts" ? <SettingsShortcuts /> : null}
-      {state.settingsSection === "labels" ? <SettingsLabels state={state} /> : null}
       {state.settingsSection === "filters" ? <SettingsFilters state={state} /> : null}
       {state.settingsSection === "integrations" ? <SettingsIntegrations /> : null}
       {state.settingsSection === "devices" ? <SettingsDevices /> : null}
+      {state.settingsSection === "labs" ? <SettingsLabs /> : null}
       {state.settingsSection === "review" ? (
         <SettingsReview accountId={state.account?.email ?? "local"} people={Object.values(state.people)} />
       ) : null}

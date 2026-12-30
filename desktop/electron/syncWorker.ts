@@ -169,7 +169,8 @@ import { attachmentOverLimit, attachmentTooLargeMessage, MAX_ATTACHMENT_BYTES } 
 import { LabelOutbox, OutboxRunner, intentLabels, knownFromMessages, type ArchiveIntent, type IntentKind } from "./labelOutbox.js";
 import { notifyIntentEnqueued } from "./deviceSync/opsHook.js";
 import { fileOutboxStorage } from "./labelOutboxStore.js";
-import { SendOutbox, fileSendOutboxStorage } from "./sendOutbox.js";
+import { SendOutbox, fileSendOutboxStorage, sendLog } from "./sendOutbox.js";
+import { recordNerdEvent, recordNerdLatency } from "./nerdCounters.js";
 import { sqliteLabelOutboxStorage, sqliteSendOutboxStorage } from "./actionQueue.js";
 import { createPushHealthMonitor, pushHealthFromRelay, type PushHealthSnapshot } from "./pushHealth.js";
 import { RelayPush } from "./relayPush.js";
@@ -381,11 +382,15 @@ function loadLabelOutboxRows(): ArchiveIntent[] {
 
 function loadSendOutboxRows(): import("./types.js").QueuedSendRecord[] {
   const stored = mailStore.loadActionPayloads("send") as import("./types.js").QueuedSendRecord[];
-  if (stored.length > 0) return stored;
   const legacy = fileSendOutboxStorage(() => path.join(userDataDir(), "send-outbox.json"));
   const rows = legacy.load();
-  if (rows.length > 0) mailStore.replaceActionPayloads("send", rows);
-  return rows;
+  if (rows.length === 0) return stored;
+  // Clear the legacy file whether or not its rows win: left in place, it
+  // resurrects already-sent/undone mail the first launch after the SQLite
+  // rows drain to empty (the label migration above clears for this reason).
+  if (stored.length === 0) mailStore.replaceActionPayloads("send", rows);
+  legacy.save([]);
+  return stored.length > 0 ? stored : rows;
 }
 
 function isEsignConversation(conversation: Conversation): boolean {
@@ -537,6 +542,19 @@ class SyncWorker {
     {
       send: (payload) => this.sendMail(payload),
       onResult: (event) => broadcastToWindows("z8l:send-result", event),
+      // Local-only aggregate counters for Stats for nerds. Never uploaded.
+      onStats: (event) => {
+        const dir = userDataDir();
+        if (event.kind === "enqueued") recordNerdEvent(dir, "send_enqueued");
+        else if (event.kind === "undone") recordNerdEvent(dir, "send_undone");
+        else if (event.kind === "failed") recordNerdEvent(dir, "send_failed");
+        else if (event.kind === "offline") recordNerdEvent(dir, "send_offline");
+        else if (event.kind === "sent") {
+          recordNerdEvent(dir, "send_sent");
+          recordNerdLatency(dir, "send_buffer_ms", event.bufferMs);
+          recordNerdLatency(dir, "send_transport_ms", event.transportMs);
+        }
+      },
     },
   );
   private readonly outbox = new LabelOutbox(this.outboxStorage, realClock, notifyIntentEnqueued);
@@ -1176,8 +1194,12 @@ class SyncWorker {
 
   async sendMail(payload: SendMailPayload): Promise<SendMailResult> {
     if (!this.live) {
-      return { conversationID: payload.optimisticConversationID };
+      // Never fake success here: the outbox would delete the record and the
+      // renderer would show Sent for mail that never left. Throwing makes
+      // it a definite failure, so the draft comes back instead.
+      throw new Error("Not signed in to Gmail.");
     }
+    sendLog("transport.start", { id: payload.optimisticMessage.id, kind: payload.kind });
     const account = this.cache.account;
     const sessionEmail = tokenStore.load()?.email;
     if (!sessionEmail || !account) {
@@ -1203,8 +1225,8 @@ class SyncWorker {
 
     try {
       const attachments = loadOutgoingAttachments(await this.bytesForOutgoing(payload.attachments ?? []));
-      const text = payload.text.trim() || " ";
-      const html = payload.html?.trim();
+      const text = payload.text === "" ? " " : payload.text;
+      const html = payload.html?.trim() ? payload.html : undefined;
       const from = this.resolveFromEmail(payload.fromEmail);
       const rfc822 = buildRfc822({
         fromName: from.name,
@@ -1222,20 +1244,24 @@ class SyncWorker {
       if (gen !== this.accountGen || tokenStore.load()?.email.toLowerCase() !== account.email.toLowerCase()) {
         throw new Error("The signed-in account changed before this message was sent.");
       }
+      const gmailT0 = performance.now();
       const sent = await this.withSendClient((client) => client.sendMessage(rfc822, payload.threadId));
+      sendLog("transport.gmail-accepted", {
+        id: payload.optimisticMessage.id,
+        durMs: (performance.now() - gmailT0).toFixed(1),
+      });
       // Count here, not in the send-mail IPC handler: normal sends go
       // through the durable undo queue and never touch that handler.
       try { this.onEmailSent?.(); } catch { /* statistics must never break sending */ }
       const threadId = sent.threadId || payload.threadId || sent.id;
       console.log(`[z8l] sent ${sent.id} thread ${threadId}`);
-      await this.discardSentDraft(payload.gmailDraftId);
-      let refreshed: { conversationID?: string; confirmed: boolean } = { confirmed: false };
-      try {
-        refreshed = await this.ingestSentThread(account.email, threadId, sent.id);
-      } catch (error) {
-        console.log("[z8l] sent, but refresh failed:", messageOf(error));
-      }
-      if (!refreshed.confirmed && payload.kind === "new") {
+      // Gmail has accepted: the send is settled. Discarding the Gmail draft
+      // and ingesting the sent thread (which retries for seconds when Gmail
+      // is slow to surface the message) run in the background, so the
+      // outbox result — and the renderer's Sent state — never waits on
+      // them. The optimistic row stays on screen, stamped with the real
+      // thread id, until the ingest swaps in Gmail's copy.
+      if (payload.kind === "new") {
         this.cache = {
           ...this.cache,
           conversations: this.cache.conversations.map((item) =>
@@ -1243,17 +1269,10 @@ class SyncWorker {
           ),
         };
       }
-      const ingestedID = refreshed.conversationID;
-      if (ingestedID && refreshed.confirmed) {
-        this.stampForwardLink(payload, ingestedID);
-        this.dropOptimistic(payload);
-        this.persist();
-        const stayInParent = Boolean(payload.kind === "new" && payload.conversation?.forwardParentID);
-        this.push(stayInParent ? undefined : ingestedID);
-        return { conversationID: ingestedID };
-      }
       this.persist();
       this.push();
+      sendLog("transport.settled", { id: payload.optimisticMessage.id });
+      void this.finishSentIngest(payload, account.email, threadId, sent.id, gen);
       return { conversationID: payload.optimisticConversationID };
     } catch (error) {
       this.dropOptimistic(payload);
@@ -1262,6 +1281,44 @@ class SyncWorker {
       console.log("[z8l] send failed:", messageOf(error));
       throw error;
     }
+  }
+
+  /**
+   * Post-accept cleanup, off the send's critical path: delete the Gmail
+   * draft copy and ingest Gmail's version of the thread, then swap out the
+   * optimistic row. Failure here never un-sends anything — the optimistic
+   * row (already stamped with the thread id) stays until a later sync
+   * reconciles it, and ingestSentThread remembers the thread as pending.
+   */
+  private async finishSentIngest(
+    payload: SendMailPayload,
+    email: string,
+    threadId: string,
+    sentID: string,
+    gen: number,
+  ): Promise<void> {
+    const t0 = performance.now();
+    await this.discardSentDraft(payload.gmailDraftId);
+    let refreshed: { conversationID?: string; confirmed: boolean } = { confirmed: false };
+    try {
+      refreshed = await this.ingestSentThread(email, threadId, sentID);
+    } catch (error) {
+      console.log("[z8l] sent, but refresh failed:", messageOf(error));
+    }
+    sendLog("transport.ingest-done", {
+      id: payload.optimisticMessage.id,
+      confirmed: refreshed.confirmed,
+      durMs: (performance.now() - t0).toFixed(1),
+    });
+    if (gen !== this.accountGen) return;
+    const ingestedID = refreshed.conversationID;
+    if (!ingestedID || !refreshed.confirmed) return;
+    this.stampForwardLink(payload, ingestedID);
+    this.carryOptimisticLabels(payload, ingestedID);
+    this.dropOptimistic(payload);
+    this.persist();
+    const stayInParent = Boolean(payload.kind === "new" && payload.conversation?.forwardParentID);
+    this.push(stayInParent ? undefined : ingestedID);
   }
 
   /**
@@ -1274,6 +1331,7 @@ class SyncWorker {
     if (email) {
       (payload as SendMailPayload & { syncFixAccount?: string }).syncFixAccount = email;
     }
+    sendLog("ipc.queue-send", { id: payload.optimisticMessage.id, delayMs });
     const record = this.sendOutbox.enqueue(payload, delayMs);
     return { id: record.id, deadline: record.deadline };
   }
@@ -1299,6 +1357,7 @@ class SyncWorker {
   /** Quit flush: queued sends go out now instead of dying with the undo timer. */
   async flushQueuedSends(): Promise<void> {
     if (!this.live) return;
+    sendLog("ipc.flush-queued-sends");
     await this.sendOutbox.flushAll();
   }
 
@@ -1321,8 +1380,8 @@ class SyncWorker {
       if (existing) await this.deleteGmailDraft(existing);
       throw new Error(BLANK_GMAIL_DRAFT_ERROR);
     }
-    const text = input.text?.trim() || " ";
-    const html = input.html?.trim();
+    const text = input.text ? input.text : " ";
+    const html = input.html?.trim() ? input.html : undefined;
     const from = this.resolveFromEmail(input.fromEmail);
     const rfc822 = buildRfc822({
       fromName: from.name,
@@ -1448,8 +1507,8 @@ class SyncWorker {
     }
 
     const attachments = loadOutgoingAttachments(await this.bytesForOutgoing(payload.attachments ?? []));
-    const text = payload.text.trim() || " ";
-    const html = payload.html?.trim();
+    const text = payload.text === "" ? " " : payload.text;
+    const html = payload.html?.trim() ? payload.html : undefined;
     const from = this.resolveFromEmail(payload.fromEmail);
     const rfc822 = buildRfc822({
       fromName: from.name,
@@ -1504,6 +1563,7 @@ class SyncWorker {
       await this.withSendClient((client) => client.deleteDraft(draftId)).catch(() => undefined);
     }
 
+    recordNerdEvent(userDataDir(), "send_scheduled");
     console.log(`[z8l] scheduled draft ${scheduledDraftId} for ${ingest.sendAt ?? payload.sendAt ?? "approval"}`);
     return {
       scheduleId: ingest.id ?? scheduledDraftId,
@@ -1534,8 +1594,8 @@ class SyncWorker {
       bcc: [],
       replyTo: payload.replyTo,
       subject: payload.subject,
-      body: payload.text.trim() || " ",
-      htmlBody: payload.html?.trim(),
+      body: payload.text === "" ? " " : payload.text,
+      htmlBody: payload.html?.trim() ? payload.html : undefined,
       attachments,
     });
     const sent = await this.withSendClient((client) => client.sendMessage(rfc822));
@@ -1568,8 +1628,8 @@ class SyncWorker {
       cc: lanes.cc,
       bcc: lanes.bcc,
       subject: payload.kind === "reply" ? replySubject(payload.subject) : payload.subject,
-      body: payload.text.trim() || " ",
-      htmlBody: payload.html?.trim(),
+      body: payload.text === "" ? " " : payload.text,
+      htmlBody: payload.html?.trim() ? payload.html : undefined,
       attachments,
       inReplyTo: payload.inReplyTo,
       references: payload.references,
@@ -5099,6 +5159,25 @@ class SyncWorker {
         item.id === ingestedID
           ? { ...item, forwardParentID: parentID, forwardSourceIDs: sourceIDs }
           : item,
+      ),
+    };
+  }
+
+  /**
+   * Labels chosen in the composer live on the optimistic conversation; the
+   * renderer used to move them when the send result carried the ingested
+   * id, but the result now settles on Gmail accept, before ingest knows
+   * that id. Carry them here so the swap does not drop them.
+   */
+  private carryOptimisticLabels(payload: SendMailPayload, ingestedID: string): void {
+    if (payload.kind !== "new" || ingestedID === payload.optimisticConversationID) return;
+    const optimistic = this.cache.conversations.find((item) => item.id === payload.optimisticConversationID);
+    const labels = optimistic?.userLabelIDs;
+    if (!labels?.length) return;
+    this.cache = {
+      ...this.cache,
+      conversations: this.cache.conversations.map((item) =>
+        item.id === ingestedID && !item.userLabelIDs?.length ? { ...item, userLabelIDs: labels } : item,
       ),
     };
   }

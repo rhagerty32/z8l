@@ -13,7 +13,16 @@ import { GmailAPIClient } from "./gmailApi.js";
 import { Priority } from "./gmailQuota.js";
 import { validAccessToken } from "./oauth.js";
 import { mailDbPath, userDataDir } from "./paths.js";
-import { localSearchEnabled, localSearchStatus, writeLocalSearchEnabled, type LocalSearchPref } from "./localSearchFlag.js";
+import {
+  largerSearchModelEnabled,
+  localSearchEnabled,
+  localSearchStatus,
+  searchModelDirName,
+  writeLargerSearchModel,
+  writeLocalSearchEnabled,
+  type LocalSearchPref,
+} from "./localSearchFlag.js";
+import { searchExitAction } from "./localSearchRestart.js";
 import { LocalSearchPump, type LocalCorpus, type PowerMode, type PumpIn, type PumpOut, type PumpState, type StoredSearchThread } from "./localSearchPump.js";
 import type { Conversation, Message } from "./types.js";
 
@@ -38,6 +47,10 @@ let started = false;
 let allowed = false;
 let child: UtilityProcess | null = null;
 let childAccount: string | null = null;
+/** The model choice the running child was spawned with. Null when no child is running. */
+let childLargerModel: boolean | null = null;
+/** A model switch is waiting for this specific child to exit before spawning its replacement. */
+let restartAfterExitFor: UtilityProcess | null = null;
 let restarts = 0;
 let stopping = false;
 let pump: LocalSearchPump | null = null;
@@ -247,14 +260,25 @@ function attachAllWindows(): void {
 function spawn(account: string): void {
   if (stopping || !allowed) return;
   childAccount = account;
+  childLargerModel = largerSearchModelEnabled({ userDataDir: userDataDir() });
   const proc = utilityProcess.fork(searchHostPath(), [], { serviceName: "z8l-search", stdio: "pipe" });
   child = proc;
   proc.stdout?.on("data", (chunk: Buffer) => process.stdout.write(`[z8l-search] ${chunk}`));
   proc.stderr?.on("data", (chunk: Buffer) => process.stderr.write(`[z8l-search] ${chunk}`));
   proc.on("message", (msg: ChildMsg) => onChildMessage(msg));
   proc.on("exit", (code) => {
-    if (child !== proc) return;
+    // Only the specific process a model switch is replacing may trigger
+    // the replacement spawn. A stale process exiting first (stopped for
+    // an account change, say) must not spawn a second indexer while the
+    // switch target is still alive.
+    const action = searchExitAction({ exited: proc, current: child, restartAfterExitFor });
+    if (action === "ignore" || action === "already-replaced") {
+      if (action === "already-replaced") restartAfterExitFor = null;
+      return;
+    }
+    if (action === "spawn-replacement") restartAfterExitFor = null;
     child = null;
+    childLargerModel = null;
     pump?.stop();
     pump = null;
     lastCapabilities = null;
@@ -262,6 +286,12 @@ function spawn(account: string): void {
       if (!win.isDestroyed()) win.webContents.send("z8l:local-search-down");
     }
     if (stopping || !allowed) return;
+    if (action === "spawn-replacement") {
+      // Model switch: the old indexer is gone, so the replacement can take the index safely.
+      const current = safeAccount();
+      if (current && !child) spawn(current);
+      return;
+    }
     // Until it is back, the renderer falls back to the existing in-memory search.
     const delay = RESTART_BACKOFF_MS[restarts];
     log(`search process exited (${code})${delay === undefined ? "; giving up for this session" : `; restarting in ${delay} ms`}`);
@@ -277,10 +307,11 @@ function spawn(account: string): void {
   proc.postMessage({
     type: "init",
     dbDir: path.join(userDataDir(), "search"),
-    modelDir: path.join(userDataDir(), "models", "bge-small-en-v1.5-q8"),
+    modelDir: path.join(userDataDir(), "models", searchModelDirName(childLargerModel === true)),
     accountEmail: account,
     labels,
     power: powerMode(),
+    largerSearchModel: childLargerModel === true,
   });
   attachAllWindows();
   void gmailClient()
@@ -341,7 +372,7 @@ function tellSearchDown(): void {
 }
 
 function checkAccount(): void {
-  if (!allowed) return;
+  if (!allowed || restartAfterExitFor) return;
   const account = safeAccount();
   if (account === childAccount && (child || !account)) return;
   if (!account) {
@@ -410,12 +441,16 @@ export function startLocalSearch(input: LocalSearchDeps): void {
     }, MAILBOX_DEBOUNCE_MS);
   });
   setInterval(() => void pump?.pollHistory(), HISTORY_POLL_MS).unref();
-  // The tooltip's "of N" is the mailbox on disk. Sync keeps saving threads, so recount between pages.
+  // The tooltip's "of N" is the mailbox on disk. Mailbox changes recount via
+  // the debounced handler above; this 30s tick (which already wakes main for
+  // the account check) is the backstop. A dedicated 500ms COUNT(*) poll here
+  // cost two wakeups a second forever for a denominator that only moves when
+  // sync saves mail.
   setInterval(() => {
+    checkAccount();
     const total = countStoredThreads();
     if (total != null) pump?.noteLocalCount(total);
-  }, 500).unref();
-  setInterval(checkAccount, ACCOUNT_CHECK_MS).unref();
+  }, ACCOUNT_CHECK_MS).unref();
   app.on("before-quit", () => {
     stopping = true;
     stopChild();
@@ -447,6 +482,26 @@ export function applyLocalSearchEnabled(on: boolean): LocalSearchPref {
 
 export function currentLocalSearchPref(): LocalSearchPref {
   return localSearchStatus({ userDataDir: userDataDir() });
+}
+
+/**
+ * Labs › Larger search model, published from the renderer's appPrefs. Persists the choice and,
+ * when it actually changes, restarts just the search process: the new indexer drops vectors from
+ * the other model and re-embeds in the background while search stays exact-only. No app restart.
+ */
+export function applyLargerSearchModel(on: boolean): void {
+  writeLargerSearchModel(userDataDir(), on);
+  // A switch is already restarting the child; it spawns with the value just written.
+  if (!started || !allowed || stopping || restartAfterExitFor) return;
+  if (!child) {
+    checkAccount();
+    return;
+  }
+  if (childLargerModel === on) return;
+  restartAfterExitFor = child;
+  restarts = 0;
+  stopChild();
+  tellSearchDown();
 }
 
 /** Dev-only diagnostics for the benchmark harness. */

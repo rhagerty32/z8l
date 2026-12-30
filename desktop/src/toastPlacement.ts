@@ -15,6 +15,8 @@ export const TOAST_LEAVE_MS = 160;
 
 export const TOAST_SIDEBAR_SELECTOR = '[data-slot="sidebar-inner"]';
 export const TOAST_ACCOUNT_SELECTOR = "[data-sidebar-account]";
+/** Queued-send row (Unsend / Send now) above the account chip. */
+export const TOAST_SEND_QUEUE_SELECTOR = ".sidebar-send-queue";
 export const TOAST_THREAD_SELECTOR = ".thread-pane:not(.is-inactive), .compose-new";
 export const TOAST_HEADER_SELECTOR = ".thread-header, .compose-new-header";
 export const TOAST_LIST_SELECTOR = ".mail-main .list-pane";
@@ -28,6 +30,9 @@ export type ToastDockOptions = {
   sidebarOpen?: boolean;
   /** Keep a toast on the host it first used. */
   lock?: ToastPlace;
+  /** Queued-send row in the sidebar footer; the toast docks above it so
+      Unsend / Send now stay clickable during the undo buffer. */
+  sendQueue?: Box | null;
 };
 
 export type ToastFrame = {
@@ -94,8 +99,19 @@ function bottomDock(
   };
 }
 
-function sidebarDock(sidebar: Box, account: Box | null, viewport: { width: number; height: number }): ToastFrame {
-  const bottomEdge = account && account.top > sidebar.top && account.top < sidebar.bottom ? account.top : sidebar.bottom;
+function sidebarDock(
+  sidebar: Box,
+  account: Box | null,
+  viewport: { width: number; height: number },
+  sendQueue?: Box | null,
+): ToastFrame {
+  let bottomEdge = account && account.top > sidebar.top && account.top < sidebar.bottom ? account.top : sidebar.bottom;
+  // The queued-send row sits just above the account chip; docking at the
+  // chip would cover its Unsend / Send now buttons with the toast card
+  // (a click meant for Send now would land on the toast Undo instead).
+  if (sendQueue && sendQueue.top > sidebar.top && sendQueue.top < bottomEdge) {
+    bottomEdge = sendQueue.top;
+  }
   return bottomDock(sidebar, viewport, TOAST_SIDEBAR_MAX_WIDTH_PX, "sidebar", bottomEdge);
 }
 
@@ -145,8 +161,8 @@ export function toastDockFrame(
   const sidebarHost = sidebarOpen && sidebarIsToastHost(sidebar, viewport) && sidebar ? sidebar : null;
   if (options.lock === "list" && listIsToastHost(list, viewport) && list) return listDock(list, viewport);
   if (options.lock === "thread" && threadIsToastHost(thread, viewport) && thread) return threadDock(thread, header, viewport);
-  if (options.lock === "sidebar" && sidebarHost) return sidebarDock(sidebarHost, account, viewport);
-  if (sidebarHost) return sidebarDock(sidebarHost, account, viewport);
+  if (options.lock === "sidebar" && sidebarHost) return sidebarDock(sidebarHost, account, viewport, options.sendQueue);
+  if (sidebarHost) return sidebarDock(sidebarHost, account, viewport, options.sendQueue);
   if (listIsToastHost(list, viewport) && list) return listDock(list, viewport);
   if (threadIsToastHost(thread, viewport) && thread) return threadDock(thread, header, viewport);
   return fallbackDock();

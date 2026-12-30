@@ -20,6 +20,7 @@ import {
   TOAST_HEADER_SELECTOR,
   TOAST_LEAVE_MS,
   TOAST_LIST_SELECTOR,
+  TOAST_SEND_QUEUE_SELECTOR,
   TOAST_SIDEBAR_SELECTOR,
   TOAST_THREAD_SELECTOR,
   lockedToastPlace,
@@ -73,7 +74,11 @@ function measureToastFrame(lock?: ToastPlace): ToastFrame {
     readBox(thread?.querySelector(TOAST_HEADER_SELECTOR) ?? document.querySelector(TOAST_HEADER_SELECTOR)),
     { width: window.innerWidth, height: window.innerHeight },
     readBox(document.querySelector(TOAST_LIST_SELECTOR)),
-    { sidebarOpen: getAppPrefs().sidebarOpen, lock },
+    {
+      sidebarOpen: getAppPrefs().sidebarOpen,
+      lock,
+      sendQueue: readBox(document.querySelector(TOAST_SEND_QUEUE_SELECTOR)),
+    },
   );
 }
 

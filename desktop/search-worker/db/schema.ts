@@ -1,6 +1,6 @@
 /** Search index schema (plan §3). A separate file per account; mail.sqlite is never touched. */
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS docs (
@@ -99,6 +99,20 @@ CREATE TABLE IF NOT EXISTS indexed_messages (
   history_id       TEXT
 );
 CREATE INDEX IF NOT EXISTS indexed_messages_thread ON indexed_messages(gmail_thread_id);
+
+-- Local-only search click feedback (never leaves this Mac): which result
+-- was opened for which query, feeding bounded ranking boosts.
+CREATE TABLE IF NOT EXISTS search_clicks (
+  id              INTEGER PRIMARY KEY,
+  query_norm      TEXT NOT NULL,
+  conversation_id TEXT NOT NULL,
+  gmail_thread_id TEXT NOT NULL,
+  from_addr       TEXT NOT NULL DEFAULT '',
+  rank            INTEGER NOT NULL,
+  clicked_at      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS search_clicks_thread ON search_clicks(gmail_thread_id);
+CREATE INDEX IF NOT EXISTS search_clicks_from   ON search_clicks(from_addr);
 
 CREATE TABLE IF NOT EXISTS index_state (
   key   TEXT PRIMARY KEY,

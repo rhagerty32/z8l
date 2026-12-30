@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Conversation, Message } from "../types.ts";
-import { indexPassSettled, localIndexActivity, type Hit } from "./port.ts";
+import { indexPassSettled, localIndexActivity, normalizeClickFromAddr, type Hit } from "./port.ts";
+import { readFileSync } from "node:fs";
 import { localFirstIds, mergeAfter } from "./remoteMerge.ts";
 import { stableMerge, toLocalMail } from "./toPaletteMail.ts";
 
@@ -131,4 +132,21 @@ test("toLocalMail drops cached rendererMatch hits that fail mailMatches when the
   });
   assert.deepEqual(filtered.conversations.map((e) => e.conversation.id), ["a"]);
   assert.deepEqual(filtered.uncached, ["g-x"]);
+});
+
+test("click feedback carries the bare sender address the ranking signal joins on", () => {
+  assert.equal(normalizeClickFromAddr("Dakota@X.com"), "dakota@x.com");
+  assert.equal(normalizeClickFromAddr("Dakota Turner <Dakota@X.com>"), "dakota@x.com");
+  assert.equal(normalizeClickFromAddr("  dakota@x.com "), "dakota@x.com");
+  assert.equal(normalizeClickFromAddr("Dakota Turner"), undefined);
+  assert.equal(normalizeClickFromAddr(""), undefined);
+  assert.equal(normalizeClickFromAddr(null), undefined);
+  // Both palette click sites must populate fromAddr, or search_clicks
+  // stores '' and the sender-click signal can never fire.
+  const palette = readFileSync(new URL("../components/CommandPalette.tsx", import.meta.url), "utf8");
+  const sites = palette.match(/sendLocalClick\(\{[\s\S]*?\}\);/g) ?? [];
+  assert.equal(sites.length, 2);
+  for (const site of sites) assert.match(site, /fromAddr:/);
+  assert.match(sites[0]!, /paletteSender\(row\.item\.conversation/);
+  assert.match(sites[1]!, /fromAddr: cite\.fromAddr/);
 });

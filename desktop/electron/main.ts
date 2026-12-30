@@ -133,6 +133,8 @@ import {
 import { cancelLinearSignIn, linearOAuthConfigured, signInWithLinear } from "./linearOAuth.js";
 import { linearStatus, linearTokenStore } from "./linearToken.js";
 import { mailStore, prefsStore } from "./mailStore.js";
+import { computeAdvancedStats, type AdvancedStats } from "./advancedStats.js";
+import { NERD_EVENTS, recordInboxDay, recordNerdEvent, type NerdEvent } from "./nerdCounters.js";
 import { AVATAR_SCHEME, avatarFileForRequest } from "./profilePhotoSync.js";
 import { BLOB_SCHEME } from "./blobStore.js";
 import { blobStore } from "./blobs.js";
@@ -154,7 +156,7 @@ import { attachEditableContextMenu, enableSpellcheck } from "./spellcheck.js";
 import { broadcastToWindows, sendToWebContents } from "./ipcSend.js";
 import { syncWorker } from "./syncWorker.js";
 import { gmailUsage } from "./gmailApi.js";
-import { applyLocalSearchEnabled, currentLocalSearchPref, startLocalSearch } from "./localSearchHost.js";
+import { applyLargerSearchModel, applyLocalSearchEnabled, currentLocalSearchPref, startLocalSearch } from "./localSearchHost.js";
 import { startTypingBench } from "./localSearchBench.js";
 import { syncMailWatchAgent } from "./mailWatchInstall.js";
 import {
@@ -204,6 +206,10 @@ import type { FetchAttachmentPayload, GmailDraftSave, ScheduleMailPayload, SendM
 
 const APP_NAME = "z8l";
 app.setName(APP_NAME);
+// Chromium's default HTTP cache grows to ~1.2GB on a real mailbox (remote
+// images/fonts). It is pure cache — Gmail is the source of truth — so cap it
+// well below the default. Must be set before the session starts.
+app.commandLine.appendSwitch("disk-cache-size", String(512 * 1024 * 1024));
 // One UI process per userData directory. Dev and installed builds share
 // the hardcoded userData path, so two UI copies would share mail.sqlite,
 // tokens, and both outboxes: duplicate queued sends and diff-baseline
@@ -756,6 +762,7 @@ async function countedPlugin<T>(plugin: string, run: () => Promise<T>): Promise<
   return result;
 }
 
+let advancedStatsCache: { email: string; at: number; stats: AdvancedStats } | null = null;
 let telemetryStarted = false;
 
 /**
@@ -789,6 +796,19 @@ function startTelemetry(): void {
   launchTimer.unref?.();
   const hourly = setInterval(flushAll, 60 * 60_000);
   hourly.unref?.();
+  // Local inbox-zero snapshot: primary-inbox low point per day, counted
+  // going forward in nerd-counters.json. Never uploaded.
+  const snapshotInbox = () => {
+    try {
+      if (!syncWorker.signedInAccount()) return;
+      const snap = mailStore.inboxSnapshot();
+      recordInboxDay(userDataDir(), snap.inbox, snap.unread);
+    } catch { /* local stats are best-effort */ }
+  };
+  const inboxTimer = setTimeout(snapshotInbox, 60_000);
+  inboxTimer.unref?.();
+  const inboxHourly = setInterval(snapshotInbox, 60 * 60_000);
+  inboxHourly.unref?.();
   let focusedMinutes = 0;
   const minute = setInterval(() => {
     if (!BrowserWindow.getFocusedWindow()) return;
@@ -1140,6 +1160,7 @@ function registerIpc() {
   ipcMain.handle("z8l:search-mail", (_event, request: unknown) => syncWorker.searchMail(request));
   ipcMain.handle("z8l:local-search-enabled", () => currentLocalSearchPref());
   ipcMain.handle("z8l:set-local-search-enabled", (_event, on: unknown) => applyLocalSearchEnabled(on === true));
+  ipcMain.handle("z8l:set-larger-search-model", (_event, on: unknown) => applyLargerSearchModel(on === true));
   ipcMain.handle("z8l:local-search-cache-threads", (_event, ids: unknown) =>
     syncWorker.cacheGmailThreads(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string").slice(0, 10) : []),
   );
@@ -1215,6 +1236,26 @@ function registerIpc() {
   ipcMain.handle("z8l:stats-facts", (_event, timeZone: unknown) =>
     mailStore.statsFacts(typeof timeZone === "string" ? timeZone : "UTC"),
   );
+  ipcMain.handle("z8l:advanced-stats", (_event, accountEmail: unknown) => {
+    const email = typeof accountEmail === "string" ? accountEmail : (syncWorker.signedInAccount() ?? "");
+    // One daily inbox-zero snapshot per stats open, plus the hourly one.
+    try {
+      const snap = mailStore.inboxSnapshot();
+      recordInboxDay(userDataDir(), snap.inbox, snap.unread);
+    } catch { /* local stats are best-effort */ }
+    const cached = advancedStatsCache;
+    if (cached && cached.email === email && Date.now() - cached.at < 30_000) return cached.stats;
+    const stats = computeAdvancedStats({ userDataDir: userDataDir(), accountEmail: email });
+    advancedStatsCache = { email, at: Date.now(), stats };
+    return stats;
+  });
+  ipcMain.handle("z8l:nerd-counter", (_event, event: unknown, value: unknown) => {
+    // Allowlisted aggregate counters only; never uploaded. See nerdCounters.ts.
+    if (typeof event === "string" && (NERD_EVENTS as readonly string[]).includes(event)) {
+      recordNerdEvent(userDataDir(), event as NerdEvent, typeof value === "number" ? value : 1);
+      advancedStatsCache = null;
+    }
+  });
   ipcMain.handle("z8l:mail-usage", () => mailStore.usage()); // threads, messages, and database bytes
   ipcMain.handle("z8l:prefetch-threads", (_event, ids: unknown, options: unknown) =>
     syncWorker.prefetchThreads(
@@ -1386,7 +1427,11 @@ function registerIpc() {
     mailStore.contactHistory(typeof email === "string" ? email : ""),
   );
   ipcMain.handle("z8l:draft-status", () => draftStatus());
-  ipcMain.handle("z8l:draft-reply", (_event, prompt: string) => generateDraftReply(prompt));
+  ipcMain.handle("z8l:draft-reply", async (_event, prompt: string) => {
+    const result = await generateDraftReply(prompt);
+    recordNerdEvent(userDataDir(), "ai_draft_generated");
+    return result;
+  });
   ipcMain.handle("z8l:dictation-status", () => dictationStatus());
   ipcMain.handle("z8l:dictation-start", async (event, engine: unknown) => {
     const sender = event.sender;
@@ -1420,7 +1465,7 @@ function registerIpc() {
       if (!win.isDestroyed()) win.webContents.send("z8l:dictation-model", status);
     }
   });
-  ipcMain.handle("z8l:summary", (_event, payload: unknown) => {
+  ipcMain.handle("z8l:summary", async (_event, payload: unknown) => {
     const body = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
     const request: SummaryRequest = {
       conversationID: typeof body.conversationID === "string" ? body.conversationID : "",
@@ -1429,7 +1474,7 @@ function registerIpc() {
       force: body.force === true,
     };
     if (!request.conversationID) return { status: "empty" as const };
-    return getOrGenerateSummary(
+    const outcome = await getOrGenerateSummary(
       {
         store: mailStore.summaries(),
         loadThread: (conversationID) => {
@@ -1452,6 +1497,8 @@ function registerIpc() {
       },
       request,
     );
+    if (outcome.status === "ok" && !outcome.cached) recordNerdEvent(userDataDir(), "ai_summary_generated");
+    return outcome;
   });
   ipcMain.handle("z8l:hubspot-status", () => ({ configured: hubspotConfigured() }));
   ipcMain.handle("z8l:hubspot-set-token", async (_event, token: string) => {
@@ -2074,7 +2121,9 @@ app.whenReady().then(() => {
   // boot serializing every service before the first window exists.
   startup.mark("pre-window");
   createWindow();
-  void prewarmDictation();
+  // No launch dictation prewarm: the helper is ~31 MB footprint for the first 15 idle minutes
+  // of every launch, and the renderer already prewarms on composer-visible and on dictation
+  // button hover/focus, which is where the spawn latency actually hides.
   // Wired after the first window exists, so a click that launched z8l never opens a second one.
   // Clicks that arrived earlier were held in notifications.ts and run now.
   setNotificationOpenHandler((raw, source) => notificationOpens.request(raw, source));

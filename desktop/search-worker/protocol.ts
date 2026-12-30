@@ -11,7 +11,16 @@ export type Stage = "exact" | "final";
 export type QueryMsg = { type: "query"; requestId: number; q: string; limit?: number; stages?: Stage[] };
 export type CancelMsg = { type: "cancel"; requestId: number };
 export type StatusMsg = { type: "status" };
-export type RendererToSearch = QueryMsg | CancelMsg | StatusMsg;
+/** A search result was opened. Local-only ranking feedback; never sent anywhere. */
+export type ClickMsg = {
+  type: "click";
+  q: string;
+  conversationId: string;
+  gmailThreadId: string;
+  fromAddr?: string;
+  rank: number;
+};
+export type RendererToSearch = QueryMsg | CancelMsg | StatusMsg | ClickMsg;
 
 // search → renderer
 export type Hit = {
@@ -28,6 +37,20 @@ export type Hit = {
 /** z8l-local state the index does not hold. The renderer filters these against its own cache. */
 export type PostFilters = { pinned?: boolean; snoozed?: boolean; rendererMatch?: boolean };
 
+export type AnswerCitation = {
+  conversationId: string;
+  gmailThreadId: string;
+  subject: string;
+  fromName: string;
+  /** Bare lowercase sender address, for click feedback (search_clicks.from_addr). */
+  fromAddr?: string;
+  sentAt: number;
+  quote: string;
+};
+
+/** Extractive answer composed from top hits. Absent when nothing is confident enough. */
+export type SearchAnswer = { text: string; citations: AnswerCitation[] };
+
 export type ResultsMsg = {
   type: "results";
   requestId: number;
@@ -35,6 +58,7 @@ export type ResultsMsg = {
   hits: Hit[];
   tookMs: number;
   postFilters?: PostFilters;
+  answer?: SearchAnswer;
 };
 
 export type Capabilities = {
@@ -95,7 +119,16 @@ export type StoredSearchMessage = {
 
 // main → search (parentPort)
 export type HostMsg =
-  | { type: "init"; dbDir: string; modelDir: string; accountEmail: string; labels: { id: string; name: string }[]; power?: PowerMode }
+  | {
+      type: "init";
+      dbDir: string;
+      modelDir: string;
+      accountEmail: string;
+      labels: { id: string; name: string }[];
+      power?: PowerMode;
+      /** Labs › Larger search model. Selects the embedding model spec for this process run. */
+      largerSearchModel?: boolean;
+    }
   | { type: "attach-port" }
   | { type: "index-threads"; threads: unknown[] }
   | { type: "index-stored"; threads: StoredSearchThread[] }

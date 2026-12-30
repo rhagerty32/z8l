@@ -2,7 +2,7 @@
   "name": "z8l",
   "productName": "z8l",
   "private": true,
-  "version": "0.1.53",
+  "version": "0.1.54",
   "description": "z8l Electron client — mail that reads like a conversation",
   "author": "z8l",
   "license": "GPL-3.0-only",
@@ -31,6 +31,7 @@
     "test": "tsc -p tsconfig.electron.json && node --import ./search-worker/test/register.mjs --experimental-strip-types --test \"src/**/*.test.ts\" \"electron-dist/**/*.test.js\" \"../supabase/functions/_shared/*.test.ts\" \"search-worker/**/*.test.ts\"",
     "test:search": "node --import ./search-worker/test/register.mjs --experimental-strip-types --test \"search-worker/**/*.test.ts\"",
     "build:search-worker": "vite build --config vite.search-worker.config.ts",
+    "bench:send": "tsc -p tsconfig.electron.json && node scripts/bench-send.mjs",
     "bench:search": "node --import ./search-worker/test/register.mjs --experimental-strip-types search-worker/bench/queryLatency.ts",
     "size": "node scripts/check-bundle-size.mjs",
     "release": "node scripts/release.mjs"

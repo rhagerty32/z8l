@@ -37956,7 +37956,7 @@ a.contact-page-link:hover {
 .tl-body.is-one-line:not(.is-wide) .tl-line.is-top>.tl-sender{max-width:140px}
 .tl-sender-email{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400;color:var(--text-2)}
 .conv-row.tl-row .tl-subject.conv-title.is-wrap{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;word-break:break-word}
-.tl-time-wrap,.tl-labels-item{flex:none;display:inline-flex;align-items:center;gap:6px;min-width:0}
+.tl-time-wrap{position:relative}.tl-time-wrap,.tl-labels-item{flex:none;display:inline-flex;align-items:center;gap:6px;min-width:0}
 .tl-count-slot{flex:none;display:inline-flex;align-items:center;justify-content:flex-end;min-width:20px;color:var(--text-2)}
 .tl-mark-slot{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:14px;color:var(--text-2)}
 .tl-mark-slot.is-todo{color:var(--accent)}
@@ -37976,7 +37976,7 @@ a.contact-page-link:hover {
 .tl-editor-randomize,.tl-editor-spacer-btn{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border:1px solid var(--tl-hair);border-radius:7px;background:transparent;color:var(--text);font:inherit;font-size:12px;cursor:default}
 .tl-editor-randomize{margin-left:auto}
 .tl-editor-well{display:flex;justify-content:center;padding:18px 16px;border:1px solid var(--tl-hair);border-radius:10px;background:color-mix(in srgb,var(--text) 3.5%,var(--bg));overflow:hidden}
-.tl-editor-preview{width:360px;max-width:100%;border:1px solid var(--tl-hair);border-radius:8px;background:var(--bg-list);overflow:hidden}
+.tl-editor-preview{width:360px;max-width:100%;border:1px solid var(--tl-hair);border-radius:8px;background:var(--bg-list);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain}
 .tl-editor-preview.is-wide{width:640px}
 .tl-editor-preview .conv-row.is-quick-shown{background:color-mix(in srgb,var(--text) 4.5%,transparent)}
 .tl-editor-preview .conv-row.is-quick-shown>.conv-quick{opacity:1}
@@ -38012,3 +38012,23 @@ a.contact-page-link:hover {
 .tl-chip-grip i{width:3px;height:3px;border-radius:50%;background:currentColor;opacity:.65}
 .tl-chip-form{height:20px;max-width:86px;border:0;border-radius:5px;background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--text-2);font:inherit;font-size:11px;padding:0 4px;cursor:default}
 .tl-chip-remove{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--text-2);cursor:default}
+
+/* Hover meatball: an overlay just left of the time, never in flow, so the
+   sender, subject and time cannot move when it fades in. The quick-action
+   gutter is already absolute; this was the last in-flow hover control.
+   Keyboard access is unchanged: the button reveals on focus, the row menu
+   key opens the same menu, and rename hides it. */
+.tl-more-wrap{margin-left:auto}
+.conv-row .conv-more[data-row-action="more"]{position:absolute;right:calc(100% + 2px);top:50%;z-index:3;width:20px;height:20px;margin:0;border-radius:6px;background:color-mix(in srgb,var(--bg-list) 92%,var(--text) 8%);box-shadow:0 0 0 1px color-mix(in srgb,var(--border) 85%,transparent),0 2px 8px rgb(0 0 0/.14);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-50%) scale(.92);transition:opacity 120ms ease-out,transform 120ms ease-out,visibility 0s linear 120ms}
+.conv-row:hover .conv-more[data-row-action="more"],.conv-row.is-actions-open .conv-more[data-row-action="more"],.conv-more[data-row-action="more"]:focus,.conv-more[data-row-action="more"]:focus-visible{opacity:1;visibility:visible;pointer-events:auto;color:var(--text-2);transform:translateY(-50%) scale(1);transition:opacity 120ms ease-out,transform 120ms ease-out,visibility 0s}
+.conv-row .conv-more[data-row-action="more"]:hover,.conv-row .conv-more[data-row-action="more"]:focus-visible,.conv-row .conv-more[data-row-action="more"].is-on{background:color-mix(in srgb,var(--bg-list) 84%,var(--text) 16%);color:var(--text)}
+.conv-row:has(.name-rename) .conv-more[data-row-action="more"]{opacity:0;visibility:hidden;pointer-events:none}
+@media (prefers-reduced-motion: reduce){.conv-more[data-row-action="more"]{transition:none}.conv-row .conv-more[data-row-action="more"]{transform:translateY(-50%)}}
+
+/* Customize preview rows are hoverable (quick actions + meatball, exactly as
+   in the list) but inert: clicks are swallowed in ThreadRowEditor. The
+   preview is its own scroll region, five rows tall. */
+.tl-editor-preview .conv-row.tl-row{pointer-events:auto;cursor:default}
+.tl-editor-preview-wrap{max-width:100%}
+.tl-editor-preview:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.tl-editor-preview-note{margin:8px 2px 0;font-size:11px;line-height:1.45;color:var(--text-2);text-align:center}

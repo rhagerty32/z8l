@@ -226,7 +226,7 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
           entries.forEach((entry, index) => items.push(renderItem(entry, `${lane}-${index}-${entry}`)));
           if (lane === firstLane && !timeVisible && props.more) {
             items.push(
-              <span key="more" className="tl-time-wrap">
+              <span key="more" className="tl-time-wrap tl-more-wrap">
                 {props.more}
               </span>,
             );

@@ -9,7 +9,7 @@ test("settings sections are code-split except General", () => {
   assert.match(settings, /from "\.\/SettingsGeneral"/);
   assert.doesNotMatch(settings, /from "\.\/Settings(Theme|Integrations|Labels|Filters|Stats|Accounts)"/);
   const sections = read("./settingsSections.tsx");
-  for (const name of ["SettingsTheme", "SettingsIntegrations", "SettingsLabels", "SettingsStats"]) {
+  for (const name of ["SettingsTheme", "SettingsIntegrations", "SettingsStats"]) {
     assert.match(sections, new RegExp(`lazyView\\(\\(\\) => import\\("\\./${name}"\\)`));
   }
 });

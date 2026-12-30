@@ -253,7 +253,6 @@ export type SettingsSection =
   | "stats"
   | "theme"
   | "shortcuts"
-  | "labels"
   | "filters"
   | "integrations"
   | "review"
@@ -271,6 +270,7 @@ const LEGACY_SETTINGS_SECTIONS: Record<string, SettingsSection> = {
   slash: "compose",
   appearance: "theme",
   plugins: "integrations",
+  labels: "sidebar",
 };
 
 const SETTINGS_SECTIONS = new Set<string>([
@@ -280,7 +280,6 @@ const SETTINGS_SECTIONS = new Set<string>([
   "stats",
   "theme",
   "shortcuts",
-  "labels",
   "filters",
   "integrations",
   "review",

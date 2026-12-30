@@ -74,7 +74,7 @@ import { useVerticalLayout } from "../verticalSession";
 import { Avatar } from "./Avatar";
 import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu, restoreContextMenuFocus } from "./ContextMenu";
 import { LabelTagIcon } from "./LabelTag";
-import { LabelDeleteDialog } from "./SettingsLabels";
+import { LabelColorPicker, LabelDeleteDialog, LabelShortcutDialog } from "./LabelDialogs";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { EmptyState, SurfaceHint } from "./EmptyState";
 import {
@@ -549,6 +549,7 @@ const SIDEBAR_KEYS = [
   "messages",
   "accountUnread",
   "labelCounts",
+  "labelHotkeys",
   "listFill",
   "sendQueue",
   "queuedSendIDs",
@@ -602,6 +603,8 @@ export const Sidebar = memo(function Sidebar() {
   const [accountMenu, setAccountMenu] = useState<{ x: number; y: number } | null>(null);
   const accountBtnRef = useRef<HTMLButtonElement>(null);
   const [pendingLabelDelete, setPendingLabelDelete] = useState<GmailLabel | null>(null);
+  const [colorLabel, setColorLabel] = useState<GmailLabel | null>(null);
+  const [shortcutLabel, setShortcutLabel] = useState<GmailLabel | null>(null);
   const [renamingLabel, setRenamingLabel] = useState<{ id: string; fresh: boolean } | null>(null);
   useEffect(() => {
     const id = renamingLabel?.id;
@@ -1850,6 +1853,40 @@ export const Sidebar = memo(function Sidebar() {
                   Rename
                 </MenuItem>
                 <MenuItem
+                  icon={<Icon name="tag" size={14} />}
+                  onClick={() => {
+                    const id = sideMenu.nav?.kind === "label" ? sideMenu.nav.id : "";
+                    const label = state.gmailLabels.find((item) => item.id === id) ?? null;
+                    setSideMenu(null);
+                    if (label) setColorLabel(label);
+                  }}
+                >
+                  Label color…
+                </MenuItem>
+                <MenuItem
+                  icon={<Icon name="tag" size={14} />}
+                  onClick={() => {
+                    const id = sideMenu.nav?.kind === "label" ? sideMenu.nav.id : "";
+                    const label = state.gmailLabels.find((item) => item.id === id) ?? null;
+                    setSideMenu(null);
+                    if (label) setShortcutLabel(label);
+                  }}
+                >
+                  Set shortcut…
+                </MenuItem>
+                {sideMenu.nav.kind === "label" && state.labelHotkeys[sideMenu.nav.id] ? (
+                  <MenuItem
+                    icon={<Icon name="tag" size={14} />}
+                    onClick={() => {
+                      const id = sideMenu.nav?.kind === "label" ? sideMenu.nav.id : "";
+                      setSideMenu(null);
+                      if (id) actions().clearLabelHotkey(id);
+                    }}
+                  >
+                    Clear shortcut
+                  </MenuItem>
+                ) : null}
+                <MenuItem
                   danger
                   icon={<Icon name="trash" size={14} />}
                   onClick={() => {
@@ -1917,6 +1954,19 @@ export const Sidebar = memo(function Sidebar() {
           document.body,
         )
       : null}
+    {colorLabel ? (
+      <LabelColorPicker
+        selected={colorLabel.color}
+        anchorId={colorLabel.id}
+        onPick={(color) => {
+          const id = colorLabel.id;
+          setColorLabel(null);
+          void actions().setUserLabelColor(id, color ?? null);
+        }}
+        onClose={() => setColorLabel(null)}
+      />
+    ) : null}
+    {shortcutLabel ? <LabelShortcutDialog label={shortcutLabel} onClose={() => setShortcutLabel(null)} /> : null}
     </>
   );
 });

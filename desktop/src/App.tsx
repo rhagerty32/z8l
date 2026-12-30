@@ -330,7 +330,7 @@ export function App() {
   useLayoutEffect(() => {
     if (labelSeed.mode === "off" || labelSeeded.current) return;
     labelSeeded.current = true;
-    actions().openSettings("labels");
+    actions().openSettings("sidebar");
   }, [labelSeed]);
 
   useEffect(() => {

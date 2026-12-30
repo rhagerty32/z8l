@@ -41,7 +41,7 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsFindsMatching("unified inbox")[0]?.label, "Fold hidden categories into Inbox");
   assert.equal(settingsFindsMatching("unified inbox")[0]?.section, "sidebar");
   assert.equal(settingsFindsMatching("quiet")[0]?.label, "Quiet hours");
-  assert.equal(settingsFindsMatching("teammates")[0]?.section, "reading");
+  assert.equal(settingsFindsMatching("teammates").length, 0);
   assert.equal(settingsFindsMatching("apple intelligence")[0]?.section, "labs");
   assert.equal(settingsFindsMatching("otp")[0]?.label, "Sign-in codes");
   assert.equal(settingsFindsMatching("attachment preview")[0]?.label, "Composer during preview");
@@ -77,8 +77,7 @@ test("a settings target id opens that row, and an old id follows the rename", ()
   assert.equal(resolveSettingsTarget("quiet-hours")?.section, "review");
   assert.equal(resolveSettingsTarget("slash")?.label, "Slash commands");
   assert.equal(resolveSettingsTarget("slash")?.section, "compose");
-  assert.equal(resolveSettingsTarget("team")?.label, "Your team");
-  assert.equal(resolveSettingsTarget("team")?.section, "reading");
+  assert.equal(resolveSettingsTarget("team"), null);
   assert.equal(resolveSettingsTarget("settings")?.label, "Import/export settings");
   assert.equal(resolveSettingsTarget("settings")?.section, "accounts");
   assert.equal(resolveSettingsTarget("no-such-row"), null);

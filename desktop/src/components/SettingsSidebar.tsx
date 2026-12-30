@@ -1,4 +1,4 @@
-import { BookOpen, ChartColumn, CircleUser, FlaskConical, Funnel, Keyboard, List, PanelLeft, PenLine, Plug, SlidersHorizontal, Smartphone, SunMoon, Tag, Users } from "lucide-react";
+import { BookOpen, ChartColumn, CircleUser, FlaskConical, Funnel, Keyboard, List, PanelLeft, PenLine, Plug, SlidersHorizontal, Smartphone, SunMoon, Users } from "lucide-react";
 import { settingsFindId, settingsFindsMatching, settingsNavRowHighlight, settingsQueryMatches, type SettingsFind } from "../settingsKeyboard";
 import { actions, type AppState, type SettingsSection } from "../store";
 import { preloadSettingsSection } from "./settingsSections";
@@ -8,10 +8,9 @@ export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: 
   { id: "compose", label: "Compose", keywords: "send shortcut modified send shift enter mention cc signature sign-off slash commands snippets writing", icon: PenLine },
   { id: "theme", label: "Appearance", keywords: "theme color dark mode light window gradient icon layout traffic lights composer glass", icon: SunMoon },
   { id: "threadlist", label: "Thread list", keywords: "rows inbox sort z8l gmail double-click double click middle-click middle click wheel read unread archive trash delete todo hover actions gutter rename pop out preset classic subject first compact conversation custom preview density read dot bold background avatars attachment reply count behavior", icon: List },
-  { id: "reading", label: "Reading", keywords: "threads profile pictures pfp avatar sender icons bubbles quotes width comfortable wide full column messages length collapse long runs team teammates domain work email people alignment right side", icon: BookOpen },
+  { id: "reading", label: "Reading", keywords: "threads profile pictures pfp avatar sender icons bubbles quotes width comfortable wide full column messages length collapse long runs", icon: BookOpen },
   { id: "sidebar", label: "Sidebar", keywords: "pages tabs hide show feed paper trail unread waiting sent drafts spam trash labels reorder unified inbox fold hidden categories promotions updates social forums", icon: PanelLeft },
   { id: "shortcuts", label: "Keyboard shortcuts", keywords: "keyboard rebind chords keys copy writes", icon: Keyboard },
-  { id: "labels", label: "Labels", keywords: "tags color hotkey sidebar show hide", icon: Tag },
   { id: "filters", label: "Filters & forwarding", keywords: "filters forwarding rules auto-forward archive spam", icon: Funnel },
   { id: "review", label: "Review Window", keywords: "reviewers delay quiet hours", icon: Users },
   { id: "integrations", label: "Plugins", keywords: "integrations slack hubspot grok Muse linear issue ticktick todo", icon: Plug },

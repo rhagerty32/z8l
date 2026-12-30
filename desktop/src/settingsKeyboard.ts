@@ -111,7 +111,6 @@ export type SettingsFindSection =
   | "stats"
   | "theme"
   | "shortcuts"
-  | "labels"
   | "filters"
   | "integrations"
   | "review"
@@ -155,19 +154,14 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "threadlist", label: "Inbox sort", keywords: "z8l gmail tabs primary social promotions updates forums behavior" },
   { section: "threadlist", label: "Double-click a thread", keywords: "rename archive unread pop out double click behavior" },
   { section: "threadlist", label: "Middle-click a thread", keywords: "middle click wheel aux read unread archive trash delete todo to do remind pin mute spam pop rename behavior" },
-  { section: "threadlist", label: "Hover actions", keywords: "gutter buttons archive read top bottom point hover behavior" },
-  { section: "threadlist", label: "Layout", keywords: "thread list preset classic subject first compact conversation custom rows appearance" },
-  { section: "threadlist", label: "Row", keywords: "top line sender subject preview time right edge after sender appearance" },
-  { section: "threadlist", label: "Details", keywords: "density unread dot bold background avatars initials attachment reply count read appearance" },
+  { section: "threadlist", label: "Customize thread appearance", keywords: "hover actions gutter buttons archive read layout row top middle bottom hidden sender subject preview time preset classic subject first compact conversation custom density unread dot bold background avatars attachment reply count appearance editor drag" },
   { section: "reading", label: "Sender icons", keywords: "avatar photo pfp site icon face circle fill profile pictures" },
   { section: "reading", label: "Collapse repeated messages", keywords: "long runs collapse same sender digest auto" },
   { section: "reading", label: "Width", keywords: "comfortable wide full column composer max width" },
   { section: "reading", label: "Collapse long messages after", keywords: "message preview length collapse long message" },
-  { section: "reading", label: "Your team", keywords: "team members teammates domain work email alignment right side" },
   { section: "shortcuts", label: "What Copy writes", keywords: "copy thread link clipboard target" },
   { section: "sidebar", label: "Fold hidden categories into Inbox", keywords: "unified inbox fold hidden category categories primary promotions updates social forums" },
   { section: "sidebar", label: "Separate Sent folder", keywords: "legacy sent mailbox folder mailboxes sidebar show hide" },
-  { section: "labels", label: "Your labels", keywords: "tags color hotkey sidebar show hide" },
   { section: "filters", label: "Filters & forwarding", keywords: "filters forwarding rules auto-forward archive spam" },
   { section: "filters", label: "Verified forwarding addresses", keywords: "forwarding verify gmail settings" },
   { section: "filters", label: "New filter", keywords: "filters rules archive spam auto-forward" },
@@ -240,7 +234,6 @@ export function settingsFindsMatching(query: string): SettingsFind[] {
 /** Old target ids that still open the row they were renamed away from. */
 const SETTINGS_TARGET_ALIASES: Record<string, string> = {
   slash: "slash-commands",
-  team: "your-team",
   settings: "import-export-settings",
 };
 

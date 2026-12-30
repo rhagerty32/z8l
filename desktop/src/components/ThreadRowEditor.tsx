@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { BellOff, Circle, CircleUser, Clock, Mail, MessageSquare, Paperclip, Plus, RefreshCw, Reply, RotateCcw, Tag, Type, X } from "lucide-react";
-import { patchAppPrefs, setThreadListPreset, setThreadRowLayout, useAppPrefs } from "../appPrefs";
+import { patchAppPrefs, patchThreadListPrefs, setThreadListPreset, setThreadRowLayout, useAppPrefs } from "../appPrefs";
 import { Icon } from "../icons";
 import { initialsFrom } from "../person";
 import { ROW_QUICK_ACTIONS, type RowQuickAction } from "../rowQuickActions";
-import { THREAD_LIST_PRESET_COPY, TL_AVATAR, type ThreadListPresetId } from "../threadListSettings";
+import { THREAD_LIST_PRESET_COPY, THREAD_LIST_UNREAD, TL_AVATAR, type ThreadListPresetId } from "../threadListSettings";
 import {
   ROW_ITEM_FORMS,
   ROW_ITEM_TITLE,
@@ -27,6 +27,7 @@ import {
 } from "../threadRowLayout";
 import type { Conversation, Person, PersonColor } from "../types";
 import { Avatar } from "./Avatar";
+import { PrefSwitch } from "./SettingsGeneral";
 import { resolveQuick } from "./RowQuickActions";
 import { ThreadRowBody } from "./ThreadRowBody";
 
@@ -596,7 +597,8 @@ export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
   };
 
   const isStock =
-    preset === "classic" && prefs.rowQuickActions.top === "archive" && prefs.rowQuickActions.bottom === "todo";
+    preset === "classic" && prefs.rowQuickActions.top === "archive" && prefs.rowQuickActions.bottom === "todo" &&
+    prefs.threadList.density === "default" && prefs.threadList.unread === "both" && !prefs.threadList.unreadFill;
 
   return createPortal(
     <div
@@ -695,8 +697,7 @@ export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
           </div>
           <LaneBoard label="Thread row layout" lanes={layoutLanes} onMove={moveLayout} onRestore={restoreLayout} announce={announce} />
           <p className="tl-editor-note">
-            Sender and subject can't both be hidden — a row needs one of them. The unread dot also follows the Unread style below the
-            editor: Bold hides it wherever it sits.
+            Sender and subject can't both be hidden — a row needs one of them. The unread dot also follows the Unread style in Details below: Bold hides it wherever it sits.
           </p>
 
           <div className="tl-editor-section-head">
@@ -704,6 +705,33 @@ export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
             <span>Up to two, in gutter order — first on top</span>
           </div>
           <LaneBoard label="Hover actions" lanes={hoverLanes} onMove={moveHover} onRestore={restoreHover} announce={announce} />
+
+          <div className="tl-editor-section-head">
+            <h3>Details</h3>
+            <span>Density and unread styling</span>
+          </div>
+          <div className="tl-group">
+            <div className="tl-option">
+              <div className="tl-option-text"><span className="tl-option-title">Density</span></div>
+              <div className="tl-seg" role="radiogroup" aria-label="Density">
+                {([["compact","Compact"],["default","Default"],["comfy","Comfy"]] as const).map(([id,title]) => (
+                  <button key={id} type="button" role="radio" aria-checked={prefs.threadList.density===id} className={prefs.threadList.density===id?"is-on":undefined} onClick={()=>patchThreadListPrefs({density:id})}>{title}</button>
+                ))}
+              </div>
+            </div>
+            <div className="tl-option">
+              <div className="tl-option-text"><span className="tl-option-title">Unread</span></div>
+              <div className="tl-seg" role="radiogroup" aria-label="Unread">
+                {THREAD_LIST_UNREAD.map((o)=>(
+                  <button key={o.id} type="button" role="radio" aria-checked={prefs.threadList.unread===o.id} className={prefs.threadList.unread===o.id?"is-on":undefined} onClick={()=>patchThreadListPrefs({unread:o.id})}>{o.title}</button>
+                ))}
+              </div>
+            </div>
+            <div className="tl-option">
+              <div className="tl-option-text"><span className="tl-option-title">Unread background</span></div>
+              <PrefSwitch label="Unread background" on={prefs.threadList.unreadFill} onChange={(unreadFill)=>patchThreadListPrefs({unreadFill})} />
+            </div>
+          </div>
         </div>
 
         <footer className="tl-editor-foot">
@@ -714,6 +742,7 @@ export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
             onClick={() => {
               setThreadListPreset("classic");
               patchAppPrefs({ rowQuickActions: { top: "archive", bottom: "todo" } });
+              patchThreadListPrefs({ density: "default", unread: "both", unreadFill: false });
               announce("Reset to the Classic layout and default hover actions.");
             }}
           >

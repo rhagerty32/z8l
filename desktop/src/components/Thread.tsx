@@ -51,6 +51,7 @@ import { richPreviewBodyCap } from "../htmlFrameSize";
 import { reportTyping, typerLabel, useThreadTypers } from "../typingStore";
 import { sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
+import { replyPlaceholderText } from "../replyPlaceholder";
 import { ArrowLeft, Check, ChevronUp, Copy, FileCode, Forward, Hash, Quote, Reply, ReplyAll } from "lucide-react";
 import { mailboxBackLabel } from "../inboxSort";
 import { headerMenuPoint, registerHeaderConversationMenu, THREAD_COMMAND, type ThreadCommand } from "../conversationActions";
@@ -4985,9 +4986,7 @@ function senderPerson(state: ThreadPaneState): Person | null {
 }
 
 function replyPlaceholder(others: Person[]): string {
-  if (others.length === 0) return "Reply…";
-  if (others.length === 1) return `Reply to ${others[0].name}…`;
-  return `Reply to ${others[0].name} and ${others.length - 1} other${others.length === 2 ? "" : "s"}…`;
+  return replyPlaceholderText(others);
 }
 
 export type RawSection = "headers" | "plain" | "mime" | "html";

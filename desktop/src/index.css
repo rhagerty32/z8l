@@ -4036,10 +4036,7 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   flex-direction: column;
   gap: 10px;
   margin-top: 12px;
-  padding: 14px 16px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--bg-card);
+  padding: 4px 0;
 }
 
 .layout-single-help-head {
@@ -4098,9 +4095,7 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   display: flex;
   gap: 16px;
   align-items: center;
-  padding: 12px 14px 12px 16px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  padding: 6px 0;
 }
 
 .layout-auto-switch.is-paused .layout-trigger-segment {
@@ -29454,8 +29449,53 @@ button.pks-disclosure:focus-visible,
   50% { opacity: 1; transform: scale(1); }
 }
 
+.composer-ai-ph.is-outgoing {
+  z-index: 2;
+}
+
+.composer-ai-ph-out {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 30%, #000 70%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 30%, #000 70%, transparent);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: 55% 100%;
+  mask-size: 55% 100%;
+  animation: composer-ai-ph-out 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes composer-ai-ph-out {
+  from {
+    -webkit-mask-position: -45% 0;
+    mask-position: -45% 0;
+    opacity: 0.9;
+    filter: blur(0);
+  }
+  to {
+    -webkit-mask-position: 130% 0;
+    mask-position: 130% 0;
+    opacity: 0;
+    filter: blur(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-ai-ph.is-outgoing {
+    display: none;
+  }
+}
+
 .composer-ai-ph.is-pending .composer-ai-ph-sharp {
+  -webkit-mask-image: none;
+  mask-image: none;
   animation: composer-ai-ph-pending 1.2s ease infinite;
+}
+
+.composer-ai-ph.is-pending .composer-ai-ph-blur {
+  display: none;
 }
 
 @keyframes composer-ai-ph-pending {

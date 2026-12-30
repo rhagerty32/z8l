@@ -27,7 +27,6 @@ import { actions } from "../store";
 import { currentVerticalOn } from "../verticalSession";
 import { settingsFindId } from "../settingsKeyboard";
 import { InfoTip } from "./InfoTip";
-import { SettingsGroupHead } from "./SettingsGeneral";
 import {
   COLOR_PRESETS,
   COLOR_TOKENS,
@@ -196,8 +195,6 @@ export function SettingsTheme() {
         />
 
         <AppIconPicker />
-
-        <SettingsGroupHead title="Composer" />
 
         <AppearanceWell
           kicker="Composer glass"

@@ -93,6 +93,7 @@ import {
 } from "../composerFields";
 import { clearComposerSendFailure, composerSendFailed, subscribeComposerSendFailure } from "../composerNotice";
 import { previewFromHTML } from "../replyDraft";
+import { replyPlaceholderText } from "../replyPlaceholder";
 import {
   applyBackground,
   applyBlockTag,
@@ -2128,12 +2129,31 @@ function ComposerView({
 
   const suggestionFits = replySuggestionsEnabled && replySuggestionFits(value);
   const suggestionReady = Boolean(suggestionHtml && suggestionFits);
+  const pendingPlaceholder = replyPlaceholderText(
+    uniquedEmails([...(addressing?.to ?? []), ...(addressing?.cc ?? []), ...(addressing ? [] : replyToEmails)]).map(
+      (email) => ({ email, name: people.find((person) => person.email.toLowerCase() === email.toLowerCase())?.name }),
+    ),
+  );
   const suggestionPlaceholder =
     suggestionPending && suggestionFits && !suggestionHtml
-      ? "Writing a reply…"
+      ? pendingPlaceholder
       : suggestionReady && suggestionHtml
         ? previewFromHTML(suggestionHtml).replace(/\s+/g, " ")
         : null;
+  // Outgoing "Reply to …" layer: blur-fades left-to-right as the draft wipes in.
+  const [outgoingPlaceholder, setOutgoingPlaceholder] = useState<string | null>(null);
+  const wasSuggestionPending = useRef(false);
+  useEffect(() => {
+    const arrived = wasSuggestionPending.current && Boolean(suggestionHtml) && suggestionFits;
+    wasSuggestionPending.current = suggestionPending && !suggestionHtml;
+    if (!arrived) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    setOutgoingPlaceholder(pendingPlaceholder);
+    const timer = window.setTimeout(() => setOutgoingPlaceholder(null), 600);
+    return () => window.clearTimeout(timer);
+    // pendingPlaceholder is captured at arrival; recipients changing mid-fade should not restart it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [suggestionHtml, suggestionPending, suggestionFits]);
   const shownPlaceholder = suggestionPlaceholder ?? placeholder;
   const parkedPreview = editorPlainText(value).replace(/\s+/g, " ").trim();
   const parkedText = parkedPreview || pendingAttachments[0]?.filename || "Write a reply";
@@ -2555,6 +2575,11 @@ function ComposerView({
                 document.body,
               )
             : null}
+          {outgoingPlaceholder && suggestionPlaceholder ? (
+            <span className="composer-ai-ph is-outgoing" aria-hidden>
+              <span className="composer-ai-ph-out">{outgoingPlaceholder}</span>
+            </span>
+          ) : null}
           {suggestionPlaceholder ? (
             <span
               className={suggestionPending && !suggestionHtml ? "composer-ai-ph is-pending" : "composer-ai-ph"}

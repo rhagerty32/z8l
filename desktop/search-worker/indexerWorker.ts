@@ -19,7 +19,8 @@ export type IndexerInit = { dbFile: string; accountEmail: string; labels: { id: 
 export type IndexerIn =
   | HostMsg
   | { type: "model-ready"; modelDir: string }
-  | { type: "pause"; ms: number };
+  | { type: "pause"; ms: number }
+  | { type: "search-click"; q: string; conversationId: string; gmailThreadId: string; fromAddr?: string; rank: number };
 
 export type IndexerOut =
   | { type: "ready"; state: Partial<IndexStateValues> }
@@ -233,6 +234,10 @@ async function handle(msg: IndexerIn): Promise<void> {
         // Closed.
       }
       process.exit(0);
+    case "search-click":
+      store.recordClick(msg);
+      post({ type: "index-changed" });
+      return;
     default:
       return;
   }

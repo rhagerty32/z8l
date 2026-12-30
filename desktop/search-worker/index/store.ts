@@ -38,6 +38,25 @@ export class IndexStore {
     this.accountId = accountId;
   }
 
+  /** Local-only click feedback for ranking. Bounded retention: newest 5,000 clicks. */
+  recordClick(click: { q: string; conversationId: string; gmailThreadId: string; fromAddr?: string; rank: number }): void {
+    this.db
+      .prepare(
+        "INSERT INTO search_clicks (query_norm, conversation_id, gmail_thread_id, from_addr, rank, clicked_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run(
+        click.q.trim().toLowerCase().slice(0, 200),
+        click.conversationId,
+        click.gmailThreadId,
+        (click.fromAddr ?? "").toLowerCase(),
+        Math.max(0, Math.floor(click.rank)),
+        Date.now(),
+      );
+    this.db.exec(
+      "DELETE FROM search_clicks WHERE id NOT IN (SELECT id FROM search_clicks ORDER BY clicked_at DESC LIMIT 5000)",
+    );
+  }
+
   private tx<T>(fn: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
     try {

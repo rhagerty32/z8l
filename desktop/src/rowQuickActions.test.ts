@@ -17,25 +17,41 @@ const read = (file: string) => readFileSync(join(here, file), "utf8");
 const strip = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
 const thread = (over: Partial<QuickThread> = {}): QuickThread => ({ mailbox: "inbox", unread: true, pinned: false, muted: false, ...over });
 
-test("default slots are archive on top and To do below", () => {
-  assert.deepEqual(DEFAULT_ROW_QUICK, { top: "archive", bottom: "todo" });
+test("default pill is archive left, To do right, top-right corner, ••• last", () => {
+  assert.deepEqual(DEFAULT_ROW_QUICK, { left: "archive", right: "todo", side: "right", more: "end" });
   assert.deepEqual(sanitizeRowQuick(undefined), DEFAULT_ROW_QUICK);
   assert.deepEqual(sanitizeRowQuick(null), DEFAULT_ROW_QUICK);
   assert.deepEqual(sanitizeRowQuick("archive"), DEFAULT_ROW_QUICK);
 });
 
-test("unknown ids fall back per slot; a duplicate bottom becomes none", () => {
-  assert.deepEqual(sanitizeRowQuick({ top: "bogus", bottom: 7 }), DEFAULT_ROW_QUICK);
-  assert.deepEqual(sanitizeRowQuick({ top: "pin", bottom: "bogus" }), { top: "pin", bottom: "todo" });
-  assert.deepEqual(sanitizeRowQuick({ top: "trash", bottom: "trash" }), { top: "trash", bottom: "none" });
-  assert.deepEqual(sanitizeRowQuick({ top: "none", bottom: "none" }), { top: "none", bottom: "none" });
+test("legacy top/bottom prefs migrate to left/right, preserving order", () => {
+  assert.deepEqual(sanitizeRowQuick({ top: "pin", bottom: "read" }), { left: "pin", right: "read", side: "right", more: "end" });
+  assert.deepEqual(sanitizeRowQuick({ top: "none", bottom: "trash" }), { left: "none", right: "trash", side: "right", more: "end" });
+  // New keys win over legacy ones when both are present.
+  assert.deepEqual(
+    sanitizeRowQuick({ top: "pin", bottom: "read", left: "mute", right: "spam", side: "left", more: "start" }),
+    { left: "mute", right: "spam", side: "left", more: "start" },
+  );
+});
+
+test("unknown ids fall back per slot; a duplicate right becomes none; bad side/more default", () => {
+  assert.deepEqual(sanitizeRowQuick({ left: "bogus", right: 7 }), DEFAULT_ROW_QUICK);
+  assert.deepEqual(sanitizeRowQuick({ left: "pin", right: "bogus" }), { ...DEFAULT_ROW_QUICK, left: "pin" });
+  assert.deepEqual(sanitizeRowQuick({ left: "trash", right: "trash" }), { ...DEFAULT_ROW_QUICK, left: "trash", right: "none" });
+  assert.deepEqual(sanitizeRowQuick({ left: "none", right: "none", side: "middle", more: "middle" }), {
+    left: "none",
+    right: "none",
+    side: "right",
+    more: "end",
+  });
 });
 
 test("picking the other slot's action swaps instead of duplicating", () => {
-  assert.deepEqual(assignRowQuick(DEFAULT_ROW_QUICK, "bottom", "archive"), { top: "todo", bottom: "archive" });
-  assert.deepEqual(assignRowQuick(DEFAULT_ROW_QUICK, "top", "read"), { top: "read", bottom: "todo" });
-  assert.deepEqual(assignRowQuick(DEFAULT_ROW_QUICK, "top", "none"), { top: "none", bottom: "todo" });
-  assert.deepEqual(assignRowQuick({ top: "none", bottom: "none" }, "bottom", "none"), { top: "none", bottom: "none" });
+  assert.deepEqual(assignRowQuick(DEFAULT_ROW_QUICK, "right", "archive"), { ...DEFAULT_ROW_QUICK, left: "todo", right: "archive" });
+  assert.deepEqual(assignRowQuick(DEFAULT_ROW_QUICK, "left", "read"), { ...DEFAULT_ROW_QUICK, left: "read" });
+  assert.deepEqual(assignRowQuick(DEFAULT_ROW_QUICK, "left", "none"), { ...DEFAULT_ROW_QUICK, left: "none" });
+  const empty = { left: "none", right: "none", side: "left", more: "start" } as const;
+  assert.deepEqual(assignRowQuick(empty, "right", "none"), empty);
 });
 
 test("every option resolves, and every binding exists in the keymap", () => {
@@ -106,7 +122,7 @@ test("buttons reuse the shared thread actions and never talk to Gmail themselves
 
 test("access: not in the tab order, labelled, grouped, and shown on the row only", () => {
   const src = read("components/RowQuickActions.tsx");
-  assert.match(src, /role="group" aria-label="Quick actions"/);
+  assert.match(src, /role="group"\s+aria-label="Hover actions"/);
   assert.match(src, /tabIndex=\{-1\}/);
   assert.match(src, /aria-label=\{label\}/);
   assert.match(src, /aria-disabled=/);
@@ -115,7 +131,7 @@ test("access: not in the tab order, labelled, grouped, and shown on the row only
   const list = read("components/ConversationList.tsx");
   assert.equal((list.match(/<RowQuickActions\b/g) ?? []).length, 1, "one mount: the conversation row, not the pinned tiles");
   const row = list.slice(list.indexOf("const ConversationRow = memo"));
-  assert.match(row, /<RowQuickActions conversation=\{conversation\} \/>/);
+  assert.match(row, /<RowQuickActions conversation=\{conversation\} more=\{<OverflowMoreButton/);
   const pinTile = list.slice(0, list.indexOf("const ConversationRow = memo"));
   assert.doesNotMatch(pinTile, /<RowQuickActions/);
 });
@@ -125,48 +141,33 @@ test("the pref is stored under z8l.rowQuickActions", () => {
   assert.match(read("appPrefs.ts"), /rowQuickActions: DEFAULT_ROW_QUICK/);
 });
 
-test("layout: the stack is absolutely placed in the gutter and no hover rule changes row geometry", () => {
+test("layout: one pill over the top corner, no hover rule changes row geometry", () => {
   const css = strip(read("index.css"));
-  const block = (selector: string) => {
-    const match = css.match(new RegExp(`(?:^|\\})\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`));
-    assert.ok(match, selector);
-    return match[1];
-  };
-  const quick = block(".conv-quick");
-  assert.match(quick, /position:\s*absolute/);
-  assert.match(quick, /left:\s*4px/);
-  assert.match(quick, /top:\s*3px/);
-  assert.match(css, /\.list-pane\.is-sidebar-closed \.conv-row,\s*\.list-pane\.is-sidebar-closed \.conv-row\.tl-row\.tl-row,\s*\.list-pane\.is-sidebar-closed \.conv-row\.tl-row\.tl-row\.is-wide\s*\{[^}]*padding-left:\s*14px/);
-  assert.match(css, /\.list-pane\.is-sidebar-closed \.conv-row,\s*\.list-pane\.is-sidebar-closed \.conv-row\.tl-row\.tl-row,\s*\.list-pane\.is-sidebar-closed \.conv-row\.tl-row\.tl-row\.is-wide\s*\{[^}]*padding-right:\s*30px/);
-  assert.match(css, /\.list-pane\.is-sidebar-closed \.conv-row,\s*\.list-pane\.is-sidebar-closed \.conv-row\.tl-row\.tl-row,\s*\.list-pane\.is-sidebar-closed \.conv-row\.tl-row\.tl-row\.is-wide\s*\{[^}]*grid-template-columns:\s*0 minmax\(0,\s*1fr\)/);
-  assert.match(css, /\.list-pane\.is-sidebar-closed \.conv-row\.tl-row\.tl-row\[data-tl-quick="row"\]\s*\{[^}]*padding-right:\s*52px/);
-  assert.match(css, /\.list-pane\.is-sidebar-closed \.conv-quick\s*\{[^}]*left:\s*calc\(100% - 4px - var\(--quick-size\)\)/);
-  assert.match(css, /\.conv-row\s*\{[^}]*transition:[\s\S]*padding var\(--motion-sidebar\)/);
-  assert.match(css, /\.conv-row\s*\{[^}]*grid-template-columns var\(--motion-sidebar\)/);
-  assert.match(read("components/ConversationList.tsx"), /prefs\.sidebarOpen \? "" : "is-sidebar-closed"/);
-  const btn = block(".conv-quick-btn");
-  assert.match(btn, /width:\s*22px/);
-  assert.match(btn, /height:\s*22px/);
+  assert.match(css, /\.conv-row>\.conv-hover-cluster\{[^}]*position:absolute/);
+  assert.match(css, /\.conv-row>\.conv-hover-cluster\{[^}]*flex-direction:row/);
+  assert.match(css, /\.conv-row>\.conv-hover-cluster\.is-side-right\{right:8px;left:auto\}/);
+  assert.match(css, /\.conv-row>\.conv-hover-cluster\.is-side-left\{left:8px;right:auto\}/);
+  assert.match(css, /\.list-pane\.is-sidebar-closed \.conv-row>\.conv-hover-cluster\.is-side-right\{right:30px\}/);
+  assert.match(css, /\.conv-hover-cluster \.conv-quick-btn,\.conv-hover-cluster \.conv-more\[data-row-action="more"\]\{[^}]*width:24px;height:24px/);
   const geometry = /\b(?:width|height|min-width|min-height|margin[a-z-]*|padding[a-z-]*|border(?:-width)?|display|position|top|left|right|bottom|flex[a-z-]*|grid[a-z-]*|gap|line-height|font-size|font-weight|letter-spacing)\s*:/;
-  // Every hover / focus / reveal rule that targets the row, the dot or the stack may only paint.
-  for (const m of css.matchAll(/([^{}]*\.conv-row:hover[^{}]*|[^{}]*\.conv-quick:focus-within[^{}]*|[^{}]*\.conv-row:focus-visible > \.conv-quick[^{}]*)\{([^}]*)\}/g)) {
-    if (!/conv-quick|unread-dot/.test(m[1])) continue;
+  for (const m of css.matchAll(/([^{}]*\.conv-row:hover[^{}]*|[^{}]*\.conv-hover-cluster:focus-within[^{}]*|[^{}]*\.conv-row\.is-actions-open[^{}]*|[^{}]*\.conv-row\.is-quick-hot[^{}]*)\{([^}]*)\}/g)) {
+    if (!/conv-hover-cluster|tl-time|unread-dot/.test(m[1])) continue;
     assert.doesNotMatch(m[2], geometry, `${m[1].trim()} must not change geometry`);
   }
-  // The dot hides by opacity, so its column never collapses.
-  assert.match(css, /\.conv-row:hover > \.unread-dot,\s*\.conv-row\.is-quick-hot > \.unread-dot\s*\{\s*opacity:\s*0/);
+  // The time crossfades only where the pill replaces it; the dot stays put.
+  assert.match(css, /\.conv-row\[data-hover-replaces-time\]:hover \.tl-time,[^}]*\{opacity:0\}/);
+  assert.match(css, /\.conv-row:hover>\.unread-dot,\.conv-row\.is-quick-hot>\.unread-dot\{opacity:var\(--unread-dot-opacity,1\)\}/);
 });
 
 test("reveal: hover only, hidden on the j/k focused row while the keyboard is the last input", () => {
   const css = strip(read("index.css"));
-  assert.match(css, /@media \(hover: hover\)\s*\{[^@]*?\.conv-row:hover > \.conv-quick,\s*\.conv-row\.is-quick-hot > \.conv-quick\s*\{\s*opacity:\s*1/);
-  assert.match(css, /\.conv-row\.is-quick-hot > \.conv-quick\s*\{[^}]*pointer-events:\s*auto/);
+  assert.match(css, /\.conv-row:hover>\.conv-hover-cluster,\.conv-row\.is-quick-hot>\.conv-hover-cluster\{opacity:1;visibility:visible;pointer-events:auto/);
+  assert.match(css, /\.conv-row\.is-actions-open>\.conv-hover-cluster,\.conv-row>\.conv-hover-cluster:focus-within\{opacity:1/);
   assert.doesNotMatch(css, /is-quick-cooldown/);
-  assert.match(css, /:root\[data-list-input="key"\] \.conv-row:hover:focus-visible > \.conv-quick\s*\{\s*opacity:\s*0/);
-  assert.doesNotMatch(css, /\.conv-row:focus-visible > \.conv-quick\s*\{[^}]*opacity:\s*1/);
-  assert.match(css, /\.conv-quick:focus-within\s*\{\s*opacity:\s*1/);
-  assert.match(css, /\.conv-row:has\(\.name-rename\) > \.conv-quick/);
-  assert.match(css, /prefers-reduced-motion: reduce\)\s*\{\s*\.conv-quick,/);
+  assert.match(css, /:root\[data-list-input="key"\] \.conv-row:hover:focus-visible:not\(\.is-actions-open\)>\.conv-hover-cluster\{opacity:0/);
+  assert.match(css, /:root\[data-list-input="key"\] \.conv-row\[data-hover-replaces-time\]:hover:focus-visible:not\(\.is-actions-open\) \.tl-time\{opacity:1\}/);
+  assert.match(css, /\.conv-row:has\(\.name-rename\)>\.conv-hover-cluster/);
+  assert.match(css, /prefers-reduced-motion:reduce\)\{\.conv-row>\.conv-hover-cluster,\.conv-row \.tl-time\{transition:none\}/);
   const input = read("rowQuickInput.ts");
   assert.match(input, /dataset\.listInput/);
   assert.match(input, /"keydown"/);

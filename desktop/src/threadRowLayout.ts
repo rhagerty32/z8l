@@ -13,7 +13,7 @@ import {
   type ThreadListPresetId,
   type ThreadListSettings,
 } from "./threadListSettings.ts";
-import { ROW_QUICK_ACTIONS, type RowQuickAction, type RowQuickSlots } from "./rowQuickActions.ts";
+import { DEFAULT_ROW_QUICK, ROW_QUICK_ACTIONS, type RowQuickAction, type RowQuickSide, type RowQuickSlots } from "./rowQuickActions.ts";
 
 export type RowItemId =
   | "avatar"
@@ -371,41 +371,80 @@ export function legacyKeysFromLayout(layout: ThreadRowLayout): Partial<ThreadLis
   };
 }
 
-// ---------- Hover actions as lanes ----------
+// ---------- Hover actions as left / right slots ----------
 
 /** Hover actions in picker order, without the empty slot. */
 export const HOVER_ACTION_IDS: RowQuickAction[] = ROW_QUICK_ACTIONS.map((a) => a.id).filter((id) => id !== "none");
 
-export type HoverLanes = { active: RowQuickAction[]; hidden: RowQuickAction[] };
+export type HoverLane = "left" | "right" | "hidden";
+export type HoverLanes = Record<HoverLane, RowQuickAction[]>;
 
 export function hoverLanesFromSlots(slots: RowQuickSlots): HoverLanes {
-  const active = [slots.top, slots.bottom].filter((id): id is RowQuickAction => id !== "none");
-  return { active, hidden: HOVER_ACTION_IDS.filter((id) => !active.includes(id)) };
+  const left = slots.left === "none" ? [] : [slots.left];
+  const right = slots.right === "none" || slots.right === slots.left ? [] : [slots.right];
+  const shown: RowQuickAction[] = [...left, ...right];
+  return { left, right, hidden: HOVER_ACTION_IDS.filter((id) => !shown.includes(id)) };
 }
 
-/** At most two active: order is the gutter, first on top. Extras drop to hidden. */
-export function slotsFromHover(active: RowQuickAction[]): RowQuickSlots {
+/**
+ * Lanes back to the stored pref. Each visible lane holds at most one action;
+ * side and ••• position carry over from the current pref unless overridden.
+ */
+export function slotsFromHoverLanes(lanes: HoverLanes, base: RowQuickSlots = DEFAULT_ROW_QUICK): RowQuickSlots {
+  const left = lanes.left.find((id) => id !== "none") ?? "none";
+  const right = lanes.right.find((id) => id !== "none" && id !== left) ?? "none";
+  return { ...base, left, right };
+}
+
+/** Ordered active actions (left, then right) back to slots — the keyboard-restore path. */
+export function slotsFromHover(active: RowQuickAction[], base: RowQuickSlots = DEFAULT_ROW_QUICK): RowQuickSlots {
   const clean = [...new Set(active.filter((id) => id !== "none"))].slice(0, 2);
-  return { top: clean[0] ?? "none", bottom: clean[1] ?? "none" };
+  return { ...base, left: clean[0] ?? "none", right: clean[1] ?? "none" };
 }
 
+/**
+ * Move one hover action between Left, Right and Hidden. Dropping onto an
+ * occupied visible slot swaps: left↔right exchange places, and a hidden
+ * action dropped on Left/Right replaces the occupant, which returns to
+ * Hidden. That keeps the editor to one gesture — no "hide one first" dead end.
+ */
 export function moveHoverAction(
   lanes: HoverLanes,
-  from: "active" | "hidden",
+  from: HoverLane,
   fromIndex: number,
-  to: "active" | "hidden",
-  toIndex: number,
+  to: HoverLane,
+  _toIndex: number,
 ): { lanes: HoverLanes; ok: boolean; reason?: string } {
   const id = lanes[from][fromIndex];
   if (!id) return { lanes, ok: false, reason: "Nothing to move." };
-  if (from === "hidden" && to === "active" && lanes.active.length >= 2) {
-    return { lanes, ok: false, reason: "Two hover actions max — hide one first." };
-  }
-  const next: HoverLanes = { active: [...lanes.active], hidden: [...lanes.hidden] };
+  if (from === to) return { lanes, ok: true };
+  const next: HoverLanes = { left: [...lanes.left], right: [...lanes.right], hidden: [...lanes.hidden] };
   next[from].splice(fromIndex, 1);
-  const at = Math.max(0, Math.min(toIndex, next[to].length));
-  next[to].splice(at, 0, id);
+  if (to === "hidden") {
+    next.hidden.push(id);
+  } else {
+    const occupant = next[to][0];
+    next[to] = [id];
+    if (occupant) {
+      if (from === "hidden") next.hidden.push(occupant);
+      else next[from] = [occupant];
+    }
+  }
+  // Hidden stays in picker order so the board never reshuffles under the pointer.
+  next.hidden = HOVER_ACTION_IDS.filter((action) => next.hidden.includes(action));
   return { lanes: next, ok: true };
+}
+
+/**
+ * Whether the right-side hover pill takes the time's place. Only when the
+ * time is on the first visible line — a time the layout moved to a lower
+ * line (or hid) is left alone, and a left-side pill never touches it.
+ */
+export function hoverClusterReplacesTime(layout: ThreadRowLayout, side: RowQuickSide): boolean {
+  if (side !== "right") return false;
+  const firstLane = ROW_VISIBLE_LANES.find((lane) => layout[lane].length > 0);
+  if (!firstLane) return false;
+  return layout[firstLane].some((entry) => entryId(entry) === "time");
 }
 
 // ---------- Geometry: one height for every thread ----------

@@ -8748,6 +8748,74 @@ button.list-search-title:focus-visible {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--point) 50%, transparent);
 }
 
+/* A Finder drag over a message iframe never reaches the parent window, so
+   the overlay died over email bodies. Pass drags through while one is live. */
+html[data-os-file-drag="1"] iframe {
+  pointer-events: none !important;
+}
+
+/* OS file over a thread row/pin: this thread takes the drop. */
+.conv-row.is-file-drop,
+.pin-cell.is-file-drop {
+  position: relative;
+  background: color-mix(in srgb, var(--point) 26%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--point) 80%, transparent);
+}
+.conv-row.is-file-drop::after,
+.pin-cell.is-file-drop::after {
+  content: "Drop to attach";
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  z-index: 5;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--bg-elev);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--point) 55%, transparent), 0 4px 14px rgb(0 0 0 / 0.18);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.conv-row.is-file-drop.is-invalid,
+.pin-cell.is-file-drop.is-invalid {
+  background: color-mix(in srgb, #c47a72 16%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #c47a72 65%, transparent);
+}
+.conv-row.is-file-drop.is-invalid::after,
+.pin-cell.is-file-drop.is-invalid::after {
+  content: "Can't attach";
+  box-shadow: 0 0 0 1px color-mix(in srgb, #c47a72 55%, transparent), 0 4px 14px rgb(0 0 0 / 0.18);
+}
+
+/* Finder drag over the rest of the window (sidebar, list chrome, spaces). */
+.os-file-drag-overlay {
+  position: fixed;
+  inset: 10px;
+  z-index: 120;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed color-mix(in srgb, #7f9a74 72%, var(--border));
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--bg) 34%, transparent);
+  pointer-events: none;
+  animation: attach-drop-scrim-in 140ms ease-out;
+}
+.os-file-drag-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 26px 34px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--bg-elev) 94%, transparent);
+  box-shadow: 0 0 0 1px var(--border), 0 18px 50px rgb(0 0 0 / 0.22);
+  text-align: center;
+  animation: attach-drop-zone-in 140ms ease-out;
+}
+
 /* The draft editor rejects a Finder file. Let the pane take the drop. */
 .thread-pane.is-os-file-drag .composer-wrap {
   pointer-events: none;
@@ -38088,7 +38156,7 @@ a.contact-page-link:hover {
 .tl-editor-preview{width:360px;max-width:100%;border:1px solid var(--tl-hair);border-radius:8px;background:var(--bg-list);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain}
 .tl-editor-preview.is-wide{width:640px}
 .tl-editor-preview .conv-row.is-quick-shown{background:color-mix(in srgb,var(--text) 4.5%,transparent)}
-.tl-editor-preview .conv-row.is-quick-shown>.conv-quick{opacity:1}
+.tl-editor-preview .conv-row.is-quick-shown>.conv-hover-cluster{opacity:1;visibility:visible;pointer-events:auto;transform:none}.tl-editor-preview .conv-row.is-quick-shown[data-hover-replaces-time] .tl-time{opacity:0}
 .tl-editor-section-head{display:flex;align-items:baseline;gap:12px;margin:22px 0 10px}
 .tl-editor-section-head h3{margin:0;font-size:13px;font-weight:600}
 .tl-editor-section-head span{font-size:11px;color:var(--text-2)}
@@ -38122,17 +38190,45 @@ a.contact-page-link:hover {
 .tl-chip-form{height:20px;max-width:86px;border:0;border-radius:5px;background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--text-2);font:inherit;font-size:11px;padding:0 4px;cursor:default}
 .tl-chip-remove{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--text-2);cursor:default}
 
-/* Hover meatball: an overlay just left of the time, never in flow, so the
-   sender, subject and time cannot move when it fades in. The quick-action
-   gutter is already absolute; this was the last in-flow hover control.
-   Keyboard access is unchanged: the button reveals on focus, the row menu
-   key opens the same menu, and rename hides it. */
+/* Hover pill (Option A): custom actions + ••• in one left-to-right cluster
+   over the row's top corner. Right by default, where it takes the time's
+   place — the time crossfades out, nothing moves. Left overlays the row
+   start instead and leaves the time alone. Absolutely placed throughout,
+   so sender, subject and time geometry never changes on hover. This
+   supersedes the stacked gutter buttons and the meatball-left-of-time. */
 .tl-more-wrap{margin-left:auto}
-.conv-row .conv-more[data-row-action="more"]{position:absolute;right:calc(100% + 2px);top:50%;z-index:3;width:20px;height:20px;margin:0;border-radius:6px;background:color-mix(in srgb,var(--bg-list) 92%,var(--text) 8%);box-shadow:0 0 0 1px color-mix(in srgb,var(--border) 85%,transparent),0 2px 8px rgb(0 0 0/.14);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-50%) scale(.92);transition:opacity 120ms ease-out,transform 120ms ease-out,visibility 0s linear 120ms}
-.conv-row:hover .conv-more[data-row-action="more"],.conv-row.is-actions-open .conv-more[data-row-action="more"],.conv-more[data-row-action="more"]:focus,.conv-more[data-row-action="more"]:focus-visible{opacity:1;visibility:visible;pointer-events:auto;color:var(--text-2);transform:translateY(-50%) scale(1);transition:opacity 120ms ease-out,transform 120ms ease-out,visibility 0s}
-.conv-row .conv-more[data-row-action="more"]:hover,.conv-row .conv-more[data-row-action="more"]:focus-visible,.conv-row .conv-more[data-row-action="more"].is-on{background:color-mix(in srgb,var(--bg-list) 84%,var(--text) 16%);color:var(--text)}
-.conv-row:has(.name-rename) .conv-more[data-row-action="more"]{opacity:0;visibility:hidden;pointer-events:none}
-@media (prefers-reduced-motion: reduce){.conv-more[data-row-action="more"]{transition:none}.conv-row .conv-more[data-row-action="more"]{transform:translateY(-50%)}}
+.conv-row>.conv-hover-cluster{position:absolute;top:calc(var(--tl-pad,8px) + (var(--tl-first-lh,18px) - 28px)/2);z-index:4;display:flex;flex-direction:row;align-items:center;gap:2px;padding:2px;border-radius:9px;background:color-mix(in srgb,var(--bg-elev) 94%,var(--text) 6%);box-shadow:0 0 0 1px color-mix(in srgb,var(--border) 85%,transparent),0 4px 14px rgb(0 0 0/.16);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(1px) scale(.98);transition:opacity 120ms ease-out,transform 120ms ease-out,visibility 0s linear 120ms}
+.conv-row>.conv-hover-cluster.is-side-right{right:8px;left:auto}
+.conv-row>.conv-hover-cluster.is-side-left{left:8px;right:auto}
+.list-pane.is-sidebar-closed .conv-row>.conv-hover-cluster.is-side-right{right:30px}
+.list-pane.is-sidebar-closed .conv-row>.conv-hover-cluster.is-side-left{left:14px}
+.conv-row.is-wide>.conv-hover-cluster.is-side-right{right:10px}
+.conv-hover-cluster .conv-quick-btn,.conv-hover-cluster .conv-more[data-row-action="more"]{position:static;width:24px;height:24px;margin:0;padding:0;border-radius:7px;background:transparent;box-shadow:none;opacity:1;visibility:visible;pointer-events:auto;transform:none;color:var(--text-2)}
+.conv-hover-cluster .conv-quick-btn:hover,.conv-hover-cluster .conv-more[data-row-action="more"]:hover{background:var(--quick-hover);color:var(--text)}
+.conv-hover-cluster .conv-more[data-row-action="more"].is-on{background:color-mix(in srgb,var(--text) 10%,transparent);color:var(--text)}
+.conv-hover-cluster .conv-more[data-row-action="more"]:focus-visible{outline:none;box-shadow:inset 0 0 0 2px var(--focus-accent);color:var(--text)}
+@media (hover:hover){
+.conv-row:hover>.conv-hover-cluster,.conv-row.is-quick-hot>.conv-hover-cluster{opacity:1;visibility:visible;pointer-events:auto;transform:none;transition:opacity 120ms ease-out,transform 120ms ease-out,visibility 0s}
+:root[data-list-input="key"] .conv-row:hover:focus-visible:not(.is-actions-open)>.conv-hover-cluster{opacity:0;visibility:hidden;pointer-events:none}
+}
+.conv-row.is-actions-open>.conv-hover-cluster,.conv-row>.conv-hover-cluster:focus-within{opacity:1;visibility:visible;pointer-events:auto;transform:none;transition:opacity 120ms ease-out,transform 120ms ease-out,visibility 0s}
+.conv-row .tl-time{transition:opacity 120ms ease-out}
+@media (hover:hover){
+.conv-row[data-hover-replaces-time]:hover .tl-time,.conv-row[data-hover-replaces-time].is-quick-hot .tl-time{opacity:0}
+:root[data-list-input="key"] .conv-row[data-hover-replaces-time]:hover:focus-visible:not(.is-actions-open) .tl-time{opacity:1}
+}
+.conv-row[data-hover-replaces-time].is-actions-open .tl-time,.conv-row[data-hover-replaces-time]:has(>.conv-hover-cluster:focus-within) .tl-time{opacity:0}
+/* The unread dot stays now that the pill left the gutter — except under a left pill. */
+.conv-row:hover>.unread-dot,.conv-row.is-quick-hot>.unread-dot{opacity:var(--unread-dot-opacity,1)}
+.conv-row:hover>.unread-dot.is-off,.conv-row.is-quick-hot>.unread-dot.is-off{opacity:0}
+@media (hover:hover){
+.conv-row[data-hover-side="left"]:hover>.unread-dot,.conv-row[data-hover-side="left"].is-quick-hot>.unread-dot,.conv-row[data-hover-side="left"]:hover .tl-unread-dot{opacity:0}
+}
+.conv-row:has(.name-rename)>.conv-hover-cluster,.conv-row.is-split-source>.conv-hover-cluster{opacity:0;visibility:hidden;pointer-events:none}
+.conv-row:has(.name-rename) .tl-time{opacity:1}
+.tl-hover-controls{margin:0 0 10px 64px}
+@media (max-width:640px){.tl-hover-controls{margin-left:0}}
+@media (prefers-reduced-motion:reduce){.conv-row>.conv-hover-cluster,.conv-row .tl-time{transition:none}.conv-row>.conv-hover-cluster{transform:none}}
 
 /* Customize preview rows are hoverable (quick actions + meatball, exactly as
    in the list) but inert: clicks are swallowed in ThreadRowEditor. The

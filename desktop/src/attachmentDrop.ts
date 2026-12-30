@@ -16,6 +16,7 @@ import {
 } from "./localFileDrop";
 import { actions, getState } from "./store";
 import { threadOpenedByFileDrop } from "./threadFileDrop";
+import { requestComposerCommand } from "./composerCommands";
 
 /** Prefer this window's copy of the message so bytes already cached here are reused. */
 function dragInThisWindow(drag: AttachmentDrag): AttachmentDrag {
@@ -61,6 +62,7 @@ async function addOsFilesToThread(
   if (!added.length) return refuseDrop(refusal, tooLarge);
   for (const file of added) actions().addDraftAttachment(threadID, file);
   const state = getState();
+  if (state.spacesOpen) actions().closeSpaces();
   // A subthread is already on screen. Opening it as the main thread removes the return bar.
   if (
     threadOpenedByFileDrop({
@@ -72,6 +74,8 @@ async function addOsFilesToThread(
   ) {
     actions().selectConversation(threadID);
   }
+  // Land in the reply box with the file ready; nothing sends until Ryan does.
+  window.requestAnimationFrame(() => requestComposerCommand("open"));
   return true;
 }
 
@@ -93,11 +97,28 @@ function placeUnclaimedOsDrop(data: DataTransfer | null): void {
   if (!data || !shouldClaimOsFileDrag(data)) return;
   const dropped = readOsDrop(data);
   const state = getState();
+  if (state.settingsOpen) {
+    pushActionToast({ verb: "Close Settings to attach that file", undoable: false, tone: "error" });
+    return;
+  }
   if (state.composing) {
     void addOsFilesToCompose(dropped.files, dropped.refusal);
     return;
   }
-  if (state.selectedID) void addOsFilesToThread(state.selectedID, dropped.files, dropped.refusal);
+  if (state.selectedID) {
+    void addOsFilesToThread(state.selectedID, dropped.files, dropped.refusal);
+    return;
+  }
+  // Nothing open: start a new message with the file already attached.
+  if (!state.account && !state.uiPreview) {
+    pushActionToast({ verb: "Sign in to attach that file", undoable: false, tone: "error" });
+    return;
+  }
+  if (state.spacesOpen) actions().closeSpaces();
+  actions().beginCompose();
+  void addOsFilesToCompose(dropped.files, dropped.refusal).then((ok) => {
+    if (ok) window.requestAnimationFrame(() => requestComposerCommand("open"));
+  });
 }
 
 let unclaimedInstalled = false;
@@ -166,6 +187,14 @@ function useDropTarget(
   const onDragLeave = (event: ReactDragEvent) => {
     const next = event.relatedTarget;
     if (next instanceof Node && event.currentTarget.contains(next)) return;
+    // Finder/Electron often report no related target mid-drag. Only leave
+    // when the pointer is actually outside this target, or the overlay
+    // flickers off while parked over the pane.
+    if (!next) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const { clientX: x, clientY: y } = event;
+      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return;
+    }
     if (phase.current === "settle") return;
     if (over !== "file" && over !== "invalid") {
       setOver(null);

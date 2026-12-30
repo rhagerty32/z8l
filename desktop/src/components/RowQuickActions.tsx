@@ -78,8 +78,25 @@ export function runRowQuick(
   return true;
 }
 
-/** Two stacked icon buttons in the row gutter. The gutter is on the left while the sidebar is open, and on the right while it is closed. Never in the tab order; never moves layout. */
-export function RowQuickActions({ conversation }: { conversation: Conversation }) {
+/**
+ * The hover pill: the two custom actions and the conversation ••• in one
+ * left-to-right cluster over the row's top corner (right by default, where
+ * it crossfades with the time; left if the user moved it). Absolutely
+ * placed, so nothing in the row moves when it appears. Custom buttons are
+ * never in the tab order; the ••• keeps its own focus reveal.
+ *
+ * `inert` is the Customize preview: same pill, same order, but the custom
+ * actions only paint — the preview container swallows every click.
+ */
+export function RowQuickActions({
+  conversation,
+  more,
+  inert = false,
+}: {
+  conversation: Conversation;
+  more?: ReactNode;
+  inert?: boolean;
+}) {
   const prefs = useAppPrefs();
   const { gmailLabels } = useAppPick(["gmailLabels"]);
   const todoLabelId = resolveTodoLabelId(gmailLabels);
@@ -91,11 +108,30 @@ export function RowQuickActions({ conversation }: { conversation: Conversation }
     () => 1,
   );
   useEffect(installListInputMode, []);
-  if (slots.top === "none" && slots.bottom === "none") return null;
+  const custom = (["left", "right"] as const)
+    .filter((slot) => slots[slot] !== "none")
+    .map((slot) => (
+      <QuickButton
+        key={slot}
+        slot={slot}
+        action={slots[slot]}
+        conversation={conversation}
+        touching={touching}
+        todoLabelId={todoLabelId}
+        inert={inert}
+      />
+    ));
+  if (custom.length === 0 && !more) return null;
+  const ordered = slots.more === "start" ? [more, ...custom] : [...custom, more];
   return (
-    <div className="conv-quick" role="group" aria-label="Quick actions">
-      <QuickButton slot="top" action={slots.top} conversation={conversation} touching={touching} todoLabelId={todoLabelId} />
-      <QuickButton slot="bottom" action={slots.bottom} conversation={conversation} touching={touching} todoLabelId={todoLabelId} />
+    <div
+      className={`conv-quick conv-hover-cluster is-side-${slots.side}`}
+      data-hover-side={slots.side}
+      data-hover-more={slots.more}
+      role="group"
+      aria-label="Hover actions"
+    >
+      {ordered}
     </div>
   );
 }
@@ -106,21 +142,31 @@ function QuickButton({
   conversation,
   touching,
   todoLabelId,
+  inert,
 }: {
-  slot: "top" | "bottom";
+  slot: "left" | "right";
   action: RowQuickAction;
   conversation: Conversation;
   touching: number;
   todoLabelId: string | null;
+  inert?: boolean;
 }) {
   const r = resolveQuick(action, conversation, todoLabelId);
-  if (!r) return <span className="conv-quick-btn is-empty" aria-hidden="true" />;
+  if (!r) return null;
   const label = touching > 1 && !r.disabled ? `${r.label} ${touching} threads` : r.label;
-  const button = (
+  const className = ["conv-quick-btn", r.tone === "danger" ? "is-danger" : "", r.on ? "is-on" : ""].filter(Boolean).join(" ");
+  if (inert) {
+    return (
+      <span className={className} data-row-action={`quick-${slot}`} data-quick-action={action} title={label} aria-hidden="true">
+        {r.icon}
+      </span>
+    );
+  }
+  return (
     <button
       type="button"
       tabIndex={-1}
-      className={["conv-quick-btn", r.tone === "danger" ? "is-danger" : "", r.on ? "is-on" : ""].filter(Boolean).join(" ")}
+      className={className}
       data-row-action={`quick-${slot}`}
       data-quick-action={action}
       aria-label={label}
@@ -143,5 +189,4 @@ function QuickButton({
       {r.icon}
     </button>
   );
-  return button;
 }

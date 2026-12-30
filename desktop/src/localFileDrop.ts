@@ -217,6 +217,75 @@ export async function attachmentsFromLocalFiles(files: readonly File[]): Promise
 
 let guardInstalled = false;
 
+export type OsFileDragState = {
+  active: boolean;
+  /** Pointer is over the thread/compose pane, which shows its own overlay. */
+  overThread: boolean;
+  /** Pointer is over a thread row/pin, which highlights itself. */
+  overRow: boolean;
+  preview: OsDragPreview;
+};
+
+const idleDrag: OsFileDragState = {
+  active: false,
+  overThread: false,
+  overRow: false,
+  preview: { count: 0, bytes: 0, blocked: false, maxBytes: 0 },
+};
+let dragState: OsFileDragState = idleDrag;
+let dragHeartbeat: number | undefined;
+const dragListeners = new Set<() => void>();
+
+export function osFileDragState(): OsFileDragState {
+  return dragState;
+}
+
+export function subscribeOsFileDrag(listener: () => void): () => void {
+  dragListeners.add(listener);
+  return () => dragListeners.delete(listener);
+}
+
+function setDragState(next: OsFileDragState) {
+  if (
+    dragState.active === next.active &&
+    dragState.overThread === next.overThread &&
+    dragState.overRow === next.overRow &&
+    dragState.preview.count === next.preview.count &&
+    dragState.preview.bytes === next.preview.bytes
+  ) {
+    return;
+  }
+  dragState = next;
+  for (const listener of dragListeners) listener();
+}
+
+function endOsFileDrag() {
+  if (typeof window !== "undefined") window.clearTimeout(dragHeartbeat);
+  dragHeartbeat = undefined;
+  if (typeof document !== "undefined") delete document.documentElement.dataset.osFileDrag;
+  setDragState(idleDrag);
+}
+
+/** Where the pointer is, for choosing which drop feedback to show. */
+export function osDragTarget(target: EventTarget | null): { overThread: boolean; overRow: boolean } {
+  const el = typeof Element !== "undefined" && target instanceof Element ? target : null;
+  if (!el) return { overThread: false, overRow: false };
+  return {
+    overThread: Boolean(el.closest(".thread-pane")),
+    overRow: Boolean(el.closest("[data-conversation-id]")),
+  };
+}
+
+function noteOsFileDrag(event: DragEvent) {
+  if (!shouldClaimOsFileDrag(event.dataTransfer)) return;
+  document.documentElement.dataset.osFileDrag = "1";
+  const { overThread, overRow } = osDragTarget(event.target);
+  setDragState({ active: true, overThread, overRow, preview: previewOsDrag(event.dataTransfer) });
+  window.clearTimeout(dragHeartbeat);
+  // dragover repeats while the drag is alive, even parked. Silence means it ended outside.
+  dragHeartbeat = window.setTimeout(endOsFileDrag, 1200);
+}
+
 /**
  * Let the page receive a Finder drop.
  * `dropEffect` stays `copy`. macOS cancels the drop when dragover says `none`.
@@ -237,11 +306,22 @@ export function claimOsFileDrag(event: {
 export function installOsFileDragGuard(): void {
   if (guardInstalled || typeof document === "undefined") return;
   guardInstalled = true;
-  const guard = (event: DragEvent) => claimOsFileDrag(event);
+  const guard = (event: DragEvent) => {
+    claimOsFileDrag(event);
+    if (event.type === "drop") endOsFileDrag();
+    else noteOsFileDrag(event);
+  };
   document.addEventListener("dragenter", guard, true);
   document.addEventListener("dragover", guard, true);
   document.addEventListener("drop", guard, true);
   // The draft editor sets dropEffect to none after the capture pass. Set copy again on the way out.
   window.addEventListener("dragenter", guard, false);
   window.addEventListener("dragover", guard, false);
+  document.addEventListener("dragleave", (event) => {
+    // Leaving the window: no related target and the pointer is outside the viewport.
+    if (event.relatedTarget) return;
+    const { clientX: x, clientY: y } = event;
+    if (x <= 0 || y <= 0 || x >= window.innerWidth || y >= window.innerHeight) endOsFileDrag();
+  }, true);
+  document.addEventListener("dragend", endOsFileDrag, true);
 }

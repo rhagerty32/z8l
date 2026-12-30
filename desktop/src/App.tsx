@@ -61,6 +61,7 @@ import {
 import { focusAdjacentSurface, focusMailSurface, focusReadingAfterThreadChange, focusSelectedListRow, rememberSurfaceFocus, surfaceOf } from "./surfaceFocus";
 import { acceptNavRepeat } from "./holdRepeat";
 import { ActionToasts, focusLatestActionToast } from "./components/ActionToasts";
+import { OsFileDragOverlay } from "./components/OsFileDragOverlay";
 import { DriveFolderHost } from "./components/DriveFolderModal";
 import { PluginModalsHost } from "./components/PluginModals";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -1174,6 +1175,7 @@ export function App() {
           />
         ) : null}
         <ThreadActionPicker />
+        <OsFileDragOverlay />
         <ActionToasts />
         <DriveFolderHost />
         <ErrorBoundary label="A plugin"><PluginModalsHost /></ErrorBoundary>
@@ -1275,6 +1277,7 @@ export function App() {
         />
       ) : null}
       <ThreadActionPicker />
+      <OsFileDragOverlay />
       <ActionToasts />
       <DriveFolderHost />
       <ErrorBoundary label="A plugin"><PluginModalsHost /></ErrorBoundary>

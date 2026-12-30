@@ -154,3 +154,27 @@ test("a local file becomes a draft attachment", async () => {
   assert.equal(added[1]?.kind, "image");
   assert.match(added[1]?.dataURL ?? "", /^data:image\/png/);
 });
+
+test("drag feedback targets: rows and thread pane own their feedback, elsewhere is window", async () => {
+  const { osDragTarget } = await import("./localFileDrop.ts");
+  assert.deepEqual(osDragTarget(null), { overThread: false, overRow: false });
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+  // Message iframes must not swallow a Finder drag.
+  assert.match(css, /html\[data-os-file-drag="1"\] iframe \{[^}]*pointer-events: none/);
+  // OS files highlight the target row/pin, with a label chip.
+  assert.match(css, /\.conv-row\.is-file-drop/);
+  assert.match(css, /\.pin-cell\.is-file-drop/);
+  assert.match(css, /content: "Drop to attach"/);
+  // Window-wide overlay for sidebar/list chrome.
+  assert.match(css, /\.os-file-drag-overlay \{[^}]*position: fixed/);
+  assert.match(css, /\.os-file-drag-overlay \{[^}]*pointer-events: none/);
+  const list = readFileSync(new URL("./components/ConversationList.tsx", import.meta.url), "utf8");
+  assert.match(list, /attachDrop\.file \? \(attachDrop\.invalid \? "is-file-drop is-invalid" : "is-file-drop"\)/);
+  const drop = readFileSync(new URL("./attachmentDrop.ts", import.meta.url), "utf8");
+  // Parked drag with no related target stays over the pane (geometry check).
+  assert.match(drop, /x >= rect\.left && x <= rect\.right/);
+  // Unclaimed drops: settings refused, nothing-open starts a message.
+  assert.match(drop, /Close Settings to attach that file/);
+  assert.match(drop, /beginCompose\(\)/);
+});

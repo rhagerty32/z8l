@@ -12,7 +12,7 @@ import { previewThreads, previewUsesRealThreads } from "../threadRowPreview";
 import { conversationHasTodo, resolveTodoLabelId } from "../todo";
 import { Icon } from "../icons";
 import { initialsFrom } from "../person";
-import { ROW_QUICK_ACTIONS, type RowQuickAction } from "../rowQuickActions";
+import { DEFAULT_ROW_QUICK, ROW_QUICK_ACTIONS, type RowQuickAction } from "../rowQuickActions";
 import { THREAD_LIST_PRESET_COPY, THREAD_LIST_UNREAD, TL_AVATAR, type ThreadListPresetId } from "../threadListSettings";
 import {
   ROW_ITEM_FORMS,
@@ -21,6 +21,7 @@ import {
   addSpacer,
   entryForm,
   entryId,
+  hoverClusterReplacesTime,
   hoverLanesFromSlots,
   itemVisible,
   layoutRowGeometry,
@@ -29,7 +30,8 @@ import {
   normalizeThreadRowLayout,
   removeSpacer,
   setItemForm,
-  slotsFromHover,
+  slotsFromHoverLanes,
+  type HoverLane,
   type RowItemId,
   type RowLane,
   type ThreadRowLayout,
@@ -37,12 +39,13 @@ import {
 import type { Conversation, GmailLabel, Person, PersonColor } from "../types";
 import { Avatar } from "./Avatar";
 import { PrefSwitch } from "./SettingsGeneral";
-import { resolveQuick } from "./RowQuickActions";
+import { resolveQuick, RowQuickActions } from "./RowQuickActions";
 import { ThreadRowBody } from "./ThreadRowBody";
 
 /**
  * Settings › Thread list › Customize. T3-style lane editor: live preview, drag
- * items between Top / Middle / Bottom / Hidden, hover actions below. Everything
+ * items between Top / Middle / Bottom / Hidden; hover actions are Left / Right
+ * slots in one pill with •••, on the row's left or right corner. Everything
  * applies live; Done just closes. Rows are always one height — no fit choice.
  *
  * The preview shows the mailbox list itself when an account is signed in —
@@ -107,14 +110,13 @@ function InertMore() {
 }
 
 /**
- * One preview row: the same chrome as a list row (hover quick actions in the
- * gutter, meatball overlay by the time) with every action inert. The first
- * row keeps its quick actions shown so the gutter is visible at rest, as
- * before; every row reveals them on hover when the toggle is on.
+ * One preview row: the same chrome as a list row — the hover pill (custom
+ * actions left to right with •••, on the chosen corner) included — with
+ * every action inert. The first row keeps its pill shown so the cluster is
+ * visible at rest; every row reveals it on hover when the toggle is on.
  */
 function PreviewRow({
   conversation,
-  todoLabelId,
   wide,
   showHover,
   forceQuick,
@@ -123,7 +125,6 @@ function PreviewRow({
   children,
 }: {
   conversation: Conversation;
-  todoLabelId: string | null;
   wide: boolean;
   showHover: boolean;
   forceQuick: boolean;
@@ -135,8 +136,7 @@ function PreviewRow({
   const tl = prefs.threadList;
   const layout = prefs.threadRowLayout.layout;
   const geo = layoutRowGeometry(layout, tl.density, wide);
-  const top = showHover ? resolveQuick(prefs.rowQuickActions.top, conversation, todoLabelId) : null;
-  const bottom = showHover ? resolveQuick(prefs.rowQuickActions.bottom, conversation, todoLabelId) : null;
+  const side = prefs.rowQuickActions.side;
   return (
     <div
       className={[
@@ -151,21 +151,13 @@ function PreviewRow({
         .join(" ")}
       data-tl-density={tl.density}
       data-tl-unread={tl.unread}
-      data-tl-quick={showHover ? geo.quick : undefined}
+      data-hover-side={side}
+      data-hover-replaces-time={hoverClusterReplacesTime(layout, side) || undefined}
       style={{ "--conv-row-height": `${geo.height}px`, "--tl-pad": `${geo.pad}px`, "--tl-first-lh": `${geo.firstLine}px` } as CSSProperties}
       aria-hidden="true"
     >
       <span aria-hidden="true" />
-      {showHover && (top || bottom) ? (
-        <div className="conv-quick">
-          <span className={top ? `conv-quick-btn${top.tone ? " is-danger" : ""}` : "conv-quick-btn is-empty"} title={top?.label}>
-            {top?.icon}
-          </span>
-          <span className={bottom ? `conv-quick-btn${bottom.tone ? " is-danger" : ""}` : "conv-quick-btn is-empty"} title={bottom?.label}>
-            {bottom?.icon}
-          </span>
-        </div>
-      ) : null}
+      {showHover ? <RowQuickActions conversation={conversation} more={<InertMore />} inert /> : null}
       {children}
     </div>
   );
@@ -188,7 +180,7 @@ function SampleRow({
   const size = TL_AVATAR[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1];
   const conversation = { id: sample.id, unread: sample.unread, mailbox: "inbox", pinnedAt: sample.pinned ? "x" : null } as Conversation;
   return (
-    <PreviewRow conversation={conversation} todoLabelId={null} wide={wide} showHover={showHover} forceQuick={forceQuick} unread={sample.unread}>
+    <PreviewRow conversation={conversation} wide={wide} showHover={showHover} forceQuick={forceQuick} unread={sample.unread}>
       <ThreadRowBody
         tl={tl}
         layout={layout}
@@ -220,7 +212,6 @@ function SampleRow({
         }
         labelsCount={sample.labels.length}
         avatar={<Avatar person={samplePerson(sample)} size={size} />}
-        more={showHover ? <InertMore /> : undefined}
       />
     </PreviewRow>
   );
@@ -274,7 +265,6 @@ function RealRow({
   return (
     <PreviewRow
       conversation={conversation}
-      todoLabelId={todoLabelId}
       wide={wide}
       showHover={showHover}
       forceQuick={forceQuick}
@@ -342,7 +332,6 @@ function RealRow({
         }
         labelsCount={rowLabels.length}
         avatar={face ? <Avatar person={face} size={size} /> : null}
-        more={showHover ? <InertMore /> : undefined}
       />
     </PreviewRow>
   );
@@ -832,22 +821,36 @@ export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
     icon: resolveQuick(id, { id: "editor", unread: true, mailbox: "inbox", pinnedAt: null } as Conversation, null)?.icon,
   });
   const hoverLanes: BoardLane[] = [
-    { id: "active", title: "Shown", placeholder: "No hover actions.", items: hover.active.map(hoverChip) },
+    { id: "left", title: "Left", placeholder: "Drop an action here for the left of the pill.", items: hover.left.map(hoverChip) },
+    { id: "right", title: "Right", placeholder: "Drop an action here for the right of the pill.", items: hover.right.map(hoverChip) },
     { id: "hidden", title: "Hidden", dashed: true, placeholder: "Drop an action here to hide it.", items: hover.hidden.map(hoverChip) },
   ];
 
   const moveHover = (fromLane: string, fromIndex: number, toLane: string, toIndex: number): MoveOutcome => {
-    const result = moveHoverAction(hover, fromLane as "active" | "hidden", fromIndex, toLane as "active" | "hidden", toIndex);
-    if (result.ok) patchAppPrefs({ rowQuickActions: slotsFromHover(result.lanes.active) });
+    const result = moveHoverAction(hover, fromLane as HoverLane, fromIndex, toLane as HoverLane, toIndex);
+    if (result.ok) patchAppPrefs({ rowQuickActions: slotsFromHoverLanes(result.lanes, prefs.rowQuickActions) });
     return result;
   };
 
   const restoreHover = (snapshot: Record<string, string[]>) => {
-    patchAppPrefs({ rowQuickActions: slotsFromHover((snapshot.active ?? []) as RowQuickAction[]) });
+    patchAppPrefs({
+      rowQuickActions: slotsFromHoverLanes(
+        {
+          left: (snapshot.left ?? []) as RowQuickAction[],
+          right: (snapshot.right ?? []) as RowQuickAction[],
+          hidden: (snapshot.hidden ?? []) as RowQuickAction[],
+        },
+        prefs.rowQuickActions,
+      ),
+    });
   };
 
   const isStock =
-    preset === "classic" && prefs.rowQuickActions.top === "archive" && prefs.rowQuickActions.bottom === "todo" &&
+    preset === "classic" &&
+    prefs.rowQuickActions.left === DEFAULT_ROW_QUICK.left &&
+    prefs.rowQuickActions.right === DEFAULT_ROW_QUICK.right &&
+    prefs.rowQuickActions.side === DEFAULT_ROW_QUICK.side &&
+    prefs.rowQuickActions.more === DEFAULT_ROW_QUICK.more &&
     prefs.threadList.density === "default" && prefs.threadList.unread === "both" && !prefs.threadList.unreadFill;
 
   return createPortal(
@@ -991,9 +994,60 @@ export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
 
           <div className="tl-editor-section-head">
             <h3>Hover actions</h3>
-            <span>Up to two, in gutter order — first on top</span>
+            <span>Up to two custom actions, left to right in one pill with •••</span>
+          </div>
+          <div className="tl-group tl-hover-controls">
+            <div className="tl-option">
+              <div className="tl-option-text">
+                <span className="tl-option-title">Pill position</span>
+                <span className="tl-option-hint">Right takes the time's place on hover; left overlays the row start.</span>
+              </div>
+              <div className="tl-seg" role="radiogroup" aria-label="Hover pill position">
+                {([["left", "Top left"], ["right", "Top right"]] as const).map(([id, title]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={prefs.rowQuickActions.side === id}
+                    className={prefs.rowQuickActions.side === id ? "is-on" : undefined}
+                    onClick={() => {
+                      patchAppPrefs({ rowQuickActions: { ...prefs.rowQuickActions, side: id } });
+                      announce(`Hover pill: ${title.toLowerCase()}.`);
+                    }}
+                  >
+                    {title}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="tl-option">
+              <div className="tl-option-text">
+                <span className="tl-option-title">••• position</span>
+                <span className="tl-option-hint">Where the conversation menu sits inside the pill.</span>
+              </div>
+              <div className="tl-seg" role="radiogroup" aria-label="Conversation menu position in hover pill">
+                {([["start", "First"], ["end", "Last"]] as const).map(([id, title]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={prefs.rowQuickActions.more === id}
+                    className={prefs.rowQuickActions.more === id ? "is-on" : undefined}
+                    onClick={() => {
+                      patchAppPrefs({ rowQuickActions: { ...prefs.rowQuickActions, more: id } });
+                      announce(`Conversation menu: ${title.toLowerCase()} in the pill.`);
+                    }}
+                  >
+                    {title}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
           <LaneBoard label="Hover actions" lanes={hoverLanes} onMove={moveHover} onRestore={restoreHover} announce={announce} />
+          <p className="tl-editor-note">
+            Left and Right are the pill's order, exactly as the preview shows. Dropping an action on an occupied slot swaps it with the one there.
+          </p>
 
           <div className="tl-editor-section-head">
             <h3>Details</h3>
@@ -1030,7 +1084,7 @@ export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
             disabled={isStock}
             onClick={() => {
               setThreadListPreset("classic");
-              patchAppPrefs({ rowQuickActions: { top: "archive", bottom: "todo" } });
+              patchAppPrefs({ rowQuickActions: { ...DEFAULT_ROW_QUICK } });
               patchThreadListPrefs({ density: "default", unread: "both", unreadFill: false });
               announce("Reset to the Classic layout and default hover actions.");
             }}

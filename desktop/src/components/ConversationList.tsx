@@ -75,7 +75,8 @@ import { holdQuickRow } from "../rowQuickInput";
 import { Avatar } from "./Avatar";
 import { ThreadRowBody } from "./ThreadRowBody";
 import type { ThreadListSettings } from "../threadListSettings";
-import { itemVisible, layoutRowGeometry, type ThreadRowLayout } from "../threadRowLayout";
+import { hoverClusterReplacesTime, itemVisible, layoutRowGeometry, type ThreadRowLayout } from "../threadRowLayout";
+import type { RowQuickSide } from "../rowQuickActions";
 import { RawMessageSheet, type RawSection } from "./Thread";
 import { ContextMenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
 import { ConversationLabelMarks } from "./LabelTag";
@@ -909,6 +910,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   const rowCommon = {
     tl,
     layout,
+    hoverSide: prefs.rowQuickActions.side,
     wide: rowsWide,
     people: rowPeople,
     labels: state.gmailLabels,
@@ -1266,6 +1268,7 @@ type RowProps = {
   conversation: Conversation;
   tl: ThreadListSettings;
   layout: ThreadRowLayout;
+  hoverSide: RowQuickSide;
   wide: boolean;
   people: RowPeople;
   labels: GmailLabel[];
@@ -1348,6 +1351,7 @@ const PinCell = memo(function PinCell({
         source ? "is-split-source" : "",
         actionsOpen ? "is-actions-open" : "",
         attachDrop.over ? "is-attach-drop" : "",
+        attachDrop.file ? (attachDrop.invalid ? "is-file-drop is-invalid" : "is-file-drop") : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -1437,6 +1441,7 @@ const ConversationRow = memo(function ConversationRow({
   conversation,
   tl,
   layout,
+  hoverSide,
   wide,
   messages,
   top,
@@ -1533,7 +1538,8 @@ const ConversationRow = memo(function ConversationRow({
       style={{ top, "--tl-pad": `${geo.pad}px`, "--tl-first-lh": `${geo.firstLine}px` } as CSSProperties}
       data-tl-density={tl.density}
       data-tl-unread={tl.unread}
-      data-tl-quick={geo.quick}
+      data-hover-side={hoverSide}
+      data-hover-replaces-time={hoverClusterReplacesTime(layout, hoverSide) || undefined}
       className={[
         "conv-row",
         "tl-row",
@@ -1546,6 +1552,7 @@ const ConversationRow = memo(function ConversationRow({
         sub ? "is-forward-sub" : "",
         actionsOpen ? "is-actions-open" : "",
         attachDrop.over ? "is-attach-drop" : "",
+        attachDrop.file ? (attachDrop.invalid ? "is-file-drop is-invalid" : "is-file-drop") : "",
         todoLinger ? "is-todo-linger" : "",
       ].join(" ")}
       data-conversation-id={conversation.id}
@@ -1591,7 +1598,7 @@ const ConversationRow = memo(function ConversationRow({
       onDragLeave={attachDrop.onDragLeave}
       onDrop={attachDrop.onDrop}
     >
-      <RowQuickActions conversation={conversation} />
+      <RowQuickActions conversation={conversation} more={<OverflowMoreButton menuOpen={actionsOpen} className="conv-more" onOpenMenu={onMenu} />} />
       <ThreadRowBody
         tl={tl}
         layout={layout}
@@ -1692,7 +1699,6 @@ const ConversationRow = memo(function ConversationRow({
             </span>
           ) : null
         }
-        more={<OverflowMoreButton menuOpen={actionsOpen} className="conv-more" onOpenMenu={onMenu} />}
       />
     </div>
   );

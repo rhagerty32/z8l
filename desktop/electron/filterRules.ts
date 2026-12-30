@@ -57,9 +57,6 @@ export function buildFilterRule(draft: FilterDraft): GmailFilterRule | { error: 
     for (const id of category.addLabelIds) {
       if (!addLabelIds.includes(id)) addLabelIds.push(id);
     }
-    for (const id of category.removeLabelIds) {
-      if (!removeLabelIds.includes(id)) removeLabelIds.push(id);
-    }
   }
   if (addLabelIds.length === 0 && removeLabelIds.length === 0) {
     return { error: "Pick at least one action (skip inbox, mark read, star, label, category, or delete)." };

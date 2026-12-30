@@ -1,12 +1,13 @@
 import { isSheetAttachment } from "./sheet/detect.ts";
 import type { Attachment } from "./types.ts";
+import { isVideoAttachment } from "./videoAttachment.ts";
 
 /** Remote files larger than this keep a type label. Matches the attachment fetch ceiling. */
 export const THUMB_MAX_BYTES = 20_000_000;
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
 
-export type ThumbKind = "image" | "pdf" | "sheet";
+export type ThumbKind = "image" | "pdf" | "sheet" | "video";
 
 /**
  * What a thumbnail can draw. Extension wins over a missing or generic MIME type, so a PNG Gmail
@@ -22,6 +23,7 @@ export function thumbKind(file: Pick<Attachment, "filename" | "kind" | "mimeType
   }
   if (name.endsWith(".pdf") || mime === "application/pdf") return "pdf";
   if (isSheetAttachment(file.filename, file.mimeType)) return "sheet";
+  if (isVideoAttachment(file)) return "video";
   return null;
 }
 

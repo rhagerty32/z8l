@@ -265,9 +265,6 @@ export function serializeMailFilter(draft: MailFilterDraft): GmailFilterRule | {
     for (const id of category.addLabelIds) {
       if (!addLabelIds.includes(id)) addLabelIds.push(id);
     }
-    for (const id of category.removeLabelIds) {
-      if (!removeLabelIds.includes(id)) removeLabelIds.push(id);
-    }
   }
   const action: Record<string, unknown> = {};
   if (addLabelIds.length) action.addLabelIds = addLabelIds;

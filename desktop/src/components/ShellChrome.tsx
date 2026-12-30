@@ -16,7 +16,7 @@ import { useThreadMultiSelect } from "../threadMultiSelect";
 import { sidebarUserLabels } from "../todo";
 import { isMultiLayout } from "../threadLayout";
 import { findPreview, findPreviewFocusKey, syncPreview } from "../uiPreview";
-import { syncStaleSegment } from "../syncStaleness";
+import { shouldAutoRetryStale, staleRetryKey, syncStaleSegment, visibleStaleSegment } from "../syncStaleness";
 import { ThreadFindBar } from "./ThreadFindBar";
 import { TrafficLights } from "./TrafficLights";
 import { PushHealthIndicator } from "./PushHealthIndicator";
@@ -27,7 +27,7 @@ import {
   useWorkspaceFind,
 } from "../workspaceFind";
 
-const PULSE_KEYS = ["nav", "syncLabel", "syncHealth", "lastSyncedAt", "authError", "conversations", "messages", "account", "google", "gmailLabels", "labelCounts"] as const;
+const PULSE_KEYS = ["nav", "syncLabel", "mailSyncing", "syncHealth", "lastSyncedAt", "authError", "conversations", "messages", "account", "google", "gmailLabels", "labelCounts"] as const;
 type PulseState = Pick<AppState, (typeof PULSE_KEYS)[number]>;
 
 export const ShellChrome = memo(function ShellChrome({ bare = false }: { bare?: boolean }) {
@@ -209,12 +209,46 @@ function InboxPulse() {
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, [ticking]);
-  const stale = syncStaleSegment({
+  const signedIn = Boolean(state.google) || preview !== "off";
+  const syncing = Boolean(state.syncLabel) || Boolean(state.mailSyncing);
+  const candidate = syncStaleSegment({
     health,
     lastSyncedAt,
     now,
-    syncing: Boolean(state.syncLabel),
-    signedIn: Boolean(state.google) || preview !== "off",
+    syncing,
+    signedIn,
+  });
+  const retryKey = staleRetryKey(lastSyncedAt);
+  const [retriedKey, setRetriedKey] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const retryingRef = useRef(false);
+  const autoRetry = shouldAutoRetryStale({
+    preview: preview !== "off",
+    signedIn,
+    syncing,
+    hasSegment: candidate !== null,
+    retryKey,
+    retriedKey,
+  });
+  useEffect(() => {
+    if (!autoRetry || retryingRef.current) return;
+    retryingRef.current = true;
+    setRetrying(true);
+    const key = retryKey;
+    void actions()
+      .retryStaleMail()
+      .finally(() => {
+        retryingRef.current = false;
+        setRetrying(false);
+        setRetriedKey(key);
+      });
+  }, [autoRetry, retryKey]);
+  const stale = visibleStaleSegment({
+    segment: candidate,
+    preview: preview !== "off",
+    retrying,
+    retryKey,
+    retriedKey,
   });
   const staleSegment = stale ? (
     <>

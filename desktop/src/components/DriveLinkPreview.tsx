@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { desktopAPI, type DrivePreview, type DrivePreviewItem } from "../desktopApi";
-import { extractDriveLinks, type DriveLink } from "../driveLinks";
+import { driveLinksForPreview, type DriveLink } from "../driveLinks";
 import { DriveMark } from "./DriveMark";
 
 type CardState =
@@ -239,14 +239,11 @@ function DrivePreviewCard({ link }: { link: DriveLink }) {
 
 /**
  * Preview cards for Drive/Docs links in a message, below the bubble.
- * Plain body first; HTML hrefs only when the body has no Drive link, so
- * quoted history in the HTML part does not re-card old links.
+ * Plain body first; HTML hrefs only from the visible reply, so quoted
+ * history does not re-card the original Drive files.
  */
 export function DriveLinkPreviews({ body, html }: { body: string; html?: string | null }) {
-  const links = useMemo(() => {
-    const fromBody = extractDriveLinks(body);
-    return fromBody.length ? fromBody : extractDriveLinks(html);
-  }, [body, html]);
+  const links = useMemo(() => driveLinksForPreview(body, html), [body, html]);
   if (!links.length || !desktopAPI()?.drivePreview) return null;
   return (
     <div className="drive-previews">

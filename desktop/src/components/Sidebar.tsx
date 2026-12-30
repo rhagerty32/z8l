@@ -551,6 +551,7 @@ export const Sidebar = memo(function Sidebar() {
     account?.email ||
     (state.uiPreview ? "UI preview" : "Connect Google in Accounts");
   const canSync = Boolean(state.google) && !state.uiPreview && !state.syncLabel;
+  const showSyncOptions = canSync || (state.uiPreview && !state.syncLabel);
   const syncTitle = state.syncLabel
     ? state.syncLabel
     : state.uiPreview
@@ -1716,13 +1717,24 @@ export const Sidebar = memo(function Sidebar() {
               onClose={() => setAccountMenu(null)}
             >
               <div className="menu-kicker">Sync options</div>
-              {canSync ? (
+              {showSyncOptions ? (
                 <>
-                  <MenuItem onClick={() => startSync("all")}>Everything</MenuItem>
-                  <MenuItem onClick={() => startSync("mail")}>Mail</MenuItem>
-                  <MenuItem onClick={() => startSync("labels")}>Labels</MenuItem>
-                  <MenuItem onClick={() => startSync("drafts")}>Drafts</MenuItem>
-                  <MenuItem onClick={() => startSync("counts")}>Unread counts</MenuItem>
+                  <MenuItem icon={<Icon name="mailOpen" size={14} />} onClick={() => startSync("mail")}>
+                    Mail
+                  </MenuItem>
+                  <MenuItem icon={<Icon name="tag" size={14} />} onClick={() => startSync("labels")}>
+                    Labels
+                  </MenuItem>
+                  <MenuItem icon={<Icon name="drafts" size={14} />} onClick={() => startSync("drafts")}>
+                    Drafts
+                  </MenuItem>
+                  <MenuItem icon={<Icon name="unread" size={14} />} onClick={() => startSync("counts")}>
+                    Unread counts
+                  </MenuItem>
+                  <MenuDivider />
+                  <MenuItem icon={<RefreshCw size={14} strokeWidth={1.75} />} onClick={() => startSync("all")}>
+                    Everything
+                  </MenuItem>
                 </>
               ) : (
                 <MenuItem icon={<RefreshCw size={14} strokeWidth={1.75} />} disabled title={syncTitle}>

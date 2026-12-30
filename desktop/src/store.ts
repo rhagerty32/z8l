@@ -329,6 +329,8 @@ export type AppState = {
   /** Last completed sync's outcome, for the stale/offline pulse segment. */
   syncHealth: SyncHealth;
   lastSyncedAt: number | null;
+  /** A mail sync is running, including a silent background poll. */
+  mailSyncing: boolean;
   firstSync: boolean;
   /** Unread threads in the whole account, excluding spam and trash. Null before Gmail has answered. */
   accountUnread: number | null;
@@ -433,6 +435,7 @@ let state: AppState = {
   syncLabel: "",
   syncHealth: { status: "unknown", consecutiveFailures: 0, lastFailureAt: null },
   lastSyncedAt: null,
+  mailSyncing: false,
   firstSync: false,
   accountUnread: null,
   labelCounts: null,
@@ -3074,6 +3077,7 @@ function snapshotFlags(boot: BootstrapFlags): Partial<AppState> {
     syncLabel: boot.syncLabel,
     syncHealth: boot.syncHealth ?? { status: "unknown", consecutiveFailures: 0, lastFailureAt: null },
     lastSyncedAt: boot.lastSyncedAt ?? null,
+    mailSyncing: Boolean(boot.mailSyncing),
     firstSync: boot.firstSync,
     accountUnread: boot.accountUnread ?? null,
     labelCounts: boot.labelCounts ?? null,
@@ -3493,7 +3497,7 @@ let refreshGeneration = 0;
 let refreshToastLive = false;
 
 const SYNC_START: Record<SyncPart, string> = {
-  all: "Syncing labels…",
+  all: "Checking for mail…",
   mail: "Checking for mail…",
   labels: "Syncing labels…",
   drafts: "Syncing drafts…",
@@ -4419,6 +4423,32 @@ export function actions() {
 
     async checkMail(part: SyncPart = "all") {
       await refreshFromGmail("check", part);
+    },
+
+    /** Quiet Gmail check used before the pulse shows Stale. No toast. */
+    async retryStaleMail() {
+      const api = desktopAPI();
+      const run =
+        api?.syncPart ? () => api.syncPart!("all") : api?.checkMail ?? api?.resync;
+      if (!run) return;
+      set({
+        syncLabel: state.syncLabel || "Checking for mail…",
+        syncFraction: Math.max(state.syncFraction, 0.02),
+        mailSyncing: true,
+      });
+      try {
+        await run();
+      } catch (error) {
+        set({
+          authError: error instanceof Error ? error.message : String(error),
+        });
+      } finally {
+        set({
+          syncLabel: "",
+          syncFraction: 0,
+          mailSyncing: false,
+        });
+      }
     },
 
     selectNav(nav: Nav, options?: { landOnFirst?: boolean }) {

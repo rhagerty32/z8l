@@ -4,7 +4,9 @@ import { Icon } from "../icons";
 import { railMatches } from "../fileSearch.ts";
 import { thumbKind, wantsThumbDownload } from "../attachmentThumb";
 import { isAudioAttachment } from "../audioAttachment";
+import { isVideoAttachment } from "../videoAttachment";
 import { AudioTilePlayer } from "./AudioAttachment";
+import { VideoTileHandoff, type VideoHandoffController } from "./VideoTileHandoff";
 import { highlightName } from "./FileSearchViews";
 import { ThumbBody } from "./ThumbBody";
 import { useSeen } from "./useSeen";
@@ -421,8 +423,17 @@ function AttachmentTile({
   const [open, setOpen] = useState(false);
   const [openerRef, seen] = useSeen<HTMLDivElement>();
   const [drawing, setDrawing] = useState(false);
+  const [tileSlot, setTileSlot] = useState<HTMLDivElement | null>(null);
+  const [morphLayer, setMorphLayer] = useState<HTMLDivElement | null>(null);
+  const videoHandoffRef = useRef<VideoHandoffController>({
+    bindHost: () => {},
+    bindCard: () => {},
+    lift: async () => {},
+    land: async () => {},
+  });
   const { menu, openMenu, closeMenu } = useAttachmentMenu();
   const { src, loading } = useTilePreview(file, message, seen);
+  const video = isVideoAttachment(file);
   const type = attachmentTypeLabel(file);
   const meta = compact
     ? attachmentMetaLine(file, [inMessage > 1 ? `×${inMessage}` : null])
@@ -442,7 +453,7 @@ function AttachmentTile({
       <div
         ref={openerRef}
         data-attach-id={file.id}
-        className={["attach-tile", compact ? "is-compact" : "", isAudioAttachment(file) ? "is-audio" : "", copies > 1 && !compact ? "has-sends" : "", sendsOpen ? "is-sends-open" : "", loading || drawing ? "is-loading" : ""].filter(Boolean).join(" ")}
+        className={["attach-tile", compact ? "is-compact" : "", isAudioAttachment(file) ? "is-audio" : "", video ? "is-video" : "", copies > 1 && !compact ? "has-sends" : "", sendsOpen ? "is-sends-open" : "", loading || drawing ? "is-loading" : ""].filter(Boolean).join(" ")}
         role="button"
         tabIndex={0}
         data-ext={type.toLowerCase()}
@@ -451,11 +462,17 @@ function AttachmentTile({
         onClick={openPreview}
         onKeyDown={onKeyDown}
         onContextMenu={openMenu}
-        onPointerDown={() => primeAttachmentDrag(file, message, src)}
+        onPointerDown={() => {
+          primeAttachmentDrag(file, message, src);
+          if (video) void preloadAttachmentPreview();
+        }}
         onDragStart={(event) => startAttachmentDrag(event, file, message, src)}
         onDragEnd={() => endAttachmentDrag()}
       >
-        <div className={isAudioAttachment(file) ? "attach-tile-preview is-audio" : "attach-tile-preview"}>
+        <div
+          ref={video ? setTileSlot : undefined}
+          className={isAudioAttachment(file) ? "attach-tile-preview is-audio" : video ? "attach-tile-preview is-video" : "attach-tile-preview"}
+        >
           {isAudioAttachment(file) ? (
             <AudioTilePlayer
               id={file.id}
@@ -464,6 +481,18 @@ function AttachmentTile({
               seen={seen}
               loadSrc={() => (src ? Promise.resolve(src) : loadAttachmentDataURL(file, message))}
             />
+          ) : video && src ? (
+            <>
+              {open ? <div className="video-tile-hold" aria-hidden /> : null}
+              <VideoTileHandoff
+                src={src}
+                filename={file.filename}
+                expanded={open}
+                tileSlot={tileSlot}
+                morphLayer={morphLayer}
+                controllerRef={videoHandoffRef}
+              />
+            </>
           ) : (
             <ThumbBody
               file={file}
@@ -514,6 +543,7 @@ function AttachmentTile({
           ) : null}
         </div>
       </div>
+      {open && video ? createPortal(<div className="video-morph-layer" ref={setMorphLayer} />, document.body) : null}
       {open ? (
         <AttachmentPreview
           attachment={file}
@@ -521,6 +551,16 @@ function AttachmentTile({
           src={src}
           returnFocus={openerRef.current}
           onClose={() => setOpen(false)}
+          videoHandoff={
+            video
+              ? {
+                  bindHost: (host) => videoHandoffRef.current.bindHost(host),
+                  bindCard: (card) => videoHandoffRef.current.bindCard(card),
+                  lift: () => videoHandoffRef.current.lift(),
+                  land: () => videoHandoffRef.current.land(),
+                }
+              : undefined
+          }
         />
       ) : null}
       {menu ? <AttachmentFileMenu file={file} message={message} menu={menu} onClose={closeMenu} /> : null}

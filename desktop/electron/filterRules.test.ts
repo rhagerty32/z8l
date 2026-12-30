@@ -30,7 +30,6 @@ test("buildFilterRule applies a category action", () => {
     criteria: { from: "news@x.co" },
     action: {
       addLabelIds: ["CATEGORY_PROMOTIONS"],
-      removeLabelIds: ["CATEGORY_PERSONAL", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS"],
     },
   });
   assert.ok("error" in buildFilterRule({ from: "news@x.co", category: "inbox" as never }));
@@ -89,7 +88,9 @@ test("senderRouteFilterAction maps mailbox and category destinations", () => {
   });
   assert.deepEqual(senderRouteFilterAction({ kind: "category", tab: "updates" }), {
     addLabelIds: ["CATEGORY_UPDATES"],
-    removeLabelIds: ["CATEGORY_PERSONAL", "CATEGORY_SOCIAL", "CATEGORY_PROMOTIONS", "CATEGORY_FORUMS"],
+  });
+  assert.deepEqual(senderRouteFilterAction({ kind: "category", tab: "primary" }), {
+    addLabelIds: ["CATEGORY_PERSONAL"],
   });
 });
 

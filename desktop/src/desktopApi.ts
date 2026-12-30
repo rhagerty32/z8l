@@ -175,6 +175,8 @@ export type Bootstrap = {
   syncHealth?: SyncHealth;
   /** When mail last synced successfully. Failures and partial ingests never advance it. */
   lastSyncedAt?: number | null;
+  /** A mail sync is running, including a silent background poll. */
+  mailSyncing?: boolean;
   /** A sync is running and the account has never finished one (see SyncProgress). */
   firstSync: boolean;
   /** This launch quarantined a corrupt mail.sqlite and is rebuilding from Gmail. */

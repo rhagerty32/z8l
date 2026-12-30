@@ -27,3 +27,10 @@ test("thumbnails treat spreadsheets and pdfs as previews, not zip or a type badg
   assert.equal(wantsThumbDownload(file("Rates.xlsx", { byteCount: 21_000_000 })), false);
   assert.equal(wantsThumbDownload(file("image.png", { byteCount: 2_500_000 })), true);
 });
+
+test("thumbnails treat playable videos as posters", () => {
+  assert.equal(thumbKind(file("clip.mp4")), "video");
+  assert.equal(thumbKind(file("phone.MOV", { mimeType: "application/octet-stream" })), "video");
+  assert.equal(thumbKind(file("clip", { mimeType: "video/webm" })), "video");
+  assert.equal(wantsThumbDownload(file("clip.mp4", { byteCount: 2_500_000 })), true);
+});

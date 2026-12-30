@@ -221,6 +221,12 @@ export async function toggleAudioPlayback(
   }
 }
 
+/** Pause the shared audio player so a video can take the speakers. */
+export function pauseAudioPlayback(): void {
+  if (!element || element.paused) return;
+  element.pause();
+}
+
 /** Seek the loaded clip to a 0..1 fraction. No-op for any other attachment. */
 export function seekAudioPlayback(id: string, fraction: number): void {
   if (!element || state.id !== id || !state.duration) return;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { extractDriveLinks } from "./driveLinks.ts";
+import { driveLinksForPreview, extractDriveLinks } from "./driveLinks.ts";
 
 const FOLDER = "1m7RAO4Yh2crRfPilMe1DuO8-N-cEEVev";
 
@@ -55,4 +55,28 @@ test("non-Drive and malformed links are ignored", () => {
     [],
   );
   assert.deepEqual(extractDriveLinks("", null, undefined), []);
+});
+
+const GUIDE = "1oczjsVfgjNphgNkgF9e2OWfE5bnjQVYi";
+const INTRO = "1rIkeSsh4kUdjkg782KPllQgKU9ZqMSfd";
+
+test("preview cards use HTML links when the plain body has none", () => {
+  const html = `<p>You can also open them in Drive:</p><ul><li><a href="https://drive.google.com/file/d/${GUIDE}/view">Guide</a></li><li><a href="https://drive.google.com/file/d/${INTRO}/view">Video</a></li></ul>`;
+  assert.deepEqual(
+    driveLinksForPreview("You can also open them in Drive:", html).map((link) => link.id),
+    [GUIDE, INTRO],
+  );
+});
+
+test("preview cards ignore Drive links that live only in quoted history", () => {
+  const html = `<div dir="ltr">Looks amazing! Looking forward to helping out with this</div><br><div class="gmail_quote gmail_quote_container"><div class="gmail_attr">On Tue, Dec 29, 2026 at 12:29 PM Vicky Herron wrote:</div><blockquote class="gmail_quote"><p>You can also open them in Drive:</p><a href="https://drive.google.com/file/d/${GUIDE}/view">Guide</a><a href="https://drive.google.com/file/d/${INTRO}/view">Video</a></blockquote></div>`;
+  assert.deepEqual(driveLinksForPreview("Looks amazing! Looking forward to helping out with this", html), []);
+});
+
+test("a reply that adds its own Drive link still gets a card", () => {
+  const html = `<div>Here is the deck: <a href="https://drive.google.com/file/d/${GUIDE}/view">Guide</a></div><div class="gmail_quote"><a href="https://drive.google.com/file/d/${INTRO}/view">Video</a></div>`;
+  assert.deepEqual(
+    driveLinksForPreview("Here is the deck", html).map((link) => link.id),
+    [GUIDE],
+  );
 });

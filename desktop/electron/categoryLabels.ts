@@ -42,12 +42,13 @@ export function categoryModifyDelta(tab: InboxTab): { add: string[]; remove: str
   };
 }
 
-export function categoryFilterAction(tab: InboxTab): { addLabelIds: string[]; removeLabelIds: string[] } {
-  const delta = categoryModifyDelta(tab);
-  return {
-    addLabelIds: delta.add,
-    removeLabelIds: delta.remove,
-  };
+/**
+ * Gmail filters accept a CATEGORY_* label in addLabelIds.
+ * They reject CATEGORY_* ids in removeLabelIds with HTTP 400.
+ * Adding the target category is enough; Gmail keeps one inbox category.
+ */
+export function categoryFilterAction(tab: InboxTab): { addLabelIds: string[] } {
+  return { addLabelIds: [categoryLabelId(tab)] };
 }
 
 export function isInboxTab(value: unknown): value is InboxTab {

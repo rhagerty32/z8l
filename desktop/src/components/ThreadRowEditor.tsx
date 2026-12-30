@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { BellOff, Circle, CircleUser, Clock, Mail, MessageSquare, Paperclip, Plus, RefreshCw, Reply, RotateCcw, Tag, Type, X } from "lucide-react";
+import { BellOff, Circle, CircleUser, Clock, Mail, MessageSquare, Paperclip, Plus, RefreshCw, Reply, RotateCcw, Tag, Type, X, ChevronDown } from "lucide-react";
 import { isThreadMuted, patchAppPrefs, patchThreadListPrefs, setThreadListPreset, setThreadRowLayout, useAppPrefs } from "../appPrefs";
 import { presentEsignList } from "../esign/parse";
 import { EsignListStatus } from "../esign/SignatureCard";
@@ -38,6 +38,7 @@ import {
 } from "../threadRowLayout";
 import type { Conversation, GmailLabel, Person, PersonColor } from "../types";
 import { Avatar } from "./Avatar";
+import { ContextMenu, MenuItem } from "./ContextMenu";
 import { PrefSwitch } from "./SettingsGeneral";
 import { resolveQuick, RowQuickActions } from "./RowQuickActions";
 import { ThreadRowBody } from "./ThreadRowBody";
@@ -352,6 +353,48 @@ type BoardLane = { id: string; title: string; dashed?: boolean; placeholder?: st
 
 type MoveOutcome = { ok: boolean; reason?: string };
 
+function ChipFormSelect({ label, form }: { label: string; form: NonNullable<Chip["form"]> }) {
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const current = form.options.find((option) => option.form === form.value) ?? form.options[0];
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="tl-chip-form"
+        aria-label={`${label} form: ${current?.title ?? ""}`}
+        aria-haspopup="menu"
+        aria-expanded={menu !== null}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={() => {
+          const rect = triggerRef.current?.getBoundingClientRect();
+          if (rect) setMenu({ x: rect.left, y: rect.bottom + 4 });
+        }}
+      >
+        <span>{current?.title}</span>
+        <ChevronDown size={11} aria-hidden="true" />
+      </button>
+      {menu ? (
+        <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} returnTo={triggerRef.current} initialItemLabel={current?.title}>
+          {form.options.map((option) => (
+            <MenuItem
+              key={option.form}
+              checked={option.form === form.value}
+              onClick={() => {
+                form.onChange(option.form);
+                setMenu(null);
+              }}
+            >
+              {option.title}
+            </MenuItem>
+          ))}
+        </ContextMenu>
+      ) : null}
+    </>
+  );
+}
+
 function Grip() {
   return (
     <span className="tl-chip-grip" aria-hidden="true">
@@ -608,21 +651,7 @@ function LaneBoard({
                     <Grip />
                     {chip.icon}
                     <span className="tl-chip-label">{chip.label}</span>
-                    {chip.form ? (
-                      <select
-                        className="tl-chip-form"
-                        aria-label={`${chip.label} form`}
-                        value={chip.form.value}
-                        onChange={(event) => chip.form?.onChange(event.target.value)}
-                        onPointerDown={(event) => event.stopPropagation()}
-                      >
-                        {chip.form.options.map((option) => (
-                          <option key={option.form} value={option.form}>
-                            {option.title}
-                          </option>
-                        ))}
-                      </select>
-                    ) : null}
+                    {chip.form ? <ChipFormSelect label={chip.label} form={chip.form} /> : null}
                     {chip.onRemove ? (
                       <button
                         type="button"

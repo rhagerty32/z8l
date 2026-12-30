@@ -160,7 +160,7 @@ test("row CSS: spacer gap collapses first; pill label collapses in narrow lanes"
   const indexCss = readFileSync(fileURLToPath(new URL("../index.css", here)), "utf8");
   const invitesCss = readFileSync(fileURLToPath(new URL("./invites.css", here)), "utf8");
   assert.match(indexCss, /\.tl-spacer\{flex:1 1 0;min-width:0\}/);
-  assert.match(indexCss, /\.tl-lane-side\.is-left\{flex:0 1 auto\}/);
+  assert.match(indexCss, /\.tl-lane-side\.is-left\{flex:1 1 auto\}/);
   assert.match(indexCss, /\.tl-lane-side\.is-right\{flex:none;margin-left:auto\}/);
   assert.match(invitesCss, /@container \(max-width: 360px\) \{[\s\S]*?\.inv-pill-label \{[^}]*grid-template-columns: 0fr/);
   assert.match(invitesCss, /\.inv-pill-label \{[^}]*transition: grid-template-columns 180ms/);

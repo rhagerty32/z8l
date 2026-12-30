@@ -8665,7 +8665,7 @@ button.list-search-title:focus-visible {
 }
 
 .conv-row > .tl-body {
-  grid-column: 2;
+  grid-column: 1;
   min-width: 0;
 }
 
@@ -8674,8 +8674,9 @@ button.list-search-title:focus-visible {
   --row-focus: var(--focus-accent);
   position: relative;
   display: grid;
-  grid-template-columns: 10px minmax(0, 1fr);
-  column-gap: 8px;
+  /* No action rail: hover actions are an overlay pill, so content takes the full row. */
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 0;
   align-items: center;
   width: auto;
   margin: 0;
@@ -8694,30 +8695,9 @@ button.list-search-title:focus-visible {
     grid-template-columns var(--motion-sidebar) var(--ease-sidebar);
 }
 
-/* Closed sidebar: the button rail moves right, so the left gutter collapses and the row slides. */
-.list-pane.is-sidebar-closed .conv-row,
-.list-pane.is-sidebar-closed .conv-row.tl-row.tl-row,
-.list-pane.is-sidebar-closed .conv-row.tl-row.tl-row.is-wide {
-  grid-template-columns: 0 minmax(0, 1fr);
-  column-gap: 0;
-  padding-left: 14px;
-  padding-right: 30px;
-}
-
-.list-pane.is-sidebar-closed .conv-row.tl-row.tl-row[data-tl-quick="row"] {
-  padding-right: 52px;
-}
-
-.list-pane.is-sidebar-closed .conv-row.tl-row.tl-row[data-tl-unread="bold"] {
-  padding-left: 14px;
-}
-
+/* Closed sidebar: same 12px row padding; no rail is reserved on either side. */
 .list-pane.is-sidebar-closed .conv-row.tl-row.tl-row.is-forward-sub {
-  padding-left: 24px;
-}
-
-.list-pane.is-sidebar-closed .conv-row.tl-row.tl-row[data-tl-unread="bold"].is-forward-sub {
-  padding-left: 24px;
+  padding-left: 22px;
 }
 
 .list-pane.is-sidebar-closed .conv-row > .unread-dot {
@@ -35881,6 +35861,7 @@ button.pks-disclosure:focus-visible,
 
 /* Menus opened from inside Settings sit above its overlay. */
 .settings-overlay ~ .menu { z-index: 70; }
+.tl-editor-overlay ~ .menu { z-index: 90; }
 
 /* ───────────── Settings › Thread list: row renderer ─────────────
    One renderer for the list, vertical-mode wide rows, the settings preview and the preset cards.
@@ -35897,8 +35878,8 @@ button.pks-disclosure:focus-visible,
   --tl-meta-lh: 12px;
   --tl-avatar: 22px;
   --tl-avatar-gap: 10px;
-  grid-template-columns: 6px minmax(0, 1fr);
-  column-gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: 0;
   align-items: start;
   padding: 0 12px;
 }
@@ -35929,11 +35910,9 @@ button.pks-disclosure:focus-visible,
   padding-right: 14px;
 }
 
-/* Bold only: no dot, so the 16 px gutter. */
+/* Bold only: same padding as every row; no gutter is reserved. */
 .conv-row.tl-row.tl-row[data-tl-unread="bold"] {
-  grid-template-columns: 0 minmax(0, 1fr);
-  column-gap: 0;
-  padding-left: 16px;
+  padding-left: 12px;
 }
 
 .conv-row.tl-row.tl-row > .unread-dot {
@@ -36036,7 +36015,9 @@ button.pks-disclosure:focus-visible,
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex: 0 0.001 auto;
+  /* Always shrinkable: with an avatar before it the sender is not first-child,
+     and a near-zero shrink factor let its text overflow under the status pill. */
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   font-weight: 500;
@@ -36064,7 +36045,6 @@ button.pks-disclosure:focus-visible,
 /* One-line rows cap the sender so the subject never disappears. */
 .tl-body.is-one-line:not(.is-wide) .tl-line.is-top > .tl-sender:first-child,
 .tl-body.is-one-line:not(.is-wide) .tl-line.is-top .tl-lane-side.is-left > .tl-sender:first-child {
-  flex-shrink: 0.001;
   max-width: 140px;
 }
 
@@ -38126,14 +38106,14 @@ a.contact-page-link:hover {
 
 /* Thread-row layout items + Customize editor (lanes always reserved: one row height). */
 .tl-line.is-empty-lane{overflow:hidden}.tl-line.is-tall{align-items:flex-start}
-.tl-spacer{flex:1 1 0;min-width:0}.tl-lane-side{display:inline-flex;align-items:center;gap:6px;min-width:0}.tl-lane-side.is-left{flex:0 1 auto}.tl-lane-side.is-right{flex:none;margin-left:auto}.tl-lane-side>.tl-preview{flex:0 1 auto}.tl-lane-side.is-right>.tl-preview{max-width:220px}.tl-unread-dot{align-self:center}
+.tl-spacer{flex:1 1 0;min-width:0}.tl-lane-side{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden}.tl-lane-side.is-left{flex:1 1 auto}.tl-lane-side.is-right{flex:none;margin-left:auto}.tl-lane-side>.tl-preview{flex:0 1 auto}.tl-lane-side.is-right>.tl-preview{max-width:220px}.tl-unread-dot{align-self:center}
 .conv-row.tl-row.tl-row[data-tl-unread="bold"] .tl-unread-dot{display:none}
 .tl-avatar-inline{margin-right:0;align-self:center}
 .tl-avatar-placeholder{width:var(--tl-avatar,22px);height:var(--tl-avatar,22px);border-radius:50%;background:color-mix(in srgb,var(--text) 10%,transparent)}
 .tl-body.is-one-line:not(.is-wide) .tl-line.is-top .tl-sender{max-width:140px}
 .tl-sender-email{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400;color:var(--text-2)}
 .conv-row.tl-row .tl-subject.conv-title.is-wrap{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;word-break:break-word}
-.tl-time-wrap{position:relative}.tl-time-wrap,.tl-labels-item{flex:none;display:inline-flex;align-items:center;gap:6px;min-width:0}
+.tl-time-wrap{position:relative}.tl-time-wrap,.tl-labels-item{flex:none;display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;overflow:hidden}
 .tl-count-slot{flex:none;display:inline-flex;align-items:center;justify-content:flex-end;min-width:20px;color:var(--text-2)}
 .tl-mark-slot{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:14px;color:var(--text-2)}
 .tl-mark-slot.is-todo{color:var(--accent)}
@@ -38187,7 +38167,7 @@ a.contact-page-link:hover {
 .tl-chip-overlay{position:fixed;z-index:120;pointer-events:none;box-shadow:0 10px 28px rgb(0 0 0/.28);cursor:grabbing}
 .tl-chip-grip{display:grid;grid-template-columns:repeat(2,3px);gap:2.5px;padding:2px 1px;color:var(--text-3,var(--text-2))}
 .tl-chip-grip i{width:3px;height:3px;border-radius:50%;background:currentColor;opacity:.65}
-.tl-chip-form{height:20px;max-width:86px;border:0;border-radius:5px;background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--text-2);font:inherit;font-size:11px;padding:0 4px;cursor:default}
+.tl-chip-form{display:inline-flex;align-items:center;gap:2px;height:20px;max-width:110px;border:0;border-radius:5px;background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--text-2);font:inherit;font-size:11px;padding:0 4px 0 6px;cursor:default;white-space:nowrap}.tl-chip-form:hover{background:color-mix(in srgb,var(--text) 12%,transparent);color:var(--text)}
 .tl-chip-remove{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--text-2);cursor:default}
 
 /* Hover pill (Option A): custom actions + ••• in one left-to-right cluster
@@ -38200,8 +38180,8 @@ a.contact-page-link:hover {
 .conv-row>.conv-hover-cluster{position:absolute;top:calc(var(--tl-pad,8px) + (var(--tl-first-lh,18px) - 28px)/2);z-index:4;display:flex;flex-direction:row;align-items:center;gap:2px;padding:2px;border-radius:9px;background:color-mix(in srgb,var(--bg-elev) 94%,var(--text) 6%);box-shadow:0 0 0 1px color-mix(in srgb,var(--border) 85%,transparent),0 4px 14px rgb(0 0 0/.16);opacity:0;visibility:hidden;pointer-events:none;transform:translateY(1px) scale(.98);transition:opacity 120ms ease-out,transform 120ms ease-out,visibility 0s linear 120ms}
 .conv-row>.conv-hover-cluster.is-side-right{right:8px;left:auto}
 .conv-row>.conv-hover-cluster.is-side-left{left:8px;right:auto}
-.list-pane.is-sidebar-closed .conv-row>.conv-hover-cluster.is-side-right{right:30px}
-.list-pane.is-sidebar-closed .conv-row>.conv-hover-cluster.is-side-left{left:14px}
+.list-pane.is-sidebar-closed .conv-row>.conv-hover-cluster.is-side-right{right:8px}
+.list-pane.is-sidebar-closed .conv-row>.conv-hover-cluster.is-side-left{left:8px}
 .conv-row.is-wide>.conv-hover-cluster.is-side-right{right:10px}
 .conv-hover-cluster .conv-quick-btn,.conv-hover-cluster .conv-more[data-row-action="more"]{position:static;width:24px;height:24px;margin:0;padding:0;border-radius:7px;background:transparent;box-shadow:none;opacity:1;visibility:visible;pointer-events:auto;transform:none;color:var(--text-2)}
 .conv-hover-cluster .conv-quick-btn:hover,.conv-hover-cluster .conv-more[data-row-action="more"]:hover{background:var(--quick-hover);color:var(--text)}

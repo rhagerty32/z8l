@@ -71,3 +71,22 @@ test("editor preview: real list, inert clicks, own scroll region", () => {
   assert.match(css, /\.tl-editor-preview\{[^}]*overflow-y:auto/);
   assert.match(css, /\.tl-editor-preview\{[^}]*overscroll-behavior:contain/);
 });
+
+test("narrow rows: sender truncates before the status pill, never under it", () => {
+  const css = read("index.css");
+  // Sender always shrinkable (avatar-first layouts included).
+  assert.match(css, /\.tl-sender \{[^}]*flex: 0 1 auto;/);
+  assert.doesNotMatch(css, /flex: 0 0\.001 auto/);
+  // Lane sides clip instead of painting over the other side.
+  assert.match(css, /\.tl-lane-side\{[^}]*overflow:hidden\}/);
+  assert.match(css, /\.tl-lane-side\.is-left\{flex:1 1 auto\}/);
+});
+
+test("rows reserve no action rail; hover pill overlays instead", () => {
+  const css = read("index.css");
+  assert.match(css, /\.conv-row \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
+  assert.doesNotMatch(css, /grid-template-columns: 10px minmax\(0, 1fr\)/);
+  assert.doesNotMatch(css, /padding-right: 30px/);
+  assert.doesNotMatch(css, /padding-right: 52px/);
+  assert.match(css, /is-sidebar-closed \.conv-row>\.conv-hover-cluster\.is-side-right\{right:8px\}/);
+});

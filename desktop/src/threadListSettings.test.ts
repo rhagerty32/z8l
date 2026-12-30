@@ -210,7 +210,7 @@ test("CSS keeps the same truncation order", () => {
   assert.match(css, /\.tl-preview \{[^}]*flex: 1 1 0;/);
   assert.match(css, /@container \(max-width: 23\.99px\)/);
   assert.match(css, /\.tl-subject\.conv-title \{[^}]*flex: 0 1 auto;/);
-  assert.match(css, /\.tl-sender \{[^}]*flex: 0 0\.001 auto;/);
+  assert.match(css, /\.tl-sender \{[^}]*flex: 0 1 auto;/);
   assert.match(css, /max-width: 140px;/);
   assert.match(css, /grid-template-columns: 176px minmax\(0, 1fr\) auto 64px;/);
 });

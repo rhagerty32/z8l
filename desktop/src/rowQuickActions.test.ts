@@ -147,7 +147,7 @@ test("layout: one pill over the top corner, no hover rule changes row geometry",
   assert.match(css, /\.conv-row>\.conv-hover-cluster\{[^}]*flex-direction:row/);
   assert.match(css, /\.conv-row>\.conv-hover-cluster\.is-side-right\{right:8px;left:auto\}/);
   assert.match(css, /\.conv-row>\.conv-hover-cluster\.is-side-left\{left:8px;right:auto\}/);
-  assert.match(css, /\.list-pane\.is-sidebar-closed \.conv-row>\.conv-hover-cluster\.is-side-right\{right:30px\}/);
+  assert.match(css, /\.list-pane\.is-sidebar-closed \.conv-row>\.conv-hover-cluster\.is-side-right\{right:8px\}/);
   assert.match(css, /\.conv-hover-cluster \.conv-quick-btn,\.conv-hover-cluster \.conv-more\[data-row-action="more"\]\{[^}]*width:24px;height:24px/);
   const geometry = /\b(?:width|height|min-width|min-height|margin[a-z-]*|padding[a-z-]*|border(?:-width)?|display|position|top|left|right|bottom|flex[a-z-]*|grid[a-z-]*|gap|line-height|font-size|font-weight|letter-spacing)\s*:/;
   for (const m of css.matchAll(/([^{}]*\.conv-row:hover[^{}]*|[^{}]*\.conv-hover-cluster:focus-within[^{}]*|[^{}]*\.conv-row\.is-actions-open[^{}]*|[^{}]*\.conv-row\.is-quick-hot[^{}]*)\{([^}]*)\}/g)) {

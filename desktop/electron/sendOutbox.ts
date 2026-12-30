@@ -44,7 +44,19 @@ export type SendOutboxDeps = {
   flushConcurrency?: number;
   /** Instrumentation sink; defaults to Z8L_SEND_LOG=1 console lines. */
   log?: (line: string) => void;
+  /**
+   * Local-only aggregate stats sink (Stats for nerds). Events carry no
+   * addresses or content; a throwing sink must never break sending.
+   */
+  onStats?: (event: SendStatsEvent) => void;
 };
+
+export type SendStatsEvent =
+  | { kind: "enqueued" }
+  | { kind: "undone" }
+  | { kind: "sent"; bufferMs: number; transportMs: number; attempts: number }
+  | { kind: "failed" }
+  | { kind: "offline" };
 
 /**
  * Offline retry: 5s, 10s, 20s, 40s, then capped at 60s, with downward-only
@@ -168,6 +180,14 @@ export class SendOutbox {
     return this.deps.now?.() ?? Date.now();
   }
 
+  private stats(event: SendStatsEvent): void {
+    try {
+      this.deps.onStats?.(event);
+    } catch {
+      /* statistics must never break sending */
+    }
+  }
+
   private ensureLoaded(): void {
     if (this.loaded) return;
     // Load first, flag second: if storage throws, the next call retries the
@@ -276,6 +296,7 @@ export class SendOutbox {
       throw error;
     }
     this.arm(record);
+    this.stats({ kind: "enqueued" });
     this.log("enqueue.durable", {
       id,
       delayMs: Math.max(0, delayMs),
@@ -305,6 +326,7 @@ export class SendOutbox {
       this.log("cancel.persist-failed", { id });
       return false;
     }
+    this.stats({ kind: "undone" });
     this.log("cancel.done", { id });
     return true;
   }
@@ -491,7 +513,7 @@ export class SendOutbox {
       return;
     }
     let result: SendMailResult;
-    const transportT0 = this.logEnabled ? performance.now() : 0;
+    const transportT0 = performance.now();
     this.log("attempt.transport", { id, attempts: record.attempts });
     try {
       result = await this.deps.send(record.payload);
@@ -506,6 +528,7 @@ export class SendOutbox {
         record.deadline = this.now() + this.retryDelayMs(record.attempts);
         record.error = message;
         this.persistBestEffort("offline");
+        this.stats({ kind: "offline" });
         this.arm(record);
         this.log("attempt.offline", {
           id,
@@ -519,6 +542,7 @@ export class SendOutbox {
         record.error = message;
         record.ambiguous = /may have gone through/.test(message);
         this.persistBestEffort("failed");
+        this.stats({ kind: "failed" });
         this.log("attempt.failed", { id, attempts: record.attempts, ambiguous: record.ambiguous });
         this.emitResult({ id, status: "failed", error: message, ambiguous: record.ambiguous });
       }
@@ -536,6 +560,12 @@ export class SendOutbox {
     // app dies first, recovery marks it ambiguous rather than resending.
     this.records.delete(id);
     this.persistBestEffort("sent");
+    this.stats({
+      kind: "sent",
+      bufferMs: Math.max(0, this.now() - record.createdAt),
+      transportMs: Math.max(0, performance.now() - transportT0),
+      attempts: record.attempts,
+    });
     this.log("attempt.sent", {
       id,
       attempts: record.attempts,

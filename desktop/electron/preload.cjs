@@ -106,6 +106,8 @@ contextBridge.exposeInMainWorld("z8l", {
   popThread: (id) => ipcRenderer.invoke("z8l:pop-thread", id),
   hydrateThread: (id) => ipcRenderer.invoke("z8l:hydrate-thread", id),
   statsFacts: (timeZone) => ipcRenderer.invoke("z8l:stats-facts", timeZone),
+  advancedStats: (accountEmail) => ipcRenderer.invoke("z8l:advanced-stats", accountEmail),
+  nerdCounter: (event, value) => ipcRenderer.invoke("z8l:nerd-counter", event, value),
   mailUsage: () => ipcRenderer.invoke("z8l:mail-usage"),
   prefetchThreads: (ids, options) => ipcRenderer.invoke("z8l:prefetch-threads", ids, options),
   fetchAttachment: (payload) => ipcRenderer.invoke("z8l:fetch-attachment", payload),

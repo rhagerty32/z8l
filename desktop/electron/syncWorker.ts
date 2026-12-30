@@ -170,6 +170,7 @@ import { LabelOutbox, OutboxRunner, intentLabels, knownFromMessages, type Archiv
 import { notifyIntentEnqueued } from "./deviceSync/opsHook.js";
 import { fileOutboxStorage } from "./labelOutboxStore.js";
 import { SendOutbox, fileSendOutboxStorage, sendLog } from "./sendOutbox.js";
+import { recordNerdEvent, recordNerdLatency } from "./nerdCounters.js";
 import { sqliteLabelOutboxStorage, sqliteSendOutboxStorage } from "./actionQueue.js";
 import { createPushHealthMonitor, pushHealthFromRelay, type PushHealthSnapshot } from "./pushHealth.js";
 import { RelayPush } from "./relayPush.js";
@@ -541,6 +542,19 @@ class SyncWorker {
     {
       send: (payload) => this.sendMail(payload),
       onResult: (event) => broadcastToWindows("z8l:send-result", event),
+      // Local-only aggregate counters for Stats for nerds. Never uploaded.
+      onStats: (event) => {
+        const dir = userDataDir();
+        if (event.kind === "enqueued") recordNerdEvent(dir, "send_enqueued");
+        else if (event.kind === "undone") recordNerdEvent(dir, "send_undone");
+        else if (event.kind === "failed") recordNerdEvent(dir, "send_failed");
+        else if (event.kind === "offline") recordNerdEvent(dir, "send_offline");
+        else if (event.kind === "sent") {
+          recordNerdEvent(dir, "send_sent");
+          recordNerdLatency(dir, "send_buffer_ms", event.bufferMs);
+          recordNerdLatency(dir, "send_transport_ms", event.transportMs);
+        }
+      },
     },
   );
   private readonly outbox = new LabelOutbox(this.outboxStorage, realClock, notifyIntentEnqueued);
@@ -1549,6 +1563,7 @@ class SyncWorker {
       await this.withSendClient((client) => client.deleteDraft(draftId)).catch(() => undefined);
     }
 
+    recordNerdEvent(userDataDir(), "send_scheduled");
     console.log(`[z8l] scheduled draft ${scheduledDraftId} for ${ingest.sendAt ?? payload.sendAt ?? "approval"}`);
     return {
       scheduleId: ingest.id ?? scheduledDraftId,

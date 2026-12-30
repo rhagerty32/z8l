@@ -50,6 +50,8 @@ export function SettingsLabs() {
   const rowRefs = useRef(new Map<LabsPage, HTMLButtonElement>());
   const backRef = useRef<HTMLButtonElement>(null);
   const restoreRow = useRef<LabsPage | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const hubScroll = useRef(0);
 
   // Search drill-in: a target inside Labs opens its page before paint, so the
   // modal's scroll/highlight reveal finds the row. Clearing the search
@@ -83,6 +85,7 @@ export function SettingsLabs() {
 
   const openPage = (next: LabsPage) => {
     openedBySearch.current = false;
+    hubScroll.current = bodyRef.current?.scrollTop ?? hubScroll.current;
     restoreRow.current = next;
     setPage(next);
   };
@@ -94,11 +97,15 @@ export function SettingsLabs() {
 
   // Focus the back button on drill-in (by hand only — search owns focus),
   // and hand focus back to the row on return.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (page && restoreRow.current === page) backRef.current?.focus({ preventScroll: true });
-    if (!page && restoreRow.current) {
-      rowRefs.current.get(restoreRow.current)?.focus({ preventScroll: true });
-      restoreRow.current = null;
+    if (!page) {
+      // Back from a Labs page lands where the hub was, not at the top.
+      if (bodyRef.current) bodyRef.current.scrollTop = hubScroll.current;
+      if (restoreRow.current) {
+        rowRefs.current.get(restoreRow.current)?.focus({ preventScroll: true });
+        restoreRow.current = null;
+      }
     }
   }, [page]);
 
@@ -207,7 +214,7 @@ export function SettingsLabs() {
           <p>Experiments. Off until you turn them on, and safe to turn back off.</p>
         </div>
       </header>
-      <div className="settings-body settings-general-body">
+      <div ref={bodyRef} className="settings-body settings-general-body">
         <div className="labs-group">
           {rows.map((row) => {
             const Icon = row.icon;

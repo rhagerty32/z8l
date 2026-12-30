@@ -2094,6 +2094,7 @@ export function Thread({
     setDraftError(null);
     try {
       const html = await generateReply(state, conversation, messages, getReplyDraft(conversation.id));
+      void desktopAPI()?.nerdCounter?.("ai_draft_inserted").catch(() => undefined);
       actions().setThreadDraft(conversation.id, html);
       setDismissed(true);
     } catch (error) {
@@ -2620,6 +2621,7 @@ export function Thread({
         suggestionPending={!noReplyThread && !forwardPanel && showsSuggestion && suggesting}
         onAcceptSuggestion={() => {
           if (!suggestedHTML) return;
+          void desktopAPI()?.nerdCounter?.("ai_draft_inserted").catch(() => undefined);
           actions().setThreadDraft(conversation.id, suggestedHTML);
           setDismissed(true);
         }}

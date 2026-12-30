@@ -1,5 +1,5 @@
 import { ChevronLeft, ExternalLink, Mail, Pencil, Plus, Search, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   deserializeMailFilter,
@@ -128,6 +128,16 @@ export function SettingsFilters({ state }: { state: AppState }) {
   const [busy, setBusy] = useState(false);
   const [editor, setEditor] = useState<{ id: string | null; draft: MailFilterDraft } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<MailFilterView | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const listScroll = useRef(0);
+  const openEditor = (next: { id: string | null; draft: MailFilterDraft }) => {
+    listScroll.current = bodyRef.current?.scrollTop ?? listScroll.current;
+    setEditor(next);
+  };
+  useLayoutEffect(() => {
+    // Back from the editor lands where the list was, not at the top.
+    if (!editor && bodyRef.current) bodyRef.current.scrollTop = listScroll.current;
+  }, [editor]);
 
   const reload = async () => {
     if (preview) return;
@@ -217,7 +227,7 @@ export function SettingsFilters({ state }: { state: AppState }) {
             className="primary-chip mail-filter-new"
             data-settings-find={settingsFindId("New filter")}
             disabled={needsScope || busy || (!preview && !state.google)}
-            onClick={() => setEditor({ id: null, draft: emptyMailFilterDraft() })}
+            onClick={() => openEditor({ id: null, draft: emptyMailFilterDraft() })}
           >
             <Plus size={14} strokeWidth={2} aria-hidden />
             New filter
@@ -225,7 +235,7 @@ export function SettingsFilters({ state }: { state: AppState }) {
         </div>
       </header>
 
-      <div className="settings-body settings-filters-body">
+      <div ref={bodyRef} className="settings-body settings-filters-body">
         {needsScope ? (
           <section className="mail-filter-scope" role="status">
             <h3>Reconnect Gmail to manage filters</h3>
@@ -292,7 +302,7 @@ export function SettingsFilters({ state }: { state: AppState }) {
                         type="button"
                         className="mail-filter-icon-btn"
                         aria-label="Edit filter"
-                        onClick={() => setEditor({ id: filter.id, draft: draftFromView(filter) })}
+                        onClick={() => openEditor({ id: filter.id, draft: draftFromView(filter) })}
                       >
                         <Pencil size={14} strokeWidth={1.75} />
                       </button>

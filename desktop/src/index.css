@@ -35116,6 +35116,15 @@ button.pks-disclosure:focus-visible,
   flex: none;
 }
 
+.stats-pie{display:flex;gap:28px;align-items:center;flex-wrap:wrap}
+.stats-pie-svg{flex:none;width:clamp(240px,30vw,340px);max-width:100%;height:auto}
+.stats-pie-legend{flex:1;min-width:min(280px,100%);margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;font-size:var(--type-caption)}
+.stats-pie-legend li{display:flex;align-items:center;gap:8px;padding:2px 6px;border-radius:6px;cursor:default}
+.stats-pie-legend li.is-hot{background:color-mix(in srgb,var(--text) 7%,transparent)}
+.stats-pie-legend i{flex:none;width:10px;height:10px;border-radius:3px}
+.stats-pie-legend span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stats-pie-legend strong{font-weight:560;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stats-line{display:block;width:100%;height:120px}
 .stats-table-wrap {
   overflow-x: auto;
   overflow-y: clip;

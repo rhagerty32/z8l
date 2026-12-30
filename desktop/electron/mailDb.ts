@@ -670,6 +670,20 @@ export class MailDatabase {
     return { threads: Number(threads.n), messages: Number(messages.n), bytes };
   }
 
+  /** Primary-inbox thread count + unread, for the local inbox-zero snapshot. */
+  inboxSnapshot(): { inbox: number; unread: number } {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS inbox,
+                COALESCE(SUM(CASE WHEN json_extract(json, '$.unread') IN (1, 'true') THEN 1 ELSE 0 END), 0) AS unread
+         FROM conversations
+         WHERE json_extract(json, '$.mailbox') = 'inbox'
+           AND (json_extract(json, '$.inboxTab') IS NULL OR json_extract(json, '$.inboxTab') = 'primary')`,
+      )
+      .get() as { inbox: number | bigint; unread: number | bigint };
+    return { inbox: Number(row.inbox), unread: Number(row.unread) };
+  }
+
   /** Conversations and people only. Message bodies stay in SQLite until a thread is opened. */
   loadHeads(): MailCache {
     const cache = this.readCache(false);

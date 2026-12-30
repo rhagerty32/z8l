@@ -11,6 +11,7 @@ import {
   type SearchAnswer,
 } from "./port.ts";
 import { stableMerge } from "./toPaletteMail.ts";
+import { desktopAPI } from "../desktopApi.ts";
 
 export type LocalSearchState = {
   /** Local results may replace the in-memory scan. */
@@ -70,6 +71,12 @@ export function useLocalSearch(deferredQuery: string): LocalSearchState {
     sentQuery.current = deferredQuery;
     const id = sendLocalQuery(deferredQuery, { limit: 50 });
     if (id !== null) latest.current = id;
+    // Local-only query counter for Stats for nerds: once a query settles,
+    // not per keystroke. Only the count is kept, never the query text.
+    const timer = window.setTimeout(() => {
+      void desktopAPI()?.nerdCounter?.("search_query").catch(() => undefined);
+    }, 800);
+    return () => window.clearTimeout(timer);
   }, [deferredQuery, ready]);
 
   return {

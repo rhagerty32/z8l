@@ -348,6 +348,8 @@ export function useComposerDictation(options: {
   const generation = useRef(0);
   const activeRef = useRef(false);
   const audioGate = useRef<{ live: boolean; chunks: Float32Array[] }>({ live: false, chunks: [] });
+  // Local-only dictation stats: session start + latest transcript word count.
+  const dictationStats = useRef<{ startedAt: number; words: number } | null>(null);
   const optionsRef = useRef(options);
   optionsRef.current = options;
 
@@ -388,6 +390,14 @@ export function useComposerDictation(options: {
       setTitle(nextTitle);
     }
     if (!wasActive) return;
+    if (dictationStats.current) {
+      const { startedAt, words } = dictationStats.current;
+      dictationStats.current = null;
+      const api = desktopAPI();
+      void api?.nerdCounter?.("dictation_session").catch(() => undefined);
+      void api?.nerdCounter?.("dictation_ms", Math.max(0, Date.now() - startedAt)).catch(() => undefined);
+      if (words > 0) void api?.nerdCounter?.("dictation_words", words).catch(() => undefined);
+    }
     void desktopAPI()?.dictationStop?.();
     optionsRef.current.emit();
   };
@@ -618,6 +628,9 @@ export function useComposerDictation(options: {
       return;
     }
     if (event.type === "update") {
+      if (dictationStats.current) {
+        dictationStats.current.words = event.text.trim() ? event.text.trim().split(/\s+/).length : 0;
+      }
       const locked = inlineRef.current?.update(event.stable, event.text) ?? false;
       if (locked && heldRef.current) {
         // Checkpoint each finalized section as its own undo step; the
@@ -653,6 +666,7 @@ export function useComposerDictation(options: {
     const api = desktopAPI();
     if (!api?.dictationStart || !api.onDictation) return;
     track("feature_used", { feature: "dictation", result: "started" });
+    dictationStats.current = { startedAt: Date.now(), words: 0 };
     const token = generation.current + 1;
     generation.current = token;
     activeRef.current = true;

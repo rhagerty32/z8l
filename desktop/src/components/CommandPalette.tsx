@@ -979,6 +979,7 @@ function CommandPaletteView({
                         onMouseDown={(ev) => ev.preventDefault()}
                         onClick={() => {
                           if (query.trim()) rememberRecentSearch(query);
+                          void desktopAPI()?.nerdCounter?.("search_answer_click").catch(() => undefined);
                           sendLocalClick({
                             q: query,
                             conversationId: cite.conversationId,

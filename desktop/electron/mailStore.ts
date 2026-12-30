@@ -482,6 +482,10 @@ export const mailStore = {
     return databaseOrOpen().usage();
   },
 
+  inboxSnapshot() {
+    return databaseOrOpen().inboxSnapshot();
+  },
+
   writeThread(conversationID: string, messages: Message[]): void {
     // The spill writes these rows outside a cache apply; point the baseline
     // at them now (dispatch order is queue order) so the next changeset does

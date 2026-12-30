@@ -1,5 +1,7 @@
 import type { ContactHistory } from "../electron/contactHistory.ts";
 import type { StatsFacts } from "../electron/statsFacts.ts";
+import type { AdvancedStats, NerdEvent } from "../electron/advancedStatsTypes.ts";
+export type { AdvancedStats };
 
 export type { ContactFileRow, ContactHistory, ContactStats, ContactThreadRow } from "../electron/contactHistory.ts";
 import type { AttachmentFileStage } from "./attachmentFileDrag.ts";
@@ -793,6 +795,10 @@ export type DesktopAPI = {
   mailUsage?: () => Promise<{ threads: number; messages: number; bytes: number }>;
   /** Daily totals and local-hour counts. The messages stay in SQLite. */
   statsFacts?: (timeZone: string) => Promise<StatsFacts>;
+  /** Advanced stats aggregates, computed locally in the main process. */
+  advancedStats?: (accountEmail: string) => Promise<AdvancedStats>;
+  /** One allowlisted local-only counter event. Never uploaded. */
+  nerdCounter?: (event: NerdEvent, value?: number) => Promise<void>;
   /** Warm the next threads (visible rows, j/k, triage). Same fetch as hydrateThread, no mark-read. */
   prefetchThreads?: (
     ids: string[],

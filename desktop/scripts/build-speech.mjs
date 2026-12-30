@@ -13,10 +13,20 @@ function warnAndSkip(detail) {
   process.exit(0);
 }
 
+function signBinary() {
+  const signed = spawnSync("codesign", ["--force", "--sign", "-", "--timestamp=none", out], {
+    encoding: "utf8",
+  });
+  if (signed.status !== 0) {
+    console.warn(`[z8l] speech helper codesign failed: ${(signed.stderr || signed.stdout || "").trim()}`);
+  }
+}
+
 function copyBinary(from) {
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.copyFileSync(from, out);
   fs.chmodSync(out, 0o755);
+  signBinary();
 }
 
 function findBuiltBinary() {
@@ -55,4 +65,5 @@ if (result.status !== 0) {
   warnAndSkip((result.stderr || result.stdout || "swiftc failed").trim());
 }
 
+signBinary();
 console.log(`[z8l] compiled ${path.relative(root, out)}`);

@@ -3216,6 +3216,8 @@ function ComposerView({
                       aria-busy={dictation.starting}
                       disabled={dictation.disabled}
                       onMouseDown={(e) => e.preventDefault()}
+                      onMouseEnter={() => dictation.prewarm()}
+                      onFocus={() => dictation.prewarm()}
                       onClick={dictation.toggle}
                     >
                       {dictation.starting ? (

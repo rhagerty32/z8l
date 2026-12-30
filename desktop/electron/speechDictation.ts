@@ -44,16 +44,23 @@ export type DictationModelStatus = DictationModelProgress & {
 const MISSING =
   "On-device dictation is not built. Run npm run build:speech. This needs Xcode on this Mac.";
 
+/** T3 Code keeps a loaded speech model warm for 15 minutes after the last use. */
+const PARAKEET_IDLE_UNLOAD_MS = 15 * 60_000;
+
 let child: ChildProcessWithoutNullStreams | null = null;
 let fold: DictationFold = { stable: "" };
 let allowMicrophone = false;
 let killTimer: ReturnType<typeof setTimeout> | null = null;
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let stdout = "";
 let closing = false;
 let sessionEngine: DictationEngineName = "apple";
-let sessionReady = false;
+let helperReady = false;
+let sessionLive = false;
+let sessionSend: ((event: DictationUiEvent) => void) | null = null;
 let parakeetStartFailed = false;
 let modelBroadcast: ((status: DictationModelStatus) => void) | null = null;
+let readyWaiters: Array<() => void> = [];
 
 export function dictationMicrophoneOpen(): boolean {
   return allowMicrophone;
@@ -132,6 +139,7 @@ export async function cancelDictationModelDownload(): Promise<DictationModelStat
 }
 
 export async function removeDictationModel(): Promise<DictationModelStatus> {
+  unloadWarmHelper();
   const manager = modelManager();
   const progress = await manager.remove();
   parakeetStartFailed = false;
@@ -159,16 +167,83 @@ function clearKillTimer() {
   killTimer = null;
 }
 
+function clearIdleTimer() {
+  if (!idleTimer) return;
+  clearTimeout(idleTimer);
+  idleTimer = null;
+}
+
+function notifyReadyWaiters() {
+  const waiters = readyWaiters;
+  readyWaiters = [];
+  for (const waiter of waiters) waiter();
+}
+
+function waitForHelperReady(timeoutMs = 20_000): Promise<boolean> {
+  if (helperReady && child) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      readyWaiters = readyWaiters.filter((waiter) => waiter !== onReady);
+      resolve(false);
+    }, timeoutMs);
+    const onReady = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    readyWaiters.push(onReady);
+  });
+}
+
+function scheduleIdleUnload() {
+  clearIdleTimer();
+  if (!child || sessionEngine !== "parakeet") return;
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    if (!allowMicrophone) unloadWarmHelper();
+  }, PARAKEET_IDLE_UNLOAD_MS);
+}
+
+export function unloadWarmHelper() {
+  const current = child;
+  clearIdleTimer();
+  clearKillTimer();
+  helperReady = false;
+  sessionLive = false;
+  sessionSend = null;
+  notifyReadyWaiters();
+  if (!current) return;
+  child = null;
+  try {
+    current.stdin.end();
+  } catch {
+    /* stdin already closed */
+  }
+  killTimer = setTimeout(() => {
+    if (current.exitCode == null && current.signalCode == null) current.kill("SIGKILL");
+  }, 3000);
+}
+
 export function stopDictation() {
   const current = child;
   allowMicrophone = false;
   closing = true;
-  sessionReady = false;
+  sessionLive = false;
+  sessionSend = null;
   if (!current) return;
-  child = null;
-  clearKillTimer();
   try {
     current.stdin.write(encodeEndFrame());
+  } catch {
+    /* stdin already closed */
+  }
+  if (sessionEngine === "parakeet") {
+    helperReady = false;
+    scheduleIdleUnload();
+    return;
+  }
+  child = null;
+  helperReady = false;
+  clearKillTimer();
+  try {
     current.stdin.end();
   } catch {
     /* stdin already closed */
@@ -230,7 +305,7 @@ function helperArgs(engine: DictationEngineName): string[] {
   return ["--engine", "parakeet", "--model-dir", modelManager().modelDir()];
 }
 
-function attachHelper(proc: ChildProcessWithoutNullStreams, send: (event: DictationUiEvent) => void) {
+function attachHelper(proc: ChildProcessWithoutNullStreams) {
   proc.stdin.on("error", () => undefined);
   proc.stdout.setEncoding("utf8");
   proc.stdout.on("data", (chunk: string) => {
@@ -241,57 +316,87 @@ function attachHelper(proc: ChildProcessWithoutNullStreams, send: (event: Dictat
     for (const line of lines) {
       const event = parseDictationLine(line);
       if (!event || child !== proc) continue;
-      if (event.type === "fallback" || (event.type === "error" && sessionEngine === "parakeet" && !sessionReady)) {
-        fallbackToApple(send);
+      const send = sessionSend;
+      if (event.type === "fallback" || (event.type === "error" && sessionEngine === "parakeet" && !helperReady)) {
+        if (send) fallbackToApple(send);
+        else unloadWarmHelper();
         continue;
       }
+      if (event.type === "ready") {
+        helperReady = true;
+        notifyReadyWaiters();
+        if (send && allowMicrophone) {
+          sessionLive = true;
+          send(event);
+        }
+        continue;
+      }
+      if (event.type === "end") {
+        helperReady = false;
+        // A warm helper emits end for the session that just stopped. The next
+        // start can already be listening, so ignore that leftover end.
+        if (sessionLive) {
+          sessionLive = false;
+          send?.(event);
+        }
+        continue;
+      }
+      if (!send) continue;
       if (event.type === "result") {
         const next = foldDictation(fold, event.text, event.final);
         fold = next.state;
         send({ type: "update", text: next.text, stable: next.state.stable });
         continue;
       }
-      if (event.type === "ready") sessionReady = true;
       send(event);
     }
   });
   proc.stderr.on("data", () => undefined);
   proc.on("error", () => {
     if (child !== proc) return;
-    if (sessionEngine === "parakeet" && !sessionReady) {
+    const send = sessionSend;
+    if (sessionEngine === "parakeet" && !helperReady && send) {
       fallbackToApple(send);
       return;
     }
     allowMicrophone = false;
     child = null;
-    send({ type: "error", message: MISSING });
-    send({ type: "end" });
+    helperReady = false;
+    sessionLive = false;
+    notifyReadyWaiters();
+    send?.({ type: "error", message: MISSING });
+    send?.({ type: "end" });
   });
   proc.on("close", (code, signal) => {
     clearKillTimer();
     if (child !== proc) return;
-    if (sessionEngine === "parakeet" && !sessionReady && !closing) {
+    const send = sessionSend;
+    if (sessionEngine === "parakeet" && !helperReady && !closing && send) {
       fallbackToApple(send);
       return;
     }
-    const unexpected = !closing && (Boolean(signal) || (code != null && code !== 0));
+    const unexpected = !closing && Boolean(send) && (Boolean(signal) || (code != null && code !== 0));
     allowMicrophone = false;
     child = null;
-    if (unexpected) send({ type: "error", message: "Dictation stopped unexpectedly." });
-    send({ type: "end" });
+    helperReady = false;
+    sessionLive = false;
+    notifyReadyWaiters();
+    if (unexpected) send?.({ type: "error", message: "Dictation stopped unexpectedly." });
+    send?.({ type: "end" });
   });
 }
 
-function spawnEngine(engine: DictationEngineName, send: (event: DictationUiEvent) => void): boolean {
+function spawnEngine(engine: DictationEngineName): boolean {
   const bin = helperPath();
   if (!fs.existsSync(bin)) return false;
   fold = { stable: "" };
   stdout = "";
   sessionEngine = engine;
-  sessionReady = false;
+  helperReady = false;
+  sessionLive = false;
   const proc = spawn(bin, helperArgs(engine), { stdio: ["pipe", "pipe", "pipe"] });
   child = proc;
-  attachHelper(proc, send);
+  attachHelper(proc);
   return true;
 }
 
@@ -299,7 +404,8 @@ function fallbackToApple(send: (event: DictationUiEvent) => void) {
   parakeetStartFailed = true;
   const current = child;
   child = null;
-  sessionReady = false;
+  helperReady = false;
+  sessionLive = false;
   if (current) {
     try {
       current.kill("SIGKILL");
@@ -309,7 +415,8 @@ function fallbackToApple(send: (event: DictationUiEvent) => void) {
   }
   if (closing) return;
   send({ type: "phase", message: "Using Apple Speech…" });
-  if (!spawnEngine("apple", send)) {
+  sessionSend = send;
+  if (!spawnEngine("apple")) {
     allowMicrophone = false;
     send({ type: "error", message: MISSING });
     send({ type: "end" });
@@ -369,11 +476,27 @@ function appleSpeechStatus(bin: string): Promise<DictationStatus> {
   });
 }
 
+export async function prewarmDictation(preference: "enhanced" | "apple" = "enhanced"): Promise<void> {
+  if (process.platform !== "darwin" || preference !== "enhanced") return;
+  const bin = helperPath();
+  if (!fs.existsSync(bin)) return;
+  const model = await modelManager().refresh();
+  if (model.state !== "ready") return;
+  if (child && sessionEngine === "parakeet") {
+    clearIdleTimer();
+    scheduleIdleUnload();
+    return;
+  }
+  if (child) return;
+  spawnEngine("parakeet");
+  scheduleIdleUnload();
+}
+
 export async function startDictation(
   preference: "enhanced" | "apple",
   send: (event: DictationUiEvent) => void,
 ): Promise<DictationStart> {
-  stopDictation();
+  if (allowMicrophone) stopDictation();
   if (process.platform !== "darwin") return { ok: false, help: "Dictation runs on macOS." };
   const bin = helperPath();
   if (!fs.existsSync(bin)) return { ok: false, help: MISSING };
@@ -383,6 +506,7 @@ export async function startDictation(
   allowMicrophone = true;
   closing = false;
   parakeetStartFailed = false;
+  clearIdleTimer();
 
   const manager = modelManager();
   const model = await manager.refresh();
@@ -392,8 +516,28 @@ export async function startDictation(
     send({ type: "phase", message: parakeetDownloadLabel(model.percent) });
   }
 
-  if (!spawnEngine(choice.engine, send)) {
+  sessionSend = send;
+  sessionLive = false;
+  fold = { stable: "" };
+
+  if (choice.engine === "parakeet" && child && sessionEngine === "parakeet") {
+    if (!helperReady) {
+      const ready = await waitForHelperReady();
+      if (!ready || !child) {
+        allowMicrophone = false;
+        sessionSend = null;
+        return { ok: false, help: "Enhanced dictation did not start." };
+      }
+    }
+    sessionLive = true;
+    send({ type: "ready" });
+    return { ok: true };
+  }
+
+  if (child) unloadWarmHelper();
+  if (!spawnEngine(choice.engine)) {
     allowMicrophone = false;
+    sessionSend = null;
     return { ok: false, help: MISSING };
   }
   return { ok: true };

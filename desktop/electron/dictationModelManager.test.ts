@@ -221,6 +221,72 @@ test("mirror URL override is used for the archive request", async () => {
   });
 });
 
+test("a verified cache stays ready without hashing the files again", async () => {
+  const dir = tempDir();
+  fs.writeFileSync(path.join(dir, "parakeet_vocab.json"), "vocab");
+  const manager = new DictationModelManager({
+    cacheDir: dir,
+    manifest: { files: [{ path: "parakeet_vocab.json", sha256: sha256("vocab"), bytes: 5 }] },
+  });
+  assert.equal((await manager.refresh()).state, "ready");
+  assert.equal(fs.existsSync(path.join(dir, ".verified")), true);
+  const started = Date.now();
+  assert.equal((await manager.refresh()).state, "ready");
+  assert.ok(Date.now() - started < 200);
+  fs.writeFileSync(path.join(dir, "parakeet_vocab.json"), "other");
+  assert.equal((await manager.refresh()).state, "idle");
+});
+
+test("an interrupted download resumes from the partial archive", async () => {
+  const files = { "parakeet_vocab.json": "vocab-bytes" };
+  const archive = tarGz(files);
+  const manifest = archiveManifest(archive, files);
+  const ranges: string[] = [];
+  await withServer((req, res) => {
+    if (req.url === "/manifest.json") {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    const range = req.headers.range ?? "";
+    ranges.push(range);
+    const start = range.startsWith("bytes=") ? Number(range.slice(6).split("-")[0]) : 0;
+    const offset = Number.isFinite(start) ? start : 0;
+    const body = archive.subarray(offset);
+    res.writeHead(range ? 206 : 200, {
+      "Content-Type": "application/octet-stream",
+      "Content-Length": body.length,
+      ...(range ? { "Content-Range": `bytes ${offset}-${archive.length - 1}/${archive.length}` } : {}),
+    });
+    if (!range) {
+      res.write(body.subarray(0, 12));
+      const timer = setTimeout(() => res.end(body.subarray(12)), 400);
+      req.on("close", () => clearTimeout(timer));
+      return;
+    }
+    res.end(body);
+  }, async (baseUrl) => {
+    const dir = path.join(tempDir(), "parakeet-tdt-v3");
+    const manager = new DictationModelManager({
+      cacheDir: dir,
+      baseUrl,
+      manifest,
+      progressIntervalMs: 0,
+    });
+    const pending = manager.ensureDownloaded();
+    const started = Date.now();
+    while (manager.snapshot().bytesDownloaded < 12 && Date.now() - started < 1000) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    manager.cancel();
+    assert.equal((await pending).state, "idle");
+    const status = await manager.ensureDownloaded();
+    assert.equal(status.state, "ready");
+    assert.equal(fs.readFileSync(path.join(dir, "parakeet_vocab.json"), "utf8"), "vocab-bytes");
+    assert.ok(ranges.some((value) => value.startsWith("bytes=") && value !== "bytes=0-"));
+  });
+});
+
 test("cancel stops an in-flight download", async () => {
   const files = { "parakeet_vocab.json": "vocab-bytes" };
   const archive = tarGz(files);
@@ -243,6 +309,7 @@ test("cancel stops an in-flight download", async () => {
     const status = await pending;
     assert.equal(status.state, "idle");
     assert.equal(fs.existsSync(dir), false);
+    assert.equal(fs.existsSync(`${dir}.staging`), true);
   });
 });
 

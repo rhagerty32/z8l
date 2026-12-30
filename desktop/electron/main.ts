@@ -79,8 +79,10 @@ import {
   downloadDictationModel,
   installDictationPermissions,
   removeDictationModel,
+  prewarmDictation,
   startDictation,
   stopDictation,
+  unloadWarmHelper,
   writeDictationPcm,
 } from "./speechDictation.js";
 import { getOrGenerateSummary, type SummaryRequest } from "./summaries.js";
@@ -1405,6 +1407,9 @@ function registerIpc() {
   ipcMain.handle("z8l:dictation-stop", () => {
     stopDictation();
   });
+  ipcMain.handle("z8l:dictation-prewarm", (_event, engine: unknown) =>
+    prewarmDictation(engine === "apple" ? "apple" : "enhanced"),
+  );
   ipcMain.on("z8l:dictation-audio", (_event, payload: unknown) => writeDictationPcm(payload));
   ipcMain.handle("z8l:dictation-model-status", (_event, engine: unknown) => dictationModelStatus(engine === "apple" ? "apple" : "enhanced"));
   ipcMain.handle("z8l:dictation-model-download", () => downloadDictationModel());
@@ -2069,6 +2074,7 @@ app.whenReady().then(() => {
   // boot serializing every service before the first window exists.
   startup.mark("pre-window");
   createWindow();
+  void prewarmDictation();
   // Wired after the first window exists, so a click that launched z8l never opens a second one.
   // Clicks that arrived earlier were held in notifications.ts and run now.
   setNotificationOpenHandler((raw, source) => notificationOpens.request(raw, source));
@@ -2206,6 +2212,7 @@ app.on("before-quit", (event) => {
   syncWorker.flushCache();
   deviceSync?.stop();
   typing.stop();
+  unloadWarmHelper();
   if (apnsQuietSent) return;
   apnsQuietSent = true;
   event.preventDefault();

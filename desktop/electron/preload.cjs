@@ -242,6 +242,7 @@ contextBridge.exposeInMainWorld("z8l", {
   dictationStatus: () => ipcRenderer.invoke("z8l:dictation-status"),
   dictationStart: (engine) => ipcRenderer.invoke("z8l:dictation-start", engine),
   dictationStop: () => ipcRenderer.invoke("z8l:dictation-stop"),
+  dictationPrewarm: (engine) => ipcRenderer.invoke("z8l:dictation-prewarm", engine),
   dictationAudio: (pcm) => ipcRenderer.send("z8l:dictation-audio", pcm),
   onDictation: (callback) => {
     const handler = (_event, payload) => callback(payload);

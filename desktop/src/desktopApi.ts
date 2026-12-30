@@ -1007,6 +1007,7 @@ export type DesktopAPI = {
   dictationStatus?: () => Promise<DictationStatus>;
   dictationStart?: (engine?: "enhanced" | "apple") => Promise<DictationStart>;
   dictationStop?: () => Promise<void>;
+  dictationPrewarm?: (engine?: "enhanced" | "apple") => Promise<void>;
   dictationAudio?: (pcm: ArrayBuffer) => void;
   onDictation?: (callback: (event: DictationUiEvent) => void) => () => void;
   dictationModelStatus?: (engine?: "enhanced" | "apple") => Promise<DictationModelStatus>;

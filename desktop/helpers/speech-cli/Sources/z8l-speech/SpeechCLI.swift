@@ -1,4 +1,5 @@
 import AVFAudio
+import Darwin
 import Foundation
 import Speech
 #if canImport(FluidAudio)
@@ -117,46 +118,54 @@ struct SpeechCLI {
         let manager = AsrManager()
         try await manager.loadModels(models)
 
-        let collector = SampleCollector()
-        let reader = DispatchQueue(label: "z8l.speech.stdin")
-        reader.async {
-            readSampleFrames { samples in
-                collector.append(samples)
+        // Keep the loaded model warm. A zero-length frame ends one session;
+        // stdin EOF ends the helper. The next session starts without a reload.
+        let stdin = StdinReader()
+        while true {
+            let collector = SampleCollector()
+            let reader = DispatchQueue(label: "z8l.speech.stdin")
+            let closed = SessionFlag()
+            reader.async {
+                let ended = stdin.readSampleFrames { samples in
+                    collector.append(samples)
+                }
+                if ended == .closed { closed.set() }
+                collector.finish()
             }
-            collector.finish()
-        }
 
-        emit(["type": "ready"])
-        var lastCount = 0
-        var lastText = ""
-        while !collector.isFinished || collector.count > lastCount {
-            let snapshot = collector.snapshot()
-            if snapshot.samples.count >= 4_800 && (snapshot.samples.count - lastCount >= 8_000 || snapshot.finished) {
-                lastCount = snapshot.samples.count
-                do {
-                    var state = TdtDecoderState.make()
-                    let result = try await manager.transcribe(snapshot.samples, decoderState: &state)
-                    let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if text != lastText {
-                        lastText = text
-                        emit(["type": "result", "text": text, "final": snapshot.finished])
-                    } else if snapshot.finished {
-                        emit(["type": "result", "text": text, "final": true])
+            emit(["type": "ready"])
+            var lastCount = 0
+            var lastText = ""
+            while !collector.isFinished || collector.count > lastCount {
+                let snapshot = collector.snapshot()
+                if snapshot.samples.count >= 4_800 && (snapshot.samples.count - lastCount >= 8_000 || snapshot.finished) {
+                    lastCount = snapshot.samples.count
+                    do {
+                        var state = TdtDecoderState.make()
+                        let result = try await manager.transcribe(snapshot.samples, decoderState: &state)
+                        let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if text != lastText {
+                            lastText = text
+                            emit(["type": "result", "text": text, "final": snapshot.finished])
+                        } else if snapshot.finished {
+                            emit(["type": "result", "text": text, "final": true])
+                        }
+                    } catch {
+                        if snapshot.finished { throw error }
                     }
-                } catch {
-                    if snapshot.finished { throw error }
+                } else if snapshot.finished {
+                    if !lastText.isEmpty {
+                        emit(["type": "result", "text": lastText, "final": true])
+                    }
+                    break
+                } else {
+                    try await Task.sleep(nanoseconds: 200_000_000)
                 }
-            } else if snapshot.finished {
-                if !lastText.isEmpty {
-                    emit(["type": "result", "text": lastText, "final": true])
-                }
-                break
-            } else {
-                try await Task.sleep(nanoseconds: 200_000_000)
+                if snapshot.finished { break }
             }
-            if snapshot.finished { break }
+            emit(["type": "end"])
+            if closed.value { break }
         }
-        emit(["type": "end"])
     }
     #endif
 
@@ -208,8 +217,9 @@ struct SpeechCLI {
         }
 
         let reader = DispatchQueue(label: "z8l.speech.stdin")
+        let stdin = StdinReader()
         reader.async {
-            readFrames(format: inputFormat, target: target, converter: converter, continuation: continuation)
+            stdin.readFrames(format: inputFormat, target: target, converter: converter, continuation: continuation)
             continuation.finish()
         }
 
@@ -257,6 +267,23 @@ struct SpeechCLI {
     }
 }
 
+private final class SessionFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var closed = false
+
+    var value: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return closed
+    }
+
+    func set() {
+        lock.lock()
+        closed = true
+        lock.unlock()
+    }
+}
+
 private final class SampleCollector: @unchecked Sendable {
     private let lock = NSLock()
     private var samples: [Float] = []
@@ -301,83 +328,102 @@ private func formatsMatch(_ lhs: AVAudioFormat, _ rhs: AVAudioFormat) -> Bool {
     lhs.sampleRate == rhs.sampleRate && lhs.channelCount == rhs.channelCount && lhs.commonFormat == rhs.commonFormat
 }
 
-private func readSampleFrames(onFrame: ([Float]) -> Void) {
-    let handle = FileHandle.standardInput
-    var pending = Data()
-    while true {
-        let chunk = handle.readData(ofLength: 64 * 1024)
-        if chunk.isEmpty {
-            return
-        }
-        pending.append(chunk)
-        while pending.count >= 4 {
-            let start = pending.startIndex
-            let headerEnd = pending.index(start, offsetBy: 4)
-            let byteCount = Int(readUInt32LE(pending.subdata(in: start..<headerEnd)))
-            if byteCount == 0 {
-                return
-            }
-            if byteCount % MemoryLayout<Float>.size != 0 || byteCount > 256 * 1024 {
-                return
-            }
-            let frameBytes = 4 + byteCount
-            if pending.count < frameBytes {
-                break
-            }
-            let frameEnd = pending.index(start, offsetBy: frameBytes)
-            let payload = pending.subdata(in: headerEnd..<frameEnd)
-            pending.removeFirst(frameBytes)
-            let count = payload.count / MemoryLayout<Float>.size
-            var samples = [Float](repeating: 0, count: count)
-            payload.withUnsafeBytes { raw in
-                guard let base = raw.bindMemory(to: Float.self).baseAddress else { return }
-                samples.withUnsafeMutableBufferPointer { dest in
-                    dest.baseAddress?.update(from: base, count: count)
-                }
-            }
-            onFrame(samples)
-        }
-    }
+private enum SampleReadEnd {
+    case session
+    case closed
 }
 
-private func readFrames(
-    format: AVAudioFormat,
-    target: AVAudioFormat,
-    converter: AVAudioConverter?,
-    continuation: AsyncStream<AnalyzerInput>.Continuation
-) {
-    let handle = FileHandle.standardInput
-    var pending = Data()
-    while true {
-        let chunk = handle.readData(ofLength: 64 * 1024)
-        if chunk.isEmpty {
-            return
+/// Pipe reads must return as soon as any bytes arrive. FileHandle can wait
+/// for a full buffer or EOF, so a 4-byte end frame would sit unread until
+/// stdin closed. POSIX read() returns the bytes already in the pipe.
+private final class StdinReader {
+    private var pending = Data()
+
+    func readSampleFrames(onFrame: ([Float]) -> Void) -> SampleReadEnd {
+        while true {
+            switch consumeFrame() {
+            case .needMore:
+                guard let chunk = readAvailable(), !chunk.isEmpty else { return .closed }
+                pending.append(chunk)
+            case .frame(let payload):
+                onFrame(samples(from: payload))
+            case .session:
+                return .session
+            case .closed:
+                return .closed
+            }
         }
-        pending.append(chunk)
-        while pending.count >= 4 {
-            // Data.startIndex moves after removeFirst. Always slice from the
-            // current start, never from absolute 0 / 4.
-            let start = pending.startIndex
-            let headerEnd = pending.index(start, offsetBy: 4)
-            let byteCount = Int(readUInt32LE(pending.subdata(in: start..<headerEnd)))
-            if byteCount == 0 {
+    }
+
+    func readFrames(
+        format: AVAudioFormat,
+        target: AVAudioFormat,
+        converter: AVAudioConverter?,
+        continuation: AsyncStream<AnalyzerInput>.Continuation
+    ) {
+        while true {
+            switch consumeFrame() {
+            case .needMore:
+                guard let chunk = readAvailable(), !chunk.isEmpty else { return }
+                pending.append(chunk)
+            case .frame(let payload):
+                guard let buffer = pcmBuffer(payload, format: format) else { continue }
+                guard let input = converted(buffer, target: target, converter: converter) else { continue }
+                continuation.yield(AnalyzerInput(buffer: input))
+            case .session, .closed:
                 return
             }
-            // A length that is not whole Float32 samples means the pipe desynced.
-            if byteCount % MemoryLayout<Float>.size != 0 || byteCount > 256 * 1024 {
-                return
-            }
-            let frameBytes = 4 + byteCount
-            if pending.count < frameBytes {
-                break
-            }
-            let frameEnd = pending.index(start, offsetBy: frameBytes)
-            let payload = pending.subdata(in: headerEnd..<frameEnd)
-            pending.removeFirst(frameBytes)
-            guard let buffer = pcmBuffer(payload, format: format) else { continue }
-            guard let input = converted(buffer, target: target, converter: converter) else { continue }
-            continuation.yield(AnalyzerInput(buffer: input))
         }
+    }
+
+    private enum FrameResult {
+        case needMore
+        case frame(Data)
+        case session
+        case closed
+    }
+
+    private func consumeFrame() -> FrameResult {
+        guard pending.count >= 4 else { return .needMore }
+        let start = pending.startIndex
+        let headerEnd = pending.index(start, offsetBy: 4)
+        let byteCount = Int(readUInt32LE(pending.subdata(in: start..<headerEnd)))
+        if byteCount == 0 {
+            pending.removeFirst(4)
+            return .session
+        }
+        if byteCount % MemoryLayout<Float>.size != 0 || byteCount > 256 * 1024 {
+            return .closed
+        }
+        let frameBytes = 4 + byteCount
+        if pending.count < frameBytes { return .needMore }
+        let frameEnd = pending.index(start, offsetBy: frameBytes)
+        let payload = pending.subdata(in: headerEnd..<frameEnd)
+        pending.removeFirst(frameBytes)
+        return .frame(payload)
+    }
+
+    private func readAvailable() -> Data? {
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        let count = buffer.withUnsafeMutableBytes { raw -> Int in
+            guard let base = raw.baseAddress else { return -1 }
+            return Darwin.read(STDIN_FILENO, base, raw.count)
+        }
+        if count < 0 { return nil }
+        if count == 0 { return Data() }
+        return Data(buffer.prefix(count))
+    }
+
+    private func samples(from payload: Data) -> [Float] {
+        let count = payload.count / MemoryLayout<Float>.size
+        var samples = [Float](repeating: 0, count: count)
+        payload.withUnsafeBytes { raw in
+            guard let base = raw.bindMemory(to: Float.self).baseAddress else { return }
+            samples.withUnsafeMutableBufferPointer { dest in
+                dest.baseAddress?.update(from: base, count: count)
+            }
+        }
+        return samples
     }
 }
 

@@ -317,6 +317,7 @@ export function useComposerDictation(options: {
   toggle: () => void;
   retryDownload: () => void;
   stop: () => void;
+  prewarm: () => void;
 } {
   const prefs = useAppPrefs();
   const enabled = appleIntelligenceFeatureEnabled(prefs.appleIntelligence, "dictation");
@@ -479,6 +480,7 @@ export function useComposerDictation(options: {
       }
     };
     void api.dictationModelStatus(prefs.appleIntelligence.dictationEngine).then(apply);
+    void api.dictationPrewarm?.(prefs.appleIntelligence.dictationEngine);
     return api.onDictationModel?.(apply);
   }, [visible]);
 
@@ -745,5 +747,8 @@ export function useComposerDictation(options: {
     toggle,
     retryDownload,
     stop,
+    prewarm: () => {
+      void desktopAPI()?.dictationPrewarm?.(prefs.appleIntelligence.dictationEngine);
+    },
   };
 }

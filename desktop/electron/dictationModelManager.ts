@@ -36,6 +36,8 @@ export type DictationModelManagerOptions = {
 
 const DEFAULT_PROGRESS_MS = 200;
 const FETCH_HEADERS = { "user-agent": "z8l-desktop" };
+const VERIFIED_MARKER = ".verified";
+const DOWNLOAD_ATTEMPTS = 3;
 
 export class DictationModelManager {
   readonly cacheDir: string;
@@ -131,16 +133,15 @@ export class DictationModelManager {
     this.abort = new AbortController();
     const signal = this.abort.signal;
     this.error = null;
-    this.bytesDownloaded = 0;
     this.setState("downloading", null, true);
 
     const staging = `${this.cacheDir}.staging`;
-    fs.rmSync(staging, { recursive: true, force: true });
     fs.mkdirSync(staging, { recursive: true });
 
     try {
       const manifest = await this.loadManifest(signal);
       this.totalBytes = this.totalBytesFor(manifest);
+      this.bytesDownloaded = this.stagedBytes(manifest, staging);
       this.emit(true);
 
       if (manifest.archive) {
@@ -150,23 +151,27 @@ export class DictationModelManager {
       }
 
       this.setState("verifying", null, true);
-      if (!(await this.cacheIsReady(this.verifyFiles(manifest), staging))) {
+      if (!(await this.cacheIsReady(this.verifyFiles(manifest), staging, true))) {
         throw new Error("The downloaded dictation model failed verification.");
       }
 
       fs.mkdirSync(path.dirname(this.cacheDir), { recursive: true });
       fs.rmSync(this.cacheDir, { recursive: true, force: true });
       fs.renameSync(staging, this.cacheDir);
+      this.writeVerifiedMarker(this.verifyFiles(manifest), this.cacheDir);
       this.bytesDownloaded = this.totalBytes;
       this.lastFailureAt = 0;
       this.setState("ready", null, true);
       return this.snapshot();
     } catch (error) {
-      fs.rmSync(staging, { recursive: true, force: true });
-      this.cleanupParts(this.cacheDir);
       const cancelled = signal.aborted || (error instanceof Error && error.name === "AbortError");
       const message = cancelled ? "Download cancelled." : error instanceof Error ? error.message : "Download failed.";
-      if (!cancelled) this.lastFailureAt = this.now();
+      if (!cancelled) {
+        const verification = /SHA-256|verification|wrong size/i.test(message);
+        if (verification) fs.rmSync(staging, { recursive: true, force: true });
+        this.cleanupParts(this.cacheDir);
+        this.lastFailureAt = this.now();
+      }
       this.setState(cancelled ? "idle" : "error", cancelled ? null : message, true);
       if (cancelled) return this.snapshot();
       throw error instanceof Error ? error : new Error(message);
@@ -202,6 +207,7 @@ export class DictationModelManager {
 
   private async downloadArchive(archive: DictationModelArchive, staging: string, signal: AbortSignal): Promise<void> {
     const archivePath = path.join(staging, path.basename(archive.path));
+    this.clearExtractedStaging(staging, path.basename(archive.path));
     await this.downloadOne(
       { path: archive.path, sha256: archive.sha256, bytes: archive.bytes },
       archivePath,
@@ -213,39 +219,36 @@ export class DictationModelManager {
     fs.rmSync(archivePath, { force: true });
   }
 
+  private clearExtractedStaging(staging: string, archiveName: string): void {
+    if (!fs.existsSync(staging)) return;
+    for (const entry of fs.readdirSync(staging)) {
+      if (entry === archiveName || entry === `${archiveName}.part`) continue;
+      fs.rmSync(path.join(staging, entry), { recursive: true, force: true });
+    }
+  }
+
   private async downloadOne(file: DictationModelFile, target: string, signal: AbortSignal): Promise<void> {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     const part = `${target}.part`;
-    fs.rmSync(part, { force: true });
-    const response = await this.fetchImpl(parakeetModelFileUrl(this.baseUrl, file.path), {
-      signal,
-      redirect: "follow",
-      headers: FETCH_HEADERS,
-    });
-    if (!response.ok || !response.body) {
-      throw new Error(`Dictation model download failed: ${response.status} for ${file.path}`);
-    }
-    const hash = createHash("sha256");
-    const out = fs.createWriteStream(part);
-    let bytes = 0;
-    try {
-      const reader = response.body.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        hash.update(value);
-        bytes += value.byteLength;
-        this.bytesDownloaded += value.byteLength;
-        this.emit();
-        if (!out.write(value)) await new Promise<void>((resolve) => out.once("drain", () => resolve()));
+    let lastError: Error | null = null;
+    for (let attempt = 0; attempt < DOWNLOAD_ATTEMPTS; attempt++) {
+      if (signal.aborted) throw abortError();
+      try {
+        await this.fetchOne(file, part, signal);
+        lastError = null;
+        break;
+      } catch (error) {
+        if (signal.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
+        lastError = error instanceof Error ? error : new Error("Download failed.");
+        if (/SHA-256|wrong size|failed: 4\d\d/.test(lastError.message)) {
+          fs.rmSync(part, { force: true });
+          throw lastError;
+        }
       }
-      await new Promise<void>((resolve, reject) => out.end((error?: Error | null) => (error ? reject(error) : resolve())));
-    } catch (error) {
-      out.destroy();
-      fs.rmSync(part, { force: true });
-      throw error;
     }
-    const sha = hash.digest("hex");
+    if (lastError) throw lastError;
+    const bytes = fs.existsSync(part) ? fs.statSync(part).size : 0;
+    const sha = await fileSha256(part);
     if (file.sha256 && sha !== file.sha256) {
       fs.rmSync(part, { force: true });
       throw new Error(`Dictation model file ${file.path} failed its SHA-256 check.`);
@@ -257,19 +260,101 @@ export class DictationModelManager {
     fs.renameSync(part, target);
   }
 
+  private async fetchOne(file: DictationModelFile, part: string, signal: AbortSignal): Promise<void> {
+    const offset = fs.existsSync(part) ? fs.statSync(part).size : 0;
+    if (file.bytes !== undefined && offset === file.bytes) return;
+    if (file.bytes !== undefined && offset > file.bytes) fs.rmSync(part, { force: true });
+    const start = fs.existsSync(part) ? fs.statSync(part).size : 0;
+    const headers: Record<string, string> = { ...FETCH_HEADERS };
+    if (start > 0) headers.Range = `bytes=${start}-`;
+    const response = await this.fetchImpl(parakeetModelFileUrl(this.baseUrl, file.path), {
+      signal,
+      redirect: "follow",
+      headers,
+    });
+    const resumed = start > 0 && response.status === 206;
+    if (!response.ok || !response.body || (start > 0 && !resumed && response.status !== 200)) {
+      throw new Error(`Dictation model download failed: ${response.status} for ${file.path}`);
+    }
+    if (!resumed && start > 0) {
+      this.bytesDownloaded = Math.max(0, this.bytesDownloaded - start);
+    }
+    const fd = fs.openSync(part, resumed ? "a" : "w");
+    try {
+      const reader = response.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        fs.writeSync(fd, value);
+        this.bytesDownloaded += value.byteLength;
+        this.emit();
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+
   private verifyFiles(manifest: DictationModelManifest): DictationModelFile[] {
     return manifest.files.length > 0 ? manifest.files : PARAKEET_TDT_V3_FILES;
   }
 
-  private async cacheIsReady(files: DictationModelFile[], root = this.cacheDir): Promise<boolean> {
+  private async cacheIsReady(files: DictationModelFile[], root = this.cacheDir, forceHash = false): Promise<boolean> {
+    if (files.length === 0) return false;
     for (const file of files) {
-      const target = path.join(root, file.path);
-      if (!fs.existsSync(target)) return false;
+      if (!fs.existsSync(path.join(root, file.path))) return false;
+    }
+    if (!forceHash && this.verifiedMarkerMatches(files, root)) return true;
+    for (const file of files) {
       if (!file.sha256) continue;
-      const sha = await fileSha256(target);
+      const sha = await fileSha256(path.join(root, file.path));
       if (sha !== file.sha256) return false;
     }
-    return files.length > 0;
+    this.writeVerifiedMarker(files, root);
+    return true;
+  }
+
+  private verifiedMarkerMatches(files: DictationModelFile[], root: string): boolean {
+    try {
+      const raw = JSON.parse(fs.readFileSync(path.join(root, VERIFIED_MARKER), "utf8")) as {
+        files?: Record<string, string>;
+      };
+      if (!raw.files) return false;
+      for (const file of files) {
+        const identity = fileIdentity(path.join(root, file.path));
+        if (!identity || raw.files[file.path] !== identity) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private writeVerifiedMarker(files: DictationModelFile[], root: string): void {
+    const recorded: Record<string, string> = {};
+    for (const file of files) {
+      const identity = fileIdentity(path.join(root, file.path));
+      if (!identity) return;
+      recorded[file.path] = identity;
+    }
+    fs.writeFileSync(path.join(root, VERIFIED_MARKER), JSON.stringify({ files: recorded }));
+  }
+
+  private stagedBytes(manifest: DictationModelManifest, staging: string): number {
+    if (manifest.archive) {
+      const archivePath = path.join(staging, path.basename(manifest.archive.path));
+      const part = `${archivePath}.part`;
+      if (fs.existsSync(archivePath)) return fs.statSync(archivePath).size;
+      if (fs.existsSync(part)) return fs.statSync(part).size;
+      return 0;
+    }
+    let total = 0;
+    for (const file of manifest.files) {
+      const target = path.join(staging, file.path);
+      const part = `${target}.part`;
+      if (fs.existsSync(target)) total += fs.statSync(target).size;
+      else if (fs.existsSync(part)) total += fs.statSync(part).size;
+    }
+    return total;
   }
 
   private totalBytesFor(manifest: DictationModelManifest): number {
@@ -308,6 +393,21 @@ async function fileSha256(file: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+function fileIdentity(file: string): string | null {
+  try {
+    const stat = fs.statSync(file);
+    return `${stat.size}:${stat.mtimeMs}:${stat.ino}`;
+  } catch {
+    return null;
+  }
+}
+
+function abortError(): Error {
+  const error = new Error("Download cancelled.");
+  error.name = "AbortError";
+  return error;
 }
 
 function guessArchiveFormat(name: string): "zip" | "tar" | "tar.gz" {

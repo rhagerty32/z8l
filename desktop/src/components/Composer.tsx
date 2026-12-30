@@ -15,7 +15,7 @@ import {
   Paperclip,
   Plus,
   Quote,
-  Send,
+  ArrowUp,
   Tag,
   User,
   Users,
@@ -3460,13 +3460,14 @@ function ComposerView({
                   </div>
                 </>
               </div>
-              {reviewKey && accountId ? (
+              {reviewKey ? (
                 <div className="composer-review-actions">
                   {draftPhase !== "idle" ? (
                     <span className={`composer-draft-save is-${draftPhase}`} role="status">
                       {draftPhase === "saving" ? "Saving" : draftPhase === "saved" ? "Saved" : "Couldn’t save"}
                     </span>
                   ) : null}
+                  {accountId ? (
                   <ReviewMenu
                     accountId={accountId}
                     reviewKey={reviewKey}
@@ -3478,7 +3479,19 @@ function ComposerView({
                     ])}
                     people={people}
                   />
-                  <div className="composer-send-split">
+                  ) : null}
+                  {onScheduleLater ? (
+                    <SendLaterMenu
+                      disabled={!sendReady}
+                      unavailable={scheduleHelp}
+                      onSchedule={(sendAt) => {
+                        commitPendingRecipients();
+                        flushPendingEmit();
+                        collapseExpanded();
+                        onScheduleLater(sendAt);
+                      }}
+                    />
+                  ) : null}
                     <button
                       type="button"
                       className={queueing || scheduling ? "composer-send is-queueing" : "composer-send"}
@@ -3493,22 +3506,10 @@ function ComposerView({
                       {queueSpin ? (
                         <span className="composer-send-spin" aria-hidden />
                       ) : (
-                        <Send size={15} strokeWidth={1.75} aria-hidden />
+                        <ArrowUp size={16} strokeWidth={2.25} aria-hidden />
                       )}
                     </button>
-                    {onScheduleLater ? (
-                      <SendLaterMenu
-                        disabled={!sendReady}
-                        unavailable={scheduleHelp}
-                        onSchedule={(sendAt) => {
-                          commitPendingRecipients();
-                          flushPendingEmit();
-                          collapseExpanded();
-                          onScheduleLater(sendAt);
-                        }}
-                      />
-                    ) : null}
-                  </div>
+
                 </div>
               ) : null}
             </div>

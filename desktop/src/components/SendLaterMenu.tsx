@@ -1,4 +1,4 @@
-import { ChevronDown } from "lucide-react";
+import { Calendar } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { COMPOSER_COMMAND_EVENT, composerIsActive, type ComposerCommand } from "../composerCommands";
@@ -169,7 +169,7 @@ export function SendLaterMenu({
     <div className="send-later" ref={rootRef}>
       <button
         ref={triggerRef}
-        className={open ? "composer-send-chevron is-active" : "composer-send-chevron"}
+        className={open ? "composer-schedule-btn is-active" : "composer-schedule-btn"}
         type="button"
         data-composer-tool=""
         disabled={disabled && !returnHold}
@@ -180,7 +180,7 @@ export function SendLaterMenu({
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => setOpen((on) => !on)}
       >
-        <ChevronDown size={14} strokeWidth={2} aria-hidden />
+        <Calendar size={15} strokeWidth={1.75} aria-hidden />
       </button>
       {open
         ? createPortal(

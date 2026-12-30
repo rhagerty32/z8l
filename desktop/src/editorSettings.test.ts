@@ -178,3 +178,21 @@ test("email HTML preserves 2-3 blank-line gaps and single newlines", () => {
     "rendered gaps match the plain part",
   );
 });
+
+test("send enable predicate: recipient plus real content", async () => {
+  const { editorCanSend } = await import("./editorSettings.ts");
+  const { composerHasToRecipient, composerSendBlockReason } = await import("./sendFixes.ts");
+  const ready = (to: string[], html: string, attachments = 0) =>
+    composerSendBlockReason({
+      hasTo: composerHasToRecipient({ to, cc: [], bcc: [] }),
+      hasBody: editorCanSend(html, attachments),
+      oversized: false,
+    }) === null;
+  assert.equal(ready(["ada@example.com"], "<div>hello</div>"), true);
+  assert.equal(ready([], "<div>hello</div>"), false, "recipient removed disables");
+  assert.equal(ready(["ada@example.com"], ""), false, "body cleared disables");
+  assert.equal(ready(["ada@example.com"], "<div>   </div><div><br></div>"), false, "whitespace-only is empty");
+  assert.equal(ready(["ada@example.com"], "", 1), true, "attachment-only enables");
+  assert.equal(ready([], "", 1), false, "attachment without recipient stays disabled");
+  assert.equal(ready(["ada@example.com"], "<blockquote>quoted</blockquote>"), true, "quoted content counts, as before");
+});

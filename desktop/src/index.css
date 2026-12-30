@@ -16914,7 +16914,7 @@ a.person-popover-row:hover span {
 .composer-size-trigger:focus-visible,
 .composer-color-menu .composer-tool:focus-visible,
 .composer-color-menu .composer-tool.is-active:focus-visible,
-.composer-send-chevron:focus-visible {
+.composer-schedule-btn:focus-visible {
   outline: none;
   border: 0;
   color: var(--text);
@@ -16926,8 +16926,8 @@ a.person-popover-row:hover span {
 .composer-size-trigger.composer-format-return:focus-visible,
 .composer-color-menu .composer-tool.composer-format-return:focus,
 .composer-color-menu .composer-tool.composer-format-return:focus-visible,
-.composer-send-chevron.composer-format-return:focus,
-.composer-send-chevron.composer-format-return:focus-visible {
+.composer-schedule-btn.composer-format-return:focus,
+.composer-schedule-btn.composer-format-return:focus-visible {
   outline: none;
   color: var(--text);
   border-color: transparent;
@@ -29075,34 +29075,32 @@ a.linear-success-id:hover {
   background: color-mix(in srgb, var(--accent) 86%, var(--text));
 }
 
-.composer-send-split {
-  display: inline-flex;
-  align-items: stretch;
-  height: 26px;
-  border-radius: 8px 10px 10px 8px;
-  background: color-mix(in srgb, var(--text) 10%, transparent);
-}
-
-.composer-send-split .composer-send {
-  width: 28px;
+/* T3-style send: accent-filled rounded button, up arrow. Fill/ink come from
+   actionPalette(), which guarantees label contrast and swaps to a strong
+   neutral fill on monochrome themes. */
+.composer-send {
+  width: 30px;
   height: 26px;
   padding: 0;
   justify-content: center;
-  border-radius: 8px 0 0 8px;
-  background: transparent;
-  color: var(--text);
+  border-radius: 9px;
+  background: var(--action);
+  color: var(--action-ink);
+  flex: none;
 }
 
-.composer-send-split:not(:has(.send-later)) .composer-send {
-  border-radius: 8px 10px 10px 8px;
+.composer-send:hover:not(:disabled):not(:focus-visible) {
+  background: var(--action-hover);
 }
 
-.composer-send-split .composer-send:hover:not(:disabled):not(:focus-visible) {
-  background: color-mix(in srgb, var(--text) 8%, transparent);
+.composer-send:active:not(:disabled) {
+  background: var(--action-press);
 }
 
-.composer-send-split .composer-send:disabled {
-  opacity: 0.4;
+/* Disabled unless actually able to send (recipient + content): muted neutral,
+   no accent, so the active state is unmistakable. */
+.composer-send:disabled {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
   color: var(--text-3);
   cursor: default;
 }
@@ -29116,15 +29114,15 @@ a.linear-success-id:hover {
 }
 
 .composer-send.is-queueing:disabled {
-  opacity: 1;
-  color: var(--text);
+  background: var(--action);
+  color: var(--action-ink);
 }
 
 .composer-send-spin {
   width: 12px;
   height: 12px;
-  border: 1.5px solid color-mix(in srgb, var(--text) 22%, transparent);
-  border-top-color: var(--text);
+  border: 1.5px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
   border-radius: 50%;
   animation: composer-send-spin 0.7s linear infinite;
 }
@@ -29212,29 +29210,28 @@ a.linear-success-id:hover {
   to { opacity: 1; transform: none; }
 }
 
-.composer-send-chevron {
+/* Schedule-send: small calendar icon beside the review icon, like X. */
+.composer-schedule-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  padding: 0 1px 0 0;
+  width: 26px;
+  height: 26px;
+  padding: 0;
   border: 0;
-  border-radius: 0 10px 10px 0;
+  border-radius: 6px;
   background: transparent;
   color: var(--text-2);
+  flex: none;
 }
 
-.composer-send-chevron:hover:not(:disabled):not(:focus-visible),
-.composer-send-chevron.is-active:not(:focus-visible) {
+.composer-schedule-btn:hover:not(:disabled):not(:focus-visible),
+.composer-schedule-btn.is-active:not(:focus-visible) {
   background: color-mix(in srgb, var(--text) 8%, transparent);
   color: var(--text);
 }
 
-.composer-send-chevron.is-active svg {
-  transform: rotate(180deg);
-}
-
-.composer-send-chevron:disabled {
+.composer-schedule-btn:disabled {
   opacity: 0.4;
   color: var(--text-3);
   cursor: default;
@@ -29267,7 +29264,7 @@ a.linear-success-id:hover {
 
 .composer-send:focus-visible,
 .composer-review-toggle:focus-visible,
-.composer-send-chevron:focus-visible {
+.composer-schedule-btn:focus-visible {
   outline: none;
   color: var(--text);
   box-shadow: var(--focus-ring);

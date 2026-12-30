@@ -36,7 +36,7 @@ const SCAN_K_POSTFILTER = 400;
  */
 export class QueryEngine {
   readonly matrix: VectorMatrix;
-  /** Only vectors embedded by this model enter the matrix; a model switch re-embeds the rest. */
+  /** Only the active model's vectors enter the matrix; other models' rows stay on disk for a switch back. Partial coverage is fine: the scan covers what exists and FTS covers the rest. */
   readonly modelId: string;
   embedder: QueryEmbedder | null = null;
   /**
@@ -65,11 +65,11 @@ export class QueryEngine {
     return (this.embedder !== null || this.embedderProvider !== null) && this.matrix.size > 0;
   }
 
-  /** Load every stored vector (startup or after a model change). */
+  /** Load every stored vector for the active model (startup or after a model change). */
   loadAllVectors(): number {
     this.matrix.clear();
     const rows = this.db
-      .prepare("SELECT id, vector FROM chunks WHERE vector IS NOT NULL AND model_id = ?")
+      .prepare("SELECT chunk_id AS id, vector FROM chunk_vectors WHERE model_id = ?")
       .iterate(this.modelId) as Iterable<{
         id: number;
         vector: Uint8Array;
@@ -83,10 +83,10 @@ export class QueryEngine {
   loadVectors(ids: number[]): void {
     if (ids.length === 0) return;
     const stmt = this.db.prepare(
-      "SELECT id, vector FROM chunks WHERE id IN (SELECT value FROM json_each(?)) AND vector IS NOT NULL AND model_id = ?",
+      "SELECT chunk_id AS id, vector FROM chunk_vectors WHERE model_id = ? AND chunk_id IN (SELECT value FROM json_each(?))",
     );
     for (let i = 0; i < ids.length; i += 500) {
-      const rows = stmt.all(JSON.stringify(ids.slice(i, i + 500)), this.modelId) as { id: number; vector: Uint8Array }[];
+      const rows = stmt.all(this.modelId, JSON.stringify(ids.slice(i, i + 500))) as { id: number; vector: Uint8Array }[];
       for (const row of rows) this.matrix.upsert(Number(row.id), new Int8Array(int8FromBlob(row.vector)));
     }
     this.generation++;

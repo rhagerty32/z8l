@@ -32,7 +32,14 @@ export type AttachmentStatus = "ok" | "empty" | "too_large" | "password" | "corr
 export class IndexStore {
   readonly db: DatabaseSync;
   readonly accountId: string;
-  /** Vectors are stamped with this id; any other model's vectors are dropped and re-embedded. */
+  /**
+   * The active embedding model. New vectors are written under this id only;
+   * vectors stored under other models are kept untouched, so switching back
+   * is instant when that model's coverage is already complete. The inactive
+   * model is never backfilled eagerly (that would double embedding CPU for a
+   * model the user may never re-enable) — when it becomes active again, the
+   * embed loop fills only its missing chunks, newest first.
+   */
   readonly modelId: string;
 
   constructor(db: DatabaseSync, accountId: string, modelId: string = MODEL_ID) {
@@ -214,16 +221,21 @@ export class IndexStore {
     const result = emptyResult();
     const insert = this.db.prepare(
       `INSERT INTO chunks (id, doc_id, ordinal, thread_id, message_id, account_id, source_type, attachment_hash, subject,
-         participants, filename, clean_text, embed_header, sent_at, vector, model_id, text_sha)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         participants, filename, clean_text, embed_header, sent_at, text_sha)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const insertVector = this.db.prepare(
+      "INSERT OR IGNORE INTO chunk_vectors (model_id, chunk_id, vector) VALUES (?, ?, ?)",
     );
     const twin = this.db.prepare(
-      "SELECT vector, model_id FROM chunks WHERE text_sha = ? AND vector IS NOT NULL AND model_id = ? LIMIT 1",
+      `SELECT v.vector AS vector FROM chunks c
+       JOIN chunk_vectors v ON v.chunk_id = c.id AND v.model_id = ?
+       WHERE c.text_sha = ? LIMIT 1`,
     );
     input.chunks.forEach((chunk, ordinal) => {
       const textSha = sha256(`${chunk.header}\n${chunk.text}`);
       // Near-duplicates from automated senders (newsletters, alerts) reuse the vector instead of re-embedding.
-      const copy = input.automated ? (twin.get(textSha, this.modelId) as { vector: Uint8Array; model_id: string } | undefined) : undefined;
+      const copy = input.automated ? (twin.get(this.modelId, textSha) as { vector: Uint8Array } | undefined) : undefined;
       const info = insert.run(
         this.recencyId(input.sentAt),
         docId,
@@ -239,13 +251,13 @@ export class IndexStore {
         chunk.text,
         chunk.header,
         input.sentAt,
-        copy?.vector ?? null,
-        copy?.model_id ?? null,
         textSha,
       );
       const id = Number(info.lastInsertRowid);
-      if (copy) result.vectorChunkIds.push(id);
-      else result.addedChunkIds.push(id);
+      if (copy) {
+        insertVector.run(this.modelId, id, copy.vector);
+        result.vectorChunkIds.push(id);
+      } else result.addedChunkIds.push(id);
     });
     return result;
   }
@@ -413,12 +425,16 @@ export class IndexStore {
       if (!made) return null;
       const result = emptyResult();
       const source = this.db
-        .prepare("SELECT ordinal, clean_text, vector, model_id, text_sha FROM chunks WHERE doc_id = ? ORDER BY ordinal")
-        .all(status.canonicalDocId) as { ordinal: number; clean_text: string; vector: Uint8Array | null; model_id: string | null; text_sha: string }[];
+        .prepare("SELECT id, ordinal, clean_text, text_sha FROM chunks WHERE doc_id = ? ORDER BY ordinal")
+        .all(status.canonicalDocId) as { id: number; ordinal: number; clean_text: string; text_sha: string }[];
+      const sourceVectors = this.db.prepare("SELECT model_id, vector FROM chunk_vectors WHERE chunk_id = ?");
       const insert = this.db.prepare(
         `INSERT INTO chunks (id, doc_id, ordinal, thread_id, message_id, account_id, source_type, attachment_hash, subject,
-           participants, filename, clean_text, embed_header, sent_at, vector, model_id, text_sha)
-         VALUES (?, ?, ?, ?, ?, ?, 'attachment', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           participants, filename, clean_text, embed_header, sent_at, text_sha)
+         VALUES (?, ?, ?, ?, ?, ?, 'attachment', ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      const insertVector = this.db.prepare(
+        "INSERT OR IGNORE INTO chunk_vectors (model_id, chunk_id, vector) VALUES (?, ?, ?)",
       );
       for (const chunk of source) {
         const info = insert.run(
@@ -435,12 +451,20 @@ export class IndexStore {
           chunk.clean_text,
           attachmentHeader(filename, made.parent.subject, made.parent.sent_at),
           made.parent.sent_at,
-          chunk.vector,
-          chunk.model_id,
           chunk.text_sha,
         );
         const id = Number(info.lastInsertRowid);
-        if (chunk.vector) result.vectorChunkIds.push(id);
+        // Identical file content: copy every model's vector from the canonical
+        // chunk (free, no embedding), preserving coverage for both models.
+        // Only the active model's vector counts as ready; without it the chunk
+        // still joins the missing-only embed queue.
+        let activeReady = false;
+        const vectors = sourceVectors.all(chunk.id) as { model_id: string; vector: Uint8Array }[];
+        for (const row of vectors) {
+          insertVector.run(row.model_id, id, row.vector);
+          if (row.model_id === this.modelId) activeReady = true;
+        }
+        if (activeReady) result.vectorChunkIds.push(id);
         else result.addedChunkIds.push(id);
       }
       return result;
@@ -498,36 +522,60 @@ export class IndexStore {
 
   // ---- embeddings ----
 
+  /**
+   * Chunks missing the active model's vector, newest first. This is the whole
+   * backfill policy: after a model switch it returns only the chunks that
+   * model has never embedded (none, if it ran before), and FTS search works
+   * throughout while the embed loop drains it.
+   */
   unembedded(limit: number): { id: number; text: string }[] {
     const rows = this.db
-      .prepare("SELECT id, embed_header, clean_text FROM chunks WHERE vector IS NULL ORDER BY sent_at DESC LIMIT ?")
-      .all(limit) as { id: number; embed_header: string; clean_text: string }[];
+      .prepare(
+        `SELECT c.id, c.embed_header, c.clean_text FROM chunks c
+         LEFT JOIN chunk_vectors v ON v.chunk_id = c.id AND v.model_id = ?
+         WHERE v.chunk_id IS NULL
+         ORDER BY c.sent_at DESC, c.id DESC LIMIT ?`,
+      )
+      .all(this.modelId, limit) as { id: number; embed_header: string; clean_text: string }[];
     return rows.map((row) => ({ id: Number(row.id), text: row.embed_header ? `${row.embed_header}\n${row.clean_text}` : row.clean_text }));
   }
 
   setVectors(items: { id: number; vector: Int8Array }[]): number[] {
     return this.tx(() => {
-      const update = this.db.prepare("UPDATE chunks SET vector = ?, model_id = ? WHERE id = ? AND vector IS NULL");
+      // INSERT..SELECT so a chunk deleted while its batch was embedding is
+      // skipped instead of tripping the foreign key, and OR IGNORE so an
+      // existing vector for this model is never overwritten.
+      const insert = this.db.prepare(
+        `INSERT OR IGNORE INTO chunk_vectors (model_id, chunk_id, vector)
+         SELECT ?, id, ? FROM chunks WHERE id = ?`,
+      );
       const done: number[] = [];
       for (const item of items) {
-        const info = update.run(blobFromInt8(item.vector), this.modelId, item.id);
+        const info = insert.run(this.modelId, blobFromInt8(item.vector), item.id);
         if (Number(info.changes) > 0) done.push(item.id);
       }
       return done;
     });
   }
 
-  /** A model change: forget vectors from any other model so the indexer re-embeds them. */
-  dropForeignVectors(): number {
-    const info = this.db.prepare("UPDATE chunks SET vector = NULL, model_id = NULL WHERE vector IS NOT NULL AND model_id <> ?").run(this.modelId);
-    return Number(info.changes);
+  /** Stored vector rows per model id, for coverage checks and diagnostics. */
+  vectorCountsByModel(): Record<string, number> {
+    const rows = this.db
+      .prepare("SELECT model_id, COUNT(*) AS n FROM chunk_vectors GROUP BY model_id")
+      .all() as { model_id: string; n: number }[];
+    return Object.fromEntries(rows.map((row) => [row.model_id, Number(row.n)]));
   }
 
   counts(): { threadsIndexed: number; chunksTotal: number; chunksEmbedded: number } {
     const threads = this.db.prepare("SELECT COUNT(DISTINCT gmail_thread_id) AS n FROM indexed_messages").get() as { n: number };
     const total = this.db.prepare("SELECT COUNT(*) AS n FROM chunks").get() as { n: number };
-    const pending = this.db.prepare("SELECT COUNT(*) AS n FROM chunks WHERE vector IS NULL").get() as { n: number };
-    return { threadsIndexed: Number(threads.n), chunksTotal: Number(total.n), chunksEmbedded: Number(total.n) - Number(pending.n) };
+    // Embedded means "has the active model's vector": after a switch to a
+    // model with partial coverage the progress honestly shows what is left,
+    // even though the other model's vectors are still on disk.
+    const embedded = this.db
+      .prepare("SELECT COUNT(*) AS n FROM chunk_vectors WHERE model_id = ?")
+      .get(this.modelId) as { n: number };
+    return { threadsIndexed: Number(threads.n), chunksTotal: Number(total.n), chunksEmbedded: Number(embedded.n) };
   }
 
   state(key: string): string | null {

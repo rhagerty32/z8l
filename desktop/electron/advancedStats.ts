@@ -550,14 +550,24 @@ export function computeAdvancedStats(input: {
   };
   if (searchDb) {
     const chunks = tableExists(searchDb, "chunks") ? scalar(searchDb, "SELECT COUNT(*) FROM chunks") : 0;
-    const vectors = tableExists(searchDb, "chunks")
-      ? scalar(searchDb, "SELECT COUNT(*) FROM chunks WHERE vector IS NOT NULL")
-      : 0;
+    // chunk_vectors holds one row per (model, chunk), so total rows can exceed
+    // the chunk count when both models have run; embedded % counts distinct
+    // chunks with at least one vector. A pre-v3 index not yet migrated by the
+    // indexer still carries the legacy chunks.vector column.
+    const hasChunkVectors = tableExists(searchDb, "chunk_vectors");
+    const vectors = hasChunkVectors
+      ? scalar(searchDb, "SELECT COUNT(*) FROM chunk_vectors")
+      : tableExists(searchDb, "chunks")
+        ? scalar(searchDb, "SELECT COUNT(*) FROM chunks WHERE vector IS NOT NULL")
+        : 0;
+    const embeddedChunks = hasChunkVectors
+      ? scalar(searchDb, "SELECT COUNT(DISTINCT chunk_id) FROM chunk_vectors")
+      : vectors;
     searchIndex = {
       docs: tableExists(searchDb, "docs") ? scalar(searchDb, "SELECT COUNT(*) FROM docs") : 0,
       chunks,
       vectors,
-      embeddedPct: pct(vectors, chunks),
+      embeddedPct: pct(embeddedChunks, chunks),
       indexedMessages: tableExists(searchDb, "indexed_messages")
         ? scalar(searchDb, "SELECT COUNT(*) FROM indexed_messages")
         : 0,

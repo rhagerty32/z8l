@@ -14,7 +14,7 @@ export type ModelFile = { path: string; sha256: string; bytes?: number };
 export type ModelSpec = {
   /** Directory name under <userData>/models. */
   name: string;
-  /** Stored in chunks.model_id; a mismatch invalidates the vector (see IndexStore.dropForeignVectors). */
+  /** Stored in chunk_vectors.model_id; each model's vectors coexist, keyed by this id. */
   id: string;
   dims: number;
   maxTokens: number;

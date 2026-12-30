@@ -195,6 +195,23 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "labs", label: "Larger search model", keywords: "labs experimental larger search model semantic bge download reindex" },
 ];
 
+/** Labs subpages. Each experiment gets its own page inside Settings › Labs. */
+export type LabsPage = "ai" | "search" | "keys";
+
+/** The Labs page a settings target lives on, so search drills straight into it. */
+export function labsPageForTarget(id: string | null | undefined): LabsPage | null {
+  switch (id) {
+    case "on-device-ai":
+      return "ai";
+    case "larger-search-model":
+      return "search";
+    case "sync-plugin-keys":
+      return "keys";
+    default:
+      return null;
+  }
+}
+
 export function settingsFindId(label: string): string {
   return label
     .toLowerCase()

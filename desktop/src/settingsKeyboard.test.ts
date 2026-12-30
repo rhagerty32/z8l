@@ -10,6 +10,7 @@ import {
   settingsNavRowHighlight,
   settingsQueryMatches,
   getSettingsTarget,
+  labsPageForTarget,
 } from "./settingsKeyboard.ts";
 
 test("escape backs out of a section, then a filter, then closes", () => {
@@ -61,6 +62,12 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsFindsMatching("recovery")[0]?.label, "Sync plugin keys");
   assert.equal(settingsFindsMatching("recovery")[0]?.section, "labs");
   assert.equal(settingsFindsMatching("forwarding")[0]?.section, "filters");
+  // Labs search targets drill into their own page inside Labs.
+  assert.equal(labsPageForTarget("on-device-ai"), "ai");
+  assert.equal(labsPageForTarget("larger-search-model"), "search");
+  assert.equal(labsPageForTarget("sync-plugin-keys"), "keys");
+  assert.equal(labsPageForTarget("notifications"), null);
+  assert.equal(labsPageForTarget(null), null);
   assert.equal(settingsFindsMatching("auto-forward")[0]?.section, "filters");
 });
 

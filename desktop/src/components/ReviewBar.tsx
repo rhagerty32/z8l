@@ -31,12 +31,15 @@ export function ReviewMenu({
   recipientEmails,
   people,
   reviewOn,
+  disabled = false,
 }: {
   accountId: string;
   reviewKey: string;
   recipientEmails: string[];
   people: Person[];
   reviewOn: boolean;
+  /** Same predicate as Send / Schedule send: recipient + real content. */
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -45,6 +48,12 @@ export function ReviewMenu({
   const didFocus = useRef(false);
   const wasOn = useRef(reviewOn);
   const [pos, setPos] = useState({ left: 0, top: 0, placed: false });
+
+  // Becoming un-sendable (recipient/body removed) closes the popover too:
+  // all three actions disable together.
+  useEffect(() => {
+    if (disabled) setOpen(false);
+  }, [disabled]);
 
   useEffect(() => {
     if (!wasOn.current && reviewOn) setOpen(true);
@@ -160,6 +169,7 @@ export function ReviewMenu({
         aria-expanded={open}
         aria-label="Review Window"
         title="Review Window"
+        disabled={disabled}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => {
           if (open) {

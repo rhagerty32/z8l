@@ -633,6 +633,9 @@ function ComposerView({
   const lineScroll = useRef<number | null>(null);
   const lineScrollFrame = useRef(0);
   const [formatState, setFormatState] = useState<FormatState>(defaultFormatState);
+  // iOS-style Aa toggle: formatting fades in only when asked for (default off,
+  // like the iOS composer). Keyboard format shortcuts work either way.
+  const [formatOn, setFormatOn] = useState(false);
   const [slashQueryText, setSlashQueryText] = useState<string | null>(null);
   const [slashHighlight, setSlashHighlight] = useState(0);
   const [mentionQueryText, setMentionQueryText] = useState<string | null>(null);
@@ -1788,6 +1791,9 @@ function ComposerView({
   };
 
   const runModifiedSendRef = useRef<() => void>(() => {});
+  // Send / Schedule send / Review share one predicate (recipient + content);
+  // the ref lets the shortcut handlers above the predicate read it.
+  const sendReadyRef = useRef(false);
   const reviewData = useReviewWindow();
   const reviewDraft =
     reviewKey && accountId ? (reviewData.composer[reviewKey] ?? composerReview(reviewKey, accountId)) : null;
@@ -1807,7 +1813,7 @@ function ComposerView({
       if (eventMatchesShortcut(event, "toggleReview")) {
         event.preventDefault();
         event.stopPropagation();
-        toggleComposerReview(reviewKey, accountId);
+        if (sendReadyRef.current) toggleComposerReview(reviewKey, accountId);
         return;
       }
       if (eventMatchesShortcut(event, "sendWithReview")) {
@@ -1832,6 +1838,7 @@ function ComposerView({
     oversized,
   });
   const sendReady = !sendBlock && !scheduling && !queueing;
+  sendReadyRef.current = sendReady;
   const sendTitle = queueing ? "Queueing…" : scheduling ? "Scheduling…" : (sendBlock ?? (reviewOn ? "Send with review" : "Send"));
 
   useEffect(() => {
@@ -2096,7 +2103,7 @@ function ComposerView({
       if (name === "toggle-review") {
         const key = reviewKeyRef.current;
         const account = accountIdRef.current;
-        if (key && account) toggleComposerReview(key, account);
+        if (key && account && sendReadyRef.current) toggleComposerReview(key, account);
         return;
       }
       if (name === "send-reviewed") {
@@ -3286,6 +3293,25 @@ function ComposerView({
                     </button>
                   ) : null}
                 </div>
+                <button
+                  className={formatOn ? "composer-tool composer-format-toggle is-active" : "composer-tool composer-format-toggle"}
+                  type="button"
+                  data-composer-tool=""
+                  title="Format"
+                  aria-label="Format"
+                  aria-pressed={formatOn}
+                  aria-expanded={formatOn}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setFormatOn((on) => !on)}
+                >
+                  <span aria-hidden>Aa</span>
+                </button>
+                <div
+                  className={formatOn ? "composer-format-reveal is-open" : "composer-format-reveal"}
+                  inert={!formatOn}
+                  aria-hidden={!formatOn}
+                >
+                  <div className="composer-format-reveal-inner">
                 {editorSettings.showBold ||
                 editorSettings.showItalic ||
                 editorSettings.showUnderline ||
@@ -3459,6 +3485,8 @@ function ComposerView({
                     />
                   </div>
                 </>
+                  </div>
+                </div>
               </div>
               {reviewKey ? (
                 <div className="composer-review-actions">
@@ -3472,6 +3500,7 @@ function ComposerView({
                     accountId={accountId}
                     reviewKey={reviewKey}
                     reviewOn={reviewOn}
+                    disabled={!sendReady}
                     recipientEmails={uniquedEmails([
                       ...(addressing?.to ?? []),
                       ...(addressing?.cc ?? []),

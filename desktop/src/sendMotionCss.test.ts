@@ -71,3 +71,37 @@ test("sidebar send queue uses text actions, not filled pills", () => {
   assert.match(bodiesFor(".sidebar-send-queue"), /background:\s*none/);
   assert.match(bodiesFor(".sidebar-send-queue-hairline"), /animation:\s*bubble-undo-hairline/);
 });
+
+test("review, schedule, and send share one enable predicate", () => {
+  const composer = readFileSync(join(here, "components/Composer.tsx"), "utf8");
+  assert.match(composer, /<ReviewMenu[\s\S]*?disabled=\{!sendReady\}/);
+  assert.match(composer, /<SendLaterMenu\s+disabled=\{!sendReady\}/);
+  assert.match(composer, /className=\{queueing \|\| scheduling \? "composer-send is-queueing" : "composer-send"\}[\s\S]*?disabled=\{!sendReady\}/);
+  assert.match(composer, /if \(sendReadyRef\.current\) toggleComposerReview/);
+  const review = readFileSync(join(here, "components/ReviewBar.tsx"), "utf8");
+  assert.match(review, /disabled=\{disabled\}/);
+  assert.match(bodiesFor(".composer-review-toggle:disabled"), /opacity:\s*0\.4/);
+});
+
+test("copy-code pill hugs content and Copy uses action contrast tokens", () => {
+  assert.match(bodiesFor(".otp-copy.is-list"), /width:\s*fit-content/);
+  assert.match(bodiesFor(".otp-copy.is-list .otp-copy-label"), /background:\s*var\(--action\)/);
+  assert.match(bodiesFor(".otp-copy.is-list .otp-copy-label"), /color:\s*var\(--action-ink\)/);
+  assert.match(bodiesFor(".otp-copy.is-thread"), /padding:\s*12px/);
+  assert.match(bodiesFor(".otp-copy.is-thread .otp-copy-label"), /background:\s*var\(--action\)/);
+});
+
+test("attachment preview grows so tile copy sits at the bottom", () => {
+  assert.match(bodiesFor(".attach-tile-preview"), /flex:\s*1 1 auto/);
+  assert.match(bodiesFor(".attach-tile-copy"), /margin-top:\s*auto/);
+});
+
+test("Aa toggle fades formatting in like the iOS composer", () => {
+  const composer = readFileSync(join(here, "components/Composer.tsx"), "utf8");
+  assert.match(composer, /composer-format-toggle/);
+  assert.match(composer, /aria-pressed=\{formatOn\}/);
+  assert.match(composer, /inert=\{!formatOn\}/);
+  assert.match(bodiesFor(".composer-format-reveal"), /opacity:\s*0/);
+  assert.match(bodiesFor(".composer-format-reveal"), /180ms/);
+  assert.match(bodiesFor(".composer-format-reveal.is-open"), /opacity:\s*1/);
+});

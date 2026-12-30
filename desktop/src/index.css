@@ -13159,6 +13159,8 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 
 .attach-tile-preview {
   position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
   aspect-ratio: 4 / 3;
   display: flex;
   align-items: center;
@@ -14080,6 +14082,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  margin-top: auto;
   padding: 8px 10px 10px;
 }
 
@@ -16933,6 +16936,51 @@ a.person-popover-row:hover span {
   border-color: transparent;
   background: color-mix(in srgb, var(--text) 10%, var(--hover));
   box-shadow: var(--focus-ring);
+}
+
+/* Aa format toggle (iOS composer pattern): formatting fades/slides in over
+   180ms ease-out; the Aa glyph takes the action color while open. */
+.composer-format-toggle {
+  width: 30px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.composer-format-toggle.is-active:not(:focus-visible) {
+  color: var(--action);
+  background: color-mix(in srgb, var(--action) 12%, transparent);
+}
+
+.composer-format-reveal {
+  flex: none;
+  max-width: 0;
+  opacity: 0;
+  transform: translateX(-4px);
+  overflow: hidden;
+  transition:
+    max-width 180ms cubic-bezier(0, 0, 0.2, 1),
+    opacity 180ms cubic-bezier(0, 0, 0.2, 1),
+    transform 180ms cubic-bezier(0, 0, 0.2, 1);
+}
+
+.composer-format-reveal.is-open {
+  max-width: 640px;
+  opacity: 1;
+  transform: none;
+}
+
+.composer-format-reveal-inner {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: max-content;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-format-reveal {
+    transition: none;
+  }
 }
 
 .composer-tool .hubspot-sprocket {
@@ -28237,6 +28285,122 @@ a.linear-success-id:hover {
   background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 
+/* Labs hub: one row per experiment, each opening its own page. */
+.labs-group {
+  display: flex;
+  flex-direction: column;
+  max-width: 640px;
+  margin-top: 18px;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg-elev) 45%, transparent);
+  overflow: hidden;
+}
+
+.labs-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 13px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.labs-row + .labs-row {
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+.labs-row:hover {
+  background: var(--hover);
+}
+
+.labs-row:focus-visible {
+  outline: none;
+  box-shadow: inset var(--focus-ring);
+}
+
+.labs-row-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text);
+}
+
+.labs-row-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.labs-row-copy strong {
+  font-size: var(--type-body);
+  font-weight: 560;
+  letter-spacing: -0.01em;
+}
+
+.labs-row-copy span {
+  font-size: var(--type-caption);
+  line-height: 1.4;
+  color: var(--text-3);
+}
+
+.labs-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  font-size: var(--type-caption);
+  font-weight: 560;
+  line-height: 1.3;
+  color: var(--text-2);
+}
+
+.labs-status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.labs-status.is-on {
+  color: color-mix(in srgb, #34c759 72%, var(--text));
+  background: color-mix(in srgb, #34c759 13%, transparent);
+}
+
+.labs-row-chevron {
+  flex: none;
+  color: var(--text-3);
+}
+
+/* Labs subpage: the page header carries the title, so the section inside
+   drops its duplicate heading and top hairline. */
+.settings-labs.is-subpage .general-settings-well,
+.settings-labs.is-subpage .pks {
+  border-top: 0;
+  padding-top: 6px;
+}
+
+.settings-labs.is-subpage .general-settings-kicker,
+.settings-labs.is-subpage .pks-head-copy h3 {
+  display: none;
+}
+
 .pks-banner {
   margin: 0;
   padding: 9px 12px;
@@ -29145,20 +29309,32 @@ button.pks-disclosure:focus-visible,
   border-radius: 6px;
 }
 
-.composer-review-toggle:hover:not(:focus-visible),
+.composer-review-toggle:hover:not(:disabled):not(:focus-visible),
 .composer-review-toggle.is-open:not(:focus-visible) {
   background: color-mix(in srgb, var(--text) 8%, transparent);
   color: var(--text);
 }
 
 .composer-review-toggle.is-on,
-.composer-review-toggle.is-on:hover:not(:focus-visible) {
+.composer-review-toggle.is-on:hover:not(:disabled):not(:focus-visible) {
   color: var(--sidebar-primary-foreground);
   background: var(--accent);
 }
 
 .composer-review-toggle.is-on:hover:not(:focus-visible) {
   background: color-mix(in srgb, var(--accent) 86%, var(--text));
+}
+
+/* Review disables with Send / Schedule send (recipient + content). */
+.composer-review-toggle:disabled {
+  opacity: 0.4;
+  color: var(--text-3);
+  cursor: default;
+}
+
+.composer-review-toggle.is-on:disabled {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text-3);
 }
 
 /* T3-style send: accent-filled rounded button, up arrow. Fill/ink come from
@@ -29529,7 +29705,14 @@ button.pks-disclosure:focus-visible,
 }
 
 .otp-copy.is-list {
-  height: 16px;
+  height: auto;
+  width: fit-content;
+  gap: 10px;
+  margin-top: 2px;
+  padding: 3px 3px 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  border-radius: 8px;
+  background: var(--bg-card);
 }
 
 .otp-copy.is-list .otp-copy-code {
@@ -29567,23 +29750,31 @@ button.pks-disclosure:focus-visible,
 }
 
 .otp-copy.is-list .otp-copy-label {
-  height: 16px;
-  min-width: 36px;
-  padding: 0 4px;
+  height: 18px;
+  min-width: 40px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--action);
   font-size: 11px;
   font-weight: 650;
   letter-spacing: 0;
-  color: var(--accent, var(--text));
+  color: var(--action-ink);
+}
+
+.otp-copy.is-list:hover .otp-copy-label {
+  background: var(--action-hover);
 }
 
 .otp-copy.is-list .otp-copy-label.is-copied {
-  color: #8dbe9f;
+  background: #2f7d4f;
+  color: #fff;
 }
 
 .otp-copy.is-thread {
   gap: 14px;
+  width: fit-content;
   margin: 0 0 10px;
-  padding: 10px 12px 10px 16px;
+  padding: 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--bg-card);
@@ -29599,15 +29790,20 @@ button.pks-disclosure:focus-visible,
   min-width: 58px;
   padding: 0 10px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--accent, var(--text)) 16%, transparent);
+  background: var(--action);
+  color: var(--action-ink);
   font-size: 13px;
   font-weight: 650;
   letter-spacing: 0;
 }
 
+.otp-copy.is-thread:hover .otp-copy-label {
+  background: var(--action-hover);
+}
+
 .otp-copy.is-thread .otp-copy-label.is-copied {
-  background: color-mix(in srgb, #3d9a62 32%, transparent);
-  color: #c6ead4;
+  background: #2f7d4f;
+  color: #fff;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -29621,6 +29817,10 @@ button.pks-disclosure:focus-visible,
 .tl-preview-text:has(.otp-copy) {
   overflow: visible;
   text-overflow: clip;
+}
+
+.tl-preview:has(.otp-copy) {
+  overflow: visible;
 }
 
 .review-notice {

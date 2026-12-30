@@ -13,6 +13,45 @@ type OrtModule = typeof import("onnxruntime-node");
 type OrtSession = Awaited<ReturnType<OrtModule["InferenceSession"]["create"]>>;
 type TokenizerLike = { encode(text: string, options?: { return_token_type_ids?: boolean }): { ids: number[]; token_type_ids?: number[] } };
 
+/**
+ * Peak activation memory scales with padded tokens per inference run (batch × longest sequence),
+ * not with batch count: 32 full 260-word chunks peaked at ~943 MB RSS in the embedding process,
+ * while the same work capped at 1,536 padded tokens per run peaked at 297 MB RSS with slightly better
+ * throughput (Dec 29, 2026 bench, 512 synthetic chunks, bge-small, 2 threads). Short texts still
+ * batch up to 32 per run, so subject-only chunks keep their throughput.
+ */
+export const EMBED_TOKEN_BUDGET = 1536;
+export const EMBED_MAX_BATCH = 32;
+
+/**
+ * Group item indices into inference runs: length-sorted so padding waste stays small, each run
+ * capped at `tokenBudget` padded tokens (run length × longest item) and `maxBatch` items.
+ * A single item longer than the budget still gets its own run. Order within the input is
+ * restored by the caller; grouping only changes which texts share a run.
+ */
+export function planEmbedBatches(
+  lengths: readonly number[],
+  tokenBudget = EMBED_TOKEN_BUDGET,
+  maxBatch = EMBED_MAX_BATCH,
+): number[][] {
+  const order = lengths.map((_, i) => i).sort((a, b) => lengths[a]! - lengths[b]!);
+  const runs: number[][] = [];
+  let i = 0;
+  while (i < order.length) {
+    let j = i;
+    let longest = 0;
+    while (j < order.length && j - i < maxBatch) {
+      const next = Math.max(longest, lengths[order[j]!]!);
+      if (j > i && next * (j - i + 1) > tokenBudget) break;
+      longest = next;
+      j++;
+    }
+    runs.push(order.slice(i, j));
+    i = j;
+  }
+  return runs;
+}
+
 export class Embedder {
   private readonly ort: OrtModule;
   private readonly session: OrtSession;
@@ -46,12 +85,26 @@ export class Embedder {
     return new Embedder(ort, session, tokenizer, options.maxTokens ?? spec.maxTokens, spec.dims);
   }
 
-  /** L2-normalized float vectors, one per text. */
+  /** L2-normalized float vectors, one per text, in input order. */
   async embed(texts: string[]): Promise<Float32Array[]> {
     if (texts.length === 0) return [];
     const encoded = texts.map((text) => this.tokenizer.encode(text, { return_token_type_ids: true }));
+    const lengths = encoded.map((e) => Math.max(2, Math.min(this.maxTokens, e.ids.length)));
+    const out: Float32Array[] = new Array(texts.length);
+    for (const run of planEmbedBatches(lengths)) {
+      const vectors = await this.embedRun(run.map((i) => encoded[i]!));
+      run.forEach((inputIndex, t) => {
+        out[inputIndex] = vectors[t]!;
+      });
+    }
+    return out;
+  }
+
+  private async embedRun(
+    encoded: { ids: number[]; token_type_ids?: number[] }[],
+  ): Promise<Float32Array[]> {
     const L = Math.max(2, Math.min(this.maxTokens, Math.max(...encoded.map((e) => e.ids.length))));
-    const n = texts.length;
+    const n = encoded.length;
     const ids = new BigInt64Array(n * L);
     const mask = new BigInt64Array(n * L);
     const types = new BigInt64Array(n * L);

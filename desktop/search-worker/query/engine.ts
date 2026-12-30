@@ -39,6 +39,13 @@ export class QueryEngine {
   /** Only vectors embedded by this model enter the matrix; a model switch re-embeds the rest. */
   readonly modelId: string;
   embedder: QueryEmbedder | null = null;
+  /**
+   * Loads the query embedder on first semantic query. The ONNX session is ~90 MB RSS resident
+   * and releasing it returns nothing to the OS, so the only residency saving is not loading it
+   * until search is actually used; the exact stage has already emitted by then, and the load
+   * itself measured ~120 ms (Dec 29, 2026). Set by the host once the model is verified.
+   */
+  embedderProvider: (() => Promise<QueryEmbedder | null>) | null = null;
   private allowCache: { key: string; generation: number; ids: Set<number> } | null = null;
   /** Bumped when the index changes, so cached filter sets are rebuilt. */
   generation = 0;
@@ -55,7 +62,7 @@ export class QueryEngine {
   }
 
   get semanticReady(): boolean {
-    return this.embedder !== null && this.matrix.size > 0;
+    return (this.embedder !== null || this.embedderProvider !== null) && this.matrix.size > 0;
   }
 
   /** Load every stored vector (startup or after a model change). */
@@ -314,7 +321,12 @@ export class QueryEngine {
     await pause();
     if (stale()) return null;
 
-    const embedder = this.embedder;
+    let embedder = this.embedder;
+    if (!embedder && parsed.semantic && this.matrix.size > 0 && this.embedderProvider) {
+      embedder = await this.embedderProvider().catch(() => null);
+      if (embedder) this.embedder = embedder;
+      if (stale()) return null;
+    }
     if (!parsed.semantic || !embedder || this.matrix.size === 0) {
       const hits = groupThreads(exactScored, { limit, demoteAutomated: true, signals: { ...this.signals(), namedSenders: named } });
       timings.total = performance.now() - t0;

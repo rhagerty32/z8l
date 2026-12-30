@@ -724,7 +724,12 @@ type BodySource = { id: string; body: string; htmlBody?: string; rawHtmlBody?: s
 
 type MessageBodyEntry = { source: string; hintsKey: string; html: string; plain: string };
 
-const messageBodyCache = new BoundedCache<string, MessageBodyEntry>(600);
+// Count and chars both bound it: 600 small messages stay instant to reopen, while a run of
+// multi-MB newsletter bodies evicts down to ~12M retained chars instead of hundreds of MB.
+const messageBodyCache = new BoundedCache<string, MessageBodyEntry>(600, {
+  maxWeight: 12_000_000,
+  weight: (entry) => entry.source.length + entry.html.length + entry.plain.length,
+});
 
 export const messageBodyCacheStats = messageBodyCache;
 

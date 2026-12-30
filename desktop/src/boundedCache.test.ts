@@ -80,3 +80,29 @@ test("a late rejection does not evict the entry that replaced it", async () => {
   assert.equal(cache.get("a"), replacement);
   assert.equal(await replacement, 3);
 });
+
+test("the weight bound evicts oldest until retained chars fit", () => {
+  const cache = new BoundedCache<string, string>(100, {
+    maxWeight: 10,
+    weight: (value) => value.length,
+  });
+  cache.set("a", "12345");
+  cache.set("b", "12345");
+  cache.set("c", "12345");
+  assert.equal(cache.get("a"), undefined);
+  assert.equal(cache.weight, 10);
+  assert.equal(cache.size, 2);
+});
+
+test("a single entry over the weight bound is kept, and replacing reweighs", () => {
+  const cache = new BoundedCache<string, string>(100, {
+    maxWeight: 4,
+    weight: (value) => value.length,
+  });
+  cache.set("big", "12345678");
+  assert.equal(cache.get("big"), "12345678");
+  cache.set("big", "12");
+  assert.equal(cache.weight, 2);
+  cache.delete("big");
+  assert.equal(cache.weight, 0);
+});

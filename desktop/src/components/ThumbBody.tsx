@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { THUMB_MAX_BYTES, thumbKind } from "../attachmentThumb";
 import type { Attachment } from "../types";
 import { useVideoPoster } from "../videoFrames";
+import { BoundedCache } from "../boundedCache.ts";
 
 /**
  * The picture, first PDF page, or top of a spreadsheet inside a thumbnail.
@@ -13,7 +14,7 @@ type ThumbGrid = ThumbCell[][];
 
 const SHEET_ROWS = 6;
 const SHEET_COLS = 4;
-const sheetGrids = new Map<string, Promise<ThumbGrid | null>>();
+const sheetGrids = new BoundedCache<string, Promise<ThumbGrid | null>>(48);
 
 function mimeFromSrc(src: string | null): string | null {
   if (!src?.startsWith("data:")) return null;

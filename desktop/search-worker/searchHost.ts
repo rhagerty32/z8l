@@ -155,19 +155,26 @@ async function drain(): Promise<void> {
 
 // ---- model ----
 
+let queryEmbedderLoad: Promise<Embedder | null> | null = null;
+
 async function prepareModel(): Promise<void> {
-  if (!modelDir || !engine || engine.embedder) return;
+  if (!modelDir || !engine || engine.embedder || engine.embedderProvider) return;
   const status = await verifyModel(modelDir, model);
   if (status === "ready") {
-    try {
-      // One CPU thread. All cores and CoreML were slower on this quantized model.
-      engine.embedder = await Embedder.load(modelDir, { threads: 1, spec: model });
-      engine.loadAllVectors();
-      toIndexer({ type: "model-ready", modelDir });
-      broadcastCaps();
-    } catch (error) {
-      log(`semantic search off: model failed to load (${error instanceof Error ? error.message : String(error)})`);
-    }
+    // Vectors and the indexer start now; the query session (~90 MB RSS, and release returns
+    // nothing) loads lazily on the first semantic query instead of at every launch.
+    engine.loadAllVectors();
+    const dir = modelDir;
+    const spec = model;
+    engine.embedderProvider = () => {
+      queryEmbedderLoad ??= Embedder.load(dir, { threads: 1, spec }).catch((error: unknown) => {
+        log(`semantic search off: model failed to load (${error instanceof Error ? error.message : String(error)})`);
+        return null;
+      });
+      return queryEmbedderLoad;
+    };
+    toIndexer({ type: "model-ready", modelDir });
+    broadcastCaps();
     return;
   }
   if (status === "corrupt") log("model file failed its SHA-256 check; removed it and will fetch it again");
@@ -295,7 +302,7 @@ parent.on("message", (event) => {
     case "power":
       power = msg.mode;
       toIndexer(msg);
-      if (power === "full" && engine && !engine.embedder) scheduleDownload(0);
+      if (power === "full" && engine && !engine.embedder && !engine.embedderProvider) scheduleDownload(0);
       return;
     case "shutdown":
       toIndexer(msg);

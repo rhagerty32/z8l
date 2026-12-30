@@ -2079,7 +2079,9 @@ app.whenReady().then(() => {
   // boot serializing every service before the first window exists.
   startup.mark("pre-window");
   createWindow();
-  void prewarmDictation();
+  // No launch dictation prewarm: the helper is ~31 MB footprint for the first 15 idle minutes
+  // of every launch, and the renderer already prewarms on composer-visible and on dictation
+  // button hover/focus, which is where the spawn latency actually hides.
   // Wired after the first window exists, so a click that launched z8l never opens a second one.
   // Clicks that arrived earlier were held in notifications.ts and run now.
   setNotificationOpenHandler((raw, source) => notificationOpens.request(raw, source));

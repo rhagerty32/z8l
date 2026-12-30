@@ -52,7 +52,15 @@ const INLINE_WROTE_SNIPPET = new RegExp(
   "i",
 );
 
-const peelCache = new BoundedCache<string, { source: string; value: PeeledEmail }>(400);
+const peelCache = new BoundedCache<string, { source: string; value: PeeledEmail }>(400, {
+  maxWeight: 12_000_000,
+  weight: (entry) =>
+    entry.source.length +
+    entry.value.visibleHtml.length +
+    entry.value.quotedHtml.length +
+    entry.value.visibleText.length +
+    entry.value.quotedText.length,
+});
 
 /** Peeling parses and scans the whole body, so a result is remembered per source and hints. Treat it as read-only. */
 export function peelEmail(source: string, hints: PeelHints = {}): PeeledEmail {

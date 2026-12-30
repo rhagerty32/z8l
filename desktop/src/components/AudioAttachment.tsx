@@ -17,6 +17,7 @@ import {
   waveformPeaks,
   waveformProgressClip,
 } from "../audioAttachment";
+import { BoundedCache } from "../boundedCache.ts";
 
 export function useAudioPlayback() {
   return useSyncExternalStore(subscribeAudioPlayback, audioPlaybackState, audioPlaybackState);
@@ -53,7 +54,7 @@ export async function bytesFromSrc(src: string): Promise<ArrayBuffer> {
 export type Waveform = { peaks: number[]; duration: number };
 
 /** Decoded waveforms by attachment id, so tile and preview share one decode. */
-const waveformCache = new Map<string, Waveform>();
+const waveformCache = new BoundedCache<string, Waveform>(128);
 const waveformPending = new Map<string, Promise<Waveform | null>>();
 
 function decodeWaveform(id: string, src: string, bars: number): Promise<Waveform | null> {

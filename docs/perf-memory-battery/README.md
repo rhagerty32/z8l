@@ -61,3 +61,34 @@ in `electron/` or `src/` (allowlist needs a justification comment).
 bench after touching sync/search/dictation startup paths and compare against
 the budgets above; a >10% idle-CPU or >50 MB footprint regression needs a
 reason in the PR.
+
+## Lightweight round (Dec 29, 2026, later)
+
+Scope: embedding peak, renderer retention, search-utility residency, eager spawns.
+GPU-process and further idle-CPU work were explicitly skipped this round.
+
+| Target | Before | After |
+| --- | ---: | ---: |
+| Embedding burst peak RSS (512 synthetic 260-word chunks, batch 32 in, 2 threads, bge-small) | 943 MB, 23.9 chunks/s, 42.8 CPU-s | 336 MB, 24.8 chunks/s, 41.1 CPU-s |
+| Query embedder residency before first search | ONNX session loaded at launch (~90 MB RSS; release returns nothing to the OS, measured) | Loaded on first semantic query (~120 ms, after the exact stage emits); vectors + indexer still start at launch |
+| Dictation helper at launch | Spawned every launch, ~31 MB footprint for 15 idle minutes | Not spawned at launch; renderer prewarms on composer-visible and dictation hover/focus |
+| Renderer thread-body cache | 64 threads, no byte bound | 64 threads and ≤24M retained chars (protected/newest exempt) |
+| Message-body / peel caches | 600 / 400 entries, no byte bound | Same counts, ≤12M retained chars each |
+| PDF page/thumb caches | 8 / 200 entries keyed by the source data URL itself | Same counts, ≤24M / ≤16M key chars |
+| Video poster / waveform / sheet-grid caches | Unbounded Maps | 64 (≤8M chars) / 128 / 48 entries |
+
+Embedding change: inference runs are length-sorted and capped at 1,536 padded
+tokens (batch × longest sequence), because peak activation memory scales with
+padded tokens, not batch count. Short texts still batch 32 per run. Recall on
+the 100-query eval sample (vector-only, 100 docs): batch-32 MRR 0.833,
+token-budget MRR 0.847, batch-1 reference 0.842; mean cosine vs batch-1
+0.997. Dynamic-quantization scales already made vectors batch-composition
+dependent before this change; the smaller runs sit closer to the batch-1
+query embedding. Existing stored vectors stay valid — no re-embed needed.
+
+Not done, as options: idle-unloading the query embedder (measured: footprint
+unchanged after release, so it saves nothing); deferring the whole search
+utility (the indexer must run for index freshness); the Chromium audio
+service spawn on first media element (~37 MB, functional); byte-bounding the
+24-entry attachment fetch cache (values are promises; would need a
+resolve-time weigh-in).

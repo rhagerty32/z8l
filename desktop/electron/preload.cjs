@@ -91,6 +91,7 @@ contextBridge.exposeInMainWorld("z8l", {
     cacheThreads: (ids) => ipcRenderer.invoke("z8l:local-search-cache-threads", Array.isArray(ids) ? ids.slice(0, 10).map(String) : []),
     status: () => ipcRenderer.invoke("z8l:local-search-enabled"),
     setEnabled: (on) => ipcRenderer.invoke("z8l:set-local-search-enabled", on === true),
+    setLargerModel: (on) => ipcRenderer.invoke("z8l:set-larger-search-model", on === true),
   },
   messageRfcID: (conversationID, messageID) => ipcRenderer.invoke("z8l:message-rfc-id", conversationID, messageID),
   unsubscribe: (payload) => ipcRenderer.invoke("z8l:unsubscribe", payload),

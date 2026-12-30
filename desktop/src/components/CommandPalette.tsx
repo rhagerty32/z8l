@@ -2664,6 +2664,7 @@ function paletteCommands(
     { id: "review", title: "Review Window" },
     { id: "integrations", title: "Plugins" },
     { id: "devices", title: "Devices" },
+    { id: "labs", title: "Labs" },
     { id: "stats", title: "Stats for nerds" },
     { id: "accounts", title: "Account" },
   ];

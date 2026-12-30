@@ -7,7 +7,8 @@ import { parseQuery, type ParsedQuery } from "./parse.ts";
 import { correctTerm } from "./correct.ts";
 import { composeAnswer, type AnswerSource } from "./answer.ts";
 import { rrf } from "./rrf.ts";
-import { int8FromBlob, VectorMatrix } from "./vectors.ts";
+import { DIMS, int8FromBlob, VectorMatrix } from "./vectors.ts";
+import { MODEL_ID } from "../embed/model.ts";
 
 export type QueryEmbedder = { embedQuery(text: string): Promise<Int8Array> };
 
@@ -34,7 +35,9 @@ const SCAN_K_POSTFILTER = 400;
  * int8 scan, RRF, thread grouping). Without a model, `final` is the exact hits again.
  */
 export class QueryEngine {
-  readonly matrix = new VectorMatrix();
+  readonly matrix: VectorMatrix;
+  /** Only vectors embedded by this model enter the matrix; a model switch re-embeds the rest. */
+  readonly modelId: string;
   embedder: QueryEmbedder | null = null;
   private allowCache: { key: string; generation: number; ids: Set<number> } | null = null;
   /** Bumped when the index changes, so cached filter sets are rebuilt. */
@@ -44,9 +47,11 @@ export class QueryEngine {
   readonly db: DatabaseSync;
   selfEmails: string[];
 
-  constructor(db: DatabaseSync, selfEmails: string[]) {
+  constructor(db: DatabaseSync, selfEmails: string[], options: { dims?: number; modelId?: string } = {}) {
     this.db = db;
     this.selfEmails = selfEmails;
+    this.matrix = new VectorMatrix(options.dims ?? DIMS);
+    this.modelId = options.modelId ?? MODEL_ID;
   }
 
   get semanticReady(): boolean {
@@ -56,10 +61,12 @@ export class QueryEngine {
   /** Load every stored vector (startup or after a model change). */
   loadAllVectors(): number {
     this.matrix.clear();
-    const rows = this.db.prepare("SELECT id, vector FROM chunks WHERE vector IS NOT NULL").iterate() as Iterable<{
-      id: number;
-      vector: Uint8Array;
-    }>;
+    const rows = this.db
+      .prepare("SELECT id, vector FROM chunks WHERE vector IS NOT NULL AND model_id = ?")
+      .iterate(this.modelId) as Iterable<{
+        id: number;
+        vector: Uint8Array;
+      }>;
     for (const row of rows) this.matrix.upsert(Number(row.id), new Int8Array(int8FromBlob(row.vector)));
     this.generation++;
     return this.matrix.size;
@@ -68,9 +75,11 @@ export class QueryEngine {
   /** Pull vectors the indexer just wrote, by chunk id. */
   loadVectors(ids: number[]): void {
     if (ids.length === 0) return;
-    const stmt = this.db.prepare("SELECT id, vector FROM chunks WHERE id IN (SELECT value FROM json_each(?)) AND vector IS NOT NULL");
+    const stmt = this.db.prepare(
+      "SELECT id, vector FROM chunks WHERE id IN (SELECT value FROM json_each(?)) AND vector IS NOT NULL AND model_id = ?",
+    );
     for (let i = 0; i < ids.length; i += 500) {
-      const rows = stmt.all(JSON.stringify(ids.slice(i, i + 500))) as { id: number; vector: Uint8Array }[];
+      const rows = stmt.all(JSON.stringify(ids.slice(i, i + 500)), this.modelId) as { id: number; vector: Uint8Array }[];
       for (const row of rows) this.matrix.upsert(Number(row.id), new Int8Array(int8FromBlob(row.vector)));
     }
     this.generation++;

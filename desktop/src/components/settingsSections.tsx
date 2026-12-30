@@ -38,6 +38,7 @@ export const SettingsDevices = lazyView(
   </div>,
 );
 export const SettingsReview = lazyView(() => import("./SettingsReview"), "SettingsReview");
+export const SettingsLabs = lazyView(() => import("./SettingsLabs"), "SettingsLabs");
 
 const PRELOADERS: Partial<Record<SettingsSection, () => Promise<unknown>>> = {
   compose: SettingsCompose.preload,
@@ -53,6 +54,7 @@ const PRELOADERS: Partial<Record<SettingsSection, () => Promise<unknown>>> = {
   integrations: SettingsIntegrations.preload,
   devices: SettingsDevices.preload,
   review: SettingsReview.preload,
+  labs: SettingsLabs.preload,
 };
 
 /** Fetch one section's chunk ahead of the click (nav hover / focus). */

@@ -13,8 +13,16 @@ import { applyHistory } from "./index/history.ts";
 import { reconcileThreads } from "./index/reconcile.ts";
 import { extractAttachment } from "./extract/index.ts";
 import { Embedder } from "./embed/embedder.ts";
+import { DEFAULT_MODEL, type ModelSpec } from "./embed/model.ts";
 
-export type IndexerInit = { dbFile: string; accountEmail: string; labels: { id: string; name: string }[]; power?: PowerMode };
+export type IndexerInit = {
+  dbFile: string;
+  accountEmail: string;
+  labels: { id: string; name: string }[];
+  power?: PowerMode;
+  /** Selected embedding model; vectors from any other model are dropped at start and re-embedded. */
+  model?: ModelSpec;
+};
 
 export type IndexerIn =
   | HostMsg
@@ -39,7 +47,8 @@ const post = (msg: IndexerOut) => port.postMessage(msg);
 const toMain = (msg: WorkerMsg) => post({ type: "to-main", msg });
 
 const db = openWriteDb(init.dbFile, init.accountEmail);
-const store = new IndexStore(db, init.accountEmail.trim().toLowerCase());
+const model = init.model ?? DEFAULT_MODEL;
+const store = new IndexStore(db, init.accountEmail.trim().toLowerCase(), model.id);
 let labelNames: LabelNames = new Map(init.labels.map((label) => [label.id, label.name]));
 let power: PowerMode = init.power ?? "full";
 let pausedUntil = 0;
@@ -288,7 +297,7 @@ async function embedLoop(): Promise<void> {
       continue;
     }
     try {
-      embedder ??= await Embedder.load(modelDir, { threads: 2 });
+      embedder ??= await Embedder.load(modelDir, { threads: 2, spec: model });
     } catch (error) {
       post({ type: "error", message: `document embedder failed to load: ${error instanceof Error ? error.message : String(error)}` });
       modelDir = null;

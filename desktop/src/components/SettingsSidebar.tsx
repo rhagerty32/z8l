@@ -1,4 +1,4 @@
-import { BookOpen, ChartColumn, CircleUser, Funnel, Keyboard, List, PanelLeft, PenLine, Plug, SlidersHorizontal, Smartphone, SunMoon, Tag, Users } from "lucide-react";
+import { BookOpen, ChartColumn, CircleUser, FlaskConical, Funnel, Keyboard, List, PanelLeft, PenLine, Plug, SlidersHorizontal, Smartphone, SunMoon, Tag, Users } from "lucide-react";
 import { settingsFindId, settingsFindsMatching, settingsQueryMatches, type SettingsFind } from "../settingsKeyboard";
 import { actions, type AppState, type SettingsSection } from "../store";
 import { preloadSettingsSection } from "./settingsSections";
@@ -16,6 +16,7 @@ export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: 
   { id: "review", label: "Review Window", keywords: "reviewers delay quiet hours", icon: Users },
   { id: "integrations", label: "Plugins", keywords: "integrations slack hubspot grok Muse linear issue ticktick todo", icon: Plug },
   { id: "devices", label: "Devices", keywords: "phone sync pair pairing qr iphone mobile transfer wifi lan unpair", icon: Smartphone },
+  { id: "labs", label: "Labs", keywords: "labs experimental larger search model semantic bge download reindex", icon: FlaskConical },
   { id: "stats", label: "Stats for nerds", keywords: "stats nerds activity heatmap recipients hours volume emails per day", icon: ChartColumn },
   { id: "accounts", label: "Account", keywords: "google sign-in sign out mailbox sync backfill download folder downloads history storage local search hybrid semantic index updates version build drive import export reset default settings transfer backup", icon: CircleUser },
 ];

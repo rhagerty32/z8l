@@ -14,6 +14,7 @@ import { indexFileName, openReadDb } from "./db/open.ts";
 import { QueryEngine } from "./query/engine.ts";
 import { downloadModel, downloadRetryDelayMs, verifyModel } from "./embed/download.ts";
 import { Embedder } from "./embed/embedder.ts";
+import { modelForLargerSetting, type ModelSpec } from "./embed/model.ts";
 
 type PortLike = {
   postMessage(message: unknown): void;
@@ -38,6 +39,7 @@ let indexer: Worker | null = null;
 let readDb: DatabaseSync | null = null;
 let engine: QueryEngine | null = null;
 let modelDir = "";
+let model: ModelSpec = modelForLargerSetting(false);
 let power: PowerMode = "full";
 let downloadAttempt = 0;
 let downloadTimer: ReturnType<typeof setTimeout> | null = null;
@@ -155,11 +157,11 @@ async function drain(): Promise<void> {
 
 async function prepareModel(): Promise<void> {
   if (!modelDir || !engine || engine.embedder) return;
-  const status = await verifyModel(modelDir);
+  const status = await verifyModel(modelDir, model);
   if (status === "ready") {
     try {
       // One CPU thread. All cores and CoreML were slower on this quantized model.
-      engine.embedder = await Embedder.load(modelDir, { threads: 1 });
+      engine.embedder = await Embedder.load(modelDir, { threads: 1, spec: model });
       engine.loadAllVectors();
       toIndexer({ type: "model-ready", modelDir });
       broadcastCaps();
@@ -186,7 +188,7 @@ async function runDownload(): Promise<void> {
   if (power !== "full") return;
   downloading = true;
   try {
-    await downloadModel(modelDir);
+    await downloadModel(modelDir, model);
     downloadAttempt = 0;
     downloading = false;
     await prepareModel();
@@ -207,7 +209,7 @@ function startIndexer(init: IndexerInit): void {
       case "ready": {
         try {
           readDb = openReadDb(init.dbFile);
-          engine = new QueryEngine(readDb, [init.accountEmail]);
+          engine = new QueryEngine(readDb, [init.accountEmail], { dims: model.dims, modelId: model.id });
           caps.fts = true;
           caps.recentPassComplete = msg.state.recent_pass_complete === "1";
           caps.backfillDone = msg.state.backfill_phase === "done";
@@ -264,6 +266,7 @@ parent.on("message", (event) => {
     case "init": {
       if (indexer) return;
       modelDir = msg.modelDir;
+      model = modelForLargerSetting(msg.largerSearchModel === true);
       power = msg.power ?? "full";
       fs.mkdirSync(msg.dbDir, { recursive: true });
       startIndexer({
@@ -271,6 +274,7 @@ parent.on("message", (event) => {
         accountEmail: msg.accountEmail,
         labels: msg.labels,
         power,
+        model,
       });
       return;
     }

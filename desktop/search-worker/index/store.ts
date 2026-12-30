@@ -32,10 +32,13 @@ export type AttachmentStatus = "ok" | "empty" | "too_large" | "password" | "corr
 export class IndexStore {
   readonly db: DatabaseSync;
   readonly accountId: string;
+  /** Vectors are stamped with this id; any other model's vectors are dropped and re-embedded. */
+  readonly modelId: string;
 
-  constructor(db: DatabaseSync, accountId: string) {
+  constructor(db: DatabaseSync, accountId: string, modelId: string = MODEL_ID) {
     this.db = db;
     this.accountId = accountId;
+    this.modelId = modelId;
   }
 
   /** Local-only click feedback for ranking. Bounded retention: newest 5,000 clicks. */
@@ -220,7 +223,7 @@ export class IndexStore {
     input.chunks.forEach((chunk, ordinal) => {
       const textSha = sha256(`${chunk.header}\n${chunk.text}`);
       // Near-duplicates from automated senders (newsletters, alerts) reuse the vector instead of re-embedding.
-      const copy = input.automated ? (twin.get(textSha, MODEL_ID) as { vector: Uint8Array; model_id: string } | undefined) : undefined;
+      const copy = input.automated ? (twin.get(textSha, this.modelId) as { vector: Uint8Array; model_id: string } | undefined) : undefined;
       const info = insert.run(
         this.recencyId(input.sentAt),
         docId,
@@ -507,7 +510,7 @@ export class IndexStore {
       const update = this.db.prepare("UPDATE chunks SET vector = ?, model_id = ? WHERE id = ? AND vector IS NULL");
       const done: number[] = [];
       for (const item of items) {
-        const info = update.run(blobFromInt8(item.vector), MODEL_ID, item.id);
+        const info = update.run(blobFromInt8(item.vector), this.modelId, item.id);
         if (Number(info.changes) > 0) done.push(item.id);
       }
       return done;
@@ -516,7 +519,7 @@ export class IndexStore {
 
   /** A model change: forget vectors from any other model so the indexer re-embeds them. */
   dropForeignVectors(): number {
-    const info = this.db.prepare("UPDATE chunks SET vector = NULL, model_id = NULL WHERE vector IS NOT NULL AND model_id <> ?").run(MODEL_ID);
+    const info = this.db.prepare("UPDATE chunks SET vector = NULL, model_id = NULL WHERE vector IS NOT NULL AND model_id <> ?").run(this.modelId);
     return Number(info.changes);
   }
 

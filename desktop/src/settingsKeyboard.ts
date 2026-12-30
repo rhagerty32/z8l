@@ -98,7 +98,8 @@ export type SettingsFindSection =
   | "sidebar"
   | "threadlist"
   | "reading"
-  | "devices";
+  | "devices"
+  | "labs";
 
 export type SettingsFind = {
   section: SettingsFindSection;
@@ -171,6 +172,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "integrations", label: "GoHighLevel", keywords: "integrations gohighlevel ghl highlevel crm contacts private integration token location" },
   { section: "integrations", label: "Sync plugin keys", keywords: "plugin keys sync recovery pairing qr iphone encryption e2ee ciphertext" },
   { section: "devices", label: "Paired devices", keywords: "phone sync pair pairing qr iphone mobile transfer wifi lan unpair add a phone" },
+  { section: "labs", label: "Larger search model", keywords: "labs experimental larger search model semantic bge download reindex" },
 ];
 
 export function settingsFindId(label: string): string {

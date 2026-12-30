@@ -167,6 +167,8 @@ export type AppPrefs = {
   usageStatsEnabled: boolean;
   /** Telemetry disclosure version the user last answered. 0 = never asked. */
   telemetryConsentVersion: number;
+  /** Labs › Larger search model (bge-base). Off = the default small model. Device-local, never synced. */
+  labsLargerSearchModel: boolean;
 };
 
 export { MODIFIED_SEND_ACTIONS };
@@ -236,6 +238,7 @@ export const PREF_KEYS = {
   crashReportsEnabled: "z8l.crashReportsEnabled",
   usageStatsEnabled: "z8l.usageStatsEnabled",
   telemetryConsentVersion: "z8l.telemetryConsentVersion",
+  labsLargerSearchModel: "z8l.labsLargerSearchModel",
 } as const;
 
 export const UNREAD_ACCENTS: { id: UnreadAccent; title: string; hex: string }[] = [
@@ -353,13 +356,16 @@ const DEFAULTS: AppPrefs = {
   crashReportsEnabled: false,
   usageStatsEnabled: false,
   telemetryConsentVersion: 0,
+  labsLargerSearchModel: false,
 };
 
 const listeners = new Set<() => void>();
 let publishedTelemetry: { crash: boolean; usage: boolean } | null = null;
+let publishedLargerSearchModel: boolean | null = null;
 let prefs: AppPrefs = loadPrefs();
 publishMailWatchPrefs(prefs);
 publishTelemetryPrefs(prefs);
+publishLargerSearchModel(prefs);
 /** Layout to restore after a search list. Null means the user was already in single pane. */
 let searchLayoutReturn: LayoutMode | null = null;
 
@@ -517,6 +523,7 @@ function loadPrefs(): AppPrefs {
     crashReportsEnabled: readBool(PREF_KEYS.crashReportsEnabled, DEFAULTS.crashReportsEnabled),
     usageStatsEnabled: readBool(PREF_KEYS.usageStatsEnabled, DEFAULTS.usageStatsEnabled),
     telemetryConsentVersion: readConsentVersion(),
+    labsLargerSearchModel: readBool(PREF_KEYS.labsLargerSearchModel, DEFAULTS.labsLargerSearchModel),
   };
 }
 
@@ -779,9 +786,11 @@ function commit(next: AppPrefs) {
   persistBool(PREF_KEYS.crashReportsEnabled, next.crashReportsEnabled);
   persistBool(PREF_KEYS.usageStatsEnabled, next.usageStatsEnabled);
   persistNumber(PREF_KEYS.telemetryConsentVersion, next.telemetryConsentVersion);
+  persistBool(PREF_KEYS.labsLargerSearchModel, next.labsLargerSearchModel);
   applyListChrome(next);
   publishMailWatchPrefs(next);
   publishTelemetryPrefs(next);
+  publishLargerSearchModel(next);
   emit();
 }
 
@@ -812,6 +821,16 @@ function publishTelemetryPrefs(next: AppPrefs) {
   void api.setUsageStatsEnabled?.(usage);
 }
 
+/** Tell main about the Labs model choice, only when it actually changes. Main restarts search on a flip. */
+function publishLargerSearchModel(next: AppPrefs) {
+  if (publishedLargerSearchModel === next.labsLargerSearchModel) return;
+  publishedLargerSearchModel = next.labsLargerSearchModel;
+  if (typeof window === "undefined") return;
+  // Main's handler is a no-op for an unchanged value, so the first publish after launch only
+  // repairs drift between this pref and main's local-search.json.
+  void desktopAPI()?.localSearch?.setLargerModel?.(next.labsLargerSearchModel);
+}
+
 export function subscribeAppPrefs(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -829,6 +848,7 @@ export function useAppPrefs() {
 export function reloadAppPrefs(): void {
   prefs = loadPrefs();
   applyListChrome(prefs);
+  publishLargerSearchModel(prefs);
   emit();
 }
 

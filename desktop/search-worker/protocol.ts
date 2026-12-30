@@ -117,7 +117,16 @@ export type StoredSearchMessage = {
 
 // main → search (parentPort)
 export type HostMsg =
-  | { type: "init"; dbDir: string; modelDir: string; accountEmail: string; labels: { id: string; name: string }[]; power?: PowerMode }
+  | {
+      type: "init";
+      dbDir: string;
+      modelDir: string;
+      accountEmail: string;
+      labels: { id: string; name: string }[];
+      power?: PowerMode;
+      /** Labs › Larger search model. Selects the embedding model spec for this process run. */
+      largerSearchModel?: boolean;
+    }
   | { type: "attach-port" }
   | { type: "index-threads"; threads: unknown[] }
   | { type: "index-stored"; threads: StoredSearchThread[] }

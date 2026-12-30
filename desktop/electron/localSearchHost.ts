@@ -13,7 +13,15 @@ import { GmailAPIClient } from "./gmailApi.js";
 import { Priority } from "./gmailQuota.js";
 import { validAccessToken } from "./oauth.js";
 import { mailDbPath, userDataDir } from "./paths.js";
-import { localSearchEnabled, localSearchStatus, writeLocalSearchEnabled, type LocalSearchPref } from "./localSearchFlag.js";
+import {
+  largerSearchModelEnabled,
+  localSearchEnabled,
+  localSearchStatus,
+  searchModelDirName,
+  writeLargerSearchModel,
+  writeLocalSearchEnabled,
+  type LocalSearchPref,
+} from "./localSearchFlag.js";
 import { LocalSearchPump, type LocalCorpus, type PowerMode, type PumpIn, type PumpOut, type PumpState, type StoredSearchThread } from "./localSearchPump.js";
 import type { Conversation, Message } from "./types.js";
 
@@ -38,6 +46,10 @@ let started = false;
 let allowed = false;
 let child: UtilityProcess | null = null;
 let childAccount: string | null = null;
+/** The model choice the running child was spawned with. Null when no child is running. */
+let childLargerModel: boolean | null = null;
+/** A model switch is waiting for the old child to exit before spawning its replacement. */
+let restartAfterExit = false;
 let restarts = 0;
 let stopping = false;
 let pump: LocalSearchPump | null = null;
@@ -247,21 +259,33 @@ function attachAllWindows(): void {
 function spawn(account: string): void {
   if (stopping || !allowed) return;
   childAccount = account;
+  childLargerModel = largerSearchModelEnabled({ userDataDir: userDataDir() });
   const proc = utilityProcess.fork(searchHostPath(), [], { serviceName: "z8l-search", stdio: "pipe" });
   child = proc;
   proc.stdout?.on("data", (chunk: Buffer) => process.stdout.write(`[z8l-search] ${chunk}`));
   proc.stderr?.on("data", (chunk: Buffer) => process.stderr.write(`[z8l-search] ${chunk}`));
   proc.on("message", (msg: ChildMsg) => onChildMessage(msg));
   proc.on("exit", (code) => {
-    if (child !== proc) return;
+    if (child !== proc && !restartAfterExit) return;
     child = null;
+    childLargerModel = null;
     pump?.stop();
     pump = null;
     lastCapabilities = null;
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send("z8l:local-search-down");
     }
-    if (stopping || !allowed) return;
+    if (stopping || !allowed) {
+      restartAfterExit = false;
+      return;
+    }
+    if (restartAfterExit) {
+      // Model switch: the old indexer is gone, so the replacement can take the index safely.
+      restartAfterExit = false;
+      const current = safeAccount();
+      if (current) spawn(current);
+      return;
+    }
     // Until it is back, the renderer falls back to the existing in-memory search.
     const delay = RESTART_BACKOFF_MS[restarts];
     log(`search process exited (${code})${delay === undefined ? "; giving up for this session" : `; restarting in ${delay} ms`}`);
@@ -277,10 +301,11 @@ function spawn(account: string): void {
   proc.postMessage({
     type: "init",
     dbDir: path.join(userDataDir(), "search"),
-    modelDir: path.join(userDataDir(), "models", "bge-small-en-v1.5-q8"),
+    modelDir: path.join(userDataDir(), "models", searchModelDirName(childLargerModel === true)),
     accountEmail: account,
     labels,
     power: powerMode(),
+    largerSearchModel: childLargerModel === true,
   });
   attachAllWindows();
   void gmailClient()
@@ -341,7 +366,7 @@ function tellSearchDown(): void {
 }
 
 function checkAccount(): void {
-  if (!allowed) return;
+  if (!allowed || restartAfterExit) return;
   const account = safeAccount();
   if (account === childAccount && (child || !account)) return;
   if (!account) {
@@ -447,6 +472,26 @@ export function applyLocalSearchEnabled(on: boolean): LocalSearchPref {
 
 export function currentLocalSearchPref(): LocalSearchPref {
   return localSearchStatus({ userDataDir: userDataDir() });
+}
+
+/**
+ * Labs › Larger search model, published from the renderer's appPrefs. Persists the choice and,
+ * when it actually changes, restarts just the search process: the new indexer drops vectors from
+ * the other model and re-embeds in the background while search stays exact-only. No app restart.
+ */
+export function applyLargerSearchModel(on: boolean): void {
+  writeLargerSearchModel(userDataDir(), on);
+  // A switch is already restarting the child; it spawns with the value just written.
+  if (!started || !allowed || stopping || restartAfterExit) return;
+  if (!child) {
+    checkAccount();
+    return;
+  }
+  if (childLargerModel === on) return;
+  restartAfterExit = true;
+  restarts = 0;
+  stopChild();
+  tellSearchDown();
 }
 
 /** Dev-only diagnostics for the benchmark harness. */

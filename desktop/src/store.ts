@@ -257,7 +257,8 @@ export type SettingsSection =
   | "sidebar"
   | "threadlist"
   | "reading"
-  | "devices";
+  | "devices"
+  | "labs";
 
 /** Pre-reorganization section ids (deep links, view history) land on their new home. */
 const LEGACY_SETTINGS_SECTIONS: Record<string, SettingsSection> = {
@@ -284,6 +285,7 @@ const SETTINGS_SECTIONS = new Set<string>([
   "threadlist",
   "reading",
   "devices",
+  "labs",
 ]);
 
 export function resolveSettingsSection(section: string): SettingsSection {

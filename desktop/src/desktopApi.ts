@@ -781,6 +781,8 @@ export type DesktopAPI = {
     /** Saved choice. `locked` means `Z8L_LOCAL_SEARCH` is forcing the value. */
     status(): Promise<{ enabled: boolean; locked: boolean }>;
     setEnabled(on: boolean): Promise<{ enabled: boolean; locked: boolean }>;
+    /** Labs › Larger search model, published from appPrefs. Main restarts the search process on a change. */
+    setLargerModel?(on: boolean): Promise<void>;
   };
   /** Command-bar Files: one page of Gmail mail with files, cached into the mailbox. */
   searchFiles?: (request: SearchFilesRequest) => Promise<SearchFilesResult>;

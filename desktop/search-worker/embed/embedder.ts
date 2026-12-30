@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { MODEL_DIMS, MODEL_MAX_TOKENS, QUERY_PREFIX } from "./model.ts";
+import { DEFAULT_MODEL, QUERY_PREFIX, type ModelSpec } from "./model.ts";
 import { quantize } from "../query/vectors.ts";
 
 /**
- * bge-small through onnxruntime-node + @huggingface/tokenizers (plan §5.4). CLS pooling, then L2
+ * bge (small by default, base under Labs) through onnxruntime-node + @huggingface/tokenizers
+ * (plan §5.4). CLS pooling, then L2
  * normalize. Both packages load lazily so a broken native binary only turns semantic search off.
  */
 
@@ -17,15 +18,21 @@ export class Embedder {
   private readonly session: OrtSession;
   private readonly tokenizer: TokenizerLike;
   readonly maxTokens: number;
+  readonly dims: number;
 
-  private constructor(ort: OrtModule, session: OrtSession, tokenizer: TokenizerLike, maxTokens: number) {
+  private constructor(ort: OrtModule, session: OrtSession, tokenizer: TokenizerLike, maxTokens: number, dims: number) {
     this.ort = ort;
     this.session = session;
     this.tokenizer = tokenizer;
     this.maxTokens = maxTokens;
+    this.dims = dims;
   }
 
-  static async load(modelDir: string, options: { threads?: number; maxTokens?: number } = {}): Promise<Embedder> {
+  static async load(
+    modelDir: string,
+    options: { threads?: number; maxTokens?: number; spec?: ModelSpec } = {},
+  ): Promise<Embedder> {
+    const spec = options.spec ?? DEFAULT_MODEL;
     const ort = (await import("onnxruntime-node")) as OrtModule;
     const { Tokenizer } = await import("@huggingface/tokenizers");
     const tokenizerJson = JSON.parse(fs.readFileSync(path.join(modelDir, "tokenizer.json"), "utf8"));
@@ -36,7 +43,7 @@ export class Embedder {
       interOpNumThreads: 1,
       graphOptimizationLevel: "all",
     });
-    return new Embedder(ort, session, tokenizer, options.maxTokens ?? MODEL_MAX_TOKENS);
+    return new Embedder(ort, session, tokenizer, options.maxTokens ?? spec.maxTokens, spec.dims);
   }
 
   /** L2-normalized float vectors, one per text. */
@@ -91,10 +98,6 @@ export class Embedder {
 
   async embedDocuments(texts: string[]): Promise<Int8Array[]> {
     return (await this.embed(texts)).map((vector) => quantize(vector));
-  }
-
-  get dims(): number {
-    return MODEL_DIMS;
   }
 
   async release(): Promise<void> {

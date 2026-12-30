@@ -6,7 +6,7 @@ import { preloadSettingsSection } from "./settingsSections";
 export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: string; icon: typeof SunMoon }[] = [
   { id: "general", label: "General", keywords: "notifications dock mute waiting done sent folder badges sign-in codes otp verification 2fa auto-archive automation", icon: SlidersHorizontal },
   { id: "compose", label: "Compose", keywords: "send shortcut modified send shift enter mention cc signature sign-off slash commands snippets writing", icon: PenLine },
-  { id: "theme", label: "Appearance", keywords: "theme color dark mode light window gradient icon layout traffic lights composer glass attachment preview", icon: SunMoon },
+  { id: "theme", label: "Appearance", keywords: "theme color dark mode light window gradient icon layout traffic lights composer glass", icon: SunMoon },
   { id: "threadlist", label: "Thread list", keywords: "rows inbox sort z8l gmail double-click double click middle-click middle click wheel read unread archive trash delete todo hover actions gutter rename pop out preset classic subject first compact conversation custom preview density read dot bold background avatars attachment reply count behavior", icon: List },
   { id: "reading", label: "Reading", keywords: "threads profile pictures pfp avatar sender icons bubbles quotes width comfortable wide full column messages length collapse long runs team teammates domain work email people alignment right side", icon: BookOpen },
   { id: "sidebar", label: "Sidebar", keywords: "pages tabs hide show feed paper trail unread waiting sent drafts spam trash labels reorder unified inbox fold hidden categories promotions updates social forums", icon: PanelLeft },
@@ -16,7 +16,7 @@ export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: 
   { id: "review", label: "Review Window", keywords: "reviewers delay quiet hours", icon: Users },
   { id: "integrations", label: "Plugins", keywords: "integrations slack hubspot grok Muse linear issue ticktick todo", icon: Plug },
   { id: "devices", label: "Devices", keywords: "phone sync pair pairing qr iphone mobile transfer wifi lan unpair", icon: Smartphone },
-  { id: "labs", label: "Labs", keywords: "labs experimental on-device ai apple intelligence dictation summaries drafted replies auto-fill larger search model semantic bge download reindex plugin keys sync recovery pairing", icon: FlaskConical },
+  { id: "labs", label: "Labs", keywords: "labs experimental on-device ai apple intelligence dictation summaries drafted replies auto-fill larger search model semantic bge download reindex plugin keys sync recovery pairing composer preview attachment", icon: FlaskConical },
   { id: "stats", label: "Stats for nerds", keywords: "stats nerds activity heatmap recipients hours volume emails per day", icon: ChartColumn },
   { id: "accounts", label: "Account", keywords: "google sign-in sign out mailbox sync backfill download folder downloads history storage local search hybrid semantic index updates version build drive import export reset default settings transfer backup", icon: CircleUser },
 ];

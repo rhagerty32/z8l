@@ -206,18 +206,6 @@ export function SettingsTheme() {
           <GlassOpacitySlider value={prefs.glassOpacity} />
         </AppearanceWell>
 
-        <AppearanceWell
-          kicker="Composer during preview"
-          note="Keep composer and summary visible over attachment previews."
-          extra={
-            <PrefSwitch
-              label="Composer during preview"
-              on={prefs.composerDuringPreview}
-              onChange={(on) => patchAppPrefs({ composerDuringPreview: on })}
-            />
-          }
-        />
-
       </div>
     </div>
   );

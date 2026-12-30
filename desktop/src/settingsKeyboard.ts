@@ -149,7 +149,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "theme", label: "Color theme", keywords: "preset custom tokens gradient hue" },
   { section: "theme", label: "Layout", keywords: "horizontal vertical single pane breakpoint" },
   { section: "theme", label: "Composer glass", keywords: "opacity blur transparent sheet" },
-  { section: "theme", label: "Composer during preview", keywords: "attachment preview modal composer visible draft" },
+  { section: "labs", label: "Composer during preview", keywords: "attachment preview modal composer visible draft keep in view" },
   { section: "theme", label: "App icon", keywords: "dock light dark clear" },
   { section: "theme", label: "Window traffic lights", keywords: "close minimize zoom" },
   { section: "threadlist", label: "Inbox sort", keywords: "z8l gmail tabs primary social promotions updates forums behavior" },
@@ -196,7 +196,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
 ];
 
 /** Labs subpages. Each experiment gets its own page inside Settings › Labs. */
-export type LabsPage = "ai" | "search" | "keys";
+export type LabsPage = "ai" | "search" | "keys" | "composer";
 
 /** The Labs page a settings target lives on, so search drills straight into it. */
 export function labsPageForTarget(id: string | null | undefined): LabsPage | null {
@@ -207,6 +207,8 @@ export function labsPageForTarget(id: string | null | undefined): LabsPage | nul
       return "search";
     case "sync-plugin-keys":
       return "keys";
+    case "composer-during-preview":
+      return "composer";
     default:
       return null;
   }

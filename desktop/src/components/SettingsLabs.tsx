@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ChevronLeft, ChevronRight, KeyRound, Search, Sparkles } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, KeyRound, Search, Sparkles } from "lucide-react";
 import { patchAppPrefs, useAppPrefs } from "../appPrefs";
 import { desktopAPI, type PluginKeySyncStatus } from "../desktopApi";
 import { pluginKeySyncPreview } from "../pluginKeySyncPreview";
@@ -28,6 +28,11 @@ const PAGE_COPY: Record<LabsPage, { title: string; detail: string; pageDetail: s
     title: "Sync plugin keys",
     detail: "Keep plugin keys in sync across your devices. Only those devices can read them.",
     pageDetail: "End-to-end encrypted between your devices.",
+  },
+  composer: {
+    title: "Composer during preview",
+    detail: "Keep the composer in view over attachment previews.",
+    pageDetail: "The composer stays visible while you preview an attachment.",
   },
 };
 
@@ -143,6 +148,19 @@ export function SettingsLabs() {
             />
           ) : null}
           {page === "keys" ? <SettingsPluginKeySync /> : null}
+          {page === "composer" ? (
+            <GeneralSection
+              kicker="Composer during preview"
+              note="Keep composer and summary visible over attachment previews. Off dims them under the preview."
+              extra={
+                <PrefSwitch
+                  label="Composer during preview"
+                  on={prefs.composerDuringPreview}
+                  onChange={(on) => patchAppPrefs({ composerDuringPreview: on })}
+                />
+              }
+            />
+          ) : null}
         </div>
       </div>
     );
@@ -172,6 +190,12 @@ export function SettingsLabs() {
       icon: KeyRound,
       status: keyBadge.badge,
       statusOn: keyBadge.badgeTone === "connected",
+    },
+    {
+      id: "composer",
+      icon: Eye,
+      status: prefs.composerDuringPreview ? "On" : "Off",
+      statusOn: prefs.composerDuringPreview,
     },
   ];
 

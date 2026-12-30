@@ -66,6 +66,7 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(labsPageForTarget("on-device-ai"), "ai");
   assert.equal(labsPageForTarget("larger-search-model"), "search");
   assert.equal(labsPageForTarget("sync-plugin-keys"), "keys");
+  assert.equal(labsPageForTarget("composer-during-preview"), "composer");
   assert.equal(labsPageForTarget("notifications"), null);
   assert.equal(labsPageForTarget(null), null);
   assert.equal(settingsFindsMatching("auto-forward")[0]?.section, "filters");

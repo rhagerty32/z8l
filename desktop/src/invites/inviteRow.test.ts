@@ -123,3 +123,45 @@ test("row: known conflicts turn the pill red", () => {
   access.noteInviteConflict("u1", false);
   assert.doesNotMatch(row(settings.THREAD_LIST_PRESETS.classic, invite()), /Conflict/);
 });
+
+test("row: a spacer splits the lane into left- and right-aligned sides", () => {
+  access.setInviteAccessForPreview("events");
+  const layout = rowLayout.normalizeThreadRowLayout({
+    top: ["avatar", "sender:name", "spacer", "time"],
+    middle: ["subject:truncate", "spacer", "labels:chips"],
+    bottom: ["preview:1"],
+    hidden: ["unreadDot", "attachmentCount", "replyCount", "pinned", "muted", "todoRing"],
+  });
+  const html = renderToStaticMarkup(
+    createElement(ThreadRowBody as never, {
+      tl: settings.THREAD_LIST_PRESETS.classic,
+      layout,
+      wide: false,
+      sender: "Dean Smith",
+      subject: "Job Description Review",
+      preview: "Dec 29 5 PM",
+      hasPreview: true,
+      time: "Yesterday",
+      attachCount: 0,
+      messageCount: 1,
+      avatar: createElement("span", null, "D"),
+      invite: invite({ state: "reply", replyFrom: "Dean Smith", replyPartstat: "accepted" }),
+    }),
+  );
+  // Sender on the left of the split, time on the right; subject left, pill right.
+  assert.match(html, /tl-lane-side is-left"[^]*Dean Smith[^]*tl-spacer[^]*tl-lane-side is-right"[^]*Yesterday/);
+  assert.match(html, /tl-lane-side is-left"[^]*Job Description Review[^]*tl-spacer[^]*tl-lane-side is-right"[^]*inv-pill is-replied/);
+  // The pill keeps its full label for tooltip/aria even when CSS collapses it to the icon.
+  assert.match(html, /inv-pill is-replied[^>]*title="Dean accepted"[^>]*aria-label="Dean accepted"/);
+  assert.match(html, /inv-pill-label" aria-hidden="true"><span>Dean accepted<\/span>/);
+});
+
+test("row CSS: spacer gap collapses first; pill label collapses in narrow lanes", () => {
+  const indexCss = readFileSync(fileURLToPath(new URL("../index.css", here)), "utf8");
+  const invitesCss = readFileSync(fileURLToPath(new URL("./invites.css", here)), "utf8");
+  assert.match(indexCss, /\.tl-spacer\{flex:1 1 0;min-width:0\}/);
+  assert.match(indexCss, /\.tl-lane-side\.is-left\{flex:0 1 auto\}/);
+  assert.match(indexCss, /\.tl-lane-side\.is-right\{flex:none;margin-left:auto\}/);
+  assert.match(invitesCss, /@container \(max-width: 360px\) \{[\s\S]*?\.inv-pill-label \{[^}]*grid-template-columns: 0fr/);
+  assert.match(invitesCss, /\.inv-pill-label \{[^}]*transition: grid-template-columns 180ms/);
+});

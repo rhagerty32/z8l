@@ -962,7 +962,7 @@ export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
               className="tl-editor-spacer-btn"
               onClick={() => {
                 setThreadRowLayout(addSpacer(layout, "top"));
-                announce("Spacer added to the top line. Drag it where you want the gap.");
+                announce("Spacer added to the top line. Items before it stay left, items after it stay right.");
               }}
             >
               <Plus size={12} aria-hidden="true" /> Spacer

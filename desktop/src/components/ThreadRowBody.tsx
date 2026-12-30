@@ -62,8 +62,9 @@ export type ThreadRowBodyProps = {
  * Customize. The list, Spaces, the settings preview and the editor preview all use
  * this, so a row looks the same everywhere. Lanes in the layout are always rendered
  * and reserved — every thread is the same height, whatever it carries. Truncation
- * is CSS: the preview gives way first (and hides under 24 px), then the subject,
- * then the sender.
+ * is CSS: a spacer splits the lane into left- and right-aligned sides and its
+ * flexible gap collapses before either side truncates; then the preview gives
+ * way first (and hides under 24 px), then the subject, then the sender.
  */
 export function ThreadRowBody(props: ThreadRowBodyProps) {
   const { tl, layout, wide } = props;
@@ -216,12 +217,14 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
             (entry) => (entryId(entry) === "preview" && entryForm(entry) === "2") || (entryId(entry) === "subject" && entryForm(entry) === "wrap"),
           );
           const items: ReactNode[] = [];
+          let lead = 0;
           if (lane === firstLane && props.showAvatar && props.avatar && !itemVisible(layout, "avatar")) {
             items.push(
               <span key="forced-avatar" className="tl-avatar tl-avatar-inline">
                 {props.avatar}
               </span>,
             );
+            lead = 1;
           }
           entries.forEach((entry, index) => items.push(renderItem(entry, `${lane}-${index}-${entry}`)));
           if (lane === firstLane && !timeVisible && props.more) {
@@ -238,6 +241,23 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
               </span>,
             );
           }
+          // A spacer is an alignment split, not a fixed gap: items before it sit
+          // left, items after it sit right, and the flexible space between them
+          // collapses to nothing before either side truncates. Later spacers
+          // stay flexible gaps inside the right side.
+          const splitAt = entries.indexOf("spacer");
+          const laneItems =
+            splitAt < 0 ? (
+              items
+            ) : (
+              <>
+                <span className="tl-lane-side is-left">{items.slice(0, lead + splitAt)}</span>
+                <span className="tl-spacer" aria-hidden="true" />
+                <span className="tl-lane-side is-right">
+                  {items.slice(lead + splitAt + 1)}
+                </span>
+              </>
+            );
           return (
             <div
               key={lane}
@@ -248,7 +268,7 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
                 .join(" ")}
               style={{ height }}
             >
-              {items}
+              {laneItems}
             </div>
           );
         })}

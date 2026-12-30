@@ -235,7 +235,7 @@
   min-width: 0;
   overflow: hidden;
 }
-.conv-row.tl-row .tl-line:has(> .tl-preview.is-invite) > .tl-subject.conv-title {
+.conv-row.tl-row .tl-line:has(.tl-preview.is-invite) .tl-subject.conv-title {
   flex-shrink: 1;
   /* Subject and time share one line in two-line rows: the subject keeps room to be read, the time
      line gives way next, and the pill never moves. */
@@ -276,7 +276,7 @@
   overflow: visible;
 }
 /* Two-line rows in a narrow list: "Thu 2 PM" instead of "Thu, Dec 10 · 2:00 PM". */
-.conv-row.tl-row .tl-line:has(> .tl-preview.is-invite) {
+.conv-row.tl-row .tl-line:has(.tl-preview.is-invite) {
   container-type: inline-size;
 }
 @container (max-width: 330px) {
@@ -347,6 +347,35 @@
   line-height: 14px;
   font-weight: 500;
   white-space: nowrap;
+  transition: padding 180ms ease, gap 180ms ease;
+}
+.inv-pill-label {
+  display: grid;
+  grid-template-columns: 1fr;
+  transition: grid-template-columns 180ms ease, opacity 140ms ease;
+}
+.inv-pill-label > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+/* Narrow lanes: the status pill gives up its label first, shrinking to its icon
+   so the subject and sender keep their room. Full text stays in title/aria. */
+@container (max-width: 360px) {
+  .inv-pill {
+    gap: 0;
+    padding: 0 6px;
+  }
+  .inv-pill-label {
+    grid-template-columns: 0fr;
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .inv-pill,
+  .inv-pill-label {
+    transition: none;
+  }
 }
 .inv-pill > svg {
   flex: none;

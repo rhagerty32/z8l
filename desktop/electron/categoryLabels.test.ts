@@ -59,12 +59,10 @@ test("categoryModifyDelta for each tab adds that category and removes the other 
   }
 });
 
-test("categoryFilterAction mirrors the modify delta as addLabelIds and removeLabelIds", () => {
+test("categoryFilterAction adds the target category and does not remove CATEGORY labels", () => {
   for (const tab of TABS) {
-    const delta = categoryModifyDelta(tab);
     const action = categoryFilterAction(tab);
-    assert.deepEqual(action.addLabelIds, delta.add);
-    assert.deepEqual([...action.removeLabelIds].sort(), [...delta.remove].sort());
+    assert.deepEqual(action, { addLabelIds: [EXPECTED[tab]] });
   }
 });
 

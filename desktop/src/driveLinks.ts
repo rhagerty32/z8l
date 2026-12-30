@@ -1,3 +1,5 @@
+import { peelEmail } from "./emailPeel.ts";
+
 /** Google Drive / Docs links found in a message body, for link-preview cards. */
 
 export type DriveLink = {
@@ -68,4 +70,15 @@ export function extractDriveLinks(...texts: Array<string | null | undefined>): D
     }
   }
   return out;
+}
+
+/**
+ * Cards for one bubble. Plain body first. HTML hrefs only from the visible
+ * reply, so quoted history does not re-card the original Drive files.
+ */
+export function driveLinksForPreview(body: string, html?: string | null): DriveLink[] {
+  const fromBody = extractDriveLinks(body);
+  if (fromBody.length) return fromBody;
+  if (!html) return [];
+  return extractDriveLinks(peelEmail(html).visibleHtml);
 }

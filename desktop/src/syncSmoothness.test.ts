@@ -8,6 +8,9 @@ test("Cmd+R runs an incremental mail check, and Settings plus the palette keep f
   const app = read("./App.tsx");
   const refresh = app.slice(app.indexOf('eventMatchesShortcut(e, "refresh")'), app.indexOf('eventMatchesShortcut(e, "refresh")') + 280);
   assert.match(refresh, /actions\(\)\.checkMail\("all"\)/);
+  const sidebar = read("./components/Sidebar.tsx");
+  const menu = sidebar.slice(sidebar.indexOf("Sync options"), sidebar.indexOf("Sync options") + 900);
+  assert.match(menu, /startSync\("mail"\)[\s\S]*startSync\("labels"\)[\s\S]*startSync\("drafts"\)[\s\S]*startSync\("counts"\)[\s\S]*MenuDivider[\s\S]*startSync\("all"\)/);
   assert.doesNotMatch(refresh, /actions\(\)\.resync\(\)/);
 
   const settings = read("./components/SettingsAccounts.tsx");
@@ -38,6 +41,22 @@ test("wake, unlock, online, and focus-while-syncing all ask for a mail check", (
   assert.match(worker, /void this\.refreshSentHead\(\)/);
   assert.match(worker, /warmNewInboxBodies/);
   assert.doesNotMatch(worker, /FALLBACK_POLL_WITH_PUSH_MS/);
+});
+
+test("a refresh checks inbox mail before labels, drafts, and counts", () => {
+  const worker = read("../electron/syncWorker.ts");
+  const runSync = worker.slice(worker.indexOf("private async runSync("), worker.indexOf("private async pullDraftsIsolated"));
+  const mailAt = runSync.indexOf("syncMailboxChanges");
+  const fullAt = runSync.indexOf("runFullSync");
+  const labelsAt = runSync.indexOf("refreshUserLabels");
+  const draftsAt = runSync.indexOf("pullDraftsIsolated");
+  assert.ok(mailAt >= 0 && fullAt >= 0 && labelsAt >= 0 && draftsAt >= 0);
+  assert.ok(mailAt < labelsAt);
+  assert.ok(fullAt < labelsAt);
+  assert.ok(labelsAt < draftsAt);
+  assert.match(runSync, /Checking for mail/);
+  const store = read("./store.ts");
+  assert.match(store, /all: "Checking for mail…"/);
 });
 
 test("incremental checkMail emits deltas instead of a full snapshot", () => {

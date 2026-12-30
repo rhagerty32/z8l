@@ -443,6 +443,8 @@ class SyncWorker {
   private lastPushedSyncedAt: number | null = null;
   private syncFraction = 0;
   private syncLabel = "";
+  /** True after a push that told the renderer a mail sync is running. */
+  private mailSyncingPushed = false;
   /** Calendar fetch and invite backfill, shown under the same syncing indicator once Gmail's pull is done. */
   private readonly backgroundSyncs = new BackgroundSyncs();
   /** Calendar events fetched by the first-sync pipeline, handed to the first Spaces read. */
@@ -561,6 +563,7 @@ class SyncWorker {
         this.recordFailure(new Error("Sync timed out and was restarted. Mail may be stale until the next sync."), true);
         this.pushProgress();
         this.push();
+        this.mailSyncingPushed = false;
       },
     },
   );
@@ -858,6 +861,7 @@ class SyncWorker {
       syncLabel: uiPreview ? "" : this.indicator().label,
       syncHealth: uiPreview ? { ...UNKNOWN_SYNC_HEALTH } : this.syncHealth.snapshot(),
       lastSyncedAt: uiPreview || !session ? null : this.cache.lastSyncedAt,
+      mailSyncing: uiPreview ? false : this.syncing,
       firstSync: uiPreview ? false : this.firstSync,
       mailDbRecovered: uiPreview ? false : mailStore.recoveredFromCorruption(),
       accountUnread: uiPreview ? null : (this.cache.accountUnread ?? null),
@@ -4025,10 +4029,11 @@ class SyncWorker {
     if (!tokenStore.load()) return false;
     if (!userVisible && this.inQuotaBackoff()) return false;
     this.syncing = true;
+    this.noteMailSyncing();
     const accountGen = this.accountGen;
     const authErrorBefore = this.authError;
     const healthBefore = JSON.stringify(this.syncHealth.snapshot());
-    if (userVisible) this.showSyncStep("Syncing labels…", 0.08);
+    if (userVisible) this.showSyncStep("Checking for mail…", 0.08);
     try {
       try {
         await this.runSync(kind, userVisible, false);
@@ -4069,7 +4074,16 @@ class SyncWorker {
         const syncedAtStaleForRenderer =
           syncedAt !== null &&
           (this.lastPushedSyncedAt === null || syncedAt - this.lastPushedSyncedAt >= 120_000);
-        if (userVisible || healthMoved || syncedAtStaleForRenderer || this.authError !== authErrorBefore) this.push();
+        if (
+          userVisible ||
+          healthMoved ||
+          syncedAtStaleForRenderer ||
+          this.authError !== authErrorBefore ||
+          this.mailSyncingPushed
+        ) {
+          this.push();
+        }
+        this.mailSyncingPushed = false;
       }
     }
   }
@@ -4079,6 +4093,16 @@ class SyncWorker {
     if (!session) return;
     const token = await validAccessToken(forceRefresh);
     const email = session.email;
+    // Inbox mail lands first. Labels, send-as, and drafts wait until that check finishes.
+    if (userVisible) this.showSyncStep("Checking for mail…", 0.12);
+    if (kind === "full") {
+      await this.runFullSync(email, token, userVisible);
+    } else {
+      this.mailboxChangedThisSync = false;
+      await this.syncMailboxChanges(email, token, userVisible);
+    }
+    this.assertSyncCurrent();
+    if (userVisible) this.showSyncStep("Syncing labels…", 0.78);
     await this.refreshUserLabels(
       token,
       kind === "full" || userVisible || this.cache.gmailLabels.length === 0,
@@ -4086,16 +4110,12 @@ class SyncWorker {
     );
     await this.refreshSendAs(token);
     this.assertSyncCurrent();
-    if (userVisible) this.showSyncStep("Checking for mail…", 0.25);
     if (kind === "full") {
-      await this.runFullSync(email, token, userVisible);
       if (userVisible) await this.pullDraftsIsolated(email, token);
       if (userVisible) this.showSyncStep("Updating label counts…", 0.92);
       await this.refreshLabelCounts(token, userVisible ? Priority.interactive : Priority.background);
       return;
     }
-    this.mailboxChangedThisSync = false;
-    await this.syncMailboxChanges(email, token, userVisible);
     if (userVisible) await this.pullDraftsIsolated(email, token);
   }
 
@@ -4273,6 +4293,7 @@ class SyncWorker {
   private async runScopedSync(part: Exclude<SyncPart, "all">, gen: number): Promise<boolean> {
     if (!tokenStore.load()) return false;
     this.syncing = true;
+    this.noteMailSyncing();
     const accountGen = this.accountGen;
     try {
       const session = tokenStore.load();
@@ -4309,6 +4330,7 @@ class SyncWorker {
         this.syncLabel = "";
         this.pushProgress();
         this.push();
+        this.mailSyncingPushed = false;
       }
     }
   }
@@ -6029,6 +6051,12 @@ class SyncWorker {
     this.notifyMailbox();
   }
 
+  /** Tell the renderer a mail sync started, including a silent poll. */
+  private noteMailSyncing(): void {
+    this.mailSyncingPushed = true;
+    this.push();
+  }
+
   private showSyncStep(label: string, fraction: number): void {
     this.syncLabel = label;
     this.syncFraction = fraction;
@@ -6196,8 +6224,19 @@ function sniffAttachmentMime(bytes: Buffer, filename: string): string {
     opus: "audio/opus",
     flac: "audio/flac",
     weba: "audio/webm",
+    mp4: "video/mp4",
+    m4v: "video/x-m4v",
+    webm: "video/webm",
+    mov: "video/quicktime",
+    ogv: "video/ogg",
   };
   if (byExt[ext]) return byExt[ext];
+  if (bytes.length >= 8 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+    return "video/mp4";
+  }
+  if (bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+    return "video/webm";
+  }
   if (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b) return "application/zip";
   if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) return "application/gzip";
   return "application/octet-stream";

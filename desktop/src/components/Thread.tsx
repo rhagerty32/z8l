@@ -333,6 +333,7 @@ type ForwardSeam = {
 };
 
 function renderSplitTimeline({
+  lead,
   entries,
   seams,
   openSeamID,
@@ -342,6 +343,7 @@ function renderSplitTimeline({
   onClose,
   typers,
 }: {
+  lead?: ReactNode;
   entries: { key: string; item: PresentedItem }[];
   seams: ForwardSeam[];
   openSeamID: string | null;
@@ -408,10 +410,10 @@ function renderSplitTimeline({
   }
   const tail = passed ? below : above;
   tail.push(typers);
-  if (seams.length === 0) return <>{above}</>;
+  if (seams.length === 0) return <>{lead}{above}</>;
   return (
     <>
-      <div className="thread-split-above">{above}</div>
+      <div className="thread-split-above">{lead}{above}</div>
       <div className="thread-split-below">{below}</div>
     </>
   );
@@ -2375,13 +2377,21 @@ export function Thread({
           className="thread-heading"
           onPointerDown={canDragPane ? startPaneDrag : undefined}
         >
-          {forwardPanel || (conversation.invite && conversation.invite.state !== "reply") ? (
+          {forwardPanel || forwardClosing ? (
+            <span
+              className={canDragPane ? "thread-kicker thread-kicker-swap thread-subject-handle" : "thread-kicker thread-kicker-swap"}
+              title={canDragPane ? "Drag to move this pane" : undefined}
+              onPointerDown={startPaneDrag}
+            >
+              <span className="thread-kicker-swap-inner">Thread</span>
+            </span>
+          ) : conversation.invite && conversation.invite.state !== "reply" ? (
             <span
               className={canDragPane ? "thread-kicker thread-subject-handle" : "thread-kicker"}
               title={canDragPane ? "Drag to move this pane" : undefined}
               onPointerDown={startPaneDrag}
             >
-              {forwardPanel ? "Thread" : "Invitation"}
+              Invitation
             </span>
           ) : null}
           <h2>
@@ -2405,7 +2415,13 @@ export function Thread({
             )}
             {renaming ? null : <SubjectCopyButton text={title} />}
           </h2>
-          {forwardPanel ? null : <p className="thread-with">{headerPeopleLabel(others)}</p>}
+          {forwardPanel || forwardClosing ? (
+            <p className="thread-with thread-with-swap">
+              <span className="thread-with-swap-inner">{headerPeopleLabel(others)}</span>
+            </p>
+          ) : (
+            <p className="thread-with">{headerPeopleLabel(others)}</p>
+          )}
         </div>
         <div className="thread-people-swap">
           <HeaderPeople
@@ -2451,31 +2467,37 @@ export function Thread({
             <ThreadBodySkeleton />
           ) : (
           <>
-          <ReviewDetail state={shownState} conversationId={conversation.id} />
           {threadView === "files" ? (
-            <ThreadAttachmentRail
-              files={threadFiles}
-              senderName={(email) =>
-                personForEmail(state.people, email)?.name ?? email
-              }
-            />
-          ) : (
             <>
-          <ThreadStartHeader
-            conversation={conversation}
-            selfEmails={selfEmails}
-            onOpenProfile={openHeaderProfile}
-          />
-          {rangeStart > 0 && !showAllRows ? (
-            <button
-              type="button"
-              className="ghost-chip thread-earlier"
-              onClick={() => setExtraOlder((count) => count + THREAD_OPEN_ROWS)}
-            >
-              Earlier messages
-            </button>
-          ) : null}
-          {renderSplitTimeline({
+              <ReviewDetail state={shownState} conversationId={conversation.id} />
+              <ThreadAttachmentRail
+                files={threadFiles}
+                senderName={(email) =>
+                  personForEmail(state.people, email)?.name ?? email
+                }
+              />
+            </>
+          ) : (
+          renderSplitTimeline({
+            lead: (
+              <>
+                <ReviewDetail state={shownState} conversationId={conversation.id} />
+                <ThreadStartHeader
+                  conversation={conversation}
+                  selfEmails={selfEmails}
+                  onOpenProfile={openHeaderProfile}
+                />
+                {rangeStart > 0 && !showAllRows ? (
+                  <button
+                    type="button"
+                    className="ghost-chip thread-earlier"
+                    onClick={() => setExtraOlder((count) => count + THREAD_OPEN_ROWS)}
+                  >
+                    Earlier messages
+                  </button>
+                ) : null}
+              </>
+            ),
             entries: motion.entries,
             seams: forwardSeams,
             openSeamID,
@@ -2510,8 +2532,7 @@ export function Thread({
                 label={typerLabel(typer)}
               />
             )),
-          })}
-            </>
+          })
           )}
           </>
           )}

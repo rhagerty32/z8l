@@ -117,7 +117,6 @@ test("serialize and deserialize keep a Gmail inbox category action", () => {
     criteria: { from: "alerts@example.com" },
     action: {
       addLabelIds: ["CATEGORY_UPDATES"],
-      removeLabelIds: ["CATEGORY_PERSONAL", "CATEGORY_SOCIAL", "CATEGORY_PROMOTIONS", "CATEGORY_FORUMS"],
     },
   });
   const view = deserializeMailFilter(

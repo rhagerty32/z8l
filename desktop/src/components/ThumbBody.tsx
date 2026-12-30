@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { THUMB_MAX_BYTES, thumbKind } from "../attachmentThumb";
 import type { Attachment } from "../types";
+import { useVideoPoster } from "../videoFrames";
 
 /**
  * The picture, first PDF page, or top of a spreadsheet inside a thumbnail.
@@ -90,6 +91,8 @@ export function ThumbBody({
   const image = Boolean(src) && !heavy && (kind === "image" || Boolean(mime?.startsWith("image/") && mime !== "image/svg+xml"));
   const pdf = Boolean(src) && !heavy && !image && (kind === "pdf" || mime === "application/pdf");
   const sheet = Boolean(src) && !heavy && !image && !pdf && kind === "sheet";
+  const video = Boolean(src) && !heavy && !image && !pdf && !sheet && kind === "video";
+  const poster = useVideoPoster(video ? src : null, file.filename, video);
   const [page, setPage] = useState<string | null>(null);
   const [pdfFailed, setPdfFailed] = useState(false);
   const [grid, setGrid] = useState<ThumbGrid | null>(null);
@@ -153,8 +156,9 @@ export function ThumbBody({
   const showImage = Boolean(image && src && !imgFailed);
   const showPage = Boolean(page);
   const showGrid = Boolean(grid);
-  const ready = showImage || showPage || showGrid;
-  const pending = Boolean((pdf && !page && !pdfFailed) || (sheet && !grid && !sheetFailed));
+  const showPoster = Boolean(poster);
+  const ready = showImage || showPage || showGrid || showPoster;
+  const pending = Boolean((pdf && !page && !pdfFailed) || (sheet && !grid && !sheetFailed) || (video && !poster));
 
   useEffect(() => {
     onReadyRef.current?.(ready);
@@ -166,5 +170,6 @@ export function ThumbBody({
   if (showImage && src) return <img src={src} alt="" draggable={false} onError={() => setImgFailed(true)} />;
   if (showPage && page) return <img className="is-page" src={page} alt="" draggable={false} />;
   if (showGrid && grid) return <SheetTable grid={grid} />;
+  if (showPoster && poster) return <img src={poster} alt="" draggable={false} />;
   return <>{fallback}</>;
 }

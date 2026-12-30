@@ -68,7 +68,9 @@ import {
   shouldRestorePreviewFocus,
 } from "../previewDock";
 import { isAudioAttachment, playableAudioSrc, toggleAudioPlayback } from "../audioAttachment";
+import { isVideoAttachment } from "../videoAttachment";
 import { AudioPreviewPlayer } from "./AudioPreviewPlayer";
+import { VideoPlayer } from "./VideoPlayer";
 
 /** Spreadsheet viewer (CSV/TSV/Excel). Its own chunk, loaded only when a spreadsheet opens. */
 const SheetPreview = lazyView(() => import("./SheetPreview"), "SheetPreview");
@@ -372,6 +374,7 @@ export function AttachmentPreview({
   onClose,
   onGoToMessage,
   inline,
+  videoHandoff,
 }: {
   attachment: Attachment;
   message?: Message;
@@ -383,8 +386,18 @@ export function AttachmentPreview({
   onGoToMessage?: () => void;
   /** Opened from a picture in a message body. Swaps the header copy and footer, and adds the morph and pager. */
   inline?: InlinePreviewMode;
+  /** Live tile player. The preview hosts that same player so playback continues through the morph. */
+  videoHandoff?: {
+    bindHost: (host: HTMLElement | null) => void;
+    bindCard: (card: HTMLElement | null) => void;
+    lift: () => Promise<void>;
+    land: () => Promise<void>;
+  };
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const videoHostRef = useRef<HTMLDivElement>(null);
+  const videoHandoffRef = useRef(videoHandoff ?? null);
+  videoHandoffRef.current = videoHandoff ?? null;
   const overlayRef = useRef<HTMLDivElement>(null);
   const scrimRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -410,7 +423,7 @@ export function AttachmentPreview({
   // (is-preview-open only raises its z-index; see index.css).
   // Inline pictures keep their own morph.
   useLayoutEffect(() => {
-    if (!docked || inline) return;
+    if (!docked || inline || videoHandoffRef.current) return;
     const card = dialogRef.current;
     if (!card) return;
     void animate(
@@ -462,6 +475,7 @@ export function AttachmentPreview({
   const docx = Boolean(previewSrc) && !pdf && !image && !sheet && isDocxAttachment(attachment.filename, attachment.mimeType ?? mimeFromSrc(previewSrc));
   const textFile = Boolean(previewSrc) && !pdf && !image && !sheet && !docx && isTextPreviewable(attachment.filename, mimeFromSrc(previewSrc));
   const audio = Boolean(previewSrc) && !inline && isAudioAttachment(attachment);
+  const video = Boolean(previewSrc) && !inline && isVideoAttachment(attachment);
   const canFind = !inline && (pdf || docx || textFile);
   const [textPreview, setTextPreview] = useState<TextPreview | null>(null);
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
@@ -791,6 +805,23 @@ export function AttachmentPreview({
   };
 
   /** Docked close: the card shrinks/fades back out; the draft stays. */
+  const closeVideoHandoff = async (restore: boolean) => {
+    const overlay = overlayRef.current;
+    const card = dialogRef.current;
+    const handoff = videoHandoffRef.current;
+    if (!handoff) return finishClose(restore);
+    motionRef.current = "closing";
+    if (overlay) overlay.style.pointerEvents = "none";
+    await handoff.lift();
+    const duration = prefersReducedMotion() ? MOTION.reducedCloseMs : MOTION.closeMs;
+    await Promise.all([
+      handoff.land(),
+      overlay ? animate(overlay, [{ opacity: 1 }, { opacity: 0 }], { duration, easing: "ease-out" }) : Promise.resolve(),
+    ]);
+    if (card) card.style.opacity = "0";
+    return finishClose(restore);
+  };
+
   const closeDocked = async (restore: boolean) => {
     const overlay = overlayRef.current;
     const card = dialogRef.current;
@@ -820,6 +851,11 @@ export function AttachmentPreview({
       void closeInline(restore);
       return;
     }
+    if (videoHandoffRef.current) {
+      if (motionRef.current === "closing") return;
+      void closeVideoHandoff(restore);
+      return;
+    }
     if (dockedRef.current) {
       if (motionRef.current === "closing") return;
       void closeDocked(restore);
@@ -839,6 +875,28 @@ export function AttachmentPreview({
     const active = document.activeElement;
     if (!(active instanceof HTMLElement) || active === dialogRef.current || dialogRef.current?.contains(active)) return;
     restoreRef.current = active;
+  }, []);
+
+  useLayoutEffect(() => {
+    const handoff = videoHandoffRef.current;
+    if (!handoff) return;
+    const card = dialogRef.current;
+    const overlay = overlayRef.current;
+    if (card) {
+      card.classList.add("is-video-opening");
+      handoff.bindCard(card);
+    }
+    handoff.bindHost(videoHostRef.current);
+    if (overlay && dockedRef.current) {
+      void animate(overlay, [{ opacity: 0 }, { opacity: 1 }], {
+        duration: prefersReducedMotion() ? MOTION.reducedOpenMs : MOTION.openScrimMs,
+        easing: "ease-out",
+      });
+    }
+    return () => {
+      handoff.bindHost(null);
+      handoff.bindCard(null);
+    };
   }, []);
 
   useLayoutEffect(() => {
@@ -1142,9 +1200,9 @@ export function AttachmentPreview({
     const chips = attachActionChips(dialogRef.current);
     const activeChip = target ? chips.indexOf(target) : -1;
 
-    // Space plays/pauses audio, unless focus is on a control that space already activates.
+    // Space plays/pauses audio or video, unless focus is on a control that space already activates.
     if (
-      audio &&
+      (audio || video) &&
       previewSrc &&
       event.key === " " &&
       !event.metaKey &&
@@ -1154,6 +1212,14 @@ export function AttachmentPreview({
     ) {
       event.preventDefault();
       event.stopPropagation();
+      if (video) {
+        const media = dialogRef.current?.querySelector("video");
+        if (media) {
+          if (media.paused) void media.play();
+          else media.pause();
+        }
+        return;
+      }
       void toggleAudioPlayback(attachment.id, () => Promise.resolve(playableAudioSrc(previewSrc, attachment.filename)));
       return;
     }
@@ -1292,6 +1358,18 @@ export function AttachmentPreview({
     );
   } else if (audio && previewSrc) {
     body = <AudioPreviewPlayer id={attachment.id} src={previewSrc} filename={attachment.filename} />;
+  } else if (video && previewSrc) {
+    body = videoHandoff ? (
+      <div
+        className="video-preview-host"
+        ref={(node) => {
+          videoHostRef.current = node;
+          if (node) videoHandoffRef.current?.bindHost(node);
+        }}
+      />
+    ) : (
+      <VideoPlayer src={previewSrc} filename={attachment.filename} />
+    );
   } else if (pdf && previewSrc && !pdfFailed) {
     body = <PreviewLoading title="Loading preview" detail="Preparing this page…" />;
   } else if (status === "loading") {
@@ -1329,6 +1407,7 @@ export function AttachmentPreview({
         "attach-preview-overlay",
         inline ? "is-inline-zoom" : "",
         docked ? "is-docked" : "",
+        video && videoHandoff ? "is-video-handoff" : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -1355,7 +1434,7 @@ export function AttachmentPreview({
       {inline ? <div ref={scrimRef} className="inline-zoom-scrim" aria-hidden="true" /> : null}
       <div
         ref={dialogRef}
-        className={["attach-preview-card file-preview-card", inline ? "is-inline-image" : "", sheet ? "has-sheet" : "", docx ? "has-docx" : "", audio ? "has-audio" : ""].filter(Boolean).join(" ")}
+        className={["attach-preview-card file-preview-card", inline ? "is-inline-image" : "", sheet ? "has-sheet" : "", docx ? "has-docx" : "", audio ? "has-audio" : "", video ? "has-video" : "", video && videoHandoff ? "is-video-opening" : ""].filter(Boolean).join(" ")}
         role="dialog"
         aria-modal={docked ? undefined : true}
         aria-labelledby="attach-preview-title"

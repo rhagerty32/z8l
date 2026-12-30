@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { SyncHealth } from "./desktopApi.ts";
-import { STALE_AFTER_MS, syncStaleSegment } from "./syncStaleness.ts";
+import {
+  STALE_AFTER_MS,
+  shouldAutoRetryStale,
+  staleRetryKey,
+  syncStaleSegment,
+  visibleStaleSegment,
+} from "./syncStaleness.ts";
 
 const NOW = 1_700_000_000_000;
 const health = (status: SyncHealth["status"], consecutiveFailures = 0): SyncHealth => ({
@@ -50,4 +57,40 @@ test("syncing and signed-out suppress the segment", () => {
   const offline = { health: health("offline", 3), lastSyncedAt: NOW - 3_600_000 };
   assert.equal(segment({ ...offline, syncing: true }), null);
   assert.equal(segment({ ...offline, signedIn: false }), null);
+});
+
+test("stale mail retries once for this lastSyncedAt before the pulse may show it", () => {
+  const retryKey = staleRetryKey(NOW - 86_400_000);
+  const due = {
+    preview: false,
+    signedIn: true,
+    syncing: false,
+    hasSegment: true,
+    retryKey,
+    retriedKey: null as string | null,
+  };
+  assert.equal(shouldAutoRetryStale(due), true);
+  assert.equal(shouldAutoRetryStale({ ...due, syncing: true }), false);
+  assert.equal(shouldAutoRetryStale({ ...due, preview: true }), false);
+  assert.equal(shouldAutoRetryStale({ ...due, retriedKey: retryKey }), false);
+  assert.equal(shouldAutoRetryStale({ ...due, retriedKey: retryKey, retryKey: staleRetryKey(NOW) }), true);
+});
+
+test("the inbox pulse retries stale mail before it shows Retry", () => {
+  const chrome = readFileSync(new URL("./components/ShellChrome.tsx", import.meta.url), "utf8");
+  assert.match(chrome, /retryStaleMail/);
+  assert.match(chrome, /shouldAutoRetryStale/);
+  assert.match(chrome, /visibleStaleSegment/);
+  assert.match(chrome, /state\.mailSyncing/);
+  const store = readFileSync(new URL("./store.ts", import.meta.url), "utf8");
+  assert.match(store, /async retryStaleMail\(\)/);
+});
+
+test("the stale segment stays hidden until the automatic retry finishes", () => {
+  const stale = segment({ lastSyncedAt: NOW - STALE_AFTER_MS - 60_000 });
+  const retryKey = staleRetryKey(NOW - STALE_AFTER_MS - 60_000);
+  assert.equal(visibleStaleSegment({ segment: stale, preview: false, retrying: false, retryKey, retriedKey: null }), null);
+  assert.equal(visibleStaleSegment({ segment: stale, preview: false, retrying: true, retryKey, retriedKey: retryKey }), null);
+  assert.equal(visibleStaleSegment({ segment: stale, preview: false, retrying: false, retryKey, retriedKey: retryKey })?.label, "Stale · 6m ago");
+  assert.equal(visibleStaleSegment({ segment: stale, preview: true, retrying: false, retryKey, retriedKey: null })?.label, "Stale · 6m ago");
 });

@@ -160,5 +160,8 @@ test("last-on adds the year when the date is not this year", () => {
 test("the start header sits above the short-thread spacer", () => {
   const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "index.css"), "utf8");
   assert.match(css, /\.thread-scroll-inner:has\(>\s*\.thread-start\)::before/);
+  assert.match(css, /\.thread-scroll-inner:has\(\.thread-split-above > \.thread-start\)::before/);
+  assert.match(css, /\.thread-split-above:has\(>\s*\.thread-start\)/);
   assert.match(css, /\.thread-start-fill\s*\{/);
+  assert.match(css, /\.thread-start-stack\s*\{[^}]*isolation:\s*isolate/);
 });

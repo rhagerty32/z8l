@@ -5,7 +5,9 @@ import {
   groupReadyRoomId,
   groupReadyRoomSeed,
   isStreamRoomId,
+  GHOST_HOLD_MS,
   liveTypingIconState,
+  nextHeldGhosts,
   readyStreamPeers,
   sanitizeStreamHtml,
   sanitizeStreamText,
@@ -168,4 +170,32 @@ test("rich text: formatting and newlines survive, unsafe markup does not", () =>
   assert.equal(sanitizeStreamHtml('<span style="color:#f00;background:url(javascript:x);font-weight:700">red</span>'), '<span style="color:#f00;font-weight:700">red</span>');
   assert.equal(streamHtmlFromText("one\ntwo"), "one<br>two");
   assert.equal(sanitizeStreamHtml("<div><strong>unclosed"), "<div><strong>unclosed</strong></div>");
+});
+
+test("sent ghost holds until the real message lands, then replaces in place", () => {
+  const sent = { email: DEAN, name: "Dean", to: [RYAN], html: "<div>final</div>", ready: true, sent: true, ids: ["room"] };
+  const before = [{ id: "m1", from: DEAN }, { id: "m2", from: RYAN }];
+  let state = nextHeldGhosts({ held: [], expired: [] }, [sent], before, 1_000);
+  assert.deepEqual(state.held.map((g) => [g.email, g.html, g.baselineIds]), [[DEAN, "<div>final</div>", ["m1"]]]);
+  assert.deepEqual(state.replacedIds, []);
+  // Sender stops broadcasting; ghost stays.
+  state = nextHeldGhosts(state, [], before, 5_000);
+  assert.equal(state.held.length, 1);
+  // Real message lands: hold clears and reports the replacement.
+  state = nextHeldGhosts(state, [], [...before, { id: "m3", from: DEAN }], 6_000);
+  assert.deepEqual(state.held, []);
+  assert.deepEqual(state.replacedIds, ["m3"]);
+});
+
+test("sent ghost times out and cannot be resurrected by the same broadcast", () => {
+  const sent = { email: DEAN, name: "Dean", to: [RYAN], html: "<div>final</div>", ready: true, sent: true, ids: ["room"] };
+  let state = nextHeldGhosts({ held: [], expired: [] }, [sent], [], 0);
+  state = nextHeldGhosts(state, [sent], [], GHOST_HOLD_MS);
+  assert.deepEqual(state.held, [], "timeout fallback drops the ghost");
+  state = nextHeldGhosts(state, [sent], [], GHOST_HOLD_MS + 1_000);
+  assert.deepEqual(state.held, [], "still-broadcasting sender does not resurrect it");
+  // A new draft from the sender clears any hold at once.
+  state = nextHeldGhosts({ held: [], expired: [] }, [sent], [], 0);
+  state = nextHeldGhosts(state, [{ ...sent, sent: false, html: "<div>next</div>" }], [], 1_000);
+  assert.deepEqual(state.held, []);
 });

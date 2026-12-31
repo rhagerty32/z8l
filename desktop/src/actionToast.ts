@@ -32,8 +32,10 @@ export type ActionToast = {
   hold?: boolean;
   /** A failure stays longer and offers Retry. A busy toast stays until it is dismissed. */
   tone?: "error" | "busy";
-  /** Indeterminate bar for work that has no byte count, such as fetching an attachment. */
-  progress?: "indeterminate";
+  /** Indeterminate bar for work with no byte count; countdown fills over the undo window. */
+  progress?: "indeterminate" | "countdown";
+  /** Countdown duration (the undo window), for the fill animation. */
+  progressMs?: number;
   action?: ToastAction;
   secondary?: ToastAction;
 };
@@ -63,7 +65,7 @@ export function toastAnnouncement(verb: string, count: number, undoable: boolean
 }
 
 function emit() {
-  snapshot = toasts.map(({ id, verb, count, undoable, detail, layout, lead, hold, tone, progress, action, secondary }) => ({
+  snapshot = toasts.map(({ id, verb, count, undoable, detail, layout, lead, hold, tone, progress, progressMs, action, secondary }) => ({
     id,
     verb,
     count,
@@ -74,6 +76,7 @@ function emit() {
     hold,
     tone,
     progress,
+    progressMs,
     action,
     secondary,
   }));
@@ -145,7 +148,8 @@ export function pushActionToast(
     count?: number;
     undoable?: boolean;
     tone?: "error" | "busy";
-    progress?: "indeterminate";
+    progress?: "indeterminate" | "countdown";
+    progressMs?: number;
     action?: ToastAction;
     secondary?: ToastAction;
     /** Override default dismiss time (ms). */
@@ -173,6 +177,7 @@ export function pushActionToast(
     hold: input.hold,
     tone: input.tone,
     progress: input.progress,
+    progressMs: input.progressMs,
     action: input.tone === "busy" ? undefined : input.action,
     secondary: input.secondary,
     onClose: input.onClose,
@@ -202,6 +207,7 @@ export function pushActionToast(
     hold: toast.hold,
     tone: toast.tone,
     progress: toast.progress,
+    progressMs: toast.progressMs,
     action: toast.action,
     secondary: toast.secondary,
   };
@@ -217,6 +223,9 @@ export function patchActionToast(
     ttlMs?: number;
     clearActions?: boolean;
     lead?: ActionToast["lead"];
+    undoable?: boolean;
+    progress?: ActionToast["progress"];
+    progressMs?: number;
   },
   now = Date.now(),
 ) {
@@ -233,13 +242,20 @@ export function patchActionToast(
     toast.action = patch.action;
   }
   if (patch.hold !== undefined) toast.hold = patch.hold;
-  if (patch.hold === false) {
+  if (patch.undoable !== undefined) toast.undoable = patch.undoable;
+  if ("progress" in patch) toast.progress = patch.progress;
+  if ("progressMs" in patch) toast.progressMs = patch.progressMs;
+  if (patch.hold === false || patch.ttlMs !== undefined) {
     const ms = patch.ttlMs ?? TOAST_MS;
     toast.remainingMs = ms;
     toast.expiresAt = now + ms;
   }
   if (verbChanged) {
-    speak(toast.detail ? `${toast.verb} ${toast.detail}` : `${toast.verb}.`);
+    speak(
+      toast.detail
+        ? `${toast.verb} ${toast.detail}`
+        : toastAnnouncement(toast.verb, toast.count, toast.undoable),
+    );
     arm(now);
     return;
   }

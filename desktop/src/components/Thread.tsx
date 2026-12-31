@@ -55,14 +55,16 @@ import {
   STREAM_THROTTLE_MS,
   groupReadyRoomId,
   liveTypingIconState,
+  nextHeldGhosts,
   readyStreamPeers,
   sanitizeStreamHtml,
   streamAudience,
   streamRoomId,
   streamsForThread,
   visibleStreamParticipants,
+  type HeldGhostState,
 } from "../typingStream";
-import { simulatedFrame, simulatedPeerEmails, useTypingSimulation } from "../typingSimulation";
+import { simulatedPeerEmails, simulatedStreamFrame, useTypingSimulation } from "../typingSimulation";
 import { positionGhostCaret, reconcileGhostBody } from "../ghostBody";
 import { normalizeRfcMessageID, sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt, previewFromHTML } from "../replyDraft";
@@ -848,6 +850,40 @@ export function Thread({
   };
   const readyPeers = readyStreamPeers(streamGate);
   const liveStreams = streamsForThread(streamGate);
+  // Sent-ghost hold: a sender who queued a send flips their stream to
+  // `sent`; the ghost stays in place until the real message lands (then
+  // it is replaced at full opacity, same row) or the hold times out.
+  const [heldGhostState, setHeldGhostState] = useState<HeldGhostState>({ held: [], expired: [] });
+  /** Sender side: last streamed draft + sent-hold, so receivers keep the ghost. */
+  const lastStreamDraftRef = useRef("");
+  const sentStreamHoldRef = useRef<{ html: string; until: number } | null>(null);
+  const [replacedGhostIds, setReplacedGhostIds] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    setHeldGhostState((prev) => {
+      const next = nextHeldGhosts(prev, liveStreams, messages, Date.now());
+      if (next.replacedIds.length > 0) {
+        setReplacedGhostIds((ids) => new Set([...ids, ...next.replacedIds]));
+        window.setTimeout(() => {
+          setReplacedGhostIds((ids) => new Set([...ids].filter((id) => !next.replacedIds.includes(id))));
+        }, 700);
+      }
+      return JSON.stringify(next.held) === JSON.stringify(prev.held) &&
+        JSON.stringify(next.expired) === JSON.stringify(prev.expired)
+        ? prev
+        : { held: next.held, expired: next.expired };
+    });
+  }, [liveStreams, messages]);
+  useEffect(() => {
+    if (heldGhostState.held.length === 0) return;
+    const delay = Math.max(0, Math.min(...heldGhostState.held.map((ghost) => ghost.expiresAt)) - Date.now());
+    const timer = window.setTimeout(() => {
+      setHeldGhostState((prev) => {
+        const next = nextHeldGhosts(prev, liveStreams, messages, Date.now());
+        return { held: next.held, expired: next.expired };
+      });
+    }, delay + 16);
+    return () => window.clearTimeout(timer);
+  }, [heldGhostState, liveStreams, messages]);
   const readyAudience = audience.filter((email) => readyPeers.includes(email));
   // Dev-only simulated typists (Labs): fake ready peers + ghosts through the
   // real gate/render path, labeled, never broadcast to.
@@ -871,13 +907,13 @@ export function Thread({
         if (!pairRoom) return [];
         const person = personForEmail(state.people, email);
         const name = `${person?.name?.trim() || email} (simulated)`;
-        const html = simulatedFrame(index, tick);
+        const frame = simulatedStreamFrame(index, tick);
         const base = { email, name, ready: true };
         return [
           ...(isGroupThread && readyRoom
             ? [{ ...base, to: [selfEmail.toLowerCase()], html: "", ids: [readyRoom] }]
             : []),
-          { ...base, to: [selfEmail.toLowerCase()], html, ids: [pairRoom] },
+          { ...base, to: [selfEmail.toLowerCase()], html: frame.html, sent: frame.sent, ids: [pairRoom] },
         ];
       });
       setSimulatedStreams(entries);
@@ -2070,7 +2106,9 @@ export function Thread({
     // Live typing: announce ready while this thread is open and visible;
     // send draft text only while the composer is focused, only to ready
     // (opted-in) visible To/Cc addressees, one pairwise room each. Blur,
-    // send (draft clears), hiding, pause, and thread switch all clear.
+    // hiding, pause, and thread switch clear; sending flips the stream to
+    // `sent` with the final text so receivers hold the ghost in place
+    // until the real message lands (25s, inside their 30s timeout).
     // Simulated peers are never streamed to.
     let focused = Boolean(
       composerDock.current && document.activeElement && composerDock.current.contains(document.activeElement),
@@ -2080,6 +2118,22 @@ export function Thread({
       window.clearTimeout(throttle);
       throttle = undefined;
       const visible = document.visibilityState !== "hidden";
+      const draftHtml = sanitizeStreamHtml(streamDraftHtml(getReplyDraft(conversation.id)));
+      const ownSendActive = messages.some(
+        (message) => state.queuedSendIDs.includes(message.id) || state.justSentSendIDs.includes(message.id),
+      );
+      if (draftHtml) {
+        lastStreamDraftRef.current = draftHtml;
+        sentStreamHoldRef.current = null;
+      } else if (lastStreamDraftRef.current && ownSendActive && !sentStreamHoldRef.current) {
+        sentStreamHoldRef.current = { html: lastStreamDraftRef.current, until: Date.now() + 25_000 };
+      } else if (!ownSendActive && !sentStreamHoldRef.current) {
+        lastStreamDraftRef.current = "";
+      }
+      const sentHtml =
+        !draftHtml && sentStreamHoldRef.current && Date.now() < sentStreamHoldRef.current.until
+          ? sentStreamHoldRef.current.html
+          : "";
       const streams =
         visible && liveTyping && streamParticipants && !forwardPanel && !noReplyThread
           ? [
@@ -2091,14 +2145,14 @@ export function Thread({
                 if (!pairRoom) return [];
                 const mayStream =
                   focused && audience.includes(peer) && !simulatedPeers.includes(peer);
+                const holdForPeer = Boolean(sentHtml && audience.includes(peer) && !simulatedPeers.includes(peer));
                 return [
                   {
                     id: pairRoom,
                     to: [peer],
                     ready: true,
-                    html: mayStream
-                      ? sanitizeStreamHtml(streamDraftHtml(getReplyDraft(conversation.id)))
-                      : "",
+                    html: mayStream ? draftHtml : holdForPeer ? sentHtml : "",
+                    sent: holdForPeer,
                   },
                 ];
               }),
@@ -2110,10 +2164,8 @@ export function Thread({
                       id: pairRooms.get(otherParticipants[0]!)!,
                       to: [otherParticipants[0]!],
                       ready: true,
-                      html:
-                        focused && readyPeers.includes(otherParticipants[0]!) && !simulatedPeers.includes(otherParticipants[0]!)
-                          ? sanitizeStreamHtml(streamDraftHtml(getReplyDraft(conversation.id)))
-                          : "",
+                      html: "",
+                      sent: false,
                     },
                   ]
                 : []),
@@ -2183,6 +2235,9 @@ export function Thread({
     simulatedPeers.join(","),
     forwardPanel,
     noReplyThread,
+    messages,
+    state.queuedSendIDs.join(","),
+    state.justSentSendIDs.join(","),
   ]);
 
   useEffect(() => {
@@ -2777,6 +2832,7 @@ export function Thread({
                 onReply={stableOnReply}
                 onForward={stableOnForward}
                 onViewRaw={stableOnViewRaw}
+                replacedGhostIds={replacedGhostIds}
               />
             ),
             onOpen: showForward,
@@ -2787,26 +2843,61 @@ export function Thread({
                 compact={prefs.threadDensity === "compact"}
                 runStyle={prefs.threadRunStyle}
                 items={[
-                  ...typers.map((typer) => ({
-                    key: typer.email.toLowerCase(),
-                    person: personForTyper(state, typer),
-                    label: typerLabel(typer),
-                    streamHtml: liveStreams.find(
-                      (stream) => stream.email.toLowerCase() === typer.email.toLowerCase(),
-                    )?.html,
-                  })),
-                  ...liveStreams
+                  ...typers
                     .filter(
-                      (stream) =>
-                        stream.html &&
-                        !typers.some((typer) => typer.email.toLowerCase() === stream.email.toLowerCase()),
+                      (typer) =>
+                        !liveStreams.some(
+                          (stream) =>
+                            stream.html &&
+                            !stream.sent &&
+                            stream.email.toLowerCase() === typer.email.toLowerCase(),
+                        ) &&
+                        !heldGhostState.held.some(
+                          (ghost) => ghost.email === typer.email.toLowerCase(),
+                        ),
                     )
+                    .map((typer) => ({
+                      key: typer.email.toLowerCase(),
+                      person: personForTyper(state, typer),
+                      label: typerLabel(typer),
+                      streamHtml: undefined,
+                      held: false,
+                    })),
+                  ...liveStreams
+                    .filter((stream) => stream.html && !stream.sent)
                     .map((stream) => ({
                       key: `stream-${stream.email.toLowerCase()}`,
                       person: personForTyper(state, stream),
                       label: typerLabel(stream),
                       streamHtml: stream.html,
+                      held: false,
                     })),
+                  // Held sent ghosts (state) plus sent streams not yet in
+                  // state this render, same key as the live ghost so the
+                  // row never remounts or disappears between phases.
+                  ...[
+                    ...heldGhostState.held.map((ghost) => ({
+                      email: ghost.email,
+                      name: ghost.name,
+                      html: ghost.html,
+                    })),
+                    ...liveStreams
+                      .filter(
+                        (stream) =>
+                          stream.sent &&
+                          stream.html &&
+                          !heldGhostState.held.some(
+                            (ghost) => ghost.email === stream.email.toLowerCase(),
+                          ),
+                      )
+                      .map((stream) => ({ email: stream.email.toLowerCase(), name: stream.name, html: stream.html })),
+                  ].map((ghost) => ({
+                    key: `stream-${ghost.email}`,
+                    person: personForTyper(state, ghost),
+                    label: typerLabel(ghost),
+                    streamHtml: ghost.html,
+                    held: true,
+                  })),
                 ]}
               />
             ),
@@ -3216,6 +3307,8 @@ type TypingPresenceItem = {
   person: Person;
   label: string;
   streamHtml?: string;
+  /** Sent ghost held until the real message lands: no caret, no "writing". */
+  held?: boolean;
 };
 
 /**
@@ -3313,6 +3406,7 @@ function TypingPresenceRow({
           person={item.person}
           label={item.label}
           streamHtml={item.streamHtml}
+          held={item.held}
         />
       </div>
     </div>
@@ -3327,14 +3421,16 @@ function TypingPresenceRow({
  * overlay at the end of the text, styled like the main composer's caret,
  * so it never moves the text it points at.
  */
-function GhostBody({ html, label }: { html: string; label: string }) {
+function GhostBody({ html, label, held = false }: { html: string; label: string; held?: boolean }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const caretRef = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const body = bodyRef.current;
     const caret = caretRef.current;
-    if (!body || !caret) return;
-    const placeCaret = () => positionGhostCaret(body, caret);
+    if (!body) return;
+    const placeCaret = () => {
+      if (caret) positionGhostCaret(body, caret);
+    };
     reconcileGhostBody(body, html, {
       reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
       onLayoutChange: placeCaret,
@@ -3342,7 +3438,7 @@ function GhostBody({ html, label }: { html: string; label: string }) {
     placeCaret();
     // Solid while words are arriving, blinking once they stop — the same
     // behaviour as the native caret in the main composer.
-    for (const animation of caret.getAnimations()) animation.currentTime = 0;
+    if (caret) for (const animation of caret.getAnimations()) animation.currentTime = 0;
   }, [html]);
   useEffect(() => {
     const body = bodyRef.current;
@@ -3353,11 +3449,14 @@ function GhostBody({ html, label }: { html: string; label: string }) {
     return () => observer.disconnect();
   }, []);
   return (
-    <div className="bubble is-ghost" aria-label={`${label} is writing a message`}>
+    <div
+      className={held ? "bubble is-ghost is-held" : "bubble is-ghost"}
+      aria-label={held ? `${label} sent a message` : `${label} is writing a message`}
+    >
       <div className="message-clamp">
         <div ref={bodyRef} className="bubble-body is-html" aria-hidden />
       </div>
-      <span ref={caretRef} className="bubble-ghost-caret" aria-hidden />
+      {held ? null : <span ref={caretRef} className="bubble-ghost-caret" aria-hidden />}
     </div>
   );
 }
@@ -3369,6 +3468,7 @@ function TypingBubbleView({
   compact,
   runStyle,
   streamHtml,
+  held = false,
 }: {
   person: Person;
   label: string;
@@ -3376,6 +3476,7 @@ function TypingBubbleView({
   runStyle: ThreadRunStyle;
   /** Live-typing ghost text. Empty/undefined shows the typing dots. */
   streamHtml?: string;
+  held?: boolean;
 }) {
   const streaming = Boolean(streamHtml);
   return (
@@ -3399,11 +3500,11 @@ function TypingBubbleView({
       <div className="bubble-col">
         <div className="bubble-meta">
           <strong className="bubble-name" role="status">
-            {label} {streaming ? "is writing…" : "is typing…"}
+            {held ? label : `${label} ${streaming ? "is writing…" : "is typing…"}`}
           </strong>
         </div>
         {streaming ? (
-          <GhostBody html={sanitizeStreamHtml(streamHtml!)} label={label} />
+          <GhostBody html={sanitizeStreamHtml(streamHtml!)} label={label} held={held} />
         ) : (
           <div className="bubble is-typing" aria-label={`${label} is typing`}>
             <span className="imessage-dots" aria-hidden>
@@ -3435,6 +3536,7 @@ function TimelineRowView({
   onReply,
   onForward,
   onViewRaw,
+  replacedGhostIds,
 }: {
   item: PresentedItem;
   motionKey?: string;
@@ -3451,6 +3553,7 @@ function TimelineRowView({
   onReply: (message: Message, mode: "reply" | "replyAll") => void;
   onForward: (message: Message, scope?: "latest" | "thread") => void;
   onViewRaw: (message: Message, section: RawSection, returnTo?: HTMLElement | null) => void;
+  replacedGhostIds?: ReadonlySet<string>;
 }) {
   if (item.kind === "date") {
     return (
@@ -3508,6 +3611,7 @@ function TimelineRowView({
         onReply={onReply}
         onForward={onForward}
         onViewRaw={onViewRaw}
+        ghostReplaced={replacedGhostIds?.has(item.message.id)}
         state={state}
       />
       </>
@@ -3886,6 +3990,7 @@ function BubbleView({
   compact,
   forcePeeled = false,
   subject,
+  ghostReplaced = false,
   state,
   onReply,
   onForward,
@@ -3906,6 +4011,8 @@ function BubbleView({
   /** Chat peel only. Skip the full-email card so signatures and notices stay hidden. */
   forcePeeled?: boolean;
   subject?: string;
+  /** This message just replaced a held sent ghost: fade to full opacity in place. */
+  ghostReplaced?: boolean;
   state: ThreadPaneState;
   onReply: (message: Message, mode: "reply" | "replyAll") => void;
   onForward: (message: Message, scope?: "latest" | "thread") => void;
@@ -4396,6 +4503,7 @@ function BubbleView({
         sendPhase === "undo" ? "is-undo-send" : "",
         sendPhase === "sending" ? "is-sending" : "",
         sendPhase === "sent" ? "is-just-sent" : "",
+        ghostReplaced ? "is-ghost-replaced" : "",
         grouped && !esign ? "is-grouped" : "",
         supportTicket ? "is-support" : "",
         compact ? "is-compact" : "",

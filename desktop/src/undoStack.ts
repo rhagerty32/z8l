@@ -10,6 +10,9 @@ export type UndoEntry = {
   count?: number;
   /** Toast lifetime. Send undo uses the undo-send window. */
   ttlMs?: number;
+  /** Progress bar on the toast (send undo counts down its window). */
+  toastProgress?: "indeterminate" | "countdown";
+  toastProgressMs?: number;
   undo: () => void;
   redo: () => void;
 };

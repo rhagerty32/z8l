@@ -32,6 +32,8 @@ export type TypingStreamPeer = {
   to: string[];
   html: string;
   ready: boolean;
+  /** Sender queued the send; html is the final text, held until the real message lands. */
+  sent?: boolean;
   /** The stream room id we heard them on. */
   ids: string[];
 };
@@ -175,6 +177,7 @@ type StreamView = {
   to: string[];
   html: string;
   ready: boolean;
+  sent: boolean;
 };
 
 type View = {
@@ -205,6 +208,7 @@ type Streamer = {
   to: string[];
   html: string;
   ready: boolean;
+  sent: boolean;
   roomId: string;
   at: number;
 };
@@ -236,6 +240,7 @@ export function typingBroadcast(payload: unknown): {
   name: string;
   on: boolean;
   ready: boolean;
+  sent: boolean;
   to: string[];
   html: string;
 } | null {
@@ -245,6 +250,7 @@ export function typingBroadcast(payload: unknown): {
     name?: unknown;
     on?: unknown;
     ready?: unknown;
+    sent?: unknown;
     to?: unknown;
     text?: unknown;
     html?: unknown;
@@ -278,6 +284,7 @@ export function typingBroadcast(payload: unknown): {
     name,
     on: body.on,
     ready: body.ready === true,
+    sent: body.sent === true && to.length === 1 && rawHtml.length > 0,
     to,
     // Invariant: draft text only ever rides a payload addressed to exactly
     // one person (a pair room). Group discovery announcements carry none,
@@ -323,7 +330,10 @@ export function createTypingPresence(deps: TypingDeps) {
   const typers = new Map<string, Typer>();
   const streamers = new Map<string, Streamer>();
   /** Last stream payload announced per sender window, so removals can retract it. */
-  const streamAnnounced = new Map<string, { senderId: number; id: string; to: string[]; html: string; ready: boolean }>();
+  const streamAnnounced = new Map<
+    string,
+    { senderId: number; id: string; to: string[]; html: string; ready: boolean; sent: boolean }
+  >();
   let lastSpeaker = { email: "", name: "" };
   let retryAt = 0;
   let generation = 0;
@@ -356,6 +366,7 @@ export function createTypingPresence(deps: TypingDeps) {
           to: [...hit.to],
           html: hit.html,
           ready: hit.ready,
+          sent: hit.sent,
           ids: [hit.roomId],
         }))
         .sort((a, b) => a.email.localeCompare(b.email)),
@@ -477,6 +488,7 @@ export function createTypingPresence(deps: TypingDeps) {
         name: who.name || who.email,
         on: false,
         ready: false,
+        sent: false,
         to: prev.to.length === 1 ? prev.to[0] : prev.to,
         html: "",
       });
@@ -488,13 +500,18 @@ export function createTypingPresence(deps: TypingDeps) {
       if (!room || !joined.has(room.topic)) continue;
       const prev = streamAnnounced.get(key);
       const changed =
-        !prev || prev.to.join("\n") !== stream.to.join("\n") || prev.html !== stream.html || prev.ready !== stream.ready;
+        !prev ||
+        prev.to.join("\n") !== stream.to.join("\n") ||
+        prev.html !== stream.html ||
+        prev.ready !== stream.ready ||
+        prev.sent !== stream.sent;
       if (!force && !changed) continue;
       sendStream(stream.id, {
         email: view.email,
         name: view.name || view.email,
         on: stream.html.length > 0,
         ready: stream.ready,
+        sent: stream.sent,
         to: stream.to.length === 1 ? stream.to[0] : stream.to,
         html: stream.html,
       });
@@ -504,15 +521,18 @@ export function createTypingPresence(deps: TypingDeps) {
         to: [...stream.to],
         html: stream.html,
         ready: stream.ready,
+        sent: stream.sent,
       });
     }
   }
 
-  function leaveSocketRooms(): void {
-    if (channel) {
-      for (const room of rooms) channel.leaveRoom(room.topic);
+  /** Leave only rooms outside `keep` (topics). Kept rooms stay joined. */
+  function leaveSocketRooms(keep: ReadonlySet<string> = new Set()): void {
+    for (const room of rooms) {
+      if (keep.has(room.topic)) continue;
+      channel?.leaveRoom(room.topic);
+      joined.delete(room.topic);
     }
-    joined.clear();
   }
 
   function note(messageId: string, payload: unknown): void {
@@ -542,7 +562,7 @@ export function createTypingPresence(deps: TypingDeps) {
 
   function noteStream(
     roomId: string,
-    body: { email: string; name: string; ready: boolean; to: string[]; html: string },
+    body: { email: string; name: string; ready: boolean; sent: boolean; to: string[]; html: string },
   ): void {
     const key = `${body.email.toLowerCase()}|${roomId}`;
     if (!body.ready || body.to.length === 0) {
@@ -555,6 +575,7 @@ export function createTypingPresence(deps: TypingDeps) {
       to: [...body.to],
       html: body.html,
       ready: true,
+      sent: body.sent,
       roomId,
       at: deps.clock.now(),
     });
@@ -661,7 +682,11 @@ export function createTypingPresence(deps: TypingDeps) {
       sendFlag(id, false, who.email, who.name);
       announced.delete(id);
     }
-    leaveSocketRooms();
+    // Diff, never churn: sending adds a Message-ID room, and leaving +
+    // rejoining the unchanged stream room let the server's stale phx_close
+    // kill the fresh join — ready announcements stopped crossing and both
+    // sides fell back to waiting dots until the retry.
+    leaveSocketRooms(new Set(result.rooms.map((room) => room.topic)));
     rooms = result.rooms;
     jwt = result.jwt;
     expiresAt = result.expiresAt;
@@ -748,7 +773,7 @@ export function createTypingPresence(deps: TypingDeps) {
     for (const item of list) {
       if (out.length >= 5) break;
       if (!item || typeof item !== "object") continue;
-      const body = item as { id?: unknown; to?: unknown; text?: unknown; html?: unknown; ready?: unknown };
+      const body = item as { id?: unknown; to?: unknown; text?: unknown; html?: unknown; ready?: unknown; sent?: unknown };
       if (typeof body.id !== "string" || !isStreamRoomId(body.id) || seen.has(body.id)) continue;
       const rawTo = Array.isArray(body.to) ? body.to : typeof body.to === "string" ? [body.to] : [];
       const to = [
@@ -769,14 +794,20 @@ export function createTypingPresence(deps: TypingDeps) {
             ? streamHtmlFromText(body.text)
             : "";
       seen.add(body.id);
-      out.push({ id: body.id, to, html: to.length === 1 ? rawHtml : "", ready: true });
+      out.push({
+        id: body.id,
+        to,
+        html: to.length === 1 ? rawHtml : "",
+        ready: true,
+        sent: body.sent === true && to.length === 1 && rawHtml.length > 0,
+      });
     }
     return out;
   }
 
   function sameView(a: View, b: View): boolean {
     const streamKey = (view: View) =>
-      view.streams.map((stream) => `${stream.id}\n${stream.to.join(",")}\n${stream.html}`).join("\n");
+      view.streams.map((stream) => `${stream.id}\n${stream.to.join(",")}\n${stream.html}\n${stream.sent}`).join("\n");
     return (
       a.typing === b.typing &&
       a.email === b.email &&

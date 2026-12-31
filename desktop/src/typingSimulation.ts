@@ -75,11 +75,19 @@ export const SIMULATED_FRAMES: string[][] = [
 
 /** Frame for a typist at a tick: writes, holds a few ticks, clears, repeats. */
 export function simulatedFrame(typistIndex: number, tick: number): string {
+  return simulatedStreamFrame(typistIndex, tick).html;
+}
+
+/** Frame plus sent flag: after writing, the typist "sends" and the ghost holds. */
+export function simulatedStreamFrame(
+  typistIndex: number,
+  tick: number,
+): { html: string; sent: boolean } {
   const frames = SIMULATED_FRAMES[typistIndex % SIMULATED_FRAMES.length]!;
   const offset = typistIndex * 2;
   const cycle = frames.length + 6;
   const at = (tick + offset) % cycle;
-  if (at < frames.length) return frames[at]!;
-  if (at < frames.length + 4) return frames[frames.length - 1]!;
-  return "";
+  if (at < frames.length) return { html: frames[at]!, sent: false };
+  if (at < frames.length + 4) return { html: frames[frames.length - 1]!, sent: at >= frames.length + 2 };
+  return { html: "", sent: false };
 }

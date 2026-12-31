@@ -8,6 +8,7 @@ import {
   getActionToasts,
   getToastAnnouncement,
   pauseActionToasts,
+  patchActionToast,
   pushActionToast,
   resetActionToasts,
   resumeActionToasts,
@@ -109,7 +110,9 @@ test("action confirmation toasts last a second and a half", () => {
 
 test("a custom ttl keeps undo-send on its own countdown", () => {
   resetActionToasts();
-  pushActionToast({ id: "sent", verb: "Sent", ttlMs: 5_000 }, 0);
+  pushActionToast({ id: "sent", verb: "Queued to send", ttlMs: 5_000, progress: "countdown", progressMs: 5_000 }, 0);
+  assert.equal(getActionToasts()[0]?.progress, "countdown");
+  assert.equal(getActionToasts()[0]?.progressMs, 5_000);
   assert.equal(sweepActionToasts(TOAST_MS + 1), false);
   assert.deepEqual(getActionToasts().map((toast) => toast.id), ["sent"]);
   assert.equal(sweepActionToasts(5_000), true);
@@ -133,4 +136,17 @@ test("a push announces on the live region after the current turn", async () => {
   await new Promise((resolve) => queueMicrotask(resolve));
   assert.equal(getToastAnnouncement(), "Pinned 4. Undo.");
   resetActionToasts();
+});
+
+test("patch flips a queued-send toast to sending without undo", () => {
+  resetActionToasts();
+  pushActionToast({ id: "send", verb: "Queued to send", ttlMs: 10_000, progress: "countdown", progressMs: 5_000 }, 0);
+  patchActionToast("send", { verb: "Sending…", undoable: false, progress: "indeterminate", progressMs: undefined, ttlMs: 120_000 }, 5_000);
+  const toast = getActionToasts()[0];
+  assert.equal(toast?.verb, "Sending…");
+  assert.equal(toast?.undoable, false);
+  assert.equal(toast?.progress, "indeterminate");
+  assert.equal(toast?.progressMs, undefined);
+  assert.equal(sweepActionToasts(10_000), false, "sending toast outlives the undo window");
+  assert.equal(sweepActionToasts(125_000), true);
 });

@@ -428,9 +428,20 @@ export function ActionToasts() {
               Undo
             </button>
           ) : null}
-          {toast.progress === "indeterminate" ? (
-            <div className="action-toast-bar" role="progressbar" aria-label={toastCopy(toast.verb, toast.count)}>
-              <span />
+          {toast.progress ? (
+            <div
+              className={toast.progress === "countdown" ? "action-toast-bar is-countdown" : "action-toast-bar"}
+              role="progressbar"
+              aria-label={toastCopy(toast.verb, toast.count)}
+            >
+              <span
+                key={`${toast.verb}-${toast.progressMs ?? 0}`}
+                style={
+                  toast.progress === "countdown" && toast.progressMs
+                    ? { animationDuration: `${toast.progressMs}ms` }
+                    : undefined
+                }
+              />
             </div>
           ) : null}
         </div>

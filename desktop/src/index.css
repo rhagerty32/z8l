@@ -30535,6 +30535,22 @@ button.pks-disclosure:focus-visible,
   opacity: 0.55;
 }
 
+/* The real message replacing a held sent ghost: same row, opacity only. */
+.bubble-row.is-ghost-replaced {
+  animation: bubble-ghost-replaced 380ms ease-out both;
+}
+
+@keyframes bubble-ghost-replaced {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bubble-row.is-ghost-replaced {
+    animation: none;
+  }
+}
+
 /* A streamed link is not final yet; it must not be clickable mid-draft. */
 .bubble.is-ghost a {
   pointer-events: none;
@@ -33936,6 +33952,27 @@ button.pks-disclosure:focus-visible,
   border-radius: inherit;
   background: var(--accent);
   animation: preview-loading-slide 1.15s ease-in-out infinite;
+}
+
+/* Undo-window countdown: fills left to right over the window, then the
+   toast flips to Sending… (indeterminate) until Gmail accepts. */
+.action-toast-bar.is-countdown > span {
+  width: 100%;
+  transform-origin: left;
+  animation: action-toast-countdown 5s linear forwards;
+}
+
+@keyframes action-toast-countdown {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .action-toast-bar.is-countdown > span {
+    animation: none;
+    transform: none;
+    opacity: 0.45;
+  }
 }
 
 @keyframes action-toast-spin {

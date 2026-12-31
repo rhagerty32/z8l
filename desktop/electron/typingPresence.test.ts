@@ -15,7 +15,7 @@ class FakeSocket implements SocketLike {
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onclose: ((event?: unknown) => void) | null = null;
   onerror: ((event?: unknown) => void) | null = null;
-  sent: Array<{ topic: string; event: string; payload: any; ref?: string }> = [];
+  sent: Array<{ topic: string; event: string; payload: any; ref?: string; join_ref?: string }> = [];
   closed = false;
   constructor(readonly url: string) {}
   send(data: string): void {
@@ -322,6 +322,59 @@ test("live typing: two instances stream only on the pair room, cap, clear, and r
   await settle();
   assert.deepEqual(dean.typing.snapshot().streams, []);
   assert.deepEqual(dean.typing.snapshot().typers, []);
+
+  // Send cycle regression: sending adds a Message-ID room. The unchanged
+  // stream room must not leave/rejoin (that churn let a stale phx_close
+  // kill the fresh join, stranding both sides on waiting dots), a stale
+  // close frame for a previous join must be ignored, and typing again
+  // after the send must still stream.
+  const SENT_MESSAGE = "CABc456@mail.example";
+  const viewAfterSend = (email: string, name: string, to: string, html: string) => ({
+    ids: [MESSAGE, SENT_MESSAGE],
+    typing: html.length > 0,
+    email,
+    name,
+    stream: { id: STREAM, to, html, ready: true },
+  });
+  ryan.typing.setView(1, viewAfterSend("ryan@spotparking.com", "Ryan", "dean@spotparking.com", ""));
+  dean.typing.setView(1, viewAfterSend("dean@spotparking.com", "Dean", "ryan@spotparking.com", ""));
+  await clock.advance(TYPING_JOIN_DEBOUNCE_MS);
+  await settle();
+  const streamTopic = `realtime:type:${channelFor(STREAM)}`;
+  for (const client of [ryan, dean]) {
+    assert.equal(
+      client.socket.sent.filter((m) => m.event === "phx_join" && m.topic === streamTopic).length,
+      1,
+      "stream room joined once, never rejoined when the Message-ID set changed",
+    );
+    assert.equal(
+      client.socket.sent.filter((m) => m.event === "phx_leave" && m.topic === streamTopic).length,
+      0,
+      "stream room never left during the send cycle",
+    );
+    client.socket.serverSends({ topic: streamTopic, event: "phx_close", payload: {}, ref: null, join_ref: "stale-join" });
+    client.socket.serverSends({ topic: streamTopic, event: "phx_error", payload: {}, ref: null, join_ref: "stale-join" });
+  }
+  assert.equal(dean.typing.snapshot().streams[0]?.email, "ryan@spotparking.com", "ready survives stale close frames");
+  ryan.typing.setView(1, viewAfterSend("ryan@spotparking.com", "Ryan", "dean@spotparking.com", "<div>after send</div>"));
+  await settle();
+  assert.equal(dean.typing.snapshot().streams[0]?.html, "<div>after send</div>", "typing after send still streams");
+  // Sender queues the send: stream flips to sent with the final text so
+  // the receiver holds the ghost until the real message lands.
+  ryan.typing.setView(1, {
+    ids: [MESSAGE, SENT_MESSAGE],
+    typing: false,
+    email: "ryan@spotparking.com",
+    name: "Ryan",
+    stream: { id: STREAM, to: "dean@spotparking.com", html: "<div>after send</div>", ready: true, sent: true },
+  });
+  await settle();
+  assert.equal(dean.typing.snapshot().streams[0]?.sent, true, "sent flag crosses to the receiver");
+  assert.equal(dean.typing.snapshot().streams[0]?.html, "<div>after send</div>");
+  ryan.typing.setView(1, { ids: [MESSAGE, SENT_MESSAGE], typing: false, email: "ryan@spotparking.com", name: "Ryan", stream: null });
+  dean.typing.setView(1, { ids: [MESSAGE, SENT_MESSAGE], typing: false, email: "dean@spotparking.com", name: "Dean", stream: null });
+  await settle();
+  assert.deepEqual(dean.typing.snapshot().streams, []);
 
   // A stream aimed at a Message-ID room (group thread shape) or at oneself is refused in main.
   const sentBefore = ryan.socket.sent.length;

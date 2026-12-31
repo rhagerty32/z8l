@@ -293,12 +293,92 @@ export function sanitizeStreamText(raw: string): string {
 
 export type StreamPeerLike = {
   email: string;
+  name?: string;
   /** Addressees. Draft text only ever rides a single-addressee payload. */
   to: string[];
   html: string;
   ready: boolean;
+  /** Sender queued the send; html is final and held until the real message lands. */
+  sent?: boolean;
   ids: string[];
 };
+
+/** How long a sent ghost waits for the real message before giving up. */
+export const GHOST_HOLD_MS = 30_000;
+
+export type HeldGhost = {
+  email: string;
+  name: string;
+  html: string;
+  /** Sender message ids already in the thread when the hold began. */
+  baselineIds: string[];
+  expiresAt: number;
+};
+
+export type HeldGhostState = {
+  held: HeldGhost[];
+  /** email|html holds that timed out, so a still-broadcasting sender cannot resurrect them. */
+  expired: string[];
+};
+
+/**
+ * Receiver-side ghost hold: when a sender queues a send, their stream
+ * flips to `sent` with the final text. The ghost stays put — no
+ * disappear/reappear — until a new message from that sender lands in the
+ * thread (reported in `replacedIds` so it can fade to full opacity in
+ * place), the sender starts a new draft, or GHOST_HOLD_MS passes.
+ */
+export function nextHeldGhosts(
+  prev: HeldGhostState,
+  streams: StreamPeerLike[],
+  messages: Array<{ id: string; from: string }>,
+  now: number,
+): HeldGhostState & { replacedIds: string[] } {
+  const held = new Map(prev.held.map((ghost) => [ghost.email, ghost]));
+  const expired = new Set(prev.expired);
+  const replacedIds: string[] = [];
+  const sentKeys = new Set<string>();
+  for (const stream of streams) {
+    if (!stream.html) continue;
+    const email = normalizeStreamEmail(stream.email);
+    if (!stream.sent) {
+      held.delete(email);
+      continue;
+    }
+    const key = `${email}|${stream.html}`;
+    sentKeys.add(key);
+    if (expired.has(key)) continue;
+    const existing = held.get(email);
+    held.set(email, {
+      email,
+      name: stream.name ?? existing?.name ?? email,
+      html: stream.html,
+      baselineIds:
+        existing?.baselineIds ??
+        messages.filter((m) => normalizeStreamEmail(m.from) === email).map((m) => m.id),
+      expiresAt: existing && existing.html === stream.html ? existing.expiresAt : now + GHOST_HOLD_MS,
+    });
+  }
+  for (const ghost of [...held.values()]) {
+    const landed = messages.find(
+      (m) => normalizeStreamEmail(m.from) === ghost.email && !ghost.baselineIds.includes(m.id),
+    );
+    if (landed) {
+      held.delete(ghost.email);
+      replacedIds.push(landed.id);
+      continue;
+    }
+    if (now >= ghost.expiresAt) {
+      held.delete(ghost.email);
+      expired.add(`${ghost.email}|${ghost.html}`);
+    }
+  }
+  return {
+    held: [...held.values()].sort((a, b) => a.email.localeCompare(b.email)),
+    expired: [...expired].filter((key) => sentKeys.has(key)),
+    replacedIds,
+  };
+}
 
 type StreamGate = {
   enabled: boolean;

@@ -573,6 +573,8 @@ export type TypingStreamPeer = {
   to: string[];
   html: string;
   ready: boolean;
+  /** Sender queued the send; receiver holds the ghost until the real message lands. */
+  sent?: boolean;
   ids: string[];
 };
 
@@ -587,6 +589,7 @@ export type TypingStreamView = {
   to: string[];
   html: string;
   ready: boolean;
+  sent?: boolean;
 };
 
 export type HubSpotKind = "contact" | "company" | "deal";

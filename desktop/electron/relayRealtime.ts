@@ -115,10 +115,27 @@ export class RealtimeChannel {
     if (this.closed || room.topic === this.options.topic) return;
     const existing = this.rooms.get(room.topic);
     if (existing) {
+      const tokenChanged = existing.jwt !== room.jwt;
       existing.jwt = room.jwt;
       existing.onJoined = room.onJoined;
       existing.onLeft = room.onLeft;
       existing.onBroadcast = room.onBroadcast;
+      // A kept room (room-set diff) picks up a refreshed grant in band
+      // instead of leaving and rejoining, which is what let a stale
+      // phx_close kill the fresh join after a send changed the room set.
+      if (tokenChanged && this.opened && !this.closed) {
+        if (existing.joined) {
+          this.send({
+            topic: `realtime:${existing.topic}`,
+            event: "access_token",
+            payload: { access_token: existing.jwt },
+            ref: this.nextRef(),
+            join_ref: existing.joinRef,
+          });
+        } else if (existing.joinRef) {
+          this.sendRoomJoin(existing);
+        }
+      }
       return;
     }
     const state: RoomState = { ...room, joinRef: "", joined: false };
@@ -220,13 +237,13 @@ export class RealtimeChannel {
 
   private receive(raw: unknown): void {
     if (this.closed || typeof raw !== "string") return;
-    let message: { topic?: string; event?: string; payload?: any; ref?: string | null };
+    let message: { topic?: string; event?: string; payload?: any; ref?: string | null; join_ref?: string | null };
     try {
       message = JSON.parse(raw);
     } catch {
       return;
     }
-    const { event, topic, payload, ref } = message;
+    const { event, topic, payload, ref, join_ref: joinRef } = message;
     if (topic === "phoenix" && event === "phx_reply") {
       if (ref && ref === this.pendingHeartbeat) {
         this.pendingHeartbeat = null;
@@ -235,7 +252,7 @@ export class RealtimeChannel {
       return;
     }
     if (topic && topic !== this.fullTopic) {
-      this.receiveRoom(topic, event, payload, ref);
+      this.receiveRoom(topic, event, payload, ref, joinRef);
       return;
     }
     if (topic !== this.fullTopic) return;
@@ -282,7 +299,13 @@ export class RealtimeChannel {
   }
 
   /** A failed typing room must not tear down the mailbox socket. */
-  private receiveRoom(fullTopic: string, event: string | undefined, payload: any, ref: string | null | undefined): void {
+  private receiveRoom(
+    fullTopic: string,
+    event: string | undefined,
+    payload: any,
+    ref: string | null | undefined,
+    joinRef?: string | null,
+  ): void {
     const topic = fullTopic.startsWith("realtime:") ? fullTopic.slice("realtime:".length) : fullTopic;
     const room = this.rooms.get(topic);
     if (!room) return;
@@ -305,6 +328,10 @@ export class RealtimeChannel {
       return;
     }
     if (event === "phx_error" || event === "phx_close" || (event === "system" && payload?.status === "error")) {
+      // A close/error for a previous join of this topic (leave + rejoin
+      // raced the server's phx_close) must not tear down the current join.
+      // Frames without a join_ref keep the old behavior.
+      if (joinRef && room.joinRef && joinRef !== room.joinRef) return;
       this.rooms.delete(topic);
       room.onLeft(event === "system" ? replyReason(payload) : event);
     }

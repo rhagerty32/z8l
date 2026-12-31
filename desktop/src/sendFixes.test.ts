@@ -191,11 +191,30 @@ test("queued send undo stays reachable from the toast and the sidebar", () => {
   const sidebar = readFileSync(new URL("./components/Sidebar.tsx", import.meta.url), "utf8");
   const undo = sliceFn(store, "function recordSendUndo(", "function recordScheduleUndo(");
   assert.match(undo, /silent: false/);
-  // Toast lives for the remaining undo window (counted from the
-  // main-process deadline), never past the point unsend stops working.
-  assert.match(undo, /ttlMs: undoUntil \? Math\.max\(0, undoUntil - Date\.now\(\)\) : SEND_UNDO_MS/);
+  // During the undo window the toast says Queued (never Sent), offers
+  // Undo, and counts the window down from the main-process deadline.
+  assert.match(undo, /label: "Queued to send"/);
+  assert.doesNotMatch(undo, /label: "Sent"/);
+  assert.match(undo, /toastProgress: "countdown"/);
+  assert.match(undo, /toastProgressMs: remainingMs/);
   assert.match(sidebar, /Unsend/);
   assert.match(sidebar, /unsend\(/);
+});
+
+test("Sent toast only after Gmail accepts, on both send paths", () => {
+  const store = readFileSync(new URL("./store.ts", import.meta.url), "utf8");
+  const note = sliceFn(store, "function noteSendToastSent(", "function dropSendToast(");
+  assert.match(note, /verb: "Sent", undoable: false/);
+  const result = sliceFn(store, "function handleSendResult(", "function restoreDraftFromPayload(");
+  assert.match(result, /event\.status === "sent"\) \{[\s\S]*noteSendToastSent\(event\.id\)/);
+  const fire = sliceFn(store, "function fireGmailSend(", "function dropReplacedOptimistic(");
+  assert.match(fire, /\.then\(\(result\) => \{[\s\S]*noteSendToastSent\(payload\.optimisticMessage\.id\)/);
+  assert.match(fire, /dropSendToast\(payload\.optimisticMessage\.id\)/);
+  // No path announces Sent at queue time (the review keyword used to).
+  assert.doesNotMatch(store, /verb: `Sent/);
+  const phase = sliceFn(store, "function patchSendToastPhase(", "function noteSendToastSent(");
+  assert.match(phase, /verb: "Sending…"/);
+  assert.match(phase, /undoable: false/);
 });
 
 test("schedule marks the thread busy until Gmail confirms", () => {

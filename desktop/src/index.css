@@ -14809,6 +14809,10 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   position: absolute;
   inset: 0;
   z-index: 1;
+  /* Thumbnail fills the whole player area (hero play button centers over it);
+     the playing media below keeps object-fit: contain so playback is uncropped. */
+  object-fit: cover;
+  object-position: center;
   pointer-events: none;
 }
 
@@ -14888,7 +14892,9 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .video-player-hud {
   position: absolute;
   inset: auto 0 0;
-  z-index: 2;
+  /* Above the hero play button (z-index 4) so the scrub-preview thumbnail
+     paints over it instead of sliding underneath. */
+  z-index: 5;
   opacity: 0;
   transform: translateY(6px);
   pointer-events: none;

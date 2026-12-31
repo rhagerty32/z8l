@@ -194,7 +194,9 @@
   padding: 0 14px;
   height: 32px;
   border-radius: 999px;
-  background: var(--accent);
+  /* --action/--action-ink are the contrast-checked pair; raw --accent is the
+     theme selection gray and strands the ink at rest (hover already used it). */
+  background: var(--action);
   color: var(--action-ink);
   font-size: 13px;
   font-weight: 560;

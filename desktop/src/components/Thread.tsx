@@ -49,13 +49,20 @@ import { getAppPrefs, patchAppPrefs, previewBodyCap, useAppPrefs } from "../appP
 import { bodyLikelyOverflows } from "../bodyOverflow";
 import type { ModifiedSendFollowUp } from "../modifiedSend";
 import { richPreviewBodyCap } from "../htmlFrameSize";
-import { reportTyping, typerLabel, useCounterpartStreamReady, useThreadStream, useThreadTypers } from "../typingStore";
+import { reportTyping, setSimulatedStreams, typerLabel, useThreadTypers, useTyping } from "../typingStore";
 import {
+  STREAM_PEER_CAP,
   STREAM_THROTTLE_MS,
-  pairwiseCounterpart,
+  groupReadyRoomId,
+  liveTypingIconState,
+  readyStreamPeers,
   sanitizeStreamHtml,
+  streamAudience,
   streamRoomId,
+  streamsForThread,
+  visibleStreamParticipants,
 } from "../typingStream";
+import { simulatedFrame, simulatedPeerEmails, useTypingSimulation } from "../typingSimulation";
 import { normalizeRfcMessageID, sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt, previewFromHTML } from "../replyDraft";
 import { replyPlaceholderText } from "../replyPlaceholder";
@@ -760,18 +767,19 @@ export function Thread({
     () => typingKeysForThread(conversation, messages),
     [conversation.gmailThreadID, messages],
   );
-  // Live typing (Labs, off by default): only a pairwise thread addressed to
-  // exactly the one counterpart can stream, and only on the pair's own room.
-  const counterpart = useMemo(
+  // Live typing (Labs, off by default): any thread, only opted-in visible
+  // participants. Group threads discover ready peers on a participant-set
+  // room; draft text rides pairwise rooms to ready To/Cc addressees only.
+  // Bcc is never a participant, audience member, or payload name.
+  const streamParticipants = useMemo(
     () =>
-      pairwiseCounterpart({
+      visibleStreamParticipants({
         participantEmails: conversation.participantEmails.filter(
           (email) => !isHubSpotLoggingBccEmail(email),
         ),
         selfEmails,
-        addressing,
       }),
-    [conversation.participantEmails, selfEmails, addressing],
+    [conversation.participantEmails, selfEmails],
   );
   const rootMessageId = useMemo(() => {
     for (const message of messages) {
@@ -780,35 +788,109 @@ export function Thread({
     }
     return null;
   }, [messages]);
-  // The address this thread knows me by (alias-safe), so both sides hash the
-  // same pair into the stream room even when the account address differs.
+  // The address this thread knows me by (alias-safe), so every side hashes
+  // the same participant set and pairs into the stream rooms.
   const selfEmail =
     conversation.participantEmails.find((email) => selfEmails.has(email.toLowerCase())) ??
     state.account?.email ??
     "";
+  const otherParticipants = useMemo(
+    () => (streamParticipants ?? []).filter((email) => !selfEmails.has(email)),
+    [streamParticipants, selfEmails],
+  );
+  const audience = useMemo(
+    () =>
+      streamParticipants
+        ? streamAudience({ addressing, selfEmails, participants: streamParticipants })
+        : [],
+    [addressing, selfEmails, streamParticipants],
+  );
   const liveTypingThreadKey =
-    counterpart && rootMessageId && selfEmail
-      ? `${selfEmail.toLowerCase()}|${counterpart}|${rootMessageId}`
+    streamParticipants && rootMessageId && selfEmail
+      ? `${selfEmail.toLowerCase()}|${rootMessageId}`
       : null;
   const liveTypingPaused = Boolean(
     liveTypingThreadKey && prefs.liveTypingPausedThreads.includes(liveTypingThreadKey),
   );
   const liveTyping = prefs.liveTyping && !liveTypingPaused;
-  const [streamRoom, setStreamRoom] = useState<string | null>(null);
+  const isGroupThread = (streamParticipants?.length ?? 0) > 2;
+  const [readyRoom, setReadyRoom] = useState<string | null>(null);
+  const [pairRooms, setPairRooms] = useState<ReadonlyMap<string, string>>(new Map());
   useEffect(() => {
     let live = true;
-    setStreamRoom(null);
-    if (!counterpart || !rootMessageId || !selfEmail) return;
-    void streamRoomId(selfEmail, counterpart, rootMessageId).then((room) => {
-      if (live) setStreamRoom(room);
-    });
+    setReadyRoom(null);
+    setPairRooms(new Map());
+    if (!streamParticipants || !rootMessageId || !selfEmail) return;
+    void (async () => {
+      const [ready, pairs] = await Promise.all([
+        isGroupThread ? groupReadyRoomId(streamParticipants, rootMessageId) : Promise.resolve(null),
+        Promise.all(
+          otherParticipants.map(async (peer) => [peer, await streamRoomId(selfEmail, peer, rootMessageId)] as const),
+        ),
+      ]);
+      if (!live) return;
+      setReadyRoom(ready);
+      setPairRooms(new Map(pairs.filter((pair): pair is readonly [string, string] => Boolean(pair[1]))));
+    })();
     return () => {
       live = false;
     };
-  }, [counterpart, rootMessageId, selfEmail]);
-  const streamGate = { enabled: liveTyping, selfEmail, counterpart, roomId: streamRoom };
-  const counterpartReady = useCounterpartStreamReady(streamGate);
-  const liveStream = useThreadStream(streamGate);
+  }, [streamParticipants, otherParticipants, rootMessageId, selfEmail, isGroupThread]);
+  const typingSnapshot = useTyping();
+  const streamGate = {
+    enabled: liveTyping,
+    selfEmails,
+    participants: streamParticipants,
+    readyRoomId: isGroupThread ? readyRoom : null,
+    pairRoomIds: pairRooms,
+    streams: typingSnapshot.streams,
+  };
+  const readyPeers = readyStreamPeers(streamGate);
+  const liveStreams = streamsForThread(streamGate);
+  const readyAudience = audience.filter((email) => readyPeers.includes(email));
+  // Dev-only simulated typists (Labs): fake ready peers + ghosts through the
+  // real gate/render path, labeled, never broadcast to.
+  const simulationOn = useTypingSimulation();
+  const simulatedPeers = useMemo(
+    () =>
+      import.meta.env.DEV && simulationOn
+        ? simulatedPeerEmails(otherParticipants, (email) => personForEmail(state.people, email)?.name ?? email)
+        : [],
+    [simulationOn, otherParticipants, state.people],
+  );
+  useEffect(() => {
+    if (!import.meta.env.DEV || simulatedPeers.length === 0 || !selfEmail) {
+      if (import.meta.env.DEV) setSimulatedStreams([]);
+      return;
+    }
+    let tick = 0;
+    const publish = () => {
+      const entries = simulatedPeers.flatMap((email, index) => {
+        const pairRoom = pairRooms.get(email);
+        if (!pairRoom) return [];
+        const person = personForEmail(state.people, email);
+        const name = `${person?.name?.trim() || email} (simulated)`;
+        const html = simulatedFrame(index, tick);
+        const base = { email, name, ready: true };
+        return [
+          ...(isGroupThread && readyRoom
+            ? [{ ...base, to: [selfEmail.toLowerCase()], html: "", ids: [readyRoom] }]
+            : []),
+          { ...base, to: [selfEmail.toLowerCase()], html, ids: [pairRoom] },
+        ];
+      });
+      setSimulatedStreams(entries);
+    };
+    publish();
+    const timer = window.setInterval(() => {
+      tick += 1;
+      publish();
+    }, 650);
+    return () => {
+      window.clearInterval(timer);
+      setSimulatedStreams([]);
+    };
+  }, [simulatedPeers, pairRooms, readyRoom, isGroupThread, selfEmail, state.people]);
   const scroller = useRef<HTMLDivElement>(null);
   const forwardScroller = useRef<HTMLDivElement>(null);
   const composerDock = useRef<HTMLDivElement>(null);
@@ -1984,10 +2066,11 @@ export function Thread({
       email: state.account?.email ?? "",
       name: state.account?.displayName ?? "",
     };
-    // Live typing: announce ready while this pairwise thread is open and
-    // visible; send draft text only while the composer is focused, the
-    // counterpart announced ready too (both sides opted in), and there is
-    // text. Blur, send (draft clears), hiding, and thread switch all clear.
+    // Live typing: announce ready while this thread is open and visible;
+    // send draft text only while the composer is focused, only to ready
+    // (opted-in) visible To/Cc addressees, one pairwise room each. Blur,
+    // send (draft clears), hiding, pause, and thread switch all clear.
+    // Simulated peers are never streamed to.
     let focused = Boolean(
       composerDock.current && document.activeElement && composerDock.current.contains(document.activeElement),
     );
@@ -1996,19 +2079,46 @@ export function Thread({
       window.clearTimeout(throttle);
       throttle = undefined;
       const visible = document.visibilityState !== "hidden";
-      const stream =
-        visible && liveTyping && counterpart && streamRoom && !forwardPanel && !noReplyThread
-          ? {
-              id: streamRoom,
-              to: counterpart,
-              ready: true,
-              html:
-                focused && counterpartReady
-                  ? sanitizeStreamHtml(streamDraftHtml(getReplyDraft(conversation.id)))
-                  : "",
-            }
-          : null;
-      reportTyping(visible ? ids : [], visible && draftHasText && ids.length > 0, who, stream);
+      const streams =
+        visible && liveTyping && streamParticipants && !forwardPanel && !noReplyThread
+          ? [
+              ...(isGroupThread && readyRoom
+                ? [{ id: readyRoom, to: otherParticipants, ready: true, html: "" }]
+                : []),
+              ...readyPeers.slice(0, STREAM_PEER_CAP).flatMap((peer) => {
+                const pairRoom = pairRooms.get(peer);
+                if (!pairRoom) return [];
+                const mayStream =
+                  focused && audience.includes(peer) && !simulatedPeers.includes(peer);
+                return [
+                  {
+                    id: pairRoom,
+                    to: [peer],
+                    ready: true,
+                    html: mayStream
+                      ? sanitizeStreamHtml(streamDraftHtml(getReplyDraft(conversation.id)))
+                      : "",
+                  },
+                ];
+              }),
+              // 1:1: announce ready on the pair room even before the
+              // counterpart is ready, so they can discover us.
+              ...(!isGroupThread && otherParticipants.length === 1 && !readyPeers.includes(otherParticipants[0]!) && pairRooms.get(otherParticipants[0]!)
+                ? [
+                    {
+                      id: pairRooms.get(otherParticipants[0]!)!,
+                      to: [otherParticipants[0]!],
+                      ready: true,
+                      html:
+                        focused && readyPeers.includes(otherParticipants[0]!) && !simulatedPeers.includes(otherParticipants[0]!)
+                          ? sanitizeStreamHtml(streamDraftHtml(getReplyDraft(conversation.id)))
+                          : "",
+                    },
+                  ]
+                : []),
+            ]
+          : [];
+      reportTyping(visible ? ids : [], visible && draftHasText && ids.length > 0, who, streams);
     };
     const schedule = () => {
       if (throttle !== undefined) return;
@@ -2062,9 +2172,14 @@ export function Thread({
     state.account?.email,
     state.account?.displayName,
     liveTyping,
-    counterpart,
-    streamRoom,
-    counterpartReady,
+    streamParticipants,
+    otherParticipants,
+    audience.join(","),
+    isGroupThread,
+    readyRoom,
+    pairRooms,
+    readyPeers.join(","),
+    simulatedPeers.join(","),
     forwardPanel,
     noReplyThread,
   ]);
@@ -2072,7 +2187,7 @@ export function Thread({
   useEffect(() => {
     if (!active) return;
     return () =>
-      reportTyping([], false, { email: state.account?.email ?? "", name: state.account?.displayName ?? "" }, null);
+      reportTyping([], false, { email: state.account?.email ?? "", name: state.account?.displayName ?? "" }, []);
   }, [active, conversation.id, state.account?.email, state.account?.displayName]);
 
   useEffect(() => {
@@ -2674,20 +2789,22 @@ export function Thread({
                     key: typer.email.toLowerCase(),
                     person: personForTyper(state, typer),
                     label: typerLabel(typer),
-                    streamHtml:
-                      liveStream && typer.email.toLowerCase() === liveStream.email.toLowerCase()
-                        ? liveStream.html
-                        : undefined,
+                    streamHtml: liveStreams.find(
+                      (stream) => stream.email.toLowerCase() === typer.email.toLowerCase(),
+                    )?.html,
                   })),
-                  ...(liveStream?.html &&
-                  !typers.some((typer) => typer.email.toLowerCase() === liveStream.email.toLowerCase())
-                    ? [{
-                        key: `stream-${liveStream.email.toLowerCase()}`,
-                        person: personForTyper(state, liveStream),
-                        label: typerLabel(liveStream),
-                        streamHtml: liveStream.html,
-                      }]
-                    : []),
+                  ...liveStreams
+                    .filter(
+                      (stream) =>
+                        stream.html &&
+                        !typers.some((typer) => typer.email.toLowerCase() === stream.email.toLowerCase()),
+                    )
+                    .map((stream) => ({
+                      key: `stream-${stream.email.toLowerCase()}`,
+                      person: personForTyper(state, stream),
+                      label: typerLabel(stream),
+                      streamHtml: stream.html,
+                    })),
                 ]}
               />
             ),
@@ -2821,14 +2938,20 @@ export function Thread({
           actions().applyReplyMode(conversation.id, mode);
         }}
         liveTypingControl={
-          prefs.liveTyping && counterpart && liveTypingThreadKey && !forwardPanel && !noReplyThread
+          prefs.liveTyping && streamParticipants && liveTypingThreadKey && !forwardPanel && !noReplyThread
             ? {
-                state: liveTypingPaused
-                  ? "paused"
-                  : counterpartReady && draftHasText
-                    ? "streaming"
-                    : "ready",
-                counterpartName: counterpart,
+                state: liveTypingIconState({
+                  paused: liveTypingPaused,
+                  readyCount: readyPeers.length,
+                  streaming: draftHasText && readyAudience.length > 0,
+                }),
+                label: liveTypingPaused
+                  ? "Live typing paused for this thread — click to resume"
+                  : draftHasText && readyAudience.length > 0
+                    ? `Streaming your reply to ${readyAudience.length} ready ${readyAudience.length === 1 ? "person" : "people"} — click to pause this thread`
+                    : readyPeers.length > 0
+                      ? `Live typing ready with ${readyPeers.length} of ${otherParticipants.length} ${otherParticipants.length === 1 ? "person" : "people"} — click to pause this thread`
+                      : `Live typing on — waiting for someone to opt in (0 of ${otherParticipants.length} ready) — click to pause this thread`,
                 onToggle: () =>
                   patchAppPrefs((prev) => ({
                     ...prev,

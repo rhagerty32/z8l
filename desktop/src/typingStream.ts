@@ -1,15 +1,42 @@
 /**
- * Live typing (Labs, off by default): in a one-to-one thread, two people who
- * both opted in see each other's reply as it is written, before it is sent.
+ * Live typing (Labs, off by default): in any thread, participants who opted
+ * in see each other's reply as it is written, before it is sent. In a
+ * 10-person thread where 3 people use z8l with this on, typing streams to
+ * the other two; everyone else receives nothing.
  *
- * This module is the pure gating/naming core. The transport is the existing
- * typing broadcast rooms (see electron/typingPresence.ts): the stream rides
- * its own room whose id is a SHA-256 of the two addresses plus the thread's
- * first Message-ID, handed to `typing-join` like any other room id, so the
- * server HMACs it again into the opaque `type:<hmac>` topic. Knowing a
- * Message-ID alone is not enough to find the stream room; you also need both
- * addresses. Draft rich text is allowlist-sanitized, capped, throttled by
- * the caller, and never persisted or logged by this feature.
+ * Room design (privacy first, no server change):
+ * - Visible participants are the thread's From/To/Cc addresses. Bcc is never
+ *   in that set, so a Bcc'd person never joins, announces, sends, or
+ *   receives, and is never named in a payload. Cc participants are visible
+ *   and may opt in like anyone else.
+ * - Group threads get one discovery room: SHA-256 of the root Message-ID
+ *   plus the sorted visible participant set. It carries ready announcements
+ *   only, never draft text (main enforces: text only rides payloads
+ *   addressed to exactly one person). Adding a recipient to the thread
+ *   changes the participant set, so the discovery room changes and ready
+ *   must be re-announced there; a newly added composer recipient who is not
+ *   yet a thread participant is never streamed to.
+ * - Draft text rides pairwise rooms (SHA-256 of both addresses plus the
+ *   root Message-ID), one copy per ready recipient in the draft's visible
+ *   To/Cc audience. A reply-only draft in a group thread therefore never
+ *   reaches opted-in participants who are not addressees, even at the
+ *   transport level. No text is sent to anyone who has not announced ready
+ *   (opted in, thread open) first.
+ * - Viewers render only streams from visible participants, addressed to
+ *   exactly themselves, on the pair room for that sender.
+ *
+ * Residual risk (same class as the typing dots): identity in a payload is
+ * self-asserted by an authenticated z8l client that knows a room id, and
+ * room ids are derivable by anyone who knows the root Message-ID and the
+ * addresses — a former participant, or someone forwarded a copy, could
+ * derive a pair/discovery room, listen, or spoof a participant. The
+ * participant-set binding means a former participant is cut off from the
+ * discovery room once the set changes, but pair rooms for a pair they know
+ * remain derivable. Server-binding the payload email to the verified token
+ * is the hardening step if that risk ever matters.
+ *
+ * Draft rich text is allowlist-sanitized, capped, throttled by the caller,
+ * and never persisted or logged by this feature.
  */
 
 /** Most draft characters that ever leave the composer. Keep in step with electron/typingPresence.ts. */
@@ -33,32 +60,87 @@ function isEmail(value: string): boolean {
   return value.length <= 254 && /^[^@\s]+@[^@\s]+$/.test(value);
 }
 
+/** Most pair rooms joined at once (discovery + pairs + Message-ID rooms stay within the relay cap of 8). */
+export const STREAM_PEER_CAP = 4;
+/** Largest visible participant set that streams; bigger threads stay dots-only. */
+export const STREAM_PARTICIPANT_CAP = 100;
+
+function uniqueValidEmails(emails: Iterable<string>): string[] {
+  return [...new Set([...emails].map(normalizeStreamEmail).filter(isEmail))];
+}
+
 /**
- * The one other person in a pairwise thread, or null. Pairwise means exactly
- * one participant besides every self address, and the reply is addressed to
- * exactly that person with no Cc/Bcc. Anything else (group thread, added Cc,
- * a logging Bcc the caller did not filter, no counterpart) never streams.
+ * The thread's visible participants (From/To/Cc, sorted), or null when live
+ * typing must stay off: fewer than two people, no self address among them
+ * (for example we were only Bcc'd — never reveal or stream), or an
+ * oversized thread. The caller filters logging-Bcc addresses out first;
+ * Bcc addresses are never in participantEmails to begin with.
  */
-export function pairwiseCounterpart(input: {
+export function visibleStreamParticipants(input: {
   participantEmails: string[];
   selfEmails: Iterable<string>;
-  addressing: { to: string[]; cc: string[]; bcc: string[] };
-}): string | null {
-  const self = new Set([...input.selfEmails].map(normalizeStreamEmail).filter(Boolean));
+}): string[] | null {
+  const self = new Set(uniqueValidEmails(input.selfEmails));
   if (self.size === 0) return null;
-  const others = [
-    ...new Set(
-      input.participantEmails.map(normalizeStreamEmail).filter((email) => email && !self.has(email)),
-    ),
-  ];
-  if (others.length !== 1) return null;
-  const counterpart = others[0]!;
-  if (!isEmail(counterpart)) return null;
-  const to = [...new Set(input.addressing.to.map(normalizeStreamEmail).filter(Boolean))];
-  const cc = input.addressing.cc.map(normalizeStreamEmail).filter(Boolean);
-  const bcc = input.addressing.bcc.map(normalizeStreamEmail).filter(Boolean);
-  if (to.length !== 1 || to[0] !== counterpart || cc.length > 0 || bcc.length > 0) return null;
-  return counterpart;
+  const participants = uniqueValidEmails(input.participantEmails).sort();
+  if (participants.length < 2 || participants.length > STREAM_PARTICIPANT_CAP) return null;
+  if (!participants.some((email) => self.has(email))) return null;
+  return participants;
+}
+
+/**
+ * Who this draft may stream to: visible To/Cc addressees who are already
+ * thread participants, excluding self. Bcc is ignored entirely — never
+ * streamed to, never named. A newly added recipient is not a participant
+ * yet, so they get nothing until the sent mail makes them one (which also
+ * changes the discovery room). Order follows the addressing, for the
+ * pair-room cap.
+ */
+export function streamAudience(input: {
+  addressing: { to: string[]; cc: string[]; bcc: string[] };
+  selfEmails: Iterable<string>;
+  participants: string[];
+}): string[] {
+  const self = new Set(uniqueValidEmails(input.selfEmails));
+  const participantSet = new Set(input.participants);
+  return uniqueValidEmails([...input.addressing.to, ...input.addressing.cc]).filter(
+    (email) => !self.has(email) && participantSet.has(email),
+  );
+}
+
+function validRootMessageId(rootMessageId: string): string | null {
+  const root = rootMessageId.trim().replace(/^<|>$/g, "").trim();
+  if (root.length < 3 || root.length > 200 || /\s/.test(root)) return null;
+  return root;
+}
+
+async function hashRoomId(seed: string): Promise<string | null> {
+  if (typeof crypto === "undefined" || !crypto.subtle) return null;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(seed));
+  const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${STREAM_ROOM_PREFIX}${hex}`;
+}
+
+/**
+ * The group discovery-room seed: root Message-ID plus the sorted visible
+ * participant set, so every participant derives the same room and any
+ * change to the set (a recipient added or dropped from the thread) moves
+ * everyone to a fresh room where ready must be re-announced.
+ */
+export function groupReadyRoomSeed(participants: string[], rootMessageId: string): string | null {
+  const root = validRootMessageId(rootMessageId);
+  const sorted = uniqueValidEmails(participants).sort();
+  if (!root || sorted.length < 3 || sorted.length > STREAM_PARTICIPANT_CAP) return null;
+  return `z8l-live-typing:group-ready:v2\n${root}\n${sorted.join("\n")}`;
+}
+
+/** Discovery room id for a group thread. Null for 1:1 (pair room is the ready channel there). */
+export async function groupReadyRoomId(
+  participants: string[],
+  rootMessageId: string,
+): Promise<string | null> {
+  const seed = groupReadyRoomSeed(participants, rootMessageId);
+  return seed ? hashRoomId(seed) : null;
 }
 
 /**
@@ -70,24 +152,20 @@ export function pairwiseCounterpart(input: {
 export function streamRoomSeed(selfEmail: string, counterpartEmail: string, rootMessageId: string): string | null {
   const self = normalizeStreamEmail(selfEmail);
   const other = normalizeStreamEmail(counterpartEmail);
-  const root = rootMessageId.trim().replace(/^<|>$/g, "").trim();
-  if (!isEmail(self) || !isEmail(other) || self === other) return null;
-  if (root.length < 3 || root.length > 200 || /\s/.test(root)) return null;
+  const root = validRootMessageId(rootMessageId);
+  if (!isEmail(self) || !isEmail(other) || self === other || !root) return null;
   const [a, b] = [self, other].sort();
   return `z8l-live-typing:v1\n${a}\n${b}\n${root}`;
 }
 
-/** SHA-256 of the seed as a room id `typing-join` will accept. Null when WebCrypto is unavailable. */
+/** SHA-256 of the pair seed as a room id `typing-join` will accept. Null when WebCrypto is unavailable. */
 export async function streamRoomId(
   selfEmail: string,
   counterpartEmail: string,
   rootMessageId: string,
 ): Promise<string | null> {
   const seed = streamRoomSeed(selfEmail, counterpartEmail, rootMessageId);
-  if (!seed || typeof crypto === "undefined" || !crypto.subtle) return null;
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(seed));
-  const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  return `${STREAM_ROOM_PREFIX}${hex}`;
+  return seed ? hashRoomId(seed) : null;
 }
 
 /**
@@ -215,48 +293,91 @@ export function sanitizeStreamText(raw: string): string {
 
 export type StreamPeerLike = {
   email: string;
-  to: string;
+  /** Addressees. Draft text only ever rides a single-addressee payload. */
+  to: string[];
   html: string;
   ready: boolean;
   ids: string[];
 };
 
-/**
- * Both-sides opt-in, receiver side: render text only when this user opted in,
- * the stream is addressed to them, it claims to be from the thread's one
- * counterpart, and it arrived on this pair's stream room. Identity in the
- * payload is self-asserted (the relay JWT carries rooms, not an email), so
- * this check plus the unguessable room is the binding; see README.
- */
-export function streamForThread<T extends StreamPeerLike>(input: {
+type StreamGate = {
   enabled: boolean;
-  selfEmail: string;
-  counterpart: string | null;
-  roomId: string | null;
-  streams: T[];
-}): T | null {
-  if (!input.enabled || !input.counterpart || !input.roomId) return null;
-  const self = normalizeStreamEmail(input.selfEmail);
-  const counterpart = normalizeStreamEmail(input.counterpart);
-  if (!self || !counterpart) return null;
-  return (
-    input.streams.find(
-      (stream) =>
-        stream.ready &&
-        normalizeStreamEmail(stream.email) === counterpart &&
-        normalizeStreamEmail(stream.to) === self &&
-        stream.ids.includes(input.roomId!),
-    ) ?? null
+  selfEmails: Iterable<string>;
+  participants: string[] | null;
+  /** Group discovery room; null in a 1:1 thread. */
+  readyRoomId: string | null;
+  /** Pair room id per other participant email. */
+  pairRoomIds: ReadonlyMap<string, string>;
+  streams: StreamPeerLike[];
+};
+
+function gateSets(input: StreamGate): { self: Set<string>; participants: Set<string> } | null {
+  if (!input.enabled || !input.participants) return null;
+  const self = new Set(uniqueValidEmails(input.selfEmails));
+  const participants = new Set(input.participants);
+  if (self.size === 0 || ![...self].some((email) => participants.has(email))) return null;
+  return { self, participants };
+}
+
+/**
+ * Opted-in peers currently ready in this thread: participants (never self,
+ * never a Bcc or outsider) who announced ready — on the discovery room in a
+ * group, or on the pair room in a 1:1 — addressed to us. No draft text is
+ * sent to anyone not in this set, and the composer icon counts it.
+ */
+export function readyStreamPeers(input: StreamGate): string[] {
+  const gate = gateSets(input);
+  if (!gate) return [];
+  const ready = new Set<string>();
+  for (const stream of input.streams) {
+    if (!stream.ready) continue;
+    const email = normalizeStreamEmail(stream.email);
+    if (!gate.participants.has(email) || gate.self.has(email)) continue;
+    const addressedToSelf = stream.to.some((to) => gate.self.has(normalizeStreamEmail(to)));
+    if (!addressedToSelf) continue;
+    const onDiscovery = input.readyRoomId !== null && stream.ids.includes(input.readyRoomId);
+    const pairRoom = input.pairRoomIds.get(email);
+    const onPair = pairRoom !== undefined && stream.ids.includes(pairRoom);
+    // In a group, ready means the discovery announcement; a pair-room entry
+    // alone (stale set, spoof) does not count. In a 1:1 the pair room is it.
+    if (input.readyRoomId !== null ? onDiscovery : onPair) ready.add(email);
+  }
+  return [...ready].sort();
+}
+
+/**
+ * Every live stream to render as a ghost: from a visible participant, on
+ * that sender's pair room, addressed to exactly us. Multiple simultaneous
+ * typists each get a ghost. Anything else — outsider, Bcc-only sender,
+ * multi-addressee payload, wrong room, opt-out, paused — renders nothing.
+ */
+export function streamsForThread<T extends StreamPeerLike>(input: StreamGate & { streams: T[] }): T[] {
+  const gate = gateSets(input);
+  if (!gate) return [];
+  const bySender = new Map<string, T>();
+  for (const stream of input.streams) {
+    if (!stream.ready || !stream.html) continue;
+    const email = normalizeStreamEmail(stream.email);
+    if (!gate.participants.has(email) || gate.self.has(email)) continue;
+    if (stream.to.length !== 1 || !gate.self.has(normalizeStreamEmail(stream.to[0]!))) continue;
+    const pairRoom = input.pairRoomIds.get(email);
+    if (!pairRoom || !stream.ids.includes(pairRoom)) continue;
+    bySender.set(email, stream);
+  }
+  return [...bySender.values()].sort((a, b) =>
+    normalizeStreamEmail(a.email).localeCompare(normalizeStreamEmail(b.email)),
   );
 }
 
-/** Sender side of both-sides opt-in: no text until the counterpart announced ready on this room. */
-export function counterpartStreamReady(input: {
-  enabled: boolean;
-  selfEmail: string;
-  counterpart: string | null;
-  roomId: string | null;
-  streams: StreamPeerLike[];
-}): boolean {
-  return streamForThread(input) !== null;
+export type LiveTypingIconState = "waiting" | "ready" | "streaming" | "paused";
+
+/** Composer icon state: paused wins, then actively streaming, then ready peers, else waiting. */
+export function liveTypingIconState(input: {
+  paused: boolean;
+  readyCount: number;
+  streaming: boolean;
+}): LiveTypingIconState {
+  if (input.paused) return "paused";
+  if (input.streaming && input.readyCount > 0) return "streaming";
+  return input.readyCount > 0 ? "ready" : "waiting";
 }

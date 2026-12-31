@@ -2,58 +2,152 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   STREAM_TEXT_CAP,
-  counterpartStreamReady,
+  groupReadyRoomId,
+  groupReadyRoomSeed,
   isStreamRoomId,
-  pairwiseCounterpart,
+  liveTypingIconState,
+  readyStreamPeers,
   sanitizeStreamHtml,
   sanitizeStreamText,
+  streamAudience,
   streamHtmlFromText,
-  streamForThread,
   streamRoomId,
   streamRoomSeed,
+  streamsForThread,
+  visibleStreamParticipants,
 } from "./typingStream.ts";
 
 const RYAN = "ryan@spotparking.com";
 const DEAN = "dean@spotparking.com";
+const COOPER = "cooper@spotparking.com";
+const BCC = "hidden@example.com";
 const ROOT = "CABc123@mail.example";
+// 10 visible participants; only Ryan, Dean, and Cooper opted in.
+const TEN = [
+  RYAN, DEAN, COOPER,
+  "a@example.com", "b@example.com", "c@example.com", "d@example.com",
+  "e@example.com", "f@example.com", "g@example.com",
+];
 
-function pair(over: Partial<Parameters<typeof pairwiseCounterpart>[0]> = {}) {
-  return pairwiseCounterpart({
-    participantEmails: [RYAN, DEAN],
-    selfEmails: [RYAN],
-    addressing: { to: [DEAN], cc: [], bcc: [] },
-    ...over,
-  });
-}
-
-test("pairwise: exactly one other participant, addressed alone", () => {
-  assert.equal(pair(), DEAN);
-  assert.equal(pair({ participantEmails: [DEAN, RYAN, DEAN.toUpperCase()] }), DEAN);
-  assert.equal(pair({ selfEmails: [RYAN, "ry2402@gmail.com"], participantEmails: [RYAN, "ry2402@gmail.com", DEAN] }), DEAN);
+test("participants: visible From/To/Cc set, sorted; Bcc-only self never streams", () => {
+  assert.deepEqual(
+    visibleStreamParticipants({ participantEmails: [...TEN].reverse(), selfEmails: [RYAN] }),
+    [...TEN].sort(),
+  );
+  // We were only Bcc'd: self is not a visible participant.
+  assert.equal(visibleStreamParticipants({ participantEmails: TEN, selfEmails: [BCC] }), null);
+  assert.equal(visibleStreamParticipants({ participantEmails: [RYAN], selfEmails: [RYAN] }), null);
+  assert.equal(visibleStreamParticipants({ participantEmails: TEN, selfEmails: [] }), null);
+  assert.deepEqual(
+    visibleStreamParticipants({ participantEmails: [RYAN, DEAN.toUpperCase(), "junk"], selfEmails: [RYAN] }),
+    [DEAN, RYAN].sort(),
+  );
 });
 
-test("pairwise: group threads and extra recipients never stream", () => {
-  assert.equal(pair({ participantEmails: [RYAN, DEAN, "cooper@spotparking.com"] }), null);
-  assert.equal(pair({ addressing: { to: [DEAN], cc: ["cooper@spotparking.com"], bcc: [] } }), null);
-  assert.equal(pair({ addressing: { to: [DEAN], cc: [], bcc: ["log@example.com"] } }), null);
-  assert.equal(pair({ addressing: { to: [DEAN, "cooper@spotparking.com"], cc: [], bcc: [] } }), null);
-  assert.equal(pair({ addressing: { to: ["cooper@spotparking.com"], cc: [], bcc: [] } }), null);
-  assert.equal(pair({ participantEmails: [RYAN] }), null);
-  assert.equal(pair({ selfEmails: [] }), null);
+test("audience: visible To/Cc participants only; Bcc and added recipients excluded", () => {
+  const participants = [...TEN].sort();
+  assert.deepEqual(
+    streamAudience({
+      addressing: { to: [DEAN], cc: [COOPER, "a@example.com"], bcc: [BCC] },
+      selfEmails: [RYAN],
+      participants,
+    }),
+    [DEAN, COOPER, "a@example.com"],
+    "Bcc is never in the audience",
+  );
+  assert.deepEqual(
+    streamAudience({
+      addressing: { to: [DEAN, "new@example.com", RYAN], cc: [], bcc: [] },
+      selfEmails: [RYAN],
+      participants,
+    }),
+    [DEAN],
+    "a newly added recipient gets nothing until they are a thread participant",
+  );
+  assert.deepEqual(
+    streamAudience({ addressing: { to: [], cc: [], bcc: [DEAN] }, selfEmails: [RYAN], participants }),
+    [],
+    "Bcc-only addressing streams to nobody",
+  );
 });
 
-test("room id: same from both sides, bound to the pair and the thread", async () => {
+test("discovery room: same for every participant, changes when the set changes", async () => {
+  const mine = await groupReadyRoomId(TEN, ROOT);
+  const theirs = await groupReadyRoomId([...TEN].reverse(), `<${ROOT}>`);
+  assert.ok(mine && isStreamRoomId(mine));
+  assert.equal(mine, theirs);
+  assert.notEqual(mine, await groupReadyRoomId([...TEN, "new@example.com"], ROOT), "adding a recipient moves the room");
+  assert.notEqual(mine, await groupReadyRoomId(TEN.slice(1), ROOT), "dropping a participant moves the room");
+  assert.notEqual(mine, await groupReadyRoomId(TEN, "other@mail.example"));
+  assert.equal(await groupReadyRoomId([RYAN, DEAN], ROOT), null, "1:1 uses the pair room, no discovery");
+  assert.equal(groupReadyRoomSeed(TEN, ""), null);
+});
+
+test("pair room: same from both sides, bound to the pair and the thread", async () => {
   const mine = await streamRoomId(RYAN, DEAN, ROOT);
   const theirs = await streamRoomId(DEAN.toUpperCase(), RYAN, `<${ROOT}>`);
   assert.ok(mine && isStreamRoomId(mine));
   assert.equal(mine, theirs);
-  assert.notEqual(mine, await streamRoomId(RYAN, "cooper@spotparking.com", ROOT));
+  assert.notEqual(mine, await streamRoomId(RYAN, COOPER, ROOT));
   assert.notEqual(mine, await streamRoomId(RYAN, DEAN, "other@mail.example"));
   assert.equal(await streamRoomId(RYAN, RYAN, ROOT), null);
   assert.equal(await streamRoomId(RYAN, DEAN, ""), null);
   assert.equal(streamRoomSeed("not-an-email", DEAN, ROOT), null);
-  // The seed itself never contains draft text and is not a Message-ID room.
   assert.equal(isStreamRoomId(ROOT), false);
+});
+
+async function groupGate() {
+  const participants = [...TEN].sort();
+  const readyRoomId = await groupReadyRoomId(participants, ROOT);
+  const pairRoomIds = new Map<string, string>();
+  for (const peer of [DEAN, COOPER]) pairRoomIds.set(peer, (await streamRoomId(RYAN, peer, ROOT))!);
+  return { participants, readyRoomId, pairRoomIds };
+}
+
+test("ready peers: only opted-in visible participants who announced on the discovery room", async () => {
+  const { participants, readyRoomId, pairRoomIds } = await groupGate();
+  const announce = (email: string, to: string[], ids: string[]) => ({
+    email, to, html: "", ready: true, ids,
+  });
+  const streams = [
+    announce(DEAN, participants.filter((e) => e !== DEAN), [readyRoomId!]),
+    announce(COOPER, participants.filter((e) => e !== COOPER), [readyRoomId!]),
+    announce(BCC, [RYAN], [readyRoomId!]), // Bcc/outsider: ignored
+    announce("a@example.com", [DEAN], [readyRoomId!]), // not addressed to us
+    announce("b@example.com", [RYAN], [pairRoomIds.get(DEAN)!]), // pair room alone is not group ready
+  ];
+  const base = { enabled: true, selfEmails: [RYAN], participants, readyRoomId, pairRoomIds, streams };
+  assert.deepEqual(readyStreamPeers(base), [COOPER, DEAN].sort(), "3 of 10 opted in: the other two are ready");
+  assert.deepEqual(readyStreamPeers({ ...base, enabled: false }), [], "opt-out / paused: nobody is ready");
+  assert.deepEqual(readyStreamPeers({ ...base, participants: null }), []);
+});
+
+test("ghosts: multiple simultaneous typists, participant + single-addressee + pair room only", async () => {
+  const { participants, readyRoomId, pairRoomIds } = await groupGate();
+  const stream = (email: string, to: string[], html: string, ids: string[]) => ({
+    email, to, html, ready: true, ids,
+  });
+  const dean = stream(DEAN, [RYAN], "<div><strong>hi</strong><br>there</div>", [pairRoomIds.get(DEAN)!]);
+  const cooper = stream(COOPER, [RYAN], "<div>me too</div>", [pairRoomIds.get(COOPER)!]);
+  const streams = [
+    dean,
+    cooper,
+    stream(BCC, [RYAN], "bcc secret", [pairRoomIds.get(DEAN)!]),
+    stream("a@example.com", [RYAN, DEAN], "group text", [pairRoomIds.get(DEAN)!]),
+    stream(DEAN, [COOPER], "not for ryan", [pairRoomIds.get(DEAN)!]),
+    stream(COOPER, [RYAN], "wrong room", [readyRoomId!]),
+  ];
+  const base = { enabled: true, selfEmails: [RYAN], participants, readyRoomId, pairRoomIds, streams };
+  assert.deepEqual(streamsForThread(base), [cooper, dean].sort((x, y) => x.email.localeCompare(y.email)));
+  assert.deepEqual(streamsForThread({ ...base, enabled: false }), [], "paused/opted out renders nothing");
+});
+
+test("icon states: waiting, ready, streaming, paused", () => {
+  assert.equal(liveTypingIconState({ paused: false, readyCount: 0, streaming: false }), "waiting");
+  assert.equal(liveTypingIconState({ paused: false, readyCount: 2, streaming: false }), "ready");
+  assert.equal(liveTypingIconState({ paused: false, readyCount: 2, streaming: true }), "streaming");
+  assert.equal(liveTypingIconState({ paused: false, readyCount: 0, streaming: true }), "waiting");
+  assert.equal(liveTypingIconState({ paused: true, readyCount: 2, streaming: true }), "paused");
 });
 
 test("cap: plain text, controls stripped, tail wins past 500", () => {
@@ -64,24 +158,6 @@ test("cap: plain text, controls stripped, tail wins past 500", () => {
   assert.ok(long.startsWith("…"));
   assert.ok(long.endsWith("tail"));
   assert.equal(sanitizeStreamText("   "), "");
-});
-
-test("render gating: opt-in, expected counterpart, addressed to me, this room", async () => {
-  const roomId = await streamRoomId(RYAN, DEAN, ROOT);
-  const stream = { email: DEAN, to: RYAN, html: "hi", ready: true, ids: [roomId!] };
-  const base = { enabled: true, selfEmail: RYAN, counterpart: DEAN, roomId, streams: [stream] };
-  assert.equal(streamForThread(base), stream);
-  assert.equal(counterpartStreamReady(base), true);
-  assert.equal(streamForThread({ ...base, enabled: false }), null, "receiver opt-out hides text");
-  assert.equal(
-    streamForThread({ ...base, streams: [{ ...stream, email: "cooper@spotparking.com" }] }),
-    null,
-    "a third party claiming the room is not rendered",
-  );
-  assert.equal(streamForThread({ ...base, streams: [{ ...stream, to: DEAN }] }), null);
-  assert.equal(streamForThread({ ...base, streams: [{ ...stream, ids: [ROOT] }] }), null);
-  assert.equal(streamForThread({ ...base, streams: [{ ...stream, ready: false }] }), null);
-  assert.equal(streamForThread({ ...base, counterpart: null }), null);
 });
 
 test("rich text: formatting and newlines survive, unsafe markup does not", () => {

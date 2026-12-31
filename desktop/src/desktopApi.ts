@@ -561,14 +561,16 @@ export type TypingPeer = {
 };
 
 /**
- * Live typing (Labs, both sides opt in): a counterpart's unsent rich-text reply
- * on the pair's stream room. Only rendered for the addressee, from the
- * expected counterpart. Never persisted or logged.
+ * Live typing (Labs, opt-in): a participant's unsent rich-text reply on a
+ * pairwise stream room, or their ready announcement on a group discovery
+ * room. Draft text only rides single-addressee payloads and is only
+ * rendered for that addressee, from a visible thread participant. Never
+ * persisted or logged.
  */
 export type TypingStreamPeer = {
   email: string;
   name: string;
-  to: string;
+  to: string[];
   html: string;
   ready: boolean;
   ids: string[];
@@ -579,10 +581,10 @@ export type TypingSnapshot = {
   streams: TypingStreamPeer[];
 };
 
-/** What the renderer asks main to announce on a pairwise stream room. */
+/** What the renderer asks main to announce on a stream room (discovery or pair). */
 export type TypingStreamView = {
   id: string;
-  to: string;
+  to: string[];
   html: string;
   ready: boolean;
 };
@@ -1364,7 +1366,7 @@ export type DesktopAPI = {
     typing: boolean;
     email: string;
     name: string;
-    stream?: TypingStreamView | null;
+    streams?: TypingStreamView[];
   }) => void;
   onTyping?: (callback: (snapshot: TypingSnapshot) => void) => () => void;
   /** Write attachment bytes to a temp file so a later drag can leave the app. */

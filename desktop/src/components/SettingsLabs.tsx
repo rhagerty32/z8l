@@ -12,6 +12,7 @@ import {
 } from "../settingsKeyboard";
 import { AppleIntelligenceSetting, GeneralSection, PrefSwitch } from "./SettingsGeneral";
 import { SettingsPluginKeySync } from "./SettingsPluginKeySync";
+import { setTypingSimulation, useTypingSimulation } from "../typingSimulation";
 
 const PAGE_COPY: Record<LabsPage, { title: string; detail: string; pageDetail: string }> = {
   ai: {
@@ -36,8 +37,8 @@ const PAGE_COPY: Record<LabsPage, { title: string; detail: string; pageDetail: s
   },
   typing: {
     title: "Live typing",
-    detail: "See each other’s 1:1 replies as they’re written.",
-    pageDetail: "Off by default. Both people must opt in.",
+    detail: "See opted-in participants’ replies as they’re written.",
+    pageDetail: "Off by default. Everyone who sees it opted in.",
   },
 };
 
@@ -48,6 +49,7 @@ const PAGE_COPY: Record<LabsPage, { title: string; detail: string; pageDetail: s
  */
 export function SettingsLabs() {
   const prefs = useAppPrefs();
+  const simulationOn = useTypingSimulation();
   const [page, setPage] = useState<LabsPage | null>(null);
   const [keyStatus, setKeyStatus] = useState<PluginKeySyncStatus | null>(null);
   const targetId = useSyncExternalStore(subscribeSettingsTarget, getSettingsTarget, () => null);
@@ -161,17 +163,35 @@ export function SettingsLabs() {
           ) : null}
           {page === "keys" ? <SettingsPluginKeySync /> : null}
           {page === "typing" ? (
-            <GeneralSection
-              kicker="Live typing"
-              note="In 1:1 threads, you and the other person see each other’s replies live, formatting included. Pause any thread from the composer. Nothing is saved."
-              extra={
-                <PrefSwitch
-                  label="Live typing"
-                  on={prefs.liveTyping}
-                  onChange={(on) => patchAppPrefs({ liveTyping: on })}
+            <>
+              <GeneralSection
+                kicker="Live typing"
+                note="In any thread, opted-in participants see each other’s replies live, formatting included. Bcc never sees it. Pause any thread from the composer. Nothing is saved."
+                extra={
+                  <PrefSwitch
+                    label="Live typing"
+                    on={prefs.liveTyping}
+                    onChange={(on) => patchAppPrefs({ liveTyping: on })}
+                  />
+                }
+              />
+              {import.meta.env.DEV ? (
+                <GeneralSection
+                  kicker="Dev simulation"
+                  note="Fake two typists in the open thread, labeled (simulated), on this Mac only. For a real test, enable Live typing on a second copy signed into another participant and open the same thread."
+                  extra={
+                    <PrefSwitch
+                      label="Simulate typists"
+                      on={simulationOn}
+                      onChange={(on) => {
+                        if (on) patchAppPrefs({ liveTyping: true });
+                        setTypingSimulation(on);
+                      }}
+                    />
+                  }
                 />
-              }
-            />
+              ) : null}
+            </>
           ) : null}
           {page === "composer" ? (
             <GeneralSection

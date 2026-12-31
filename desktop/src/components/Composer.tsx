@@ -567,10 +567,11 @@ function ComposerView({
   queueing?: boolean;
   /** Draft-sync key for the Saving / Saved caption. */
   draftSaveKey?: string;
-  /** Live-typing stream state for this 1:1 thread; click pauses/resumes this thread. */
+  /** Live-typing state for this thread; click pauses/resumes this thread. */
   liveTypingControl?: {
-    state: "streaming" | "ready" | "paused";
-    counterpartName: string;
+    state: "waiting" | "ready" | "streaming" | "paused";
+    /** Tooltip with ready counts, built by the thread. */
+    label: string;
     onToggle: () => void;
   } | null;
 }) {
@@ -3537,32 +3538,6 @@ function ComposerView({
                     <DriveMark size={16} />
                   </button>
                 ) : null}
-                {liveTypingControl ? (
-                  <button
-                    className={`composer-tool composer-live-typing is-${liveTypingControl.state}`}
-                    type="button"
-                    data-composer-tool=""
-                    title={
-                      liveTypingControl.state === "paused"
-                        ? `Live typing paused for this thread — click to resume`
-                        : liveTypingControl.state === "streaming"
-                          ? `Streaming your reply to ${liveTypingControl.counterpartName} — click to pause this thread`
-                          : `Live typing on for ${liveTypingControl.counterpartName} — click to pause this thread`
-                    }
-                    aria-label={
-                      liveTypingControl.state === "paused"
-                        ? "Resume live typing for this thread"
-                        : "Pause live typing for this thread"
-                    }
-                    aria-pressed={liveTypingControl.state !== "paused"}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={liveTypingControl.onToggle}
-                  >
-                    <span className="live-typing-icon" aria-hidden>
-                      <i /><i /><i />
-                    </span>
-                  </button>
-                ) : null}
                 {showHubSpot || showGoHighLevel ? (
                   <>
                     <span className="composer-toolbar-sep composer-plugin-sep" aria-hidden />
@@ -3759,14 +3734,34 @@ function ComposerView({
                   </div>
                 </div>
               </div>
-              {reviewKey ? (
+              {reviewKey || liveTypingControl ? (
                 <div className="composer-review-actions">
+                  {liveTypingControl ? (
+                    <button
+                      className={`composer-tool composer-live-typing is-${liveTypingControl.state}`}
+                      type="button"
+                      data-composer-tool=""
+                      title={liveTypingControl.label}
+                      aria-label={
+                        liveTypingControl.state === "paused"
+                          ? "Resume live typing for this thread"
+                          : "Pause live typing for this thread"
+                      }
+                      aria-pressed={liveTypingControl.state !== "paused"}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={liveTypingControl.onToggle}
+                    >
+                      <span className="live-typing-icon" aria-hidden>
+                        <i /><i /><i />
+                      </span>
+                    </button>
+                  ) : null}
                   {draftPhase !== "idle" ? (
                     <span className={`composer-draft-save is-${draftPhase}`} role="status">
                       {draftPhase === "saving" ? "Saving" : draftPhase === "saved" ? "Saved" : "Couldn’t save"}
                     </span>
                   ) : null}
-                  {accountId ? (
+                  {reviewKey && accountId ? (
                   <ReviewMenu
                     accountId={accountId}
                     reviewKey={reviewKey}

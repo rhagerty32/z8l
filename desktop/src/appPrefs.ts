@@ -183,11 +183,11 @@ export type AppPrefs = {
   labsLargerSearchModel: boolean;
   /**
    * Labs › Live typing. Off by default; device-local, never synced, so opting
-   * in on one Mac does not opt in another. Text only flows when the other
-   * person in a 1:1 thread also has it on. See typingStream.ts.
+   * in on one Mac does not opt in another. Text only flows to opted-in
+   * visible participants in the thread. See typingStream.ts.
    */
   liveTyping: boolean;
-  /** Pairwise thread keys where live typing is paused until resumed. Device-local. */
+  /** Thread keys (self + root Message-ID) where live typing is paused until resumed. Device-local. */
   liveTypingPausedThreads: string[];
 };
 

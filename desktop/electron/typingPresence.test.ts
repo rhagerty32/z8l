@@ -197,7 +197,7 @@ test("typing-join waits for Message-IDs to settle and reuses a live token", asyn
 });
 
 
-test("live typing: two instances stream only on the pairwise room, cap, clear, and reject group-room text", async () => {
+test("live typing: two instances stream only on the pair room, cap, clear, and reject group-room text", async () => {
   const clock = new FakeClock(START);
   const STREAM = `z8l-stream-v1.${"a".repeat(64)}`;
   // Deterministic stand-in for typing-join's HMAC: same id, same room, both sides.
@@ -294,7 +294,7 @@ test("live typing: two instances stream only on the pairwise room, cap, clear, a
   await settle();
   assert.deepEqual(
     dean.typing.snapshot().streams.map((s) => [s.email, s.to, s.ready, s.html]),
-    [["ryan@spotparking.com", "dean@spotparking.com", true, ""]],
+    [["ryan@spotparking.com", ["dean@spotparking.com"], true, ""]],
   );
   assert.equal(ryan.typing.snapshot().streams[0]?.email, "dean@spotparking.com");
 
@@ -353,4 +353,199 @@ test("live typing: two instances stream only on the pairwise room, cap, clear, a
   await clock.advance(TYPING_STALE_MS + 1);
   dean.typing.sweep();
   assert.deepEqual(dean.typing.snapshot().streams, []);
+});
+
+test("live typing group: 3 opted-in of 10 stream to each other; non-opted and Bcc receive nothing; pause retracts", async () => {
+  const clock = new FakeClock(START);
+  const DISCOVERY = `z8l-stream-v1.${"d".repeat(64)}`;
+  const pairRoom = (a: string, b: string) =>
+    `z8l-stream-v1.${[a, b].sort().join("").split("").reduce((h, ch) => ((h * 31 + ch.charCodeAt(0)) >>> 0), 7).toString(16).padStart(8, "0").repeat(8)}`;
+  const channelFor = (id: string) => {
+    let hash = 0;
+    for (const ch of id) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    return hash.toString(16).padStart(8, "0").repeat(4);
+  };
+  const RYAN = "ryan@spotparking.com";
+  const DEAN = "dean@spotparking.com";
+  const COOPER = "cooper@spotparking.com";
+  const ADA = "a@example.com"; // visible participant, not opted in
+  const BCC = "hidden@example.com"; // never a visible participant
+  const PARTICIPANTS = [RYAN, DEAN, COOPER, ADA, "b@example.com", "c@example.com", "d@example.com", "e@example.com", "f@example.com", "g@example.com"];
+
+  type Client = {
+    socket: FakeSocket;
+    typing: ReturnType<typeof createTypingPresence>;
+    cursor: number;
+    replied: Set<string>;
+    registered: string[][];
+    deliveredHtml: string[];
+  };
+  const clients: Client[] = [];
+  function makeClient(mailbox: string): Client {
+    let socket!: FakeSocket;
+    const channel = new RealtimeChannel({
+      url: CONFIG.realtimeUrl,
+      anonKey: CONFIG.anonKey,
+      topic: `gmail:${mailbox.repeat(32)}`,
+      jwt: "mailbox-jwt",
+      clock,
+      createSocket: (url) => {
+        socket = new FakeSocket(url);
+        return socket;
+      },
+      onJoined: () => {},
+      onChanged: () => {},
+      onClosed: () => {},
+    });
+    const registered: string[][] = [];
+    const typing = createTypingPresence({
+      config: () => CONFIG,
+      accessToken: async () => "token",
+      fetch: async (_url, init) => {
+        const ids = (JSON.parse(String(init?.body)) as { ids: string[] }).ids;
+        registered.push(ids);
+        return jsonResponse({
+          rooms: ids.map((id) => ({ id, channel: channelFor(id), topic: `type:${channelFor(id)}` })),
+          jwt: "typing-jwt",
+          expiresAt: Math.floor(clock.now() / 1000) + 3600,
+        });
+      },
+      clock,
+      onChange: () => {},
+    });
+    channel.connect();
+    socket.open();
+    replyJoin(socket, `realtime:gmail:${mailbox.repeat(32)}`);
+    typing.bind(channel);
+    const client: Client = { socket, typing, cursor: 0, replied: new Set(), registered, deliveredHtml: [] };
+    clients.push(client);
+    return client;
+  }
+  /** Answer joins; route broadcasts only to clients who joined that room (like the relay). */
+  async function settle() {
+    for (let round = 0; round < 40; round += 1) {
+      await tick();
+      let moved = false;
+      for (const client of clients) {
+        for (const message of client.socket.sent) {
+          if (message.event !== "phx_join" || !message.ref || client.replied.has(message.ref)) continue;
+          client.replied.add(message.ref);
+          replyJoin(client.socket, message.topic);
+          moved = true;
+        }
+      }
+      for (const client of clients) {
+        while (client.cursor < client.socket.sent.length) {
+          const message = client.socket.sent[client.cursor++]!;
+          if (message.event !== "broadcast") continue;
+          for (const other of clients) {
+            if (other === client) continue;
+            const joined = other.socket.sent.some((m) => m.event === "phx_join" && m.topic === message.topic);
+            if (!joined) continue;
+            const html = message.payload?.payload?.html;
+            if (typeof html === "string" && html) other.deliveredHtml.push(html);
+            other.socket.serverSends({ topic: message.topic, event: "broadcast", payload: message.payload });
+            moved = true;
+          }
+        }
+      }
+      if (!moved) break;
+    }
+  }
+
+  const ryan = makeClient("a");
+  const dean = makeClient("b");
+  const cooper = makeClient("c");
+  const ada = makeClient("d");
+  const bcc = makeClient("e");
+  const opted = [
+    { client: ryan, email: RYAN, name: "Ryan" },
+    { client: dean, email: DEAN, name: "Dean" },
+    { client: cooper, email: COOPER, name: "Cooper" },
+  ];
+  const discoveryView = (email: string, name: string, html = "") => ({
+    ids: [MESSAGE],
+    typing: false,
+    email,
+    name,
+    streams: [{ id: DISCOVERY, to: PARTICIPANTS.filter((p) => p !== email), html, ready: true }],
+  });
+
+  // All three opted in announce ready on the discovery room. Ryan's view
+  // (buggy/hostile) tries to put text on the multi-addressee announcement:
+  // main strips it. Ada (not opted in) and Bcc join only the dots room.
+  ryan.typing.setView(1, discoveryView(RYAN, "Ryan", "secret discovery text"));
+  dean.typing.setView(1, discoveryView(DEAN, "Dean"));
+  cooper.typing.setView(1, discoveryView(COOPER, "Cooper"));
+  ada.typing.setView(1, { ids: [MESSAGE], typing: false, email: ADA, name: "Ada", streams: [] });
+  bcc.typing.setView(1, { ids: [MESSAGE], typing: false, email: BCC, name: "Hidden", streams: [] });
+  await clock.advance(TYPING_JOIN_DEBOUNCE_MS);
+  await settle();
+
+  for (const { client, email } of opted) {
+    const readyFrom = client.typing.snapshot().streams
+      .filter((stream) => stream.ids.includes(DISCOVERY))
+      .map((stream) => stream.email)
+      .sort();
+    assert.deepEqual(readyFrom, opted.map((o) => o.email).filter((e) => e !== email).sort(), `${email} sees the other two ready`);
+  }
+  assert.deepEqual(ada.typing.snapshot().streams, [], "non-opted participant receives no stream");
+  assert.deepEqual(bcc.typing.snapshot().streams, [], "Bcc receives no stream");
+  for (const client of [ada, bcc]) {
+    assert.ok(
+      client.registered.flat().every((id) => !id.startsWith("z8l-stream-v1.")),
+      "non-opted/Bcc never join a stream room",
+    );
+    assert.deepEqual(client.deliveredHtml, [], "no draft text delivered to non-opted/Bcc");
+  }
+  const allBroadcasts = clients.flatMap((client) => client.socket.sent.filter((m) => m.event === "broadcast"));
+  assert.ok(!JSON.stringify(allBroadcasts).includes("secret discovery text"), "multi-addressee text stripped in main");
+  assert.ok(!JSON.stringify(allBroadcasts).includes(BCC), "Bcc is never named in a payload");
+
+  // Ryan reply-alls with rich text; Dean and Cooper write at the same time.
+  const pairView = (email: string, name: string, drafts: Record<string, string>) => ({
+    ids: [MESSAGE],
+    typing: true,
+    email,
+    name,
+    streams: [
+      { id: DISCOVERY, to: PARTICIPANTS.filter((p) => p !== email), html: "", ready: true },
+      ...Object.entries(drafts).map(([peer, html]) => ({ id: pairRoom(email, peer), to: [peer], html, ready: true })),
+    ],
+  });
+  ryan.typing.setView(1, pairView(RYAN, "Ryan", {
+    [DEAN]: "<div><strong>hello</strong> both<br>next line</div><script>alert(1)</script>",
+    [COOPER]: "<div><strong>hello</strong> both<br>next line</div><script>alert(1)</script>",
+  }));
+  dean.typing.setView(1, pairView(DEAN, "Dean", { [RYAN]: "<div>Dean <em>writing</em></div>", [COOPER]: "<div>Dean <em>writing</em></div>" }));
+  cooper.typing.setView(1, pairView(COOPER, "Cooper", { [RYAN]: "<ul><li>Cooper</li></ul>", [DEAN]: "<ul><li>Cooper</li></ul>" }));
+  await clock.advance(TYPING_JOIN_DEBOUNCE_MS);
+  await settle();
+
+  const ghostHtml = (client: Client) =>
+    client.typing.snapshot().streams.filter((s) => s.html).map((s) => [s.email, s.html]).sort();
+  assert.deepEqual(ghostHtml(ryan), [
+    [COOPER, "<ul><li>Cooper</li></ul>"],
+    [DEAN, "<div>Dean <em>writing</em></div>"],
+  ], "two simultaneous rich-text ghosts");
+  assert.deepEqual(ghostHtml(dean), [
+    [COOPER, "<ul><li>Cooper</li></ul>"],
+    [RYAN, "<div><strong>hello</strong> both<br>next line</div>"],
+  ]);
+  assert.deepEqual(ada.typing.snapshot().streams, []);
+  assert.deepEqual(ada.deliveredHtml, [], "non-opted still receives no text");
+  assert.deepEqual(bcc.deliveredHtml, [], "Bcc still receives no text");
+
+  // Reply-only: Ryan streams to Dean alone; Cooper must not receive it.
+  ryan.typing.setView(1, pairView(RYAN, "Ryan", { [DEAN]: "<div>just for Dean</div>" }));
+  await settle();
+  assert.ok(ghostHtml(dean).some(([, html]) => html.includes("just for Dean")));
+  assert.ok(!ghostHtml(cooper).some(([, html]) => html.includes("just for Dean")), "reply-only draft never reaches non-addressee");
+  assert.ok(!cooper.deliveredHtml.some((html) => html.includes("just for Dean")));
+
+  // Pause: Dean retracts everything; Ryan and Cooper drop Dean at once.
+  dean.typing.setView(1, { ids: [MESSAGE], typing: false, email: DEAN, name: "Dean", streams: [] });
+  await settle();
+  assert.ok(!ryan.typing.snapshot().streams.some((s) => s.email === DEAN), "paused peer retracts ready + ghost");
+  assert.ok(!cooper.typing.snapshot().streams.some((s) => s.email === DEAN));
 });

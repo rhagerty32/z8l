@@ -17076,7 +17076,8 @@ a.person-popover-row:hover span {
 }
 
 /* Send status sits beside the message. It never enters the header flow, so grouped
-   rows keep their height when Unsend, Sending, and Sent appear or leave. */
+   rows keep their height when Sending and Sent appear or leave. Unsend lives
+   only in the sidebar blue bar (or its floating pill when the sidebar is closed). */
 .bubble-send-slot {
   position: absolute;
   top: 0;
@@ -17089,12 +17090,6 @@ a.person-popover-row:hover span {
   min-height: 17px;
   white-space: nowrap;
   pointer-events: auto;
-}
-
-.bubble-send-slot.is-leaving {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 180ms var(--ease-out);
 }
 
 .bubble-unsend {
@@ -17115,41 +17110,7 @@ a.person-popover-row:hover span {
   transition: background var(--motion-fast) ease, opacity 180ms ease;
 }
 
-.bubble-unsend.is-leaving {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.bubble-undo-track {
-  display: inline-flex;
-  align-items: center;
-  align-self: center;
-  width: 36px;
-  height: 3px;
-  margin: 0 1px 0 2px;
-  overflow: hidden;
-  border-radius: 99px;
-  background: color-mix(in srgb, #0a84ff 28%, transparent);
-  transform: translateZ(0);
-}
-
-.bubble-undo-track.is-leaving {
-  opacity: 0;
-  transition: opacity 180ms var(--ease-out);
-}
-
-.bubble-undo-hairline {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-  background: #0a84ff;
-  transform: scaleX(1);
-  transform-origin: left center;
-  animation: bubble-undo-hairline linear forwards;
-}
-
-@keyframes bubble-undo-hairline {
+@keyframes send-undo-hairline {
   from { transform: scaleX(1); }
   to { transform: scaleX(0); }
 }
@@ -17188,13 +17149,10 @@ a.person-popover-row:hover span {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bubble-unsend,
-  .bubble-undo-track.is-leaving,
-  .bubble-send-slot.is-leaving {
+  .bubble-unsend {
     transition: none;
   }
 
-  .bubble-undo-hairline,
   .bubble-send-status,
   .bubble-row.is-just-sent .bubble {
     animation: none;
@@ -33954,8 +33912,7 @@ button.pks-disclosure:focus-visible,
   animation: preview-loading-slide 1.15s ease-in-out infinite;
 }
 
-/* Undo-window countdown: fills left to right over the window, then the
-   toast flips to Sending… (indeterminate) until Gmail accepts. */
+/* Countdown bar: fills left to right over the toast lifetime. */
 .action-toast-bar.is-countdown > span {
   width: 100%;
   transform-origin: left;
@@ -38514,7 +38471,7 @@ a.contact-page-link:hover {
   background: #0a84ff;
   transform: scaleX(1);
   transform-origin: left center;
-  animation: bubble-undo-hairline linear forwards;
+  animation: send-undo-hairline linear forwards;
 }
 
 .sidebar-send-queue-spin {
@@ -38565,6 +38522,69 @@ a.contact-page-link:hover {
 
 .sidebar-send-queue-btn:active {
   background: var(--hover);
+}
+
+/* Sidebar closed: the undo window floats as a blue-progress pill over the
+   thread list/pane, bottom-left. It crossfades/slides with the sidebar
+   toggle (200ms, matching the sidebar slide) and is inert while hidden. */
+.sidebar-send-queue.is-floating {
+  display: grid;
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  z-index: 54;
+  width: min(248px, calc(100vw - 24px));
+  margin: 0;
+  padding: 10px 12px 7px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, var(--text) 8%);
+  border-radius: 14px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-popover);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(8px) scale(0.98);
+  transform-origin: bottom left;
+  pointer-events: none;
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 200ms var(--ease-out),
+    visibility 0s linear 200ms;
+}
+
+.sidebar-send-queue.is-floating.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  pointer-events: auto;
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 200ms var(--ease-out),
+    visibility 0s;
+}
+
+@starting-style {
+  .sidebar-send-queue.is-floating.is-visible {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+
+.sidebar-send-queue.is-floating .sidebar-send-queue-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-weight: 600;
+}
+
+.sidebar-send-queue.is-floating .sidebar-send-queue-btn:hover {
+  background: color-mix(in srgb, #0a84ff 14%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-send-queue.is-floating {
+    transition: none;
+    transform: none;
+  }
 }
 
 [data-collapsible="icon"] .sidebar-send-queue {

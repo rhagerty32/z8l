@@ -449,12 +449,17 @@ function SidebarSendQueue({
   failed,
   undoIDs,
   undoUntil,
+  floating = false,
+  visible = true,
 }: {
   queued: number;
   sending: number;
   failed: number;
   undoIDs: readonly string[];
   undoUntil: Record<string, number>;
+  /** Bottom-left pill shown only while the sidebar itself is closed. */
+  floating?: boolean;
+  visible?: boolean;
 }) {
   const soonestUndo = undoIDs.reduce((soonest, id) => {
     const until = undoUntil[id] ?? 0;
@@ -474,8 +479,15 @@ function SidebarSendQueue({
         : queued === 1
           ? "Queued"
           : `Queued ${queued}`;
+  const tabIndex = visible ? 0 : -1;
   return (
-    <div className={`sidebar-send-queue ${phase}`} role="status" aria-label={label}>
+    <div
+      className={`sidebar-send-queue ${phase}${floating ? " is-floating" : ""}${floating && visible ? " is-visible" : ""}`}
+      role="status"
+      aria-label={label}
+      aria-hidden={!visible}
+      inert={!visible}
+    >
       {queued > 0 && soonestUndo > 0 ? (
         <span className="sidebar-send-queue-track" aria-hidden>
           <span
@@ -495,6 +507,7 @@ function SidebarSendQueue({
           <button
             type="button"
             className="sidebar-send-queue-btn"
+            tabIndex={tabIndex}
             onClick={() => {
               const id = undoIDs.at(-1);
               if (id) actions().unsend(id);
@@ -502,7 +515,7 @@ function SidebarSendQueue({
           >
             Unsend
           </button>
-          <button type="button" className="sidebar-send-queue-btn" onClick={() => actions().flushSendQueue()}>
+          <button type="button" className="sidebar-send-queue-btn" tabIndex={tabIndex} onClick={() => actions().flushSendQueue()}>
             Send now
           </button>
         </span>
@@ -561,7 +574,7 @@ export const Sidebar = memo(function Sidebar() {
   const state = useDeferredAppPick(SIDEBAR_KEYS);
   useListInputsVersion();
   const account = state.account;
-  const { open, isMobile } = useSidebar();
+  const { open, openMobile, isMobile } = useSidebar();
   const prefs = useAppPrefs();
   const resolved = resolveNav(state.nav, prefs.inboxSortMode);
   const self = accountAvatarPerson(account, state.google, state.people);
@@ -1694,6 +1707,7 @@ export const Sidebar = memo(function Sidebar() {
               failed={state.sendQueue.failed}
               undoIDs={state.undoSendIDs}
               undoUntil={state.queuedSendUntil}
+              visible={interactive}
             />
           ) : null}
           <SidebarUpdateCard />
@@ -1774,6 +1788,17 @@ export const Sidebar = memo(function Sidebar() {
       </div>
       {isMobile || !open ? null : <PanelResizeHandle panel="sidebar" edge="end" />}
     </SidebarRoot>
+    {state.sendQueue.queued > 0 ? (
+      <SidebarSendQueue
+        queued={state.sendQueue.queued}
+        sending={0}
+        failed={0}
+        undoIDs={state.undoSendIDs}
+        undoUntil={state.queuedSendUntil}
+        floating
+        visible={isMobile ? !openMobile : !interactive}
+      />
+    ) : null}
     {isMobile || open || !hoverHost
       ? null
       : createPortal(

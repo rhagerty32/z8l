@@ -20,14 +20,14 @@ function bodiesFor(selector: string): string {
 test("send and draft motion uses transform and opacity, not layout", () => {
   assert.match(bodiesFor(".composer-send:active:not(:disabled)"), /transform:\s*scale\(0\.97\)/);
   assert.match(bodiesFor(".composer-send-spin"), /animation:\s*composer-send-spin/);
-  assert.match(bodiesFor(".bubble-undo-hairline"), /transform:\s*scaleX\(1\)/);
-  assert.match(bodiesFor(".bubble-undo-hairline"), /animation:\s*bubble-undo-hairline/);
-  const hairline = css.slice(css.indexOf("@keyframes bubble-undo-hairline"), css.indexOf("@keyframes bubble-undo-hairline") + 120);
+  assert.match(bodiesFor(".sidebar-send-queue-hairline"), /transform:\s*scaleX\(1\)/);
+  assert.match(bodiesFor(".sidebar-send-queue-hairline"), /animation:\s*send-undo-hairline/);
+  const hairline = css.slice(css.indexOf("@keyframes send-undo-hairline"), css.indexOf("@keyframes send-undo-hairline") + 120);
   assert.match(hairline, /transform:\s*scaleX\(0\)/);
   assert.doesNotMatch(hairline, /(?:width|height|margin|padding):/);
   assert.match(bodiesFor(".composer-send-handoff"), /animation:\s*composer-send-handoff/);
   assert.match(css, /@keyframes composer-send-handoff[\s\S]*?transform:\s*translateY\(8px\)/);
-  assert.match(css, /@keyframes bubble-undo-hairline[\s\S]*?transform:\s*scaleX\(0\)/);
+  assert.match(css, /@keyframes send-undo-hairline[\s\S]*?transform:\s*scaleX\(0\)/);
 });
 
 test("reduced motion drops send travel and keeps the status captions", () => {
@@ -46,7 +46,9 @@ test("composer send queue and draft save captions exist in markup", () => {
   assert.ok(saveAt > 0 && reviewAt > saveAt, "draft save caption sits left of the review button");
   assert.match(composer, /composer-send-spin/);
   assert.match(composer, /composer-send-handoff/);
-  assert.match(thread, /bubble-undo-hairline/);
+  // No inline Unsend/progress beside the message — sidebar bar only.
+  assert.doesNotMatch(thread, /bubble-undo/);
+  assert.doesNotMatch(thread, /unsendShown/);
   assert.match(thread, /bubble-send-slot/);
   assert.match(thread, /Sending/);
   assert.match(thread, /justSentSendIDs/);
@@ -69,7 +71,24 @@ test("sidebar send queue uses text actions, not filled pills", () => {
   assert.match(btn, /background:\s*transparent/);
   assert.doesNotMatch(btn, /background:\s*var\(--action\)/);
   assert.match(bodiesFor(".sidebar-send-queue"), /background:\s*none/);
-  assert.match(bodiesFor(".sidebar-send-queue-hairline"), /animation:\s*bubble-undo-hairline/);
+  assert.match(bodiesFor(".sidebar-send-queue-hairline"), /animation:\s*send-undo-hairline/);
+});
+
+test("sidebar-closed undo floats as a bottom-left pill, smooth on toggle", () => {
+  const sidebar = readFileSync(join(here, "components/Sidebar.tsx"), "utf8");
+  assert.match(sidebar, /floating\n\s+visible=\{isMobile \? !openMobile : !interactive\}/);
+  assert.match(sidebar, /inert=\{!visible\}/);
+  const pill = bodiesFor(".sidebar-send-queue.is-floating");
+  assert.match(pill, /position:\s*fixed/);
+  assert.match(pill, /left:\s*12px/);
+  assert.match(pill, /bottom:\s*12px/);
+  assert.match(pill, /opacity:\s*0/);
+  assert.match(pill, /visibility:\s*hidden/);
+  assert.match(pill, /transition:[\s\S]*200ms/);
+  const shown = bodiesFor(".sidebar-send-queue.is-floating.is-visible");
+  assert.match(shown, /opacity:\s*1/);
+  assert.match(shown, /visibility:\s*visible/);
+  assert.match(shown, /pointer-events:\s*auto/);
 });
 
 test("review, schedule, and send share one enable predicate", () => {

@@ -186,35 +186,34 @@ test("send and schedule refuse a file over the Gmail cap", () => {
   }
 });
 
-test("queued send undo stays reachable from the toast and the sidebar", () => {
+test("queued send undo is the blue sidebar bar only, no duplicate toast", () => {
   const store = readFileSync(new URL("./store.ts", import.meta.url), "utf8");
   const sidebar = readFileSync(new URL("./components/Sidebar.tsx", import.meta.url), "utf8");
   const undo = sliceFn(store, "function recordSendUndo(", "function recordScheduleUndo(");
-  assert.match(undo, /silent: false/);
-  // During the undo window the toast says Queued (never Sent), offers
-  // Undo, and counts the window down from the main-process deadline.
-  assert.match(undo, /label: "Queued to send"/);
-  assert.doesNotMatch(undo, /label: "Sent"/);
-  assert.match(undo, /toastProgress: "countdown"/);
-  assert.match(undo, /toastProgressMs: remainingMs/);
+  // Silent undo entry: ⌘Z still unsends, but no "Queued to send" toast
+  // stacks above the blue Unsend / Send now bar during the undo window.
+  assert.match(undo, /silent: true/);
+  assert.doesNotMatch(undo, /toastProgress/);
+  assert.doesNotMatch(store, /verb: "Queued to send"/);
+  assert.doesNotMatch(store, /patchSendToastPhase/);
+  assert.match(sidebar, /sidebar-send-queue-hairline/);
   assert.match(sidebar, /Unsend/);
+  assert.match(sidebar, /Send now/);
   assert.match(sidebar, /unsend\(/);
 });
 
 test("Sent toast only after Gmail accepts, on both send paths", () => {
   const store = readFileSync(new URL("./store.ts", import.meta.url), "utf8");
-  const note = sliceFn(store, "function noteSendToastSent(", "function dropSendToast(");
+  const note = sliceFn(store, "function noteSendSent(", "function recordScheduleUndo(");
   assert.match(note, /verb: "Sent", undoable: false/);
   const result = sliceFn(store, "function handleSendResult(", "function restoreDraftFromPayload(");
-  assert.match(result, /event\.status === "sent"\) \{[\s\S]*noteSendToastSent\(event\.id\)/);
+  assert.match(result, /event\.status === "sent"\) \{[\s\S]*noteSendSent\(\)/);
   const fire = sliceFn(store, "function fireGmailSend(", "function dropReplacedOptimistic(");
-  assert.match(fire, /\.then\(\(result\) => \{[\s\S]*noteSendToastSent\(payload\.optimisticMessage\.id\)/);
-  assert.match(fire, /dropSendToast\(payload\.optimisticMessage\.id\)/);
-  // No path announces Sent at queue time (the review keyword used to).
+  assert.match(fire, /\.then\(\(result\) => \{[\s\S]*noteSendSent\(\)/);
+  // No path announces Sent (or Queued/Sending) at queue time; the blue
+  // sidebar bar covers the undo window and Sending state.
   assert.doesNotMatch(store, /verb: `Sent/);
-  const phase = sliceFn(store, "function patchSendToastPhase(", "function noteSendToastSent(");
-  assert.match(phase, /verb: "Sending…"/);
-  assert.match(phase, /undoable: false/);
+  assert.doesNotMatch(store, /verb: "Sending…"/);
 });
 
 test("schedule marks the thread busy until Gmail confirms", () => {

@@ -44,7 +44,7 @@ import { RecipientName } from "./RecipientName";
 import { stepPersonItem } from "../personPopoverNav";
 import { bubbleName, givenNameFrom, initialsFrom, isOwnMessage, selfEmailSet } from "../person";
 import { queuedIDForMessage, sentMessageRenderKey } from "../pendingSendOverlay";
-import { messageSendPhase, SEND_UNDO_MS, undoHairlineDelayMs } from "../sendMotion";
+import { messageSendPhase } from "../sendMotion";
 import { getAppPrefs, patchAppPrefs, previewBodyCap, useAppPrefs } from "../appPrefs";
 import { bodyLikelyOverflows } from "../bodyOverflow";
 import type { ModifiedSendFollowUp } from "../modifiedSend";
@@ -4060,28 +4060,6 @@ function BubbleView({
     state.justSentSendIDs,
     queuedIDForMessage,
   );
-  const undoUntil = state.queuedSendUntil[queuedIDForMessage(message.id, state.queuedSendIDs) ?? message.id] ?? 0;
-  const [unsendShown, setUnsendShown] = useState(Boolean(queued));
-  const [unsendLeaving, setUnsendLeaving] = useState(false);
-  useEffect(() => {
-    if (queued) {
-      setUnsendShown(true);
-      setUnsendLeaving(false);
-      return;
-    }
-    if (!unsendShown) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setUnsendShown(false);
-      setUnsendLeaving(false);
-      return;
-    }
-    setUnsendLeaving(true);
-    const timer = window.setTimeout(() => {
-      setUnsendShown(false);
-      setUnsendLeaving(false);
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [queued, unsendShown]);
   const [nameDraft, setNameDraft] = useState(who.name);
   const [showingProfile, setShowingProfile] = useState(false);
   const [profileAnchor, setProfileAnchor] = useState<DOMRect | null>(null);
@@ -4624,45 +4602,18 @@ function BubbleView({
             <HiddenRepeatsButton message={message} />
           </div>
         ) : null}
-        {unsendShown || sendPhase === "sending" || sendPhase === "sent" ? (
-          <div
-            className={unsendLeaving ? "bubble-send-slot is-leaving" : "bubble-send-slot"}
-          >
-            {unsendShown ? (
-              <>
-                <span
-                  className={unsendLeaving ? "bubble-undo-track is-leaving" : "bubble-undo-track"}
-                  aria-hidden
-                >
-                  <span
-                    className="bubble-undo-hairline"
-                    style={{
-                      animationDuration: `${SEND_UNDO_MS}ms`,
-                      animationDelay: `${undoHairlineDelayMs(undoUntil)}ms`,
-                    }}
-                  />
-                </span>
-                <button
-                  type="button"
-                  className={unsendLeaving ? "bubble-unsend is-leaving" : "bubble-unsend"}
-                  disabled={unsendLeaving}
-                  onClick={() => actions().unsend(queuedIDForMessage(message.id, state.undoSendIDs) ?? message.id)}
-                >
-                  Unsend
-                </button>
-              </>
-            ) : null}
+        {sendPhase === "sending" || sendPhase === "sent" ? (
+          <div className="bubble-send-slot">
             {sendPhase === "sending" ? (
               <span className="bubble-send-status" role="status">
                 Sending
               </span>
-            ) : null}
-            {sendPhase === "sent" ? (
+            ) : (
               <span className="bubble-send-status is-sent" role="status">
                 <Check size={11} strokeWidth={2.2} aria-hidden />
                 Sent
               </span>
-            ) : null}
+            )}
           </div>
         ) : null}
         {esign ? (
@@ -4797,7 +4748,7 @@ function BubbleView({
           ) : null}
           <AttachmentList message={shownFiles} />
           <HiddenInviteFileNote message={message} />
-          {quietTime && !supportTicket && !unsendShown && sendPhase !== "sending" && sendPhase !== "sent" ? (
+          {quietTime && !supportTicket && sendPhase !== "sending" && sendPhase !== "sent" ? (
             <time className="bubble-hover-time" dateTime={message.sentAt}>
               {messageTime(message.sentAt)}
             </time>

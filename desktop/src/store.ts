@@ -220,7 +220,7 @@ import {
   soonestScheduledAt,
   upsertScheduledSend,
 } from "./scheduledSends";
-import { dismissActionToast, patchActionToast, pushActionToast, updateActionToast } from "./actionToast";
+import { dismissActionToast, pushActionToast, updateActionToast } from "./actionToast";
 import { recordSuccessfulSend } from "./githubStarPrompt.ts";
 import { mergeMailDelta, type RawMailbox } from "./mailDelta";
 import { createHoverPrefetcher, createPrefetcher, createVisiblePrefetcher } from "./prefetch";
@@ -486,8 +486,6 @@ const queuedSends = new Map<string, QueuedSend>();
 /** Drafts whose send is being persisted; a second send press must not queue a duplicate. */
 const queueingSends = new Set<string>();
 const mailboxUndo = createUndoStack();
-/** Send toast per queued message, so it can flip Queued → Sending → Sent. */
-const sendToastIDs = new Map<string, string>();
 const justSentSends = new Set<string>();
 const justSentTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let undoPhaseTimer: ReturnType<typeof setTimeout> | null = null;
@@ -599,8 +597,6 @@ type QueuedSend = {
   /** Durable in the main-process outbox (survives quit/crash). */
   durable: boolean;
   offlineToasted?: boolean;
-  /** Which send-toast phase is showing, so phase patches fire once. */
-  toastPhase?: "waiting" | "sending";
   flush: () => void;
   restore: () => void;
   onSuccess?: (conversationID: string) => void;
@@ -677,9 +673,6 @@ function syncSendQueue() {
 
 function syncQueuedSendIDs() {
   const now = Date.now();
-  for (const job of queuedSends.values()) {
-    if (now >= job.undoUntil && job.toastPhase !== "sending") patchSendToastPhase(job, "sending");
-  }
   const queuedSendIDs = [...queuedSends.keys()];
   const undoSendIDs: string[] = [];
   const sendingSendIDs: string[] = [];
@@ -745,7 +738,7 @@ async function enqueueSend(
     }
     // The main process owns the deadline, counted from when it persisted
     // the record. Using Date.now() + SEND_UNDO_MS here would show the
-    // undo affordance (toast, hairline, Unsend) for the IPC+persist
+    // undo affordance (hairline, Unsend) for the IPC+persist
     // latency longer than unsend actually works.
     queuedSends.set(job.messageID, { ...job, timer: null, durable: true, undoUntil: deadline });
     syncQueuedSendIDs();
@@ -758,7 +751,6 @@ async function enqueueSend(
     queuedSends.delete(job.messageID);
     syncQueuedSendIDs();
     forgetMailboxUndo(`send:${job.messageID}`);
-    patchSendToastPhase(current, "sending");
     current.flush();
   }, SEND_UNDO_MS);
   queuedSends.set(job.messageID, { ...job, timer, durable: false, undoUntil: Date.now() + SEND_UNDO_MS });
@@ -784,15 +776,11 @@ function handleSendResult(event: SendResultEvent) {
     if (job) {
       // Still queued in the main process and still unsendable until the
       // retry fires: move undoUntil to the retry deadline so the UI goes
-      // back to Queued + Unsend/Send now instead of spinning on Sending
+      // back to the blue Unsend/Send now bar instead of spinning on Sending
       // for the whole outage.
       if (event.deadline) job.undoUntil = event.deadline;
       syncQueuedSendIDs();
-      if (sendToastIDs.has(job.messageID)) {
-        // The send toast itself goes back to waiting; no second toast.
-        patchSendToastPhase(job, "waiting", "Waiting to reconnect");
-        job.offlineToasted = true;
-      } else if (!job.offlineToasted) {
+      if (!job.offlineToasted) {
         job.offlineToasted = true;
         pushActionToast({
           verb: "You're offline — this will send when you reconnect",
@@ -821,7 +809,7 @@ function handleSendResult(event: SendResultEvent) {
   syncQueuedSendIDs();
   forgetMailboxUndo(`send:${event.id}`);
   if (event.status === "sent") {
-    noteSendToastSent(event.id);
+    noteSendSent();
     const conversationID = event.conversationID ?? job.conversationID;
     dropReplacedOptimistic(job.conversationID, conversationID);
     dropCoveredOptimisticSend(job.conversationID, job.messageID, job.createdConversation);
@@ -835,7 +823,6 @@ function handleSendResult(event: SendResultEvent) {
     sendLog("renderer.settled", { id: event.id, status: "sent" });
     return;
   }
-  dropSendToast(event.id);
   // No toast here: the sidebar restored-draft banner is the one surface
   // for this event (it carries View draft / Dismiss and stays until read).
   try {
@@ -937,67 +924,25 @@ async function recoverQueuedSends() {
 }
 
 function recordSendUndo(messageID: string) {
-  const undoUntil = queuedSends.get(messageID)?.undoUntil;
-  // Remaining undo time, not a fresh window: the countdown and the Undo
-  // offer end at the main-process deadline. The toast itself lives a
-  // little past it so it can flip to Sending… instead of vanishing, and
-  // "Sent" only appears once Gmail actually accepts (noteSendToastSent).
-  const remainingMs = undoUntil ? Math.max(0, undoUntil - Date.now()) : SEND_UNDO_MS;
-  const toastId = recordMailboxUndo(
+  // Silent: the blue sidebar Unsend / Send now bar is the one surface for
+  // the undo window — no duplicate "Queued to send" toast above it. The
+  // undo entry itself stays so ⌘Z still unsends, and "Sent" only appears
+  // once Gmail actually accepts (noteSendSent).
+  recordMailboxUndo(
     {
       key: `send:${messageID}`,
       label: "Queued to send",
-      silent: false,
-      ttlMs: remainingMs + 5_000,
-      toastProgress: "countdown",
-      toastProgressMs: remainingMs,
+      silent: true,
       undo: () => actions().unsend(messageID),
       redo: () => {},
     },
     null,
   );
-  if (toastId) sendToastIDs.set(messageID, toastId);
-  const job = queuedSends.get(messageID);
-  if (job) job.toastPhase = "waiting";
 }
 
-/** Flip a send toast between waiting (Undo + countdown) and sending. */
-function patchSendToastPhase(job: QueuedSend, phase: "waiting" | "sending", waitingVerb = "Queued to send") {
-  job.toastPhase = phase;
-  const toastId = sendToastIDs.get(job.messageID);
-  if (!toastId) return;
-  if (phase === "sending") {
-    patchActionToast(toastId, {
-      verb: "Sending…",
-      undoable: false,
-      progress: "indeterminate",
-      progressMs: undefined,
-      ttlMs: 120_000,
-    });
-    return;
-  }
-  const remainingMs = Math.max(0, job.undoUntil - Date.now());
-  patchActionToast(toastId, {
-    verb: waitingVerb,
-    undoable: true,
-    progress: "countdown",
-    progressMs: remainingMs,
-    ttlMs: remainingMs + 5_000,
-  });
-}
-
-/** Gmail accepted: only now does the toast get to say Sent. */
-function noteSendToastSent(messageID: string) {
-  const toastId = sendToastIDs.get(messageID);
-  sendToastIDs.delete(messageID);
-  if (toastId) dismissActionToast(toastId);
+/** Gmail accepted: only now does a toast get to say Sent. */
+function noteSendSent() {
   pushActionToast({ verb: "Sent", undoable: false });
-}
-
-function dropSendToast(messageID: string) {
-  const toastId = sendToastIDs.get(messageID);
-  sendToastIDs.delete(messageID);
-  if (toastId) dismissActionToast(toastId);
 }
 
 function markScheduling(id: string, on: boolean) {
@@ -6354,7 +6299,6 @@ export function actions() {
           .then((cancelled) => {
             sendLog("renderer.unsend.result", { id: queuedID, cancelled });
             if (!cancelled) {
-              patchSendToastPhase(job, "sending");
               pushActionToast({ verb: "Already sending — too late to unsend", undoable: false });
               return;
             }
@@ -6364,7 +6308,6 @@ export function actions() {
             job.restore();
             restoreTodoAfterUnsend(queuedID, addTodoLabel);
             forgetMailboxUndo(`send:${queuedID}`);
-            sendToastIDs.delete(queuedID);
           })
           .catch((error: unknown) => {
             // The cancel never reached the main process; the send is still
@@ -6384,7 +6327,6 @@ export function actions() {
       job.restore();
       restoreTodoAfterUnsend(queuedID, addTodoLabel);
       forgetMailboxUndo(`send:${queuedID}`);
-      sendToastIDs.delete(queuedID);
     },
 
     cancelScheduled(messageID: string, options?: { discard?: boolean }) {
@@ -6883,7 +6825,6 @@ export function actions() {
         if (job.timer) clearTimeout(job.timer);
         queuedSends.delete(job.messageID);
         forgetMailboxUndo(`send:${job.messageID}`);
-        patchSendToastPhase(job, "sending");
         job.flush();
       }
       if (flushDurable) {
@@ -8367,7 +8308,7 @@ function fireGmailSend(
     .sendMail(stampSend(payload))
     .then((result) => {
       pendingSends.delete(payload.optimisticConversationID);
-      noteSendToastSent(payload.optimisticMessage.id);
+      noteSendSent();
       noteJustSent(payload.optimisticMessage.id);
       syncQueuedSendIDs();
       dropReplacedOptimistic(payload.optimisticConversationID, result.conversationID);
@@ -8381,7 +8322,6 @@ function fireGmailSend(
     })
     .catch((error: unknown) => {
       pendingSends.delete(payload.optimisticConversationID);
-      dropSendToast(payload.optimisticMessage.id);
       failedSendCount += 1;
       syncQueuedSendIDs();
       console.warn("[z8l] send failed", error);

@@ -557,25 +557,57 @@ function dropLeadingForwardChrome(root: HTMLElement): void {
 }
 
 const HEADER_LABEL = /^(from|sent|to|cc|bcc|date|subject)\s*:$/i;
+const HEADER_FIELD = /^(from|sent|to|cc|bcc|date|subject)\s*:/i;
+
+/** Word splits `From:` into `<b>` and the Sent/To/Subject values into a sibling span. */
+function isOutlookHeaderBlob(text: string): boolean {
+  const folded = text.replace(/\s+/g, " ").trim();
+  if (!folded) return false;
+  const from = /\bfrom\s*:/i.test(folded);
+  const when = /\b(?:sent|date)\s*:/i.test(folded);
+  const rest = /\b(?:to|cc|bcc|subject)\s*:/i.test(folded);
+  if (from && when && rest) return true;
+  return !from && when && rest && folded.length < 500;
+}
+
+function isHeaderContinuation(text: string): boolean {
+  const folded = text.replace(/\s+/g, " ").trim();
+  if (!folded) return true;
+  if (/^(hi|hey|hello|dear|good morning|good afternoon|good evening)\b/i.test(folded)) return false;
+  if (HEADER_LABEL.test(folded) || HEADER_FIELD.test(folded)) return true;
+  if (isOutlookHeaderBlob(folded)) return true;
+  if (/^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/i.test(folded)) return true;
+  if (/^<[^<>\s]+@[^<>\s]+>$/.test(folded)) return true;
+  // "Lisa Marlett <a@b>" leftover after a split From: label.
+  if (/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.test(folded) && folded.length < 160 && !/[.!?].{8,}/.test(folded)) {
+    return true;
+  }
+  if (/^(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*,?\s+\S/i.test(folded) && folded.length < 90) return true;
+  if (/^(?:re|fw|fwd)\s*:/i.test(folded) && folded.length < 220 && !/[.!?].{12,}/.test(folded)) return true;
+  // To:/Subject: values: a short name or title without a sentence.
+  if (
+    folded.length < 80 &&
+    !/[.!?…]/.test(folded) &&
+    /^[\p{L}][\p{L}'’.-]*(?:\s+[\p{L}\p{N}][\p{L}\p{N}'’.-]*){0,6}$/u.test(folded)
+  ) {
+    return true;
+  }
+  return false;
+}
 
 function stripHeaderNodes(root: HTMLElement): void {
-  let phase: "fields" | "subject" | "done" = "fields";
+  let phase: "fields" | "done" = "fields";
   let guard = 0;
   while (root.firstChild && phase !== "done" && guard++ < 80) {
     const node = root.firstChild;
     if (node.nodeType === Node.TEXT_NODE) {
       const text = (node.textContent ?? "").replace(/\u00a0/g, " ").trim();
-      if (!text) {
+      if (!text || isHeaderContinuation(text)) {
         node.remove();
         continue;
       }
-      if (phase === "subject") {
-        node.remove();
-        phase = "done";
-        continue;
-      }
-      node.remove();
-      continue;
+      phase = "done";
+      break;
     }
     if (!(node instanceof HTMLElement)) {
       node.remove();
@@ -583,19 +615,23 @@ function stripHeaderNodes(root: HTMLElement): void {
     }
     if (node.tagName === "BR" || node.tagName === "HR") {
       node.remove();
-      if (phase === "subject") phase = "done";
       continue;
     }
     const label = (node.textContent ?? "").replace(/\s+/g, " ").trim();
     if (HEADER_LABEL.test(label) && !node.querySelector("img")) {
-      phase = /^subject\s*:$/i.test(label) ? "subject" : "fields";
       node.remove();
       continue;
     }
-    if (node.querySelector("b, strong") && /^(from|sent|to|cc|bcc|date|subject)\s*:/i.test(label)) {
+    if (node.querySelector("b, strong") && HEADER_FIELD.test(label)) {
       if (node.querySelector("img, table")) {
         const tail = tailAfterSubject(node.innerHTML);
         if (tail) node.innerHTML = tail;
+        else node.remove();
+        phase = "done";
+        break;
+      }
+      if (isOutlookHeaderBlob(label)) {
+        node.remove();
         phase = "done";
         break;
       }
@@ -604,7 +640,12 @@ function stripHeaderNodes(root: HTMLElement): void {
       phase = "done";
       break;
     }
-    if (phase === "fields" && !node.querySelector("img, table") && label.length < 400) {
+    if (isOutlookHeaderBlob(label) && !node.querySelector("img, table")) {
+      node.remove();
+      phase = "done";
+      continue;
+    }
+    if (isHeaderContinuation(label) && !node.querySelector("img, table") && label.length < 400) {
       node.remove();
       continue;
     }
@@ -1152,7 +1193,13 @@ function dropBannersAndNotices(doc: Document) {
 }
 
 function isCautionBanner(text: string): boolean {
-  return /^(CAUTION:\s*)?This e-?mail originated from outside/i.test(text);
+  const folded = text.replace(/\s+/g, " ").trim();
+  if (!/^(CAUTION:\s*)?This e-?mail originated from outside/i.test(folded)) return false;
+  // A wrapper that also holds the letter is not the banner.
+  if (/\b(good afternoon|good morning|good evening|hello|dear)\b/i.test(folded) && folded.length > 280) {
+    return false;
+  }
+  return folded.length <= 400;
 }
 
 function isLegalNotice(text: string): boolean {

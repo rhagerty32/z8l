@@ -697,3 +697,52 @@ test("an Outlook contact table keeps a company-name reply above the card", () =>
   assert.doesNotMatch(peeled.visible, /Chief Financial Officer/);
   assert.match(peeled.signature, /Jordan D\. Lee/);
 });
+
+function nestedOutlookCard(name: string): string {
+  const [first = "Maya", last = "Chen"] = name.split(" ");
+  return [
+    "<p>Best,</p>",
+    '<table class="MsoNormalTable" border="0" cellspacing="0" cellpadding="0">',
+    "<tr><td>",
+    '<table class="MsoNormalTable" border="0" cellspacing="0" cellpadding="0">',
+    "<tr><td>",
+    '<table class="MsoNormalTable" border="0" cellspacing="0" cellpadding="0"><tr>',
+    `<td><p><b>${first}&nbsp;${last}</b></p></td>`,
+    '<td><p><b><span style="font-size:1.0pt;color:white">\u200b</span></b></p></td>',
+    "</tr></table>",
+    "</td></tr>",
+    "<tr><td><p><i>Estimator</i></p></td></tr>",
+    "</table>",
+    "</td></tr>",
+    "<tr><td><p>100 Harbor Blvd. Suite 400, Tampa, FL 33602</p></td></tr>",
+    "<tr><td>",
+    '<table class="MsoNormalTable" border="0" cellspacing="0" cellpadding="0"><tr>',
+    '<td><p><b>t</b> <a href="tel:555-010-4690">555-010-4690</a></p></td>',
+    '<td><p><b>c</b> <a href="tel:555-010-1155">555-010-1155</a></p></td>',
+    "</tr></table>",
+    "</td></tr>",
+    "<tr><td><p><i>Build Better Harbors</i></p></td></tr>",
+    '<tr><td><p><a href="http://www.harborline.test">www.harborline.test</a></p></td></tr>',
+    "</table>",
+  ].join("");
+}
+
+test("a nested Outlook contact card peels as one block, including the sign-off", () => {
+  const html = [
+    "<p>Additionally, I noticed that line items 26, 27, and 30 were marked as excluded.</p>",
+    "<p>I appreciate your time and assistance with this. Looking forward to your feedback!</p>",
+    nestedOutlookCard("Maya Chen"),
+  ].join("");
+  const peeled = peelHtmlSignature(html, { senderName: "Maya Chen", senderEmail: "maya@harborline.test" });
+  assert.match(peeled.visible, /line items 26, 27, and 30/);
+  assert.match(peeled.visible, /Looking forward to your feedback/);
+  assert.doesNotMatch(peeled.visible, /Best,/);
+  assert.doesNotMatch(peeled.visible, /Maya/);
+  assert.doesNotMatch(peeled.visible, /Estimator/);
+  assert.doesNotMatch(peeled.visible, /555-010-4690/);
+  assert.doesNotMatch(peeled.visible, /harborline\.test/);
+  assert.match(peeled.signature, /Best,/);
+  assert.match(peeled.signature, /Maya/);
+  assert.match(peeled.signature, /Estimator/);
+  assert.match(peeled.signature, /555-010-4690/);
+});

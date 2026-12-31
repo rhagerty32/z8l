@@ -39,6 +39,23 @@ test("a network reason code is left alone", () => {
   assert.equal(otpCodeInNotice("Your code is 4837"), null);
 });
 
+test("a campaign SID, error number, and CTA verification note are not copy codes", () => {
+  assert.equal(
+    otpCodeInNotice(
+      "Action required: campaign CM00000000000000000000000000000000 was rejected",
+      [
+        "Account SID: AC00000000000000000000000000000000",
+        "Campaign SID: CM00000000000000000000000000000000",
+        "Submitted: 2025-11-03T14:17:42.008Z",
+        "CTA Verification Issue: We were unable to verify your Call-to-Action.",
+        "Error 39901",
+        "Message flow (message_flow) must describe every way people sign up.",
+      ].join("\n"),
+    ),
+    null,
+  );
+});
+
 test("a document access hex and a campaign timestamp are not copy codes", () => {
   assert.equal(
     otpCodeInNotice(

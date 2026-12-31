@@ -456,19 +456,15 @@ function markerCut(html: string): { visible: string; signature: string } | null 
  * peel from the contact table (or from a closing + name) onward.
  */
 function recoverWrappedMessage(signatureHtml: string): { visible: string; signature: string } | null {
-  const re = /<table\b[^>]*>[\s\S]*?<\/table>/gi;
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(signatureHtml))) {
-    const block = match[0];
-    const text = htmlToPlain(block);
+  for (const table of balancedTables(signatureHtml)) {
+    const text = htmlToPlain(table.block);
     if (tableLooksLikeMessage(text) || tableLooksLikeDialIn(text)) continue;
     const scored = signatureScore(text, "", "");
-    if (!/mailto:|tel:/i.test(block) && !scored.pass) continue;
-    const start = match.index;
-    const before = signatureHtml.slice(0, start);
+    if (!/mailto:|tel:/i.test(table.block) && !scored.pass) continue;
+    const before = signatureHtml.slice(0, table.start);
     if (plainLength(before) < MIN_VISIBLE) continue;
     if (!looksLikeRecoveredMessage(htmlToPlain(before))) continue;
-    return { visible: before, signature: signatureHtml.slice(start) };
+    return { visible: before, signature: signatureHtml.slice(table.start) };
   }
   return recoverWrappedAtClosing(signatureHtml);
 }
@@ -537,23 +533,50 @@ function includeLeadingSignOff(html: string, marker: number): number {
   return cut;
 }
 
-function tableCut(html: string, hints: PeelHints): { visible: string; signature: string } | null {
-  const re = /<table\b[^>]*>[\s\S]*?<\/table>/gi;
+/**
+ * Nested Outlook cards wrap name / title / phones in inner tables. A non-greedy
+ * `/<table>.*?<\/table>/` stops at the first close, so the outer card never
+ * scores as one block. Walk balanced ranges, outermost first.
+ */
+function balancedTables(html: string): Array<{ start: number; end: number; block: string }> {
+  const events: Array<{ kind: "open" | "close"; index: number; end: number }> = [];
+  const openRe = /<table\b[^>]*>/gi;
+  const closeRe = /<\/table>/gi;
   let match: RegExpExecArray | null;
-  while ((match = re.exec(html))) {
-    const block = match[0];
-    const text = htmlToPlain(block);
-    if (tableLooksLikeMessage(text) || tableLooksLikeDialIn(text)) continue;
-    if (!tableLooksLikeContactCard(block, text, hints)) continue;
-    const start = match.index;
-    // A title or a hidden preheader is not the message. A layout table that follows only those stays in the body.
-    if (plainLength(messageBeforeTable(html.slice(0, start))) < MIN_VISIBLE) continue;
-    const end = start + block.length;
-    const rest = html.slice(end);
-    if (plainLength(rest) >= MIN_VISIBLE && !restIsSignatureTail(rest)) {
-      return { visible: `${html.slice(0, start)}${rest}`, signature: block };
+  while ((match = openRe.exec(html))) {
+    events.push({ kind: "open", index: match.index, end: match.index + match[0].length });
+  }
+  while ((match = closeRe.exec(html))) {
+    events.push({ kind: "close", index: match.index, end: match.index + match[0].length });
+  }
+  events.sort((a, b) => a.index - b.index || (a.kind === "close" ? -1 : 1));
+  const stack: number[] = [];
+  const tables: Array<{ start: number; end: number; block: string }> = [];
+  for (const event of events) {
+    if (event.kind === "open") {
+      stack.push(event.index);
+      continue;
     }
-    const cut = includeLeadingSignOff(html, start);
+    const start = stack.pop();
+    if (start == null) continue;
+    tables.push({ start, end: event.end, block: html.slice(start, event.end) });
+  }
+  tables.sort((a, b) => a.start - b.start || b.end - a.end);
+  return tables;
+}
+
+function tableCut(html: string, hints: PeelHints): { visible: string; signature: string } | null {
+  for (const table of balancedTables(html)) {
+    const text = htmlToPlain(table.block);
+    if (tableLooksLikeMessage(text) || tableLooksLikeDialIn(text)) continue;
+    if (!tableLooksLikeContactCard(table.block, text, hints)) continue;
+    // A title or a hidden preheader is not the message. A layout table that follows only those stays in the body.
+    if (plainLength(messageBeforeTable(html.slice(0, table.start))) < MIN_VISIBLE) continue;
+    const rest = html.slice(table.end);
+    if (plainLength(rest) >= MIN_VISIBLE && !restIsSignatureTail(rest)) {
+      return { visible: `${html.slice(0, table.start)}${rest}`, signature: table.block };
+    }
+    const cut = includeLeadingSignOff(html, table.start);
     return { visible: html.slice(0, cut), signature: html.slice(cut) };
   }
   return null;
@@ -579,7 +602,10 @@ function isSignatureClass(token: string): boolean {
 }
 
 function tableLooksLikeMessage(text: string): boolean {
-  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !isLegalContinuation(line) && !isBoilerplate(line) && !isSignatureFooter(line));
   if (lines.some((line) => isGreeting(line))) return true;
   const prose = lines.filter((line) => looksLikeProse(line) || (looksLikeSentence(line) && line.split(/\s+/).length >= 8));
   return prose.length >= 2;
@@ -595,6 +621,7 @@ function restIsSignatureTail(html: string): boolean {
   return lines.every(
     (line) =>
       isBoilerplate(line) ||
+      isLegalContinuation(line) ||
       isOptOut(line) ||
       isSignatureFooter(line) ||
       isJunkTail(line) ||
@@ -602,7 +629,15 @@ function restIsSignatureTail(html: string): boolean {
       isLocationList(line) ||
       isImageJunk(line) ||
       isOfficeLabel(line) ||
+      isTitle(line) ||
+      isAddress(line) ||
+      isSignatureWebsite(line) ||
+      isSlogan(line) ||
+      isClosing(line) ||
+      looksLikePersonName(line) ||
+      (isPhone(line) && isCardPhone(line)) ||
       /^--\s*$/.test(line) ||
+      !line.replace(/[\s\u200b\u200c\u200d\ufeff\u00ad]+/g, "") ||
       line.length < 3,
   );
 }

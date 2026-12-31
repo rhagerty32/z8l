@@ -283,6 +283,21 @@ test("Figma marketing mail is not a comment card", () => {
   assert.equal(card, null);
 });
 
+test("a messaging-campaign rejection is not a receipt or copy-code card", () => {
+  const card = parseSmartCard({
+    from: "a2p10dlc@notify.example.test",
+    subject: "Action required: campaign CM00000000000000000000000000000000 was rejected",
+    body: [
+      "Your campaign was rejected after a review.",
+      "Account SID: AC00000000000000000000000000000000",
+      "Campaign SID: CM00000000000000000000000000000000",
+      "CTA Verification Issue: We were unable to verify your Call-to-Action.",
+      "Error 39901",
+    ].join("\n"),
+  });
+  assert.equal(card, null);
+});
+
 test("a statement with no amount is not a bill card", () => {
   const card = parseSmartCard({
     from: "Front Range Water <billing@frontrangewater.org>",

@@ -70,6 +70,35 @@ test("a reply that only quotes a poster stays a chat bubble", () => {
   assert.equal(isRichLayoutEmail(html, { subject: "Re: credit usage", from: "ryan@hagerty.com" }), false);
 });
 
+test("a nested-table campaign notice stays a designed HTML email", () => {
+  const html = `
+    <html class="sg-campaigns">
+      <!--[if mso]><o:PixelsPerInch>96</o:PixelsPerInch><![endif]-->
+      <table role="presentation" width="100%" bgcolor="#f4f4f4">
+        <tr><td align="center">
+          <table role="presentation" width="600" bgcolor="#ffffff">
+            <tr><td>
+              <table role="presentation" width="600">
+                <tr><td><h1>Your campaign was rejected</h1></td></tr>
+                <tr><td>Action is required before messaging can proceed.</td></tr>
+                <tr><td><strong>Account SID:</strong> AC00000000000000000000000000000000</td></tr>
+                <tr><td><a href="https://notify.example.test/campaigns">Review the campaign</a></td></tr>
+              </table>
+            </td></tr>
+          </table>
+        </td></tr>
+      </table>
+    </html>
+  `;
+  assert.equal(
+    isRichLayoutEmail(html, {
+      subject: "Action required: campaign was rejected",
+      from: "a2p10dlc@notify.example.test",
+    }),
+    true,
+  );
+});
+
 test("an MJML login notice is a designed HTML email", () => {
   const html = `
     <div class="mj-column-per-100 outlook-group-fix" style="width:100%">

@@ -37,13 +37,16 @@ test("reduced motion drops send travel and keeps the status captions", () => {
   assert.match(reduced, /\.composer-send-handoff \{\s*display:\s*none/);
 });
 
-test("composer send queue and draft save captions exist in markup", () => {
+test("composer send queue exists and draft save state has no visual caption", () => {
   const composer = readFileSync(join(here, "components/Composer.tsx"), "utf8");
   const thread = readFileSync(join(here, "components/Thread.tsx"), "utf8");
-  assert.match(composer, /composer-draft-save/);
-  const saveAt = composer.indexOf("composer-draft-save");
-  const reviewAt = composer.indexOf("<ReviewMenu");
-  assert.ok(saveAt > 0 && reviewAt > saveAt, "draft save caption sits left of the review button");
+  assert.doesNotMatch(composer, /composer-draft-save/);
+  assert.doesNotMatch(composer, />\s*(?:Saving|Saved)\s*</);
+  assert.doesNotMatch(css, /composer-draft-save/);
+  assert.match(
+    composer,
+    /draftPhase === "failed" \? \(\s*<span className="sr-only" role="status">\s*Couldn’t save draft/,
+  );
   assert.match(composer, /composer-send-spin/);
   assert.match(composer, /composer-send-handoff/);
   // No inline Unsend/progress beside the message — sidebar bar only.

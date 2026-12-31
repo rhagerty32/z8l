@@ -565,7 +565,7 @@ function ComposerView({
   scheduling?: boolean;
   /** True while the send is being written to the durable queue. */
   queueing?: boolean;
-  /** Draft-sync key for the Saving / Saved caption. */
+  /** Draft-sync key for the screen-reader-only save-failure announcement. */
   draftSaveKey?: string;
   /** Live-typing state for this thread; click pauses/resumes this thread. */
   liveTypingControl?: {
@@ -3734,6 +3734,11 @@ function ComposerView({
                   </div>
                 </div>
               </div>
+              {draftPhase === "failed" ? (
+                <span className="sr-only" role="status">
+                  Couldn’t save draft
+                </span>
+              ) : null}
               {reviewKey || liveTypingControl ? (
                 <div className="composer-review-actions">
                   {liveTypingControl ? (
@@ -3755,11 +3760,6 @@ function ComposerView({
                         <i /><i /><i />
                       </span>
                     </button>
-                  ) : null}
-                  {draftPhase !== "idle" ? (
-                    <span className={`composer-draft-save is-${draftPhase}`} role="status">
-                      {draftPhase === "saving" ? "Saving" : draftPhase === "saved" ? "Saved" : "Couldn’t save"}
-                    </span>
                   ) : null}
                   {reviewKey && accountId ? (
                   <ReviewMenu

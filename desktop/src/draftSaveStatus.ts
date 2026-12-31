@@ -1,4 +1,4 @@
-/** Composer caption for Gmail draft sync: Saving, then Saved. */
+/** Draft-sync phase; only failures are announced, screen-reader-only. */
 
 import { DRAFT_SAVED_MS } from "./sendMotion.ts";
 

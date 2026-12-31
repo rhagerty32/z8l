@@ -31002,29 +31002,6 @@ button.pks-disclosure:focus-visible,
   to { transform: rotate(360deg); }
 }
 
-.composer-draft-save {
-  flex: none;
-  white-space: nowrap;
-  color: var(--text-3);
-  font-size: var(--type-kicker);
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  animation: composer-draft-save-in 180ms var(--ease-out) both;
-}
-
-.composer-draft-save.is-saved {
-  color: var(--accent);
-}
-
-.composer-draft-save.is-failed {
-  color: color-mix(in srgb, var(--text-2) 70%, #c45c4a);
-}
-
-@keyframes composer-draft-save-in {
-  from { opacity: 0; transform: translateY(2px); }
-  to { opacity: 1; transform: none; }
-}
-
 .composer-send-handoff {
   position: absolute;
   inset: 0;
@@ -31320,7 +31297,6 @@ button.pks-disclosure:focus-visible,
   }
 
   .composer-send-spin,
-  .composer-draft-save,
   .composer-send-handoff,
   .composer-wrap.is-draft-landed .composer-editor,
   .composer-tool.is-drafting svg,

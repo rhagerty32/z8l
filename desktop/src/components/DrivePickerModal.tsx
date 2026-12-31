@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronRight, File, Folder } from "lucide-react";
+import { ChevronRight, File, Folder, Search } from "lucide-react";
 import { desktopAPI, type DrivePickerItem } from "../desktopApi";
 import { driveAttachDisabledReason } from "../drivePicker";
 import type { DriveReader, DriveShareRole } from "../driveFolderAsk";
@@ -55,6 +55,7 @@ export function DrivePickerModal({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<DrivePickerItem | null>(null);
+  const [shownPicked, setShownPicked] = useState<DrivePickerItem | null>(null);
   const [roles, setRoles] = useState<Record<string, DriveShareRole>>({});
   const [busy, setBusy] = useState<"download" | "link" | null>(null);
 
@@ -62,7 +63,8 @@ export function DrivePickerModal({
   const current = crumbs[crumbs.length - 1] ?? MY_DRIVE;
   const needle = query.trim();
   const visible = useMemo(() => hits ?? rows, [hits, rows]);
-  const attachReason = picked ? driveAttachDisabledReason(picked) : null;
+  const displayPicked = picked ?? shownPicked;
+  const attachReason = displayPicked ? driveAttachDisabledReason(displayPicked) : null;
 
   // A download or grant in flight finishes first; closing mid-flight
   // would attach after the modal is gone.
@@ -283,6 +285,7 @@ export function DrivePickerModal({
       return;
     }
     setPicked(item);
+    setShownPicked(item);
     setRoles({});
     setError(null);
   };
@@ -381,6 +384,11 @@ export function DrivePickerModal({
           <>
             <div className="drive-browser">
               <div className="drive-browser-spaces" role="tablist" aria-label="Drive location">
+                <span
+                  className="drive-browser-space-pill"
+                  aria-hidden="true"
+                  style={{ transform: space === "shared" ? "translateX(calc(100% + 4px))" : "translateX(0)" }}
+                />
                 <button
                   type="button"
                   role="tab"
@@ -404,7 +412,7 @@ export function DrivePickerModal({
                 <button type="button" className="drive-browser-back" disabled={!canBack} onClick={goBack}>
                   Back
                 </button>
-                <nav className="drive-browser-crumbs" aria-label="Folder path">
+                <nav key={trail.map((crumb) => crumb.id).join("/")} className="drive-browser-crumbs" aria-label="Folder path">
                   {trail.map((crumb, index) => {
                     const last = index === trail.length - 1;
                     return (
@@ -423,6 +431,7 @@ export function DrivePickerModal({
                 </nav>
               </div>
               <div className="drive-browser-tools">
+                <Search size={15} aria-hidden="true" className="drive-browser-find-icon" />
                 <input
                   className="drive-browser-find"
                   value={query}
@@ -432,7 +441,10 @@ export function DrivePickerModal({
                   onChange={(event) => setQuery(event.target.value)}
                 />
               </div>
-              <div className="drive-browser-pane">
+              <div
+                key={`${space}:${driveId ?? ""}:${current.id}:${hits ? "search" : "browse"}`}
+                className="drive-browser-pane is-in"
+              >
                 <div
                   className="drive-browser-list"
                   role="listbox"
@@ -494,17 +506,22 @@ export function DrivePickerModal({
               </div>
             </div>
 
-            {picked ? (
-              <section className="drive-picker-choice" aria-label={`Insert ${picked.name}`}>
+            <p className={picked ? "drive-picker-note drive-picker-empty is-hidden" : "drive-picker-note drive-picker-empty"} aria-hidden={Boolean(picked)}>
+              Choose a file to download it or attach a link.
+            </p>
+            <div className={picked ? "drive-picker-choice-shell is-open" : "drive-picker-choice-shell"} aria-hidden={!picked} inert={!picked}>
+              <div className="drive-picker-choice-clip">
+            {displayPicked ? (
+              <section className="drive-picker-choice" aria-label={`Insert ${displayPicked.name}`}>
                 <div className="drive-picker-picked">
-                  <strong>{picked.name}</strong>
-                  <small>{itemMeta(picked, drives)}</small>
+                  <strong>{displayPicked.name}</strong>
+                  <small>{itemMeta(displayPicked, drives)}</small>
                 </div>
                 <div className="drive-picker-actions">
                   <button
                     type="button"
                     className="drive-picker-action"
-                    disabled={Boolean(attachReason) || busy !== null}
+                    disabled={!picked || Boolean(attachReason) || busy !== null}
                     title={attachReason ?? undefined}
                     onClick={() => void downloadAndAttach()}
                   >
@@ -513,7 +530,7 @@ export function DrivePickerModal({
                   <button
                     type="button"
                     className="drive-picker-action is-primary"
-                    disabled={busy !== null}
+                    disabled={!picked || busy !== null}
                     onClick={attachLink}
                   >
                     Attach link
@@ -530,7 +547,7 @@ export function DrivePickerModal({
                           <DriveShareTabs
                             name={person.name || person.email}
                             role={roles[person.email] ?? "reader"}
-                            disabled={busy !== null || !picked.canShare}
+                            disabled={!picked || busy !== null || !displayPicked.canShare}
                             onChange={(role) =>
                               setRoles((currentRoles) => ({ ...currentRoles, [person.email]: role }))
                             }
@@ -542,15 +559,15 @@ export function DrivePickerModal({
                     <p>No one on To or Cc yet. Anyone you add gets Can view when you send.</p>
                   )}
                   <p className="drive-picker-note">
-                    {picked.canShare
+                    {displayPicked.canShare
                       ? "Shared with To and Cc when you send or schedule. Bcc is not shared, and access the file already has is kept."
                       : "You may not be able to share this file. People who already have access can still open the link."}
                   </p>
                 </section>
               </section>
-            ) : (
-              <p className="drive-picker-note">Choose a file to download it or attach a link.</p>
-            )}
+            ) : null}
+              </div>
+            </div>
 
             <div className="drive-folder-actions">
               <button type="button" className="ghost-chip" disabled={busy !== null} onClick={onClose}>

@@ -10546,6 +10546,109 @@ html[data-os-file-drag-blocked="1"][data-os-file-drag="1"] {
   padding: 0 14px;
 }
 
+
+/* Drive picker padding + layout transitions */
+.drive-picker-modal {
+  width: min(680px, calc(100vw - 32px));
+  padding: 20px;
+  border-radius: 16px;
+}
+.drive-picker-modal .drive-folder-title { padding: 0 2px; }
+.drive-picker-modal .drive-browser { margin-top: 16px; border-radius: 14px; }
+.drive-browser-spaces { position: relative; }
+.drive-browser-space-pill {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 6px;
+  width: calc((100% - 16px) / 2);
+  border-radius: 8px;
+  background: var(--bg-elev, var(--bg-thread));
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 12%, transparent);
+  pointer-events: none;
+  transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.drive-browser-spaces button { position: relative; z-index: 1; transition: color 180ms ease; }
+.drive-picker-modal .drive-browser-spaces button.is-on { background: transparent; box-shadow: none; }
+.drive-picker-modal .drive-browser-bar { min-height: 44px; padding: 7px 10px; gap: 10px; }
+.drive-picker-modal .drive-browser-back { padding: 6px 8px; transition: background 160ms ease, color 160ms ease, opacity 160ms ease; }
+.drive-picker-modal .drive-browser-crumbs { animation: drive-crumb-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes drive-crumb-in {
+  from { opacity: 0; transform: translateX(8px); }
+  to { opacity: 1; transform: none; }
+}
+.drive-picker-modal .drive-browser-tools { position: relative; padding: 10px; }
+.drive-browser-find-icon {
+  position: absolute;
+  left: 22px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-2, color-mix(in srgb, var(--text) 55%, transparent));
+  pointer-events: none;
+}
+.drive-picker-modal .drive-browser-find {
+  height: 40px;
+  padding: 0 12px 0 36px;
+  border-radius: 10px;
+  transition: border-color 160ms ease, box-shadow 160ms ease, background 160ms ease;
+}
+.drive-picker-modal .drive-browser-find:focus {
+  outline: none;
+  border-color: color-mix(in srgb, #2684fc 65%, var(--border));
+  box-shadow: var(--focus-ring);
+}
+.drive-picker-modal .drive-browser-pane { min-height: 248px; }
+.drive-picker-modal .drive-browser-list { max-height: 320px; padding: 0 8px 8px; }
+.drive-picker-modal .drive-browser-row { border-radius: 10px; transition: background 160ms ease; }
+.drive-picker-modal .drive-browser-name { gap: 10px; padding: 10px 12px; }
+.drive-picker-empty {
+  max-height: 28px;
+  overflow: hidden;
+  transition: max-height 240ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 180ms ease, margin 240ms ease, transform 240ms ease;
+}
+.drive-picker-empty.is-hidden { max-height: 0; margin-top: 0; opacity: 0; transform: translateY(-4px); }
+.drive-picker-choice-shell {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 300ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 220ms ease;
+}
+.drive-picker-choice-shell.is-open { grid-template-rows: 1fr; opacity: 1; }
+.drive-picker-choice-clip { min-height: 0; overflow: hidden; }
+.drive-picker-modal .drive-picker-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 16px;
+  border-radius: 14px;
+  transform: translateY(8px);
+  transition: transform 300ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.drive-picker-choice-shell.is-open .drive-picker-choice { transform: none; }
+.drive-picker-modal .drive-picker-picked { gap: 2px; margin: 0; }
+.drive-picker-modal .drive-picker-actions { gap: 10px; }
+.drive-picker-modal .drive-picker-action {
+  min-height: 42px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  transition: background 160ms ease, border-color 160ms ease, opacity 160ms ease, transform 160ms ease;
+}
+.drive-picker-modal .drive-picker-action:not(:disabled):hover { transform: translateY(-1px); }
+.drive-picker-modal .drive-picker-note { margin: 0; line-height: 1.45; }
+.drive-picker-modal .drive-picker-share { margin: 0; padding: 14px; border-radius: 12px; }
+.drive-picker-modal .drive-share-row { gap: 10px; }
+.drive-picker-modal .drive-folder-actions { margin-top: 14px; }
+.drive-picker-modal .drive-folder-actions .ghost-chip { padding: 7px 12px; }
+@media (prefers-reduced-motion: reduce) {
+  .drive-browser-space-pill,
+  .drive-picker-modal .drive-browser-crumbs,
+  .drive-picker-empty,
+  .drive-picker-choice-shell,
+  .drive-picker-modal .drive-picker-choice,
+  .drive-picker-modal .drive-picker-action { transition: none; animation: none; }
+}
+
 .drive-folder-title {
   display: flex;
   align-items: center;

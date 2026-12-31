@@ -470,7 +470,6 @@ function ComposerView({
   onDraftReply,
   isDraftingReply = false,
   draftReplyEnabled = false,
-  draftReplyHelp = "",
   suggestionHtml = null,
   suggestionPending = false,
   onAcceptSuggestion,
@@ -3466,39 +3465,20 @@ function ComposerView({
                       <Paperclip size={15} strokeWidth={1.75} aria-hidden />
                     </button>
                   ) : null}
-                  {onDraftReply ? (
-                    <button
-                      className={isDraftingReply ? "composer-tool is-drafting" : "composer-tool"}
-                      type="button"
-                      data-composer-tool=""
-                      title={draftReplyHelp}
-                      aria-label={draftReplyHelp || "Draft a reply"}
-                      disabled={isDraftingReply || !draftReplyEnabled}
-                      aria-busy={isDraftingReply || undefined}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={onDraftReply}
-                    >
-                      <AppleIntelligenceIcon size={15} />
-                    </button>
-                  ) : null}
-                  {showHubSpot ? (
-                    <ComposerHubSpotMenu draftId={hubspotDraftId} recipientEmails={hubspotEmails} />
-                  ) : null}
-                  {showGoHighLevel ? (
-                    <button
-                      className={gohighlevel.logOnSend ? "composer-tool is-active" : "composer-tool"}
-                      type="button"
-                      data-composer-tool=""
-                      title={gohighlevel.logOnSend ? "Logging to GoHighLevel on send" : "Log to GoHighLevel on send"}
-                      aria-label="Log to GoHighLevel on send"
-                      aria-pressed={gohighlevel.logOnSend}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => setGoHighLevelLogOnSend(!gohighlevel.logOnSend)}
-                    >
-                      <img src={gohighlevelIcon} alt="" width={15} height={15} draggable={false} />
-                    </button>
-                  ) : null}
                 </div>
+                <button
+                  className={formatOn ? "composer-tool composer-format-toggle is-active" : "composer-tool composer-format-toggle"}
+                  type="button"
+                  data-composer-tool=""
+                  title="Format"
+                  aria-label="Format"
+                  aria-pressed={formatOn}
+                  aria-expanded={formatOn}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setFormatOn((on) => !on)}
+                >
+                  <span aria-hidden>Aa</span>
+                </button>
                 {canAttachFiles && drivePickerAvailable !== false ? (
                   <button
                     className="composer-tool composer-drive-tool"
@@ -3518,19 +3498,30 @@ function ComposerView({
                     <DriveMark size={16} />
                   </button>
                 ) : null}
-                <button
-                  className={formatOn ? "composer-tool composer-format-toggle is-active" : "composer-tool composer-format-toggle"}
-                  type="button"
-                  data-composer-tool=""
-                  title="Format"
-                  aria-label="Format"
-                  aria-pressed={formatOn}
-                  aria-expanded={formatOn}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => setFormatOn((on) => !on)}
-                >
-                  <span aria-hidden>Aa</span>
-                </button>
+                {showHubSpot || showGoHighLevel ? (
+                  <>
+                    <span className="composer-toolbar-sep composer-plugin-sep" aria-hidden />
+                    <div className="composer-toolbar-group composer-plugin-group">
+                  {showHubSpot ? (
+                    <ComposerHubSpotMenu draftId={hubspotDraftId} recipientEmails={hubspotEmails} />
+                  ) : null}
+                  {showGoHighLevel ? (
+                    <button
+                      className={gohighlevel.logOnSend ? "composer-tool is-active" : "composer-tool"}
+                      type="button"
+                      data-composer-tool=""
+                      title={gohighlevel.logOnSend ? "Logging to GoHighLevel on send" : "Log to GoHighLevel on send"}
+                      aria-label="Log to GoHighLevel on send"
+                      aria-pressed={gohighlevel.logOnSend}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setGoHighLevelLogOnSend(!gohighlevel.logOnSend)}
+                    >
+                      <img src={gohighlevelIcon} alt="" width={15} height={15} draggable={false} />
+                    </button>
+                  ) : null}
+                    </div>
+                  </>
+                ) : null}
                 <div
                   className={formatOn ? "composer-format-reveal is-open" : "composer-format-reveal"}
                   inert={!formatOn}

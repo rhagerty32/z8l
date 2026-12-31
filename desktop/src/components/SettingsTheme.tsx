@@ -2,6 +2,7 @@ import { Check, Copy, Download, Library, Link2, Monitor, Moon, Paintbrush, Penci
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -23,6 +24,8 @@ import { actions } from "../store";
 import { currentVerticalOn } from "../verticalSession";
 import { settingsFindId } from "../settingsKeyboard";
 import { InfoTip } from "./InfoTip";
+import { ThemeHexPicker, type HexPickerAnchor } from "./ThemeHexPicker";
+import { findHexTokens, hexTokenAt, normalizeHex, type HexToken } from "../themeHex";
 import {
   COLOR_PRESETS,
   getColorTheme,
@@ -959,24 +962,163 @@ function CustomThemeEditorModal({
   const [note, setNote] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const textRef = useRef(text);
+  textRef.current = text;
   const parsed = text.trim() ? parseCustomThemeJson(text) : { theme: null, errors: [], warnings: [] };
-  const previewPalette = parsed.theme?.[scheme] ?? resolvePalette(colorTheme, scheme);
+  // Last valid theme holds the preview while a hex is half-typed, so the
+  // app behind the modal never flickers back to the saved theme.
+  const [lastValid, setLastValid] = useState(() => parseCustomThemeJson(initialText).theme);
+  const lastValidRef = useRef(lastValid);
+  lastValidRef.current = lastValid;
+  const previewPalette =
+    parsed.theme?.[scheme] ?? lastValid?.[scheme] ?? resolvePalette(colorTheme, scheme);
+
+  const flash = (message: string) => {
+    setNote(message);
+    window.setTimeout(() => setNote(null), 2600);
+  };
+
+  // --- Hex picker (option A) -------------------------------------------------
+  const tokens = useMemo(() => findHexTokens(text), [text]);
+  const invalidTokens = tokens.filter((token) => !token.valid);
+  const [caret, setCaret] = useState(0);
+  const [editorFocused, setEditorFocused] = useState(false);
+  const [scroll, setScroll] = useState({ top: 0, left: 0 });
+  const [metrics, setMetrics] = useState({ charWidth: 7.23, lineHeight: 18 });
+  const [picker, setPicker] = useState<{
+    token: HexToken;
+    original: string;
+    originalValue: string;
+    current: string;
+    anchor: HexPickerAnchor;
+  } | null>(null);
+  const pickerRef = useRef(picker);
+  pickerRef.current = picker;
+
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    const measure = () => {
+      const style = getComputedStyle(textarea);
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.font = style.font;
+        const charWidth = ctx.measureText("MMMMMMMMMM").width / 10;
+        const lineHeight = Number.parseFloat(style.lineHeight) || 18;
+        setMetrics({ charWidth, lineHeight });
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(textarea);
+    return () => observer.disconnect();
+  }, []);
+
+  const caretLine = text.slice(0, caret).split("\n").length - 1;
+  const activeToken = picker
+    ? tokens.find((token) => token.start === picker.token.start) ?? picker.token
+    : tokens.find((token) => token.line === caretLine) ?? null;
+  const tokenX = (token: HexToken) =>
+    1 + 14 + token.column * metrics.charWidth - scroll.left;
+  const lineY = (line: number) => 1 + 12 + line * metrics.lineHeight - scroll.top;
+
+  const previewText = (nextText: string) => {
+    const next = parseCustomThemeJson(nextText);
+    if (next.theme) {
+      setLastValid(next.theme);
+      setThemePreview({ light: next.theme.light, dark: next.theme.dark });
+    }
+    return next;
+  };
+
+  const openPicker = (token: HexToken) => {
+    const normalized = normalizeHex(token.value);
+    const textarea = textareaRef.current;
+    if (!normalized || !textarea) return;
+    const rect = textarea.getBoundingClientRect();
+    const x = rect.left + tokenX(token);
+    const y = rect.top + lineY(token.line);
+    setCaret(token.start);
+    setPicker({
+      token,
+      original: normalized,
+      originalValue: token.value,
+      current: normalized,
+      anchor: { left: x, right: x + token.value.length * metrics.charWidth, top: y, bottom: y + metrics.lineHeight },
+    });
+  };
+
+  const applyPickerColor = (hex: string) => {
+    const open = pickerRef.current;
+    if (!open) return;
+    const current = textRef.current;
+    const nextText = current.slice(0, open.token.start) + hex + current.slice(open.token.end);
+    textRef.current = nextText;
+    setText(nextText);
+    setPicker({
+      ...open,
+      current: hex,
+      token: { ...open.token, value: hex, end: open.token.start + hex.length },
+    });
+    previewText(nextText);
+  };
+
+  const closePicker = (restore: boolean) => {
+    const open = pickerRef.current;
+    if (!open) return;
+    let selection = open.token.end;
+    if (restore) {
+      const current = textRef.current;
+      const nextText =
+        current.slice(0, open.token.start) + open.originalValue + current.slice(open.token.end);
+      textRef.current = nextText;
+      setText(nextText);
+      previewText(nextText);
+      selection = open.token.start + open.originalValue.length;
+    }
+    setPicker(null);
+    const textarea = textareaRef.current;
+    textarea?.focus({ preventScroll: true });
+    textarea?.setSelectionRange(selection, selection);
+    setCaret(selection);
+  };
+  const closePickerRef = useRef(closePicker);
+  closePickerRef.current = closePicker;
 
   // Live preview: valid JSON recolors the whole app behind the modal as
-  // you type; closing it restores the saved theme.
+  // you type; closing it restores the saved theme. A partial hex keeps
+  // the last valid preview (amber underline in the editor, no flicker).
   useEffect(() => {
     const timer = window.setTimeout(() => {
       if (!text.trim()) {
         setErrors([]);
         setWarnings([]);
+        setLastValid(null);
         setThemePreview(null);
         return;
       }
       const next = parseCustomThemeJson(text);
-      setErrors(next.errors);
-      setWarnings(next.warnings);
-      setThemePreview(next.theme ? { light: next.theme.light, dark: next.theme.dark } : null);
-    }, 150);
+      const partialHex = findHexTokens(text).some((token) => !token.valid);
+      setErrors(
+        partialHex
+          ? next.errors.filter((error) => !error.includes("must be a hex color"))
+          : next.errors,
+      );
+      if (next.theme) {
+        setWarnings(next.warnings);
+        setLastValid(next.theme);
+        setThemePreview({ light: next.theme.light, dark: next.theme.dark });
+      } else if (lastValidRef.current) {
+        setThemePreview({
+          light: lastValidRef.current.light,
+          dark: lastValidRef.current.dark,
+        });
+      } else {
+        setWarnings(next.warnings);
+        setThemePreview(null);
+      }
+    }, 50);
     return () => window.clearTimeout(timer);
   }, [text]);
   useEffect(() => () => setThemePreview(null), []);
@@ -991,7 +1133,7 @@ function CustomThemeEditorModal({
         const modal = textareaRef.current?.closest(".theme-editor-modal");
         if (!modal) return;
         const focusables = [...modal.querySelectorAll<HTMLElement>(
-          "button:not(:disabled), textarea, input:not([hidden])",
+          "button:not(:disabled), textarea, input:not([hidden]), [tabindex=\"0\"]",
         )].filter((el) => el.offsetParent !== null);
         if (!focusables.length) return;
         const first = focusables[0];
@@ -1008,7 +1150,10 @@ function CustomThemeEditorModal({
       if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
       event.preventDefault();
       event.stopPropagation();
-      onCloseRef.current();
+      // Esc with the picker open restores the color from when it opened;
+      // a second Esc closes the editor.
+      if (pickerRef.current) closePickerRef.current(true);
+      else onCloseRef.current();
     };
     window.addEventListener("keydown", onKey, true);
     return () => {
@@ -1017,10 +1162,6 @@ function CustomThemeEditorModal({
     };
   }, []);
 
-  const flash = (message: string) => {
-    setNote(message);
-    window.setTimeout(() => setNote(null), 2600);
-  };
   const copyText = async (value: string, message: string) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -1068,7 +1209,9 @@ function CustomThemeEditorModal({
     <div
       className="theme-editor-backdrop"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target !== event.currentTarget) return;
+        if (picker) closePicker(false);
+        else onClose();
       }}
     >
       <div className="theme-editor-modal" role="dialog" aria-modal="true" aria-label={title}>
@@ -1084,17 +1227,116 @@ function CustomThemeEditorModal({
         <div className="theme-editor-body">
           <div className="theme-json-editor">
             {previewPalette ? <ThemeMiniPreview palette={previewPalette} /> : null}
-            <textarea
-              ref={textareaRef}
-              className="theme-json-input"
-              value={text}
-              spellCheck={false}
-              aria-label="Custom theme JSON"
-              aria-invalid={errors.length > 0}
-              rows={16}
-              placeholder="Paste theme JSON from an LLM, a T3 Code theme file, or a z8l share link…"
-              onChange={(event) => setText(event.target.value)}
-            />
+            <div
+              className={
+                "theme-json-codewrap" +
+                (invalidTokens.length ? " has-partial-hex" : errors.length ? " is-invalid" : "")
+              }
+            >
+              {(editorFocused || picker) ? (
+                <div
+                  className="theme-json-line-highlight"
+                  aria-hidden
+                  style={{
+                    top: lineY(activeToken?.line ?? caretLine) + 1,
+                    height: metrics.lineHeight - 2,
+                  }}
+                />
+              ) : null}
+              <textarea
+                ref={textareaRef}
+                className="theme-json-input"
+                value={text}
+                spellCheck={false}
+                aria-label="Custom theme JSON"
+                aria-invalid={errors.length > 0 || invalidTokens.length > 0}
+                rows={16}
+                placeholder="Paste theme JSON from an LLM, a T3 Code theme file, or a z8l share link…"
+                onChange={(event) => {
+                  setText(event.target.value);
+                  setCaret(event.target.selectionStart ?? 0);
+                }}
+                onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+                onScroll={(event) =>
+                  setScroll({ top: event.currentTarget.scrollTop, left: event.currentTarget.scrollLeft })
+                }
+                onFocus={(event) => {
+                  setEditorFocused(true);
+                  setCaret(event.currentTarget.selectionStart ?? 0);
+                }}
+                onKeyUp={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+                onMouseUp={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+                onBlur={() => setEditorFocused(false)}
+                onClick={(event) => {
+                  if (!event.altKey) return;
+                  const token = hexTokenAt(tokens, event.currentTarget.selectionStart ?? 0);
+                  if (token?.valid) {
+                    event.preventDefault();
+                    openPicker(token);
+                  }
+                }}
+              />
+              {tokens.map((token) => (
+                <span
+                  key={`chip-${token.start}-${token.key}`}
+                  aria-hidden
+                  className={
+                    "theme-json-hex-chip" +
+                    (!token.valid ? " is-partial" : activeToken?.start === token.start ? " is-active" : "")
+                  }
+                  style={{
+                    left: tokenX(token) - 19,
+                    top: lineY(token.line) + 1,
+                    width: token.value.length * metrics.charWidth + 27,
+                    height: metrics.lineHeight - 2,
+                  }}
+                />
+              ))}
+              {tokens.map((token) => (
+                <button
+                  key={`${token.start}-${token.key}`}
+                  type="button"
+                  tabIndex={-1}
+                  data-hex-picker-trigger=""
+                  className={token.valid ? "theme-json-swatch" : "theme-json-swatch is-partial"}
+                  style={{
+                    left: tokenX(token) - 16,
+                    top: lineY(token.line) + (metrics.lineHeight - 12) / 2,
+                    background: token.valid ? token.value : "transparent",
+                  }}
+                  aria-label={token.valid ? `Pick a color for ${token.key}` : `${token.key} is a partial hex`}
+                  title={token.valid ? `Pick a color for ${token.key}` : undefined}
+                  disabled={!token.valid}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => openPicker(token)}
+                />
+              ))}
+              {invalidTokens.map((token) => (
+                <span
+                  key={`underline-${token.start}`}
+                  className="theme-json-partial-underline"
+                  aria-hidden
+                  style={{
+                    left: tokenX(token),
+                    top: lineY(token.line) + metrics.lineHeight - 3,
+                    width: Math.max(token.value.length, 1) * metrics.charWidth,
+                  }}
+                />
+              ))}
+              {picker ? (
+                <ThemeHexPicker
+                  key={`${picker.token.start}-${picker.original}`}
+                  tokenKey={picker.token.key}
+                  section={picker.token.section}
+                  original={picker.original}
+                  current={picker.current}
+                  anchor={picker.anchor}
+                  onChange={applyPickerColor}
+                  onKeep={() => closePicker(false)}
+                  onError={flash}
+                />
+              ) : null}
+            </div>
             {errors.length ? (
               <ul className="theme-json-messages is-error">
                 {errors.map((error) => <li key={error}>{error}</li>)}
@@ -1131,6 +1373,7 @@ function CustomThemeEditorModal({
                   event.target.value = "";
                   if (!file) return;
                   void file.text().then((contents) => {
+                    setPicker(null);
                     setText(contents);
                     flash(`Imported ${file.name} — review, then Save`);
                   });

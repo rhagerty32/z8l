@@ -698,13 +698,14 @@ function ColorThemeStudio({
   }
 
   const uniqueThemeId = (base: string) => {
-    let id = base;
+    const trimmed = base.slice(0, 64);
+    let id = trimmed;
     let n = 2;
     while (
       colorTheme.customThemes.some((theme) => theme.id === id) ||
       COLOR_PRESETS.some((preset) => preset.id === id)
     ) {
-      id = `${base}-${n++}`;
+      id = `${trimmed.slice(0, 60)}-${n++}`;
     }
     return id;
   };
@@ -734,7 +735,7 @@ function ColorThemeStudio({
       "Duplicate theme",
       formatCustomThemeJson({
         id: uniqueThemeId(`${card.custom?.id ?? card.cardId.replace(/^preset:/, "")}-copy`),
-        name: `${card.name} copy`,
+        name: `${card.name.slice(0, 75)} copy`,
         description: card.custom?.description ?? "",
         author: card.custom?.author ?? "",
         light: card.light,
@@ -1129,17 +1130,41 @@ function CustomThemeEditorModal({
   }, [text]);
   useEffect(() => () => setThemePreview(null), []);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     textareaRef.current?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Tab") {
+        const modal = textareaRef.current?.closest(".theme-editor-modal");
+        if (!modal) return;
+        const focusables = [...modal.querySelectorAll<HTMLElement>(
+          "button:not(:disabled), textarea, input:not([hidden])",
+        )].filter((el) => el.offsetParent !== null);
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+        return;
+      }
       if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
       event.preventDefault();
       event.stopPropagation();
-      onClose();
+      onCloseRef.current();
     };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      opener?.focus({ preventScroll: true });
+    };
+  }, []);
 
   const flash = (message: string) => {
     setNote(message);
@@ -1158,6 +1183,17 @@ function CustomThemeEditorModal({
     setErrors(next.errors);
     setWarnings(next.warnings);
     if (!next.theme) return;
+    // Add mode never silently overwrites an existing theme with the
+    // same id; it lands as a numbered copy instead.
+    if (title === "Add theme" && next.theme.id) {
+      const existing = new Set(getColorTheme().customThemes.map((theme) => theme.id));
+      if (existing.has(next.theme.id)) {
+        let n = 2;
+        let id = `${next.theme.id.slice(0, 60)}-${n}`;
+        while (existing.has(id)) id = `${next.theme.id.slice(0, 60)}-${++n}`;
+        next.theme = { ...next.theme, id };
+      }
+    }
     const saved = saveCustomTheme(next.theme);
     onSaved(saved.name);
   };

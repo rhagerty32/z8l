@@ -877,34 +877,74 @@ export function setWindowGradient(on: boolean) {
   commit({ ...state, windowGradient: on });
 }
 
-export function setColorToken(token: ColorToken, hex: string, scheme: ColorScheme = activeScheme()) {
-  const parsed = parseHex(hex);
-  if (!parsed) return;
-  const current = resolveColors(state, scheme);
+/** Editing one mode's core colors must not disturb the other mode or drop
+ *  a full palette's surfaces: the other mode gets pinned to whatever it
+ *  currently shows, and a palette-backed theme forks into an editable
+ *  saved copy carrying the edit. */
+function editCoreColors(scheme: ColorScheme, colors: ThemeColors) {
+  const other: ColorScheme = scheme === "dark" ? "light" : "dark";
+  const owner = effectiveThemeCardId(state, scheme);
+  const palette = resolvePalette(state, scheme);
+  const modeThemes = {
+    ...state.modeThemes,
+    [other]: state.modeThemes[other] ?? effectiveThemeCardId(state, other),
+  };
+  if (palette && owner !== "custom-colors") {
+    const edited: ThemePalette = { ...palette, ...cloneColors(colors) };
+    if (owner.startsWith("custom:")) {
+      const id = owner.slice(7);
+      commit({
+        ...state,
+        modeThemes: { ...modeThemes, [scheme]: owner },
+        customThemes: state.customThemes.map((theme) =>
+          theme.id === id ? { ...theme, [scheme]: edited, updatedAt: Date.now() } : theme,
+        ),
+      });
+      return;
+    }
+    const preset = owner.startsWith("preset:") ? getPreset(owner.slice(7)) : null;
+    const baseName = `${preset?.name ?? "Custom"} custom`;
+    let id = slugifyThemeId(baseName);
+    let suffix = 2;
+    while (state.customThemes.some((theme) => theme.id === id)) {
+      id = `${slugifyThemeId(baseName).slice(0, 60)}-${suffix++}`;
+    }
+    const otherPalette =
+      resolvePalette(state, other) ?? paletteFromCore(resolveColors(state, other), other);
+    const fork: SavedCustomTheme = {
+      id,
+      name: baseName.slice(0, 80),
+      description: "",
+      author: "",
+      light: scheme === "light" ? edited : otherPalette,
+      dark: scheme === "dark" ? edited : otherPalette,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    commit({
+      ...state,
+      modeThemes: { ...modeThemes, [scheme]: `custom:${id}` },
+      customThemes: [...state.customThemes, fork],
+    });
+    return;
+  }
   commit({
     ...state,
     presetId: "custom",
     activeCustomThemeId: null,
-    modeThemes: { ...state.modeThemes, [scheme]: null },
-    custom: {
-      ...state.custom,
-      [scheme]: { ...current, [token]: parsed },
-    },
+    modeThemes: { ...modeThemes, [scheme]: null },
+    custom: { ...state.custom, [scheme]: cloneColors(colors) },
   });
 }
 
+export function setColorToken(token: ColorToken, hex: string, scheme: ColorScheme = activeScheme()) {
+  const parsed = parseHex(hex);
+  if (!parsed) return;
+  editCoreColors(scheme, { ...resolveColors(state, scheme), [token]: parsed });
+}
+
 export function applyImportedColors(colors: ThemeColors) {
-  const scheme = activeScheme();
-  commit({
-    ...state,
-    presetId: "custom",
-    activeCustomThemeId: null,
-    modeThemes: { ...state.modeThemes, [scheme]: null },
-    custom: {
-      ...state.custom,
-      [scheme]: cloneColors(colors),
-    },
-  });
+  editCoreColors(activeScheme(), colors);
 }
 
 export function surpriseColors() {
@@ -961,7 +1001,6 @@ export function saveCustomTheme(input: CustomThemeInput, options?: { apply?: boo
     presetId: pinned ? state.presetId : "custom",
     activeCustomThemeId: pinned ? state.activeCustomThemeId : id,
     modeThemes: pinned ? state.modeThemes : { light: null, dark: null },
-    custom: { light: cloneColors(saved.light), dark: cloneColors(saved.dark) },
     customThemes: existing
       ? state.customThemes.map((theme) => (theme.id === id ? saved : theme))
       : [...state.customThemes, saved],
@@ -1099,13 +1138,22 @@ export function applyColorTheme(next: ColorThemeState = state) {
         "--popover-foreground": palette.text,
         "--muted-foreground": palette.textMuted,
         "--input": palette.border,
+        "--focus-accent": palette.presence,
+        "--nav-active": palette.elevated,
+        "--row-selected": palette.hover,
+        "--row-unread": palette.hover,
+        "--text-muted": palette.textMuted,
+        "--sidebar-ring": palette.presence,
+        "--sidebar-border": palette.border,
       }
     : {};
   for (const name of [
     "--bg", "--bg-list", "--bg-thread", "--bg-card", "--bg-elev", "--text", "--text-1",
     "--text-2", "--text-3", "--border", "--hover", "--danger", "--destructive", "--sched",
     "--success", "--background", "--foreground", "--card", "--card-foreground", "--popover",
-    "--popover-foreground", "--muted-foreground", "--input",
+    "--popover-foreground", "--muted-foreground", "--input", "--focus-accent",
+    "--nav-active", "--row-selected", "--row-unread", "--text-muted",
+    "--sidebar-ring", "--sidebar-border",
   ]) {
     if (extendedVars[name]) root.style.setProperty(name, extendedVars[name]);
     else root.style.removeProperty?.(name);

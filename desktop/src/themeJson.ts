@@ -60,10 +60,24 @@ function parsePalette(
   const known = new Set<string>(THEME_PALETTE_FIELDS.map((field) => field.id));
   const missing: string[] = [];
   const seen = new Set<keyof ThemePalette>();
+  // Explicit alias priority: a canonical z8l field beats any T3 alias, and
+  // among aliases sidebar > chrome > toolbar etc. — never file order.
+  const ALIAS_PRIORITY: Record<string, number> = {
+    sidebar: 3, chrome: 2, toolbar: 1,
+    surfaceRaised: 2, surfaceOverlay: 1,
+    accent: 2, messageAction: 1,
+    textMuted: 2, mutedForeground: 1,
+    placeholder: 2, iconMuted: 1,
+  };
+  const best = new Map<keyof ThemePalette, { priority: number; key: string; value: unknown }>();
   for (const [key, value] of Object.entries(input)) {
     const mapped = known.has(key) ? (key as keyof ThemePalette) : T3_FIELD_MAP[key];
     if (!mapped) continue; // T3 themes carry extra fields; ignore them.
-    if (seen.has(mapped) && known.has(key) === false) continue;
+    const priority = known.has(key) ? 10 : (ALIAS_PRIORITY[key] ?? 1);
+    const current = best.get(mapped);
+    if (!current || priority > current.priority) best.set(mapped, { priority, key, value });
+  }
+  for (const [mapped, { key, value }] of best) {
     const parsed = typeof value === "string" ? parseHex(value) : null;
     if (!parsed) {
       errors.push(`${path}.${key} must be a hex color like #8DBE9F.`);
@@ -71,6 +85,12 @@ function parsePalette(
     }
     out[mapped] = parsed;
     seen.add(mapped);
+  }
+  // T3 has no success field; derive it from the accent instead of
+  // defaulting to moss green on a teal theme.
+  if (!seen.has("success") && seen.has("selected")) {
+    out.success = out.selected;
+    seen.add("success");
   }
   for (const field of THEME_PALETTE_FIELDS) {
     if (!seen.has(field.id)) missing.push(field.id);
@@ -126,6 +146,10 @@ export function parseCustomThemeJson(rawInput: string): ParsedCustomTheme {
   const errors: string[] = [];
   const warnings: string[] = [];
   let raw = rawInput.trim();
+  // LLMs fence JSON despite instructions; unwrap ```json fences / prose.
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/);
+  if (fenced) raw = fenced[1].trim();
+  else if (!raw.startsWith("{") && raw.includes("{")) raw = raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1);
   if (!raw) return { theme: null, errors: ["Paste theme JSON first."], warnings };
   if (!raw.startsWith("{")) {
     const decoded = decodeShareCode(raw);
@@ -213,7 +237,7 @@ export function formatCustomThemeJson(theme: CustomThemeInput | SavedCustomTheme
 }
 
 export function themeShareCode(theme: CustomThemeInput | SavedCustomTheme): string {
-  const json = formatCustomThemeJson(theme);
+  const json = JSON.stringify(JSON.parse(formatCustomThemeJson(theme)));
   const bytes = new TextEncoder().encode(json);
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);

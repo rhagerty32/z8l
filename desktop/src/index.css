@@ -5040,6 +5040,8 @@ button.theme-color-swatch:focus-visible {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 44px;
+  box-sizing: border-box;
   padding: 8px 12px 12px;
 }
 .theme-card-name {
@@ -5062,6 +5064,50 @@ button.theme-color-swatch:focus-visible {
   flex: none;
   align-items: center;
   gap: 2px;
+}
+/* Icons <-> Keep/Delete confirm swap (trash and Keep both animate). */
+.theme-card-actions-swap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  animation: theme-card-actions-in 170ms var(--ease-out, ease-out);
+}
+@keyframes theme-card-actions-in {
+  from { opacity: 0; transform: translateX(6px) scale(0.96); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+.theme-card-confirm-btn {
+  /* Same 24px height as the icon actions: card height never changes. */
+  height: 24px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: default;
+}
+.theme-card-confirm-btn:hover { background: var(--selected); }
+.theme-card-confirm-btn.is-delete {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  background: color-mix(in srgb, var(--danger) 16%, var(--bg-elev));
+  color: var(--danger);
+}
+.theme-card-confirm-btn.is-delete:hover {
+  background: color-mix(in srgb, var(--danger) 26%, var(--bg-elev));
+}
+/* Delete exit: card shrinks/fades away, then the grid FLIPs closed. */
+.theme-card.is-deleting {
+  opacity: 0;
+  transform: scale(0.92) translateY(6px);
+  pointer-events: none;
+  transition: opacity 250ms ease-out, transform 250ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-card-actions-swap { animation: none; }
+  .theme-card.is-deleting { transition: none; }
 }
 .theme-card-action {
   display: inline-flex;
@@ -5155,7 +5201,34 @@ button.theme-color-swatch:focus-visible {
 }
 .theme-editor-body .theme-json-input { min-height: 300px; }
 .theme-editor-modal.is-catalog { width: min(920px, calc(100vw - 48px)); }
-.theme-catalog-search { width: 100%; margin-bottom: 12px; }
+.theme-catalog-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.theme-catalog-search { flex: 1; min-width: 0; }
+.theme-catalog-tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg);
+}
+.theme-catalog-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: default;
+}
+.theme-catalog-tab:hover { color: var(--text); }
+.theme-catalog-tab.is-active { background: var(--hover); color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }
 .theme-card-orb.is-static { cursor: default; }
 .theme-card-orb.is-static:hover { transform: none; }
 .theme-grid-btn:disabled { opacity: 0.55; cursor: default; }
@@ -5277,6 +5350,7 @@ button.theme-color-swatch:focus-visible {
   flex: none;
   width: 24px;
   height: 24px;
+  border: 1px solid transparent;
   border-radius: 50%;
   font-size: 9px;
   font-weight: 750;
@@ -5387,7 +5461,7 @@ button.theme-color-swatch:focus-visible {
 }
 .theme-json-input { min-height: 300px; }
 .theme-editor-modal.is-catalog { width: min(920px, calc(100vw - 48px)); }
-.theme-catalog-search { width: 100%; margin-bottom: 12px; }
+.theme-catalog-search { min-width: 0; }
 .theme-card-orb.is-static { cursor: default; }
 .theme-card-orb.is-static:hover { transform: none; }
 .theme-grid-btn:disabled { opacity: 0.55; cursor: default; }
@@ -5446,6 +5520,7 @@ button.theme-color-swatch:focus-visible {
   border-radius: 10px;
   background: color-mix(in srgb, var(--bg) 55%, var(--bg-elev));
   overflow: hidden;
+  overflow: clip;
 }
 .theme-json-codewrap:focus-within { box-shadow: var(--focus-ring); }
 .theme-json-codewrap.is-invalid { border-color: color-mix(in srgb, var(--danger) 65%, var(--border)); }
@@ -5526,7 +5601,8 @@ button.theme-color-swatch:focus-visible {
   position: absolute;
   z-index: 1;
   border: 1px solid color-mix(in srgb, var(--text) 13%, transparent);
-  border-radius: 8px;
+  /* Clearly rectangular chip, not a pill. */
+  border-radius: 6px;
   background: color-mix(in srgb, var(--text) 7%, var(--bg-elev));
   pointer-events: none;
 }
@@ -39192,7 +39268,10 @@ a.contact-page-link:hover {
 .tl-editor-foot{display:flex;align-items:center;gap:10px;padding:12px 20px 16px;border-top:1px solid var(--tl-hair)}
 .tl-editor-reset{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border:0;border-radius:7px;background:transparent;color:var(--text-2);font:inherit;font-size:12.5px;cursor:default}
 .tl-editor-reset:disabled{opacity:.4}
-.tl-editor-done{margin-left:auto;height:30px;padding:0 18px;border:0;border-radius:7px;background:var(--accent);color:#fff;font:inherit;font-size:12.5px;font-weight:600;cursor:default}
+/* Done is the primary action: action fill with contrast-corrected ink,
+   readable on light accents in both themes (not accent + white). */
+.tl-editor-done{margin-left:auto;height:30px;padding:0 18px;border:0;border-radius:7px;background:var(--action);color:var(--action-ink);font:inherit;font-size:12.5px;font-weight:600;cursor:default}
+.tl-editor-done:hover{background:var(--action-hover);color:var(--action-ink)}
 .tl-editor button:focus-visible,.tl-editor select:focus-visible,.tl-customize-btn:focus-visible{outline:none;box-shadow:var(--focus-ring)}
 .tl-board{display:flex;flex-direction:column;gap:6px}
 .tl-board-row{display:grid;grid-template-columns:52px minmax(0,1fr);gap:12px}

@@ -2,6 +2,7 @@ import { Check, Copy, Download, Library, Link2, Monitor, Moon, Paintbrush, Penci
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -37,6 +38,7 @@ import {
   resolveColors,
   resolvePalette,
   saveCustomTheme,
+  setPreviewScheme,
   setThemePreview,
   schemeFromMode,
   setWindowGradient,
@@ -578,6 +580,9 @@ function ColorThemeStudio() {
   const [editor, setEditor] = useState<{ title: string; initialText: string; nonce: number } | null>(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const cardRefs = useRef(new Map<string, HTMLElement>());
+  const cardRects = useRef(new Map<string, DOMRect>());
 
   const flash = (message: string) => {
     setShareNote(message);
@@ -669,6 +674,48 @@ function ColorThemeStudio() {
     );
   };
 
+  // FLIP: when a card leaves the grid, remaining cards slide from their
+  // old positions to the new layout instead of snapping.
+  const cardIds = cards.map((card) => card.cardId).join("|");
+  useLayoutEffect(() => {
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const next = new Map<string, DOMRect>();
+    for (const [id, el] of cardRefs.current) {
+      if (!el.isConnected) continue;
+      const rect = el.getBoundingClientRect();
+      next.set(id, rect);
+      const prev = cardRects.current.get(id);
+      if (!reduced && prev && (prev.left !== rect.left || prev.top !== rect.top)) {
+        el.animate(
+          [
+            { transform: `translate(${prev.left - rect.left}px, ${prev.top - rect.top}px)` },
+            { transform: "translate(0, 0)" },
+          ],
+          { duration: 300, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+        );
+      }
+    }
+    cardRects.current = next;
+  }, [cardIds]);
+
+  const deleteCard = (card: ThemeCardModel) => {
+    if (!card.custom) return;
+    const id = card.custom.id;
+    const finish = () => {
+      deleteCustomTheme(id);
+      setConfirmDeleteId(null);
+      setDeletingId(null);
+      flash(`Deleted “${card.name}”`);
+    };
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      finish();
+      return;
+    }
+    // Animate the card away first; removal then FLIPs the grid closed.
+    setDeletingId(id);
+    window.setTimeout(finish, 260);
+  };
+
   const shareCard = async (card: ThemeCardModel) => {
     if (!card.custom) return;
     try {
@@ -701,7 +748,15 @@ function ColorThemeStudio() {
           return (
             <div
               key={card.cardId}
-              className={lightActive || darkActive ? "theme-card is-active" : "theme-card"}
+              ref={(el) => {
+                if (el) cardRefs.current.set(card.cardId, el);
+                else cardRefs.current.delete(card.cardId);
+              }}
+              className={
+                "theme-card" +
+                (lightActive || darkActive ? " is-active" : "") +
+                (deletingId === card.custom?.id ? " is-deleting" : "")
+              }
               title={card.purpose}
               onClick={() => applyThemeCard(card.cardId)}
             >
@@ -737,24 +792,25 @@ function ColorThemeStudio() {
                 </button>
                 <span className="theme-card-actions" onClick={(event) => event.stopPropagation()}>
                   {confirming ? (
-                    <>
+                    <span key="confirm" className="theme-card-actions-swap">
                       <button
                         type="button"
-                        className="theme-card-action is-danger-text"
-                        onClick={() => {
-                          deleteCustomTheme(card.custom!.id);
-                          setConfirmDeleteId(null);
-                          flash(`Deleted “${card.name}”`);
-                        }}
+                        className="theme-card-confirm-btn"
+                        autoFocus
+                        onClick={() => setConfirmDeleteId(null)}
                       >
-                        Delete?
-                      </button>
-                      <button type="button" className="theme-card-action" onClick={() => setConfirmDeleteId(null)}>
                         Keep
                       </button>
-                    </>
+                      <button
+                        type="button"
+                        className="theme-card-confirm-btn is-delete"
+                        onClick={() => deleteCard(card)}
+                      >
+                        Delete
+                      </button>
+                    </span>
                   ) : (
-                    <>
+                    <span key="icons" className="theme-card-actions-swap">
                       <button
                         type="button"
                         className="theme-card-action"
@@ -795,7 +851,7 @@ function ColorThemeStudio() {
                           </button>
                         </>
                       ) : null}
-                    </>
+                    </span>
                   )}
                 </span>
               </div>
@@ -826,6 +882,7 @@ function ColorThemeStudio() {
       </div>
       {catalogOpen ? (
         <ThemeCatalogModal
+          scheme={scheme}
           colorTheme={colorTheme}
           onClose={() => setCatalogOpen(false)}
           onAdded={(name) => flash(`“${name}” added and applied`)}
@@ -894,7 +951,11 @@ function ThemeMiniPreview({ palette }: { palette: ThemePalette }) {
           >
             <span
               className="theme-mini-avatar"
-              style={{ background: row.selected ? selectedInk : palette.hover, color: row.selected ? palette.selected : palette.textMuted }}
+              style={{
+                background: row.selected ? selectedInk : palette.hover,
+                color: contrastFg(row.selected ? selectedInk : palette.hover),
+                borderColor: palette.border,
+              }}
             >
               {row.initials}
             </span>
@@ -923,7 +984,12 @@ function ThemeMiniPreview({ palette }: { palette: ThemePalette }) {
           </span>
         </div>
         <div className="theme-mini-sender">
-          <span className="theme-mini-avatar" style={{ background: palette.hover, color: palette.textMuted }}>LM</span>
+          <span
+            className="theme-mini-avatar"
+            style={{ background: palette.hover, color: contrastFg(palette.hover), borderColor: palette.border }}
+          >
+            LM
+          </span>
           <span>
             <strong>Lorenzo Vitale</strong>
             <em style={{ color: palette.textFaint }}>to Ryan · 9:41 AM</em>
@@ -985,6 +1051,7 @@ function CustomThemeEditorModal({
   const [editorFocused, setEditorFocused] = useState(false);
   const [scroll, setScroll] = useState({ top: 0, left: 0 });
   const [metrics, setMetrics] = useState({ charWidth: 7.23, lineHeight: 18 });
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [picker, setPicker] = useState<{
     token: HexToken;
     original: string;
@@ -1008,6 +1075,7 @@ function CustomThemeEditorModal({
         const lineHeight = Number.parseFloat(style.lineHeight) || 18;
         setMetrics({ charWidth, lineHeight });
       }
+      setViewport({ width: textarea.clientWidth, height: textarea.clientHeight });
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -1031,6 +1099,27 @@ function CustomThemeEditorModal({
   const tokenX = (token: HexToken) =>
     1 + 14 + token.column * metrics.charWidth - scroll.left;
   const lineY = (line: number) => 1 + 12 + line * metrics.lineHeight - scroll.top;
+  // Chips, swatches, and underlines only render fully inside the textarea
+  // viewport, so nothing spills past the container border while scrolling
+  // or when the editor is resized shorter than the JSON.
+  const visibleTokens = tokens.filter((token) => {
+    if (!viewport.height || !viewport.width) return true;
+    const top = lineY(token.line);
+    const left = tokenX(token) - 19;
+    const width = token.value.length * metrics.charWidth + 25;
+    return (
+      top >= 1 &&
+      top + metrics.lineHeight <= viewport.height - 1 &&
+      left >= 1 &&
+      left + width <= viewport.width - 1
+    );
+  });
+  const visibleInvalidTokens = visibleTokens.filter((token) => !token.valid);
+  const highlightLine = activeToken?.line ?? caretLine;
+  const highlightVisible =
+    !viewport.height ||
+    (lineY(highlightLine) >= 1 &&
+      lineY(highlightLine) + metrics.lineHeight <= viewport.height - 1);
 
   const previewText = (nextText: string) => {
     const next = parseCustomThemeJson(nextText);
@@ -1242,12 +1331,12 @@ function CustomThemeEditorModal({
                 (invalidTokens.length ? " has-partial-hex" : errors.length ? " is-invalid" : "")
               }
             >
-              {(editorFocused || picker) ? (
+              {(editorFocused || picker) && highlightVisible ? (
                 <div
                   className="theme-json-line-highlight"
                   aria-hidden
                   style={{
-                    top: lineY(activeToken?.line ?? caretLine) + 1,
+                    top: lineY(highlightLine) + 1,
                     height: metrics.lineHeight - 2,
                   }}
                 />
@@ -1292,7 +1381,7 @@ function CustomThemeEditorModal({
                   }
                 }}
               />
-              {tokens.map((token) => (
+              {visibleTokens.map((token) => (
                 <span
                   key={`chip-${token.start}-${token.key}`}
                   aria-hidden
@@ -1302,13 +1391,13 @@ function CustomThemeEditorModal({
                   }
                   style={{
                     left: tokenX(token) - 19,
-                    top: lineY(token.line),
+                    top: lineY(token.line) + 1,
                     width: token.value.length * metrics.charWidth + 25,
-                    height: metrics.lineHeight,
+                    height: metrics.lineHeight - 2,
                   }}
                 />
               ))}
-              {tokens.map((token) => (
+              {visibleTokens.map((token) => (
                 <button
                   key={`${token.start}-${token.key}`}
                   type="button"
@@ -1327,7 +1416,7 @@ function CustomThemeEditorModal({
                   onClick={() => openPicker(token)}
                 />
               ))}
-              {invalidTokens.map((token) => (
+              {visibleInvalidTokens.map((token) => (
                 <span
                   key={`underline-${token.start}`}
                   className="theme-json-partial-underline"
@@ -1428,14 +1517,33 @@ function CustomThemeEditorModal({
 
 function ThemeCatalogModal({
   colorTheme,
+  scheme,
   onClose,
   onAdded,
 }: {
   colorTheme: ReturnType<typeof getColorTheme>;
+  scheme: ColorScheme;
   onClose: () => void;
   onAdded: (name: string) => void;
 }) {
   const [query, setQuery] = useState("");
+  // Light/dark tabs are a temporary demo: they flip the previewed scheme
+  // (and the data-theme attribute CSS keys off) without saving the real
+  // color-mode setting, and closing the catalog restores it exactly.
+  const [demoScheme, setDemoScheme] = useState<ColorScheme>(scheme);
+  useEffect(() => {
+    const root = document.documentElement;
+    const original = root.getAttribute("data-theme");
+    root.setAttribute("data-theme", demoScheme);
+    setPreviewScheme(demoScheme);
+    window.dispatchEvent(new Event("z8l-theme-change"));
+    return () => {
+      if (original === "light" || original === "dark") root.setAttribute("data-theme", original);
+      else root.removeAttribute("data-theme");
+      setPreviewScheme(null);
+      window.dispatchEvent(new Event("z8l-theme-change"));
+    };
+  }, [demoScheme]);
   const previewTimer = useRef<number | null>(null);
   const clearTimer = useRef<number | null>(null);
   const clearPreview = useCallback(() => {
@@ -1519,20 +1627,41 @@ function ThemeCatalogModal({
         <div className="theme-editor-head">
           <div>
             <h3>Theme catalog</h3>
-            <p>Hover to preview live. Click a theme to add and apply it.</p>
+            <p>Hover to preview live. Click a theme to add and apply it. Light/dark tabs only demo — your color mode stays put.</p>
           </div>
           <button type="button" className="theme-editor-close" aria-label="Close theme catalog" onClick={onClose}>
             <X size={16} strokeWidth={1.75} aria-hidden />
           </button>
         </div>
         <div className="theme-editor-body">
-          <input
-            className="settings-text-input theme-catalog-search"
-            value={query}
-            placeholder="Search themes"
-            aria-label="Search theme catalog"
-            onChange={(event) => setQuery(event.target.value)}
-          />
+          <div className="theme-catalog-toolbar">
+            <input
+              className="settings-text-input theme-catalog-search"
+              value={query}
+              placeholder="Search themes"
+              aria-label="Search theme catalog"
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <div className="theme-catalog-tabs" role="tablist" aria-label="Preview color mode">
+              {(["light", "dark"] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={demoScheme === tab}
+                  className={demoScheme === tab ? "theme-catalog-tab is-active" : "theme-catalog-tab"}
+                  onClick={() => setDemoScheme(tab)}
+                >
+                  {tab === "light" ? (
+                    <Sun size={13} strokeWidth={1.75} aria-hidden />
+                  ) : (
+                    <Moon size={13} strokeWidth={1.75} aria-hidden />
+                  )}
+                  {tab === "light" ? "Light" : "Dark"}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="theme-card-grid theme-catalog-grid">
             {catalog.map((preset) => {
               const added = colorTheme.customThemes.some((theme) => theme.id === preset.id);

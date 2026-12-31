@@ -422,7 +422,12 @@ export function contrastRatio(a: string, b: string): number {
 }
 
 export function contrastFg(background: string): string {
-  return relativeLuminance(background) > 0.4 ? "#1A1A1A" : "#F4F4F4";
+  // Pick whichever ink actually contrasts more. A luminance threshold
+  // strands mid-tone backgrounds with near-invisible text; choosing by
+  // ratio keeps every background at roughly 4.6:1 or better.
+  return contrastRatio(background, "#000000") >= contrastRatio(background, "#FFFFFF")
+    ? "#000000"
+    : "#FFFFFF";
 }
 
 export function tintedFieldBackground(hex: string): string {
@@ -759,7 +764,18 @@ export function schemeFromMode(mode: "system" | "light" | "dark"): ColorScheme {
   return "dark";
 }
 
+// Temporary light/dark demo (theme catalog tabs). Overrides the resolved
+// scheme for preview only; never touches the saved color-mode setting.
+let previewScheme: ColorScheme | null = null;
+
+export function setPreviewScheme(scheme: ColorScheme | null) {
+  previewScheme = scheme;
+  applyColorTheme();
+  emit();
+}
+
 export function activeScheme(): ColorScheme {
+  if (previewScheme) return previewScheme;
   if (typeof document !== "undefined") {
     const attr = document.documentElement.getAttribute("data-theme");
     if (attr === "light" || attr === "dark") return attr;

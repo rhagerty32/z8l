@@ -6,6 +6,7 @@ import {
   contrastFg,
   contrastRatio,
   formatThemeExport,
+  paletteFromCore,
   paletteFromHue,
   hexToHsl,
   hslToHex,
@@ -183,4 +184,22 @@ test("appearance has no listed theme-color settings and catalog backdrop stays c
     css,
     /\.theme-editor-backdrop\.is-catalog \{[^}]*background: transparent;[^}]*backdrop-filter: none;/s,
   );
+});
+
+test("contrastFg stays readable on every theme surface and gray", () => {
+  const surfaces = ["navigation", "selected", "presence", "notifications", "hover", "elevated"] as const;
+  for (const preset of COLOR_PRESETS) {
+    for (const scheme of ["dark", "light"] as const) {
+      for (const surface of surfaces) {
+        const palette = preset.palettes?.[scheme] ?? paletteFromCore(preset[scheme], scheme);
+        const bg = palette[surface];
+        const ratio = contrastRatio(bg, contrastFg(bg));
+        assert.ok(ratio >= 4.5, `${preset.id} ${scheme} ${surface} ${bg} ratio ${ratio.toFixed(2)}`);
+      }
+    }
+  }
+  for (let v = 0; v <= 255; v += 5) {
+    const hex = `#${v.toString(16).padStart(2, "0").repeat(3)}`;
+    assert.ok(contrastRatio(hex, contrastFg(hex)) >= 4.5, `${hex} ratio`);
+  }
 });

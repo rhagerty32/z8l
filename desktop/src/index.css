@@ -39613,3 +39613,150 @@ a.contact-page-link:hover {
 .tl-editor-preview-wrap{max-width:100%}
 .tl-editor-preview:focus-visible{outline:none;box-shadow:var(--focus-ring)}
 .tl-editor-preview-note{margin:8px 2px 0;font-size:11px;line-height:1.45;color:var(--text-2);text-align:center}
+
+/* ── Thread-row layout audit fixes ──────────────────────────────────────
+   Empty lanes render nothing (ThreadRowBody), so stack gaps match the
+   geometry. The hover pill is placed by --tl-hover-top/--tl-hover-h from
+   layoutRowGeometry: centered on the first text line, clamped inside the
+   row, shrunk on short/wide rows instead of clipping. */
+
+/* Spacer: one 6px separation total, not 6px each side; grows like the
+   preview so a spacer next to a preview still splits the leftover. */
+.tl-spacer{flex:100 1 0;margin-inline:-3px}
+.tl-line>.tl-spacer:first-child{margin-left:0}
+.tl-line>.tl-spacer:last-child{margin-right:0}
+
+/* Truncation priority. Sender shrinks slower than subject and is
+   capped when it shares a lane; a subject sharing with a preview reserves
+   the preview a readable share instead of starving it to 0 at any width. */
+.conv-row.tl-row .tl-sender{flex:0 1 auto}
+.conv-row.tl-row .tl-line.has-sender-subject .tl-sender{max-width:min(160px,32%)}
+.conv-row.tl-row .tl-line.has-sender-preview .tl-sender{max-width:min(220px,52%)}
+.conv-row.tl-row .tl-line.has-subject-preview .tl-subject.conv-title:not(.is-wrap){max-width:min(56%,max(64px,calc(100% - 190px)))}
+.conv-row.tl-row .tl-line.has-sender-subject.has-subject-preview .tl-sender{max-width:28%}
+@container (max-width:360px){.has-sender-subject.has-subject-preview .tl-count-slot{display:none}}
+@container (max-width:300px){.has-sender-subject.has-subject-preview .tl-mark-slot:not(.is-todo){display:none}}
+.conv-row.tl-row .tl-subject.conv-title{flex:0 2 auto}
+/* Name + email: the email gives way first, the name keeps its room. */
+.tl-sender-text{flex:0 1 auto}
+.tl-sender-email{flex:0 20 auto}
+.tl-sender .conv-forward-mark{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.conv-row.is-forward-sub .tl-sender{max-width:min(70%,calc(100% - 34px))}
+
+/* Fixed marks shrink before text vanishes: time/labels/counts can give
+   way, the review badge and to-do linger chip ellipsis instead of
+   blowing up the lane's fixed width. */
+.tl-time-wrap{flex:none}.tl-time-wrap:has(.review-badge){flex:0 1 auto}
+.conv-row.tl-row .tl-time.conv-time{flex:0 1 auto;overflow:hidden}
+.tl-time-text{display:inline-flex;align-items:center;gap:4px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tl-time-text .review-badge{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:0}
+.tl-labels-item{flex:0 0.01 auto}
+.tl-labels-item .conv-labels{min-width:0;overflow:hidden}
+.tl-mark-slot.is-linger{flex:0 1 auto;min-width:0;overflow:hidden}
+.tl-mark-slot.is-linger .conv-todo-chip{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.tl-invite-fallback{margin-left:auto}
+
+/* Invite when / OTP chip keep their readable minimum; the subject shrinks
+   around them instead of clipping them. */
+.conv-row.tl-row .tl-preview.is-invite{flex:0 1 auto}
+.conv-row.tl-row .tl-preview:has(.otp-copy){flex:0 1 auto;overflow:visible}
+.tl-preview-text:has(.otp-copy){display:flex;align-items:center;height:100%}
+/* OTP chip fits the lane it sits in instead of overflowing ~12px. */
+.conv-row.tl-row .otp-copy.is-list{height:var(--tl-line-lh,16px);box-sizing:border-box;margin-top:0;padding:0 2px 0 8px;gap:7px;border-radius:6px}
+.conv-row.tl-row .otp-copy.is-list .otp-copy-code{font-size:13px}
+.conv-row.tl-row .otp-copy.is-list .otp-copy-label{height:calc(var(--tl-line-lh,16px) - 4px);min-width:36px;padding:0 6px;font-size:10px;border-radius:5px}
+/* Rename field fits its lane (was 20px in a 16px lane). */
+.conv-row.tl-row .tl-subject.conv-title:has(.conv-rename-well){display:flex;align-items:center}
+.conv-row.tl-row .tl-line .conv-rename-well{min-height:0;height:min(20px,100%);max-height:20px;align-self:center}
+
+/* Tall lanes: marks and avatar sit on the first text line, not the
+   lane's vertical center or above the baseline. */
+.tl-line.is-tall>.tl-avatar,.tl-line.is-tall .tl-lane-side>.tl-avatar{align-self:flex-start;margin-top:max(-2px,calc((var(--tl-line-lh) - var(--tl-avatar))/2))}
+.tl-line.is-tall>.tl-unread-dot,.tl-line.is-tall .tl-lane-side>.tl-unread-dot{align-self:flex-start;margin-top:calc((var(--tl-line-lh) - 6px)/2)}
+.tl-line.is-tall .tl-time-wrap{margin-top:calc((var(--tl-line-lh) - var(--tl-meta-lh))/2)}
+/* Forced (forward-child) avatar fits the first lane + gap instead of
+   grazing the lane below at comfy density. */
+.tl-avatar.is-forced .avatar{width:min(var(--tl-avatar),calc(var(--tl-first-lh,18px) + 4px))!important;height:min(var(--tl-avatar),calc(var(--tl-first-lh,18px) + 4px))!important;min-width:min(var(--tl-avatar),calc(var(--tl-first-lh,18px) + 4px))!important;min-height:min(var(--tl-avatar),calc(var(--tl-first-lh,18px) + 4px))!important}
+/* Forward elbow lives in the row's indent gutter, so it no longer pushes
+   every lane 18px further right. */
+.tl-body{position:relative}
+.conv-row.tl-row .conv-forward-elbow{position:absolute;left:-18px;top:calc((var(--tl-first-lh,18px) - 14px)/2);margin:0}
+.tl-body.is-one-line .conv-forward-elbow{top:calc((var(--tl-first-lh,18px) - 14px)/2)}
+
+/* Narrow lanes: marks compress in stages before sender/subject die.
+   Counts go icon-only, label dots stack, email drops, then counts and
+   pin/mute yield entirely at the extreme. */
+@container (max-width:300px){
+  .tl-count-slot .conv-count{font-size:0;gap:0}
+  .tl-labels-item .inv-rw{display:none}
+  .tl-sender-email{display:none}
+}
+@container (max-width:260px){
+  .tl-labels-item .conv-labels{gap:0}
+  .tl-labels-item .conv-label+.conv-label{margin-left:-2px}
+  .tl-labels-item .conv-label:nth-child(n+3){display:none}
+}
+@container (max-width:228px){
+  .tl-count-slot{display:none}
+  .tl-labels-item .conv-count{display:none}
+  .tl-mark-slot:not(.is-todo){display:none}
+}
+
+/* Hover pill: geometry-placed, never clipped by the row. */
+.conv-row>.conv-hover-cluster{top:var(--tl-hover-top,calc(var(--tl-pad,8px) + (var(--tl-first-lh,18px) - 28px)/2));height:var(--tl-hover-h,28px);box-sizing:border-box}
+.conv-hover-cluster .conv-quick-btn,.conv-hover-cluster .conv-more[data-row-action="more"]{width:calc(var(--tl-hover-h,28px) - 4px);height:calc(var(--tl-hover-h,28px) - 4px)}
+/* The lane end under the pill fades out cleanly instead of leaving a
+   stray glyph peeking at the pill edge (sender start on the left,
+   time/labels on the right). Nothing moves; the rest stays readable. */
+@media (hover:hover){
+.conv-row[data-hover-side="left"]:has(>.conv-hover-cluster>:only-child):hover .tl-lines>.tl-line:first-child,
+.conv-row[data-hover-side="left"]:has(>.conv-hover-cluster>:only-child).is-quick-hot .tl-lines>.tl-line:first-child,
+.conv-row[data-hover-side="left"]:has(>.conv-hover-cluster>:only-child).is-actions-open .tl-lines>.tl-line:first-child,
+.conv-row[data-hover-side="left"]:has(>.conv-hover-cluster>:only-child):has(>.conv-hover-cluster:focus-within) .tl-lines>.tl-line:first-child,
+.tl-editor-preview .conv-row.is-quick-shown[data-hover-side="left"]:has(>.conv-hover-cluster>:only-child) .tl-lines>.tl-line:first-child{-webkit-mask-image:linear-gradient(90deg,transparent 0 44px,#000 56px);mask-image:linear-gradient(90deg,transparent 0 44px,#000 56px)}
+.conv-row[data-hover-side="right"]:has(>.conv-hover-cluster>:only-child):hover .tl-lines>.tl-line:first-child,
+.conv-row[data-hover-side="right"]:has(>.conv-hover-cluster>:only-child).is-quick-hot .tl-lines>.tl-line:first-child,
+.conv-row[data-hover-side="right"]:has(>.conv-hover-cluster>:only-child).is-actions-open .tl-lines>.tl-line:first-child,
+.conv-row[data-hover-side="right"]:has(>.conv-hover-cluster>:only-child):has(>.conv-hover-cluster:focus-within) .tl-lines>.tl-line:first-child,
+.tl-editor-preview .conv-row.is-quick-shown[data-hover-side="right"]:has(>.conv-hover-cluster>:only-child) .tl-lines>.tl-line:first-child{-webkit-mask-image:linear-gradient(270deg,transparent 0 44px,#000 56px);mask-image:linear-gradient(270deg,transparent 0 44px,#000 56px)}
+.conv-row[data-hover-side="left"]:has(>.conv-hover-cluster>:nth-child(2)):hover .tl-lines>.tl-line:first-child,
+.conv-row[data-hover-side="left"]:has(>.conv-hover-cluster>:nth-child(2)).is-quick-hot .tl-lines>.tl-line:first-child,
+.conv-row[data-hover-side="left"]:has(>.conv-hover-cluster>:nth-child(2)).is-actions-open .tl-lines>.tl-line:first-child,
+.conv-row[data-hover-side="left"]:has(>.conv-hover-cluster>:nth-child(2)):has(>.conv-hover-cluster:focus-within) .tl-lines>.tl-line:first-child,
+.tl-editor-preview .conv-row.is-quick-shown[data-hover-side="left"]:has(>.conv-hover-cluster>:nth-child(2)) .tl-lines>.tl-line:first-child{-webkit-mask-image:linear-gradient(90deg,transparent 0 70px,#000 82px);mask-image:linear-gradient(90deg,transparent 0 70px,#000 82px)}
+.conv-row[data-hover-side="right"]:has(>.conv-hover-cluster>:nth-child(2)):hover .tl-lines>.tl-line:first-child,
+.conv-row[data-hover-side="right"]:has(>.conv-hover-cluster>:nth-child(2)).is-quick-hot .tl-lines>.tl-line:first-child,
+.conv-row[data-hover-side="right"]:has(>.conv-hover-cluster>:nth-child(2)).is-actions-open .tl-lines>.tl-line:first-child,
+.conv-row[data-hover-side="right"]:has(>.conv-hover-cluster>:nth-child(2)):has(>.conv-hover-cluster:focus-within) .tl-lines>.tl-line:first-child,
+.tl-editor-preview .conv-row.is-quick-shown[data-hover-side="right"]:has(>.conv-hover-cluster>:nth-child(2)) .tl-lines>.tl-line:first-child{-webkit-mask-image:linear-gradient(270deg,transparent 0 70px,#000 82px);mask-image:linear-gradient(270deg,transparent 0 70px,#000 82px)}
+.conv-row[data-hover-side="left"]:has(>.conv-hover-cluster>:nth-child(3)):hover .tl-lines>.tl-line:first-child,
+.conv-row[data-hover-side="left"]:has(>.conv-hover-cluster>:nth-child(3)).is-quick-hot .tl-lines>.tl-line:first-child,
+.conv-row[data-hover-side="left"]:has(>.conv-hover-cluster>:nth-child(3)).is-actions-open .tl-lines>.tl-line:first-child,
+.conv-row[data-hover-side="left"]:has(>.conv-hover-cluster>:nth-child(3)):has(>.conv-hover-cluster:focus-within) .tl-lines>.tl-line:first-child,
+.tl-editor-preview .conv-row.is-quick-shown[data-hover-side="left"]:has(>.conv-hover-cluster>:nth-child(3)) .tl-lines>.tl-line:first-child{-webkit-mask-image:linear-gradient(90deg,transparent 0 96px,#000 108px);mask-image:linear-gradient(90deg,transparent 0 96px,#000 108px)}
+.conv-row[data-hover-side="right"]:has(>.conv-hover-cluster>:nth-child(3)):hover .tl-lines>.tl-line:first-child,
+.conv-row[data-hover-side="right"]:has(>.conv-hover-cluster>:nth-child(3)).is-quick-hot .tl-lines>.tl-line:first-child,
+.conv-row[data-hover-side="right"]:has(>.conv-hover-cluster>:nth-child(3)).is-actions-open .tl-lines>.tl-line:first-child,
+.conv-row[data-hover-side="right"]:has(>.conv-hover-cluster>:nth-child(3)):has(>.conv-hover-cluster:focus-within) .tl-lines>.tl-line:first-child,
+.tl-editor-preview .conv-row.is-quick-shown[data-hover-side="right"]:has(>.conv-hover-cluster>:nth-child(3)) .tl-lines>.tl-line:first-child{-webkit-mask-image:linear-gradient(270deg,transparent 0 96px,#000 108px);mask-image:linear-gradient(270deg,transparent 0 96px,#000 108px)}
+  /* RSVP pill: the right pill grazes its top edge; fade it like the time. */
+  .conv-row[data-hover-side="right"]:hover .inv-pill,.conv-row[data-hover-side="right"].is-quick-hot .inv-pill{opacity:0}
+  .conv-row[data-hover-side="right"].is-actions-open .inv-pill,
+  .conv-row[data-hover-side="right"]:has(>.conv-hover-cluster:focus-within) .inv-pill,
+  .tl-editor-preview .conv-row.is-quick-shown[data-hover-side="right"] .inv-pill{opacity:0}
+}
+.inv-pill{transition:opacity 120ms ease-out,padding 180ms ease,gap 180ms ease}
+/* Pill suppressed (keyboard focus, rename, split drag): no fade either. */
+:root[data-list-input="key"] .conv-row:hover:focus-visible:not(.is-actions-open) .tl-lines>.tl-line:first-child{-webkit-mask-image:none;mask-image:none}
+:root[data-list-input="key"] .conv-row:hover:focus-visible:not(.is-actions-open) .inv-pill{opacity:1}
+.conv-row:has(.name-rename) .tl-lines>.tl-line:first-child,.conv-row.is-split-source .tl-lines>.tl-line:first-child{-webkit-mask-image:none;mask-image:none}
+.conv-row:has(.name-rename) .inv-pill,.conv-row.is-split-source .inv-pill{opacity:1}
+
+/* Editor: preview widths include the extremes (240 / 720); drag overlay
+   stays in the viewport and the drop indicator keeps its height in an
+   empty lane. */
+.tl-editor-preview.is-w240{width:240px}
+.tl-editor-preview.is-w720{width:720px}
+.tl-drop-indicator{align-self:stretch;min-height:28px;flex:none}
+.tl-board-lane.is-cancel{border-color:color-mix(in srgb,var(--danger,#c0392b) 55%,transparent)}
+@media (prefers-reduced-motion:reduce){.inv-pill{transition:none}}

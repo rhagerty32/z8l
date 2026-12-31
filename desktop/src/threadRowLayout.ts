@@ -175,6 +175,39 @@ export function itemForm(layout: ThreadRowLayout, id: RowItemId): string | null 
  * default, spacers never sit in Hidden, missing items land in Hidden. Identity rule:
  * sender and subject cannot both hide — the subject comes back to the middle lane.
  */
+/** At most two spacers per lane: one alignment split, one flexible gap. */
+export const MAX_SPACERS_PER_LANE = 2;
+
+/**
+ * Spacers only mean something between/around real items: a spacer-only lane
+ * reserves a blank line, consecutive spacers just add gaps, and a third
+ * spacer in a lane has no alignment job left. Tidy all three away wherever
+ * a layout is stored or moved, so geometry and the editor agree.
+ */
+export function tidySpacers(layout: ThreadRowLayout): ThreadRowLayout {
+  const out = cloneLayout(layout);
+  for (const lane of ROW_VISIBLE_LANES) {
+    const entries = out[lane];
+    if (!entries.some((entry) => entryId(entry) !== "spacer")) {
+      out[lane] = [];
+      continue;
+    }
+    const kept: string[] = [];
+    let spacers = 0;
+    for (const entry of entries) {
+      if (entryId(entry) === "spacer") {
+        if (spacers >= MAX_SPACERS_PER_LANE) continue;
+        if (kept.length > 0 && entryId(kept[kept.length - 1]) === "spacer") continue;
+        spacers += 1;
+      }
+      kept.push(entry);
+    }
+    out[lane] = kept;
+  }
+  out.hidden = out.hidden.filter((entry) => entryId(entry) !== "spacer");
+  return out;
+}
+
 export function normalizeThreadRowLayout(raw: unknown): ThreadRowLayout {
   if (!raw || typeof raw !== "object") return cloneLayout(DEFAULT_ROW_LAYOUT);
   const value = raw as Record<string, unknown>;
@@ -203,7 +236,7 @@ export function normalizeThreadRowLayout(raw: unknown): ThreadRowLayout {
     out.hidden = out.hidden.filter((entry) => entryId(entry) !== "subject");
     out.middle.push(makeEntry("subject", itemForm(out, "subject") ?? undefined));
   }
-  return out;
+  return tidySpacers(out);
 }
 
 /**
@@ -278,6 +311,9 @@ export function moveRowItem(
   if (!entry) return { layout, ok: false, reason: "Nothing to move." };
   const id = entryId(entry);
   if (id === "spacer" && toLane === "hidden") return { layout, ok: false, reason: "Spacers can't be hidden. Remove it instead." };
+  if (id === "spacer" && toLane !== fromLane && !layout[toLane].some((entry) => entryId(entry) !== "spacer")) {
+    return { layout, ok: false, reason: "A spacer needs items on its line — put something there first." };
+  }
   if (toLane === "hidden" && (id === "sender" || id === "subject")) {
     const otherId: RowItemId = id === "sender" ? "subject" : "sender";
     if (!itemVisible(layout, otherId)) {
@@ -288,14 +324,17 @@ export function moveRowItem(
   next[fromLane].splice(fromIndex, 1);
   const at = Math.max(0, Math.min(toIndex, next[toLane].length));
   next[toLane].splice(at, 0, entry);
-  return { layout: next, ok: true };
+  // Moving the last real item out of a lane leaves its spacers jobless.
+  return { layout: tidySpacers(next), ok: true };
 }
 
 export function addSpacer(layout: ThreadRowLayout, lane: RowLane = "top"): ThreadRowLayout {
   if (lane === "hidden") return layout;
+  if (!layout[lane].some((entry) => entryId(entry) !== "spacer")) return layout;
+  if (layout[lane].filter((entry) => entryId(entry) === "spacer").length >= MAX_SPACERS_PER_LANE) return layout;
   const next = cloneLayout(layout);
   next[lane].push("spacer");
-  return next;
+  return tidySpacers(next);
 }
 
 export function removeSpacer(layout: ThreadRowLayout, lane: RowLane, index: number): ThreadRowLayout {
@@ -444,7 +483,13 @@ export function hoverClusterReplacesTime(layout: ThreadRowLayout, side: RowQuick
   if (side !== "right") return false;
   const firstLane = ROW_VISIBLE_LANES.find((lane) => layout[lane].length > 0);
   if (!firstLane) return false;
-  return layout[firstLane].some((entry) => entryId(entry) === "time");
+  const entries = layout[firstLane];
+  const at = entries.findIndex((entry) => entryId(entry) === "time");
+  if (at < 0) return false;
+  // Only a time pushed to the right edge sits under the pill. A time placed
+  // inline after the sender (no spacer/preview before it) is nowhere near
+  // the pill and must not fade.
+  return entries.slice(0, at).some((entry) => entryId(entry) === "spacer" || entryId(entry) === "preview");
 }
 
 // ---------- Geometry: one height for every thread ----------
@@ -466,7 +511,15 @@ export function laneHeight(layout: ThreadRowLayout, lane: RowLane, density: Thre
   return height;
 }
 
-export type LayoutRowGeometry = { height: number; pad: number; firstLine: number; quick: "stack" | "stack-sm" | "row" };
+export type LayoutRowGeometry = {
+  height: number;
+  pad: number;
+  firstLine: number;
+  /** Hover pill placement: centered on the first text line, clamped inside the row. */
+  hoverTop: number;
+  hoverHeight: number;
+  quick: "stack" | "stack-sm" | "row";
+};
 
 export function layoutRowGeometry(layout: ThreadRowLayout, density: ThreadListDensity, wide = false): LayoutRowGeometry {
   const i = DENSITY_INDEX[density];
@@ -477,8 +530,20 @@ export function layoutRowGeometry(layout: ThreadRowLayout, density: ThreadListDe
   if (wide) pad = Math.max(4, pad - 4);
   const height = pad * 2 + heights.reduce((sum, h) => sum + h, 0) + gaps;
   const firstLine = heights[0] ?? TL_TYPE.top[i][1];
+  // The pill centers on the first *text* line, not a tall first lane
+  // (preview:2 / subject:wrap / avatar), and never spills past the row:
+  // short and wide rows shrink it instead of clipping it.
+  const firstLane = ROW_VISIBLE_LANES.find((lane) => layout[lane].length > 0);
+  const firstText =
+    firstLane === "top"
+      ? layout.top.some((entry) => entryId(entry) === "subject" && entryForm(entry) === "wrap")
+        ? TL_TYPE.headline[i][1]
+        : TL_TYPE.top[i][1]
+      : TL_TYPE.line[i][1];
+  const hoverHeight = Math.max(20, Math.min(28, height - 4));
+  const hoverTop = Math.max(2, Math.min(pad + (firstText - hoverHeight) / 2, height - hoverHeight - 2));
   const quick = height >= 50 ? "stack" : height >= 46 ? "stack-sm" : "row";
-  return { height, pad, firstLine, quick };
+  return { height, pad, firstLine, hoverTop, hoverHeight, quick };
 }
 
 export function layoutRowHeight(layout: ThreadRowLayout, density: ThreadListDensity, wide = false): number {

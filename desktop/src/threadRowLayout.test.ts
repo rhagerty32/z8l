@@ -9,6 +9,7 @@ import {
   itemVisible,
   layoutEquals,
   layoutFromThreadList,
+  layoutRowGeometry,
   layoutRowHeight,
   legacyKeysFromLayout,
   matchingLayoutPreset,
@@ -74,12 +75,13 @@ test("presets are valid layouts and match themselves", () => {
 
 test("spacers repeat, never hide, and remove cleanly", () => {
   let layout = addSpacer(DEFAULT_ROW_LAYOUT, "middle");
+  // A second consecutive spacer has no job and tidies away.
   layout = addSpacer(layout, "middle");
-  assert.equal(layout.middle.filter((e) => e === "spacer").length, 2);
+  assert.equal(layout.middle.filter((e) => e === "spacer").length, 1);
   const at = layout.middle.indexOf("spacer");
   assert.equal(moveRowItem(layout, "middle", at, "hidden", 0).ok, false);
   layout = removeSpacer(layout, "middle", at);
-  assert.equal(layout.middle.filter((e) => e === "spacer").length, 1);
+  assert.equal(layout.middle.filter((e) => e === "spacer").length, 0);
   assert.equal(addSpacer(layout, "hidden"), layout);
 });
 
@@ -175,4 +177,61 @@ test("every row the same height: height comes from the layout, not the thread", 
   assert.ok(layoutRowHeight(ROW_LAYOUT_PRESETS.conversation, "default") > layoutRowHeight(ROW_LAYOUT_PRESETS.classic, "default"));
   const twoLine = setItemForm(DEFAULT_ROW_LAYOUT, "preview", "2");
   assert.ok(layoutRowHeight(twoLine, "default") > layoutRowHeight(DEFAULT_ROW_LAYOUT, "default"));
+});
+
+test("spacers tidy: spacer-only lanes, consecutive and excess spacers drop", () => {
+  const layout = normalizeThreadRowLayout({
+    top: ["sender:name", "spacer", "spacer", "spacer", "time"],
+    middle: ["spacer", "spacer"],
+    bottom: ["subject:truncate", "spacer", "preview:1", "spacer", "labels:chips", "spacer"],
+  });
+  assert.deepEqual(layout.top, ["sender:name", "spacer", "time"]);
+  assert.deepEqual(layout.middle, []);
+  assert.deepEqual(layout.bottom, ["subject:truncate", "spacer", "preview:1", "spacer", "labels:chips"]);
+  // Cap: a third spacer in a lane is refused; an empty lane takes none.
+  let capped = addSpacer(DEFAULT_ROW_LAYOUT, "top");
+  capped = addSpacer(capped, "top");
+  assert.equal(capped.top.filter((e) => e === "spacer").length, 2);
+  assert.equal(addSpacer(capped, "bottom"), capped);
+  // Moving the last real item out drops the lane's spacers with it.
+  const moved = moveRowItem(
+    normalizeThreadRowLayout({ top: ["sender:name", "spacer"], middle: ["subject:truncate", "time"] }),
+    "top",
+    0,
+    "middle",
+    1,
+  );
+  assert.ok(moved.ok);
+  assert.deepEqual(moved.layout.top, []);
+  // A spacer cannot move into an empty lane.
+  const refused = moveRowItem(DEFAULT_ROW_LAYOUT, "top", 2, "bottom", 0);
+  assert.equal(refused.ok, false);
+});
+
+test("hover pill geometry: clamped inside short/wide rows, centered on first text line", () => {
+  const compact = layoutRowGeometry(ROW_LAYOUT_PRESETS.compact, "compact");
+  assert.ok(compact.hoverTop >= 2 && compact.hoverTop + compact.hoverHeight <= compact.height - 2, JSON.stringify(compact));
+  const wideClassic = layoutRowGeometry(ROW_LAYOUT_PRESETS.classic, "default", true);
+  assert.ok(wideClassic.hoverTop >= 2, JSON.stringify(wideClassic));
+  assert.ok(wideClassic.hoverTop + wideClassic.hoverHeight <= wideClassic.height - 2);
+  // Tall first lane (preview:2): pill centers on the first line, not the lane.
+  const tall = layoutRowGeometry(
+    normalizeThreadRowLayout({ top: ["preview:2", "spacer", "time"], middle: ["sender:name"] }),
+    "default",
+  );
+  assert.ok(tall.hoverTop + tall.hoverHeight / 2 < tall.pad + 16, JSON.stringify(tall));
+  // Empty lanes do not change height or pill placement.
+  const middleOnly = layoutRowGeometry(normalizeThreadRowLayout({ middle: ["sender:name", "spacer", "time"] }), "default");
+  const topOnly = layoutRowGeometry(normalizeThreadRowLayout({ top: ["sender:name", "spacer", "time"] }), "default");
+  // Middle lane text is 16px vs top 18px, so heights differ by 2 — but
+  // neither row budgets phantom empty-lane gaps.
+  assert.equal(topOnly.height - middleOnly.height, 2);
+  assert.ok(middleOnly.hoverTop >= 2 && middleOnly.hoverTop + middleOnly.hoverHeight <= middleOnly.height - 2);
+});
+
+test("the right pill replaces the time only when a spacer/preview pushes it right", () => {
+  const inline = normalizeThreadRowLayout({ top: ["sender:name", "time"], middle: ["subject:truncate"] });
+  assert.equal(hoverClusterReplacesTime(inline, "right"), false);
+  const pushed = normalizeThreadRowLayout({ top: ["sender:name", "spacer", "time"], middle: ["subject:truncate"] });
+  assert.equal(hoverClusterReplacesTime(pushed, "right"), true);
 });

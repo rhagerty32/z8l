@@ -38,12 +38,13 @@ import {
 } from "lucide-react";
 import type { Conversation, Message, Person } from "../../types";
 import { actions, useAppPick, useAppSelector, userLabelsOn, type AppState } from "../../store";
-import { useAppPrefs } from "../../appPrefs";
+import { isThreadMuted, useAppPrefs } from "../../appPrefs";
 import { ThreadRowBody } from "../ThreadRowBody";
 import { Avatar } from "../Avatar";
 import { accountPerson, personForEmail, relativeListTime, snippet } from "../../format";
 import type { ThreadListSettings } from "../../threadListSettings";
-import { itemVisible, layoutRowGeometry } from "../../threadRowLayout";
+import { hoverClusterReplacesTime, itemVisible, layoutRowGeometry } from "../../threadRowLayout";
+import { conversationHasTodo, resolveTodoLabelId } from "../../todo";
 import { selfEmailSet } from "../../person";
 import { visibleThreadMessages } from "../../reactionRules";
 import { labelSwatch } from "../../labelStorage";
@@ -551,7 +552,9 @@ function SpaceMailRow({
   const subject = conv.invite ? inviteRowTitle(conv) : esignList?.title || conv.localTitle?.trim() || conv.subject.trim();
   const detail = subject || preview || "(no subject)";
   const faces = loopFaces(conv, data.people, mail.account, mail.google?.email);
-  const layout = useAppPrefs().threadRowLayout.layout;
+  const prefs = useAppPrefs();
+  const layout = prefs.threadRowLayout.layout;
+  const hoverSide = prefs.rowQuickActions.side;
   const geo = layoutRowGeometry(layout, tl.density, false);
   const avatarSize = ([20, 22, 28] as const)[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1];
   const face = itemVisible(layout, "avatar") ? (faces[0] ?? null) : null;
@@ -564,7 +567,9 @@ function SpaceMailRow({
       data-conversation-id={conv.id}
       data-tl-density={tl.density}
       data-tl-unread={tl.unread}
-      style={{ "--conv-row-height": `${geo.height}px`, "--tl-pad": `${geo.pad}px`, "--tl-first-lh": `${geo.firstLine}px` } as CSSProperties}
+      data-hover-side={hoverSide}
+      data-hover-replaces-time={hoverClusterReplacesTime(layout, hoverSide) || undefined}
+      style={{ "--conv-row-height": `${geo.height}px`, "--tl-pad": `${geo.pad}px`, "--tl-first-lh": `${geo.firstLine}px`, "--tl-hover-top": `${geo.hoverTop}px`, "--tl-hover-h": `${geo.hoverHeight}px` } as CSSProperties}
       role="button"
       tabIndex={0}
       onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
@@ -579,7 +584,10 @@ function SpaceMailRow({
         wide={false}
         unread={conv.unread}
         pinned={Boolean(conv.pinnedAt)}
+        muted={isThreadMuted(conv.id)}
+        todoOn={conversationHasTodo(conv, resolveTodoLabelId(mail.gmailLabels))}
         sender={loopSender(faces)}
+        senderEmail={conv.lastFrom || undefined}
         senderMarks={marks}
         subject={renaming ? <ThreadRenameField id={conv.id} value={conv.localTitle?.trim() || conv.subject.trim() || detail} wellClassName="conv-rename-well" /> : detail}
         subjectEmpty={!renaming && (!detail || detail === "(no subject)")}

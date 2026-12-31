@@ -24,6 +24,7 @@ import {
   hoverClusterReplacesTime,
   hoverLanesFromSlots,
   itemVisible,
+  MAX_SPACERS_PER_LANE,
   layoutRowGeometry,
   moveHoverAction,
   moveRowItem,
@@ -154,7 +155,7 @@ function PreviewRow({
       data-tl-unread={tl.unread}
       data-hover-side={side}
       data-hover-replaces-time={hoverClusterReplacesTime(layout, side) || undefined}
-      style={{ "--conv-row-height": `${geo.height}px`, "--tl-pad": `${geo.pad}px`, "--tl-first-lh": `${geo.firstLine}px` } as CSSProperties}
+      style={{ "--conv-row-height": `${geo.height}px`, "--tl-pad": `${geo.pad}px`, "--tl-first-lh": `${geo.firstLine}px`, "--tl-hover-top": `${geo.hoverTop}px`, "--tl-hover-h": `${geo.hoverHeight}px` } as CSSProperties}
       aria-hidden="true"
     >
       <span aria-hidden="true" />
@@ -449,6 +450,11 @@ function LaneBoard({
   const targetAt = (x: number, y: number): { lane: string; index: number } | null => {
     const board = boardRef.current;
     if (!board) return null;
+    // Outside the board (with a small grace margin) there is no target:
+    // dropping there cancels the drag instead of snapping to the nearest
+    // lane, so a drag can always be abandoned.
+    const br = board.getBoundingClientRect();
+    if (x < br.left - 24 || x > br.right + 24 || y < br.top - 24 || y > br.bottom + 24) return null;
     const laneEls = [...board.querySelectorAll<HTMLElement>("[data-dnd-lane]")];
     let laneEl = laneEls.find((el) => {
       const r = el.getBoundingClientRect();
@@ -493,14 +499,20 @@ function LaneBoard({
         ...current,
         x: event.clientX,
         y: event.clientY,
-        targetLane: target?.lane ?? current.targetLane,
+        // "" = outside the board: releasing there cancels.
+        targetLane: target?.lane ?? "",
         targetIndex: target?.index ?? current.targetIndex,
       });
     };
-    const up = () => {
+    const finish = (cancelled: boolean) => {
       const current = dragRef.current;
       setDrag(null);
       if (!current) return;
+      if (cancelled || !current.targetLane) {
+        announce(`Drag cancelled. ${current.label} is back where it started.`);
+        focusChip(current.key);
+        return;
+      }
       const outcome = onMove(current.lane, current.index, current.targetLane, current.targetIndex);
       announce(
         outcome.ok
@@ -509,11 +521,20 @@ function LaneBoard({
       );
       focusChip(current.key);
     };
+    const up = () => finish(false);
+    const esc = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      finish(true);
+    };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up, { once: true });
+    window.addEventListener("keydown", esc, true);
     return () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("keydown", esc, true);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drag !== null]);
@@ -677,7 +698,11 @@ function LaneBoard({
         ? createPortal(
             <span
               className={["tl-chip", "tl-chip-overlay", drag.spacer ? "is-spacer" : ""].filter(Boolean).join(" ")}
-              style={{ left: drag.x - drag.dx, top: drag.y - drag.dy, width: drag.w }}
+              style={{
+                left: Math.max(8, Math.min(drag.x - drag.dx, window.innerWidth - drag.w - 8)),
+                top: Math.max(8, Math.min(drag.y - drag.dy, window.innerHeight - 36)),
+                width: drag.w,
+              }}
               aria-hidden="true"
             >
               <Grip />
@@ -730,7 +755,8 @@ export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
   const prefs = useAppPrefs();
   const layout = prefs.threadRowLayout.layout;
   const preset = prefs.threadRowLayout.preset;
-  const [wide, setWide] = useState(false);
+  const [previewWidth, setPreviewWidth] = useState<240 | 360 | 640 | 720>(360);
+  const wide = previewWidth >= 640;
   const [showQuick, setShowQuick] = useState(true);
   const [seed, setSeed] = useState(0);
   const [announcement, setAnnouncement] = useState("");
@@ -781,7 +807,6 @@ export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
   const announce = (message: string) => setAnnouncement(message);
 
   const layoutLanes: BoardLane[] = ROW_LANES.map((lane) => {
-    let spacerCount = 0;
     return {
       id: lane,
       title: LANE_TITLES[lane],
@@ -790,9 +815,8 @@ export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
       items: layout[lane].map((entry, index) => {
         const id = entryId(entry) as RowItemId;
         if (id === "spacer") {
-          spacerCount += 1;
           return {
-            key: `spacer#${spacerCount}`,
+            key: `spacer:${lane}:${index}`,
             label: "space",
             spacer: true,
             onRemove: () => {
@@ -916,12 +940,18 @@ export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
         <div className="tl-editor-body">
           <div className="tl-editor-preview-head">
             <div className="tl-seg" role="radiogroup" aria-label="Preview width">
-              <button type="button" role="radio" aria-checked={!wide} className={!wide ? "is-on" : undefined} onClick={() => setWide(false)}>
-                Narrow
-              </button>
-              <button type="button" role="radio" aria-checked={wide} className={wide ? "is-on" : undefined} onClick={() => setWide(true)}>
-                Wide
-              </button>
+              {([240, 360, 640, 720] as const).map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  role="radio"
+                  aria-checked={previewWidth === w}
+                  className={previewWidth === w ? "is-on" : undefined}
+                  onClick={() => setPreviewWidth(w)}
+                >
+                  {w}
+                </button>
+              ))}
             </div>
             <button
               type="button"
@@ -951,7 +981,7 @@ export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
             <div className="tl-editor-preview-wrap">
               <div
                 ref={previewRef}
-                className={wide ? "tl-editor-preview is-wide tl-static-rows" : "tl-editor-preview tl-static-rows"}
+                className={`tl-editor-preview tl-static-rows${previewWidth === 640 ? " is-wide" : previewWidth === 240 ? " is-w240" : previewWidth === 720 ? " is-w720" : ""}`}
                 role="region"
                 aria-label={useReal ? "Preview of your threads" : "Preview with sample threads"}
                 tabIndex={0}
@@ -992,6 +1022,12 @@ export function ThreadRowEditor({ onClose }: { onClose: () => void }) {
             <button
               type="button"
               className="tl-editor-spacer-btn"
+              disabled={layout.top.filter((entry) => entry === "spacer").length >= MAX_SPACERS_PER_LANE}
+              title={
+                layout.top.filter((entry) => entry === "spacer").length >= MAX_SPACERS_PER_LANE
+                  ? "The top line already has two spacers — drag one to another line instead."
+                  : undefined
+              }
               onClick={() => {
                 setThreadRowLayout(addSpacer(layout, "top"));
                 announce("Spacer added to the top line. Items before it stay left, items after it stay right.");

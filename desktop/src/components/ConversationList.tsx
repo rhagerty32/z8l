@@ -1554,7 +1554,7 @@ const ConversationRow = memo(function ConversationRow({
 
   return (
     <div
-      style={{ top, "--tl-pad": `${geo.pad}px`, "--tl-first-lh": `${geo.firstLine}px` } as CSSProperties}
+      style={{ top, "--tl-pad": `${geo.pad}px`, "--tl-first-lh": `${geo.firstLine}px`, "--tl-hover-top": `${geo.hoverTop}px`, "--tl-hover-h": `${geo.hoverHeight}px` } as CSSProperties}
       data-tl-density={tl.density}
       data-tl-unread={tl.unread}
       data-hover-side={hoverSide}

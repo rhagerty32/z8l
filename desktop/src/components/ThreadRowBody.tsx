@@ -60,11 +60,14 @@ export type ThreadRowBodyProps = {
 /**
  * What goes inside a conversation row, laid out from Settings › Thread list ›
  * Customize. The list, Spaces, the settings preview and the editor preview all use
- * this, so a row looks the same everywhere. Lanes in the layout are always rendered
- * and reserved — every thread is the same height, whatever it carries. Truncation
- * is CSS: a spacer splits the lane into left- and right-aligned sides and its
- * flexible gap collapses before either side truncates; then the preview gives
- * way first (and hides under 24 px), then the subject, then the sender.
+ * this, so a row looks the same everywhere. Non-empty lanes are always rendered
+ * and reserved — every thread is the same height, whatever it carries; empty
+ * lanes render nothing, so they cannot eat stack gaps the geometry never
+ * budgeted. Truncation is CSS: a spacer splits the lane into left- and
+ * right-aligned sides and its flexible gap collapses before either side
+ * truncates; the sender is capped when it shares a lane, a subject sharing
+ * with a preview reserves the preview a readable share, and marks shrink
+ * before text disappears at narrow widths.
  */
 export function ThreadRowBody(props: ThreadRowBodyProps) {
   const { tl, layout, wide } = props;
@@ -131,7 +134,7 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
           <span key={key} className="tl-time-wrap">
             {!labelsVisible && invitePill ? invitePill : null}
             <span className={["tl-time", "conv-time", props.timeClassName ?? ""].filter(Boolean).join(" ")} title={props.timeTitle}>
-              {props.time}
+              <span className="tl-time-text">{props.time}</span>
             </span>
             {props.more}
           </span>
@@ -206,7 +209,12 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
       case "todoRing":
         if (!props.todoNode && !props.todoOn) return null;
         return (
-          <span key={key} className="tl-mark-slot is-todo" title={props.todoOn ? "To do" : undefined} aria-label={props.todoOn ? "To do" : undefined}>
+          <span
+            key={key}
+            className={props.todoNode ? "tl-mark-slot is-todo is-linger" : "tl-mark-slot is-todo"}
+            title={props.todoOn ? "To do" : undefined}
+            aria-label={props.todoOn ? "To do" : undefined}
+          >
             {props.todoNode ?? (props.todoOn ? <Icon name="todoCircleCheck" size={14} /> : null)}
           </span>
         );
@@ -222,7 +230,7 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
     >
       {props.mark}
       <div className="tl-lines">
-        {ROW_VISIBLE_LANES.map((lane) => {
+        {nonEmpty.map((lane) => {
           const entries = layout[lane];
           const height = laneHeight(layout, lane, tl.density);
           const tall = entries.some(
@@ -232,7 +240,7 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
           let lead = 0;
           if (lane === firstLane && props.showAvatar && props.avatar && !itemVisible(layout, "avatar")) {
             items.push(
-              <span key="forced-avatar" className="tl-avatar tl-avatar-inline">
+              <span key="forced-avatar" className="tl-avatar tl-avatar-inline is-forced">
                 {props.avatar}
               </span>,
             );
@@ -253,6 +261,16 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
               </span>,
             );
           }
+          // The RSVP pill rides the labels, or the time when labels hide.
+          // With both hidden it still has to land somewhere — the first
+          // lane's end — or the invite status silently vanishes.
+          if (lane === firstLane && !labelsVisible && !timeVisible && invitePill) {
+            items.push(
+              <span key="invite-pill" className="tl-labels-item tl-invite-fallback">
+                {invitePill}
+              </span>,
+            );
+          }
           // A spacer is an alignment split, not a fixed gap: items before it sit
           // left, items after it sit right, and the flexible space between them
           // collapses to nothing before either side truncates. Later spacers
@@ -270,12 +288,24 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
                 </span>
               </>
             );
+          const hasSender = entries.some((entry) => entryId(entry) === "sender");
+          const hasSubject = entries.some((entry) => entryId(entry) === "subject");
+          const hasPreviewText =
+            entries.some((entry) => entryId(entry) === "preview") && (props.hasPreview || Boolean(inviteWhen));
+          const headline = lane === "top" && entries.some((entry) => entryId(entry) === "subject" && entryForm(entry) === "wrap");
           return (
             <div
               key={lane}
               data-tl-lane={lane}
-              aria-hidden={entries.length === 0 || undefined}
-              className={["tl-line", lane === "top" ? "is-top" : "", tall ? "is-tall" : "", entries.length === 0 ? "is-empty-lane" : ""]
+              className={[
+                "tl-line",
+                lane === "top" ? "is-top" : "",
+                tall ? "is-tall" : "",
+                headline ? "is-headline" : "",
+                hasSender && hasSubject ? "has-sender-subject" : "",
+                hasSubject && hasPreviewText ? "has-subject-preview" : "",
+                hasSender && hasPreviewText ? "has-sender-preview" : "",
+              ]
                 .filter(Boolean)
                 .join(" ")}
               style={{ height }}

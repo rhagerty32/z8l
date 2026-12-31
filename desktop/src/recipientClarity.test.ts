@@ -108,3 +108,23 @@ test("popover wears the thread-face tooltip surface, with no caret tail", () => 
   // No little tail: no pseudo-element caret on the popover.
   assert.doesNotMatch(css, /\.rc-pop::?(before|after)/);
 });
+
+test("recipient rows open contacts, emails copy, and hover previews beside the list", () => {
+  const source = readFileSync(new URL("./components/RecipientName.tsx", import.meta.url), "utf8");
+  const person = readFileSync(new URL("./components/PersonProfilePopover.tsx", import.meta.url), "utf8");
+
+  assert.match(source, /aria-label=\{`Open contact page for \$\{person\.name\}`\}/);
+  assert.match(source, /actions\(\)\.openContactPage\(email\)/);
+  assert.match(source, /data-rc-copy=""/);
+  assert.match(source, /event\.stopPropagation\(\);\s*void copyEmail\(email\)/);
+  assert.match(source, /placement="side"/);
+  assert.match(source, /preview\s*\n\s*returnFocus=/);
+  assert.match(source, /event\.key === "ArrowDown" \|\| event\.key === "ArrowUp"/);
+  assert.match(source, /event\.key === "ArrowRight" && row && email/);
+
+  // The side card is a preview owned by the recipients popover: it flips at
+  // viewport edges and must not steal focus on hover.
+  assert.match(person, /placeSubmenu\(anchor, box\.width, box\.height\)/);
+  assert.match(person, /if \(!placed \|\| preview\) return;/);
+  assert.match(person, /aria-modal=\{preview \? false : true\}/);
+});

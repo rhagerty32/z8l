@@ -31,7 +31,7 @@ import type { Person } from "../types";
 import { personPreview, personPreviewFocusKey } from "../uiPreview";
 import { AttachmentView, type ThreadFile } from "./AttachmentViews";
 import { Avatar } from "./Avatar";
-import { placeAnchoredPopover, restoreContextMenuFocus } from "./ContextMenu";
+import { placeAnchoredPopover, placeSubmenu, restoreContextMenuFocus } from "./ContextMenu";
 
 
 
@@ -289,18 +289,41 @@ export function PersonProfilePopover({
   isSelf,
   anchor,
   align = "auto",
+  placement = "anchored",
+  preview = false,
+  id,
   files = [],
   returnFocus,
   onClose,
+  onPointerEnter,
+  onPointerLeave,
+  onFocusWithin,
+  onBlurWithin,
+  onNavigateAway,
 }: {
   person: Person;
   isSelf: boolean;
   anchor: DOMRect;
   align?: "start" | "end" | "auto";
+  /** `side` places the card beside its anchor, flipping at viewport edges. */
+  placement?: "anchored" | "side";
+  /**
+   * Hover/focus preview owned by another popover. It must not steal focus,
+   * claim modal semantics, or close itself for outside presses; the owner
+   * decides when the preview leaves.
+   */
+  preview?: boolean;
+  id?: string;
   files?: ThreadFile[];
   /** Opener that receives focus and the presence ring after Escape. */
   returnFocus?: HTMLElement | null;
   onClose: () => void;
+  onPointerEnter?: () => void;
+  onPointerLeave?: () => void;
+  onFocusWithin?: () => void;
+  onBlurWithin?: (relatedTarget: EventTarget | null) => void;
+  /** Full profile / new message is about to replace the owning popover. */
+  onNavigateAway?: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
@@ -338,9 +361,13 @@ export function PersonProfilePopover({
     const el = ref.current;
     if (!el) return;
     const box = el.getBoundingClientRect();
-    setPos(placeAnchoredPopover(anchor, box.width, box.height, align));
+    setPos(
+      placement === "side"
+        ? placeSubmenu(anchor, box.width, box.height)
+        : placeAnchoredPopover(anchor, box.width, box.height, align),
+    );
     setPlaced(true);
-  }, [align, anchor.left, anchor.right, anchor.top, anchor.bottom, person.email, files.length, editing, viewingSignature, draft?.phones.length, draft?.websites.length, draft?.addresses.length]);
+  }, [align, placement, anchor.left, anchor.right, anchor.top, anchor.bottom, person.email, files.length, editing, viewingSignature, draft?.phones.length, draft?.websites.length, draft?.addresses.length]);
 
   const close = (restore: boolean) => {
     const target = restore ? (returnFocusRef.current ?? restoreRef.current) : null;
@@ -349,7 +376,7 @@ export function PersonProfilePopover({
   };
 
   useLayoutEffect(() => {
-    if (!placed) return;
+    if (!placed || preview) return;
     const items = actionableControls(ref.current);
     const seeded = previewItem(items, personPreviewFocusKey(previewSeed));
     const first = seeded ?? items[0] ?? null;
@@ -360,7 +387,7 @@ export function PersonProfilePopover({
       if (target && document.activeElement !== target) target.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(id);
-  }, [placed, person.email, previewSeed]); // files.length excluded: sync adding a file must not steal focus
+  }, [placed, preview, person.email, previewSeed]); // files.length excluded: sync adding a file must not steal focus
 
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
@@ -379,6 +406,9 @@ export function PersonProfilePopover({
         setViewingSignature(false);
         return;
       }
+      // A preview's owner handles dismissal; closing here would race it when
+      // the pointer moves between recipient rows or into the side card.
+      if (preview) return;
       event.preventDefault();
       close(true);
     };
@@ -404,7 +434,7 @@ export function PersonProfilePopover({
       document.removeEventListener("mousedown", onDown, true);
       document.removeEventListener("keydown", onKey);
     };
-  }, []);
+  }, [preview]);
 
   const rows: { key: string; icon: ReactNode; text: string; href?: string }[] = [];
   const phones = [...new Set([shown.phone, ...(shown.extraPhones ?? []), ...(shown.signaturePhones ?? [])].filter(Boolean))] as string[];
@@ -506,13 +536,24 @@ export function PersonProfilePopover({
   return createPortal(
     <div
       ref={ref}
-      className={["person-popover", editing ? "is-editing" : ""].filter(Boolean).join(" ")}
+      id={id}
+      className={["person-popover", editing ? "is-editing" : "", preview ? "is-preview" : ""].filter(Boolean).join(" ")}
       role="dialog"
-      aria-modal="true"
+      aria-modal={preview ? false : true}
       aria-label={isSelf ? "You" : shown.name}
+      data-person-preview={preview ? "" : undefined}
       tabIndex={-1}
-      style={{ left: pos.left, top: pos.top, visibility: placed ? "visible" : "hidden" }}
+      style={{
+        left: pos.left,
+        top: pos.top,
+        visibility: placed ? "visible" : "hidden",
+        ...(preview ? { zIndex: 110 } : null),
+      }}
       onKeyDown={onPopoverKeyDown}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
+      onFocus={onFocusWithin}
+      onBlur={(event) => onBlurWithin?.(event.relatedTarget)}
     >
       <div className="person-popover-head">
         <Avatar person={shown} size={40} />
@@ -529,6 +570,7 @@ export function PersonProfilePopover({
                 event.preventDefault();
                 event.stopPropagation();
                 if (!emailAddress) return;
+                onNavigateAway?.();
                 close(false);
                 actions().beginCompose({ to: emailAddress, toEmails: [emailAddress] });
               }}
@@ -650,6 +692,7 @@ export function PersonProfilePopover({
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
+            onNavigateAway?.();
             close(false);
             actions().openContactPage(person.email);
           }}

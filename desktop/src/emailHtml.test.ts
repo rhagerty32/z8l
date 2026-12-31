@@ -962,6 +962,81 @@ test("a Christmas payout letter from a reward mailbox keeps its designed HTML", 
   assert.match(messageBubbleHtml(message), /Redeem \$100\.00 USD/);
 });
 
+function wordFromHeader(from: string, email: string, sent: string, to: string, subject: string): string {
+  return [
+    '<div style="border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0in 0in 0in">',
+    '<p class="MsoNormal"><b><span>From:</span></b><span>',
+    ` ${from} &lt;<a href="mailto:${email}">${email}</a>&gt;<br>`,
+    `<b>Sent:</b> ${sent}<br>`,
+    `<b>To:</b> ${to}<br>`,
+    `<b>Subject:</b> ${subject}</span></p>`,
+    "</div>",
+  ].join("");
+}
+
+test("a Word forward keeps the opening paragraphs and peels the nested card", () => {
+  const nestedCard = [
+    "<p>Best,</p>",
+    '<table class="MsoNormalTable" border="0" cellspacing="0" cellpadding="0">',
+    "<tr><td>",
+    '<table class="MsoNormalTable" border="0"><tr><td>',
+    '<table class="MsoNormalTable" border="0"><tr>',
+    "<td><p><b>Maya&nbsp;Chen</b></p></td>",
+    '<td><p><b><span style="font-size:1.0pt;color:white">\u200b</span></b></p></td>',
+    "</tr></table></td></tr>",
+    "<tr><td><p><i>Estimator</i></p></td></tr>",
+    "</table></td></tr>",
+    "<tr><td><p>100 Harbor Blvd. Suite 400, Tampa, FL 33602</p></td></tr>",
+    "<tr><td>",
+    '<table class="MsoNormalTable" border="0"><tr>',
+    '<td><p><b>t</b> <a href="tel:555-010-4690">555-010-4690</a></p></td>',
+    '<td><p><b>c</b> <a href="tel:555-010-1155">555-010-1155</a></p></td>',
+    "</tr></table></td></tr>",
+    '<tr><td><p><a href="http://www.harborline.test">www.harborline.test</a></p></td></tr>',
+    "</table>",
+  ].join("");
+  const raw = [
+    "<p>Jordan – Following up on the exhibit.</p>",
+    wordFromHeader(
+      "Jordan Lee",
+      "jordan@exampleparking.test",
+      "Wednesday, December 9, 2026 2:17 PM",
+      "Maya Chen",
+      "FW: Exhibit A Review",
+    ),
+    "<p>Please see attached and below.</p>",
+    wordFromHeader(
+      "Maya Chen",
+      "maya@harborline.test",
+      "Wednesday, November 18, 2026 3:09 PM",
+      "Jordan Lee &lt;jordan@exampleparking.test&gt;",
+      "Exhibit A Review",
+    ),
+    '<table class="MsoNormalTable" border="0"><tr><td>',
+    "<p><b>CAUTION:</b> This email originated from outside of the organization. Do not click links or open attachments unless you recognize the sender.</p>",
+    "</td></tr></table>",
+    "<p>Good afternoon Jordan,</p>",
+    "<p>I tried giving you a call earlier but could not reach you. I have reviewed the proposal and wanted to follow up on a few items.</p>",
+    "<p>First, could you provide an update on the prequalification process?</p>",
+    "<p>Additionally, I noticed that line items 26, 27, and 30 were marked as excluded in your Exhibit A. I would like to better understand the reasoning behind these exclusions, as these items may carry additional costs and appear necessary for a complete installation per the drawings.</p>",
+    nestedCard,
+  ].join("");
+  const notes = parseForwardedThread(raw);
+  assert.ok(notes.length >= 1);
+  const maya = notes.find((note) => note.name === "Maya Chen");
+  assert.ok(maya);
+  assert.match(maya?.html ?? "", /Good afternoon Jordan/);
+  assert.match(maya?.html ?? "", /tried giving you a call/);
+  assert.match(maya?.html ?? "", /prequalification process/);
+  assert.match(maya?.html ?? "", /line items 26, 27, and 30/);
+  assert.doesNotMatch(maya?.html ?? "", /Best,/);
+  assert.doesNotMatch(maya?.html ?? "", /Estimator/);
+  assert.doesNotMatch(maya?.html ?? "", /555-010-4690/);
+  assert.doesNotMatch(maya?.html ?? "", /harborline\.test/);
+  assert.doesNotMatch(maya?.html ?? "", /CAUTION:/);
+  assert.doesNotMatch(maya?.html ?? "", /\bSent:/);
+});
+
 test("plain shared text drops the signature and the extra outlook breaks", () => {
   const plain = messageBubblePlain(
     {

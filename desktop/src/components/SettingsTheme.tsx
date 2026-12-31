@@ -582,6 +582,18 @@ function ColorThemeStudio() {
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  // Export success morphs the button itself into a green check for a
+  // couple of seconds — the toast is too far from the click to notice.
+  const [exportedCardId, setExportedCardId] = useState<string | null>(null);
+  const exportedTimer = useRef<number | null>(null);
+  const markExported = (id: string) => {
+    if (exportedTimer.current) window.clearTimeout(exportedTimer.current);
+    setExportedCardId(id);
+    exportedTimer.current = window.setTimeout(() => setExportedCardId(null), 2000);
+  };
+  useEffect(() => () => {
+    if (exportedTimer.current) window.clearTimeout(exportedTimer.current);
+  }, []);
   const cardRefs = useRef(new Map<string, HTMLElement>());
   const cardRects = useRef(new Map<string, DOMRect>());
 
@@ -724,7 +736,7 @@ function ColorThemeStudio() {
       if (api?.saveDownloadFile) {
         const result = await api.saveDownloadFile(filename, contents);
         if (!result.ok) throw new Error(result.error ?? "save failed");
-        flash(`Saved ${result.filename} to Downloads`);
+        markExported(card.custom.id);
         return;
       }
       const blob = new Blob([contents], { type: "application/json" });
@@ -734,7 +746,7 @@ function ColorThemeStudio() {
       anchor.download = filename;
       anchor.click();
       URL.revokeObjectURL(url);
-      flash(`Saved ${filename} to Downloads`);
+      markExported(card.custom.id);
     } catch {
       flash("Could not save the theme file — open Edit and export the JSON instead.");
     }
@@ -846,12 +858,27 @@ function ColorThemeStudio() {
                           </button>
                           <button
                             type="button"
-                            className="theme-card-action"
-                            aria-label={`Share ${card.name}`}
-                            title="Download theme JSON to share"
+                            className={
+                              "theme-card-action export-morph" +
+                              (exportedCardId === card.custom.id ? " is-export-success" : "")
+                            }
+                            aria-label={
+                              exportedCardId === card.custom.id
+                                ? `Exported ${card.name} to Downloads`
+                                : `Share ${card.name}`
+                            }
+                            title={
+                              exportedCardId === card.custom.id
+                                ? "Saved to Downloads"
+                                : "Download theme JSON to share"
+                            }
                             onClick={() => void shareCard(card)}
                           >
-                            <Upload size={14} strokeWidth={1.75} aria-hidden />
+                            {exportedCardId === card.custom.id ? (
+                              <Check key="check" className="export-morph-check" size={14} strokeWidth={2.5} aria-hidden />
+                            ) : (
+                              <Upload key="share" size={14} strokeWidth={1.75} aria-hidden />
+                            )}
                           </button>
                           <button
                             type="button"
@@ -1144,6 +1171,16 @@ function CustomThemeEditorModal({
   const tokens = useMemo(() => findHexTokens(text), [text]);
   const invalidTokens = tokens.filter((token) => !token.valid);
   const [caret, setCaret] = useState(0);
+  const [exported, setExported] = useState(false);
+  const exportedTimer = useRef<number | null>(null);
+  const markExported = () => {
+    if (exportedTimer.current) window.clearTimeout(exportedTimer.current);
+    setExported(true);
+    exportedTimer.current = window.setTimeout(() => setExported(false), 2000);
+  };
+  useEffect(() => () => {
+    if (exportedTimer.current) window.clearTimeout(exportedTimer.current);
+  }, []);
   const [editorFocused, setEditorFocused] = useState(false);
   const [scroll, setScroll] = useState({ top: 0, left: 0 });
   const [metrics, setMetrics] = useState({ charWidth: 7.23, lineHeight: 18 });
@@ -1396,7 +1433,7 @@ function CustomThemeEditorModal({
       if (api?.saveDownloadFile) {
         const result = await api.saveDownloadFile(filename, contents);
         if (!result.ok) throw new Error(result.error ?? "save failed");
-        flash(`Saved ${result.filename} to Downloads`);
+        markExported();
         return;
       }
       const blob = new Blob([contents], { type: "application/json" });
@@ -1406,7 +1443,7 @@ function CustomThemeEditorModal({
       anchor.download = filename;
       anchor.click();
       URL.revokeObjectURL(url);
-      flash(`Saved ${filename} to Downloads`);
+      markExported();
     } catch {
       flash("Could not save the theme file.");
     }
@@ -1593,8 +1630,21 @@ function CustomThemeEditorModal({
                   });
                 }}
               />
-              <button className="ghost-chip" type="button" onClick={() => void exportJson()}>
-                <Download size={13} strokeWidth={1.75} aria-hidden /> Export JSON
+              <button
+                className={"ghost-chip export-morph theme-export-btn" + (exported ? " is-export-success" : "")}
+                type="button"
+                aria-live="polite"
+                onClick={() => void exportJson()}
+              >
+                {exported ? (
+                  <>
+                    <Check key="check" className="export-morph-check" size={13} strokeWidth={2.5} aria-hidden /> Exported
+                  </>
+                ) : (
+                  <>
+                    <Download key="download" size={13} strokeWidth={1.75} aria-hidden /> Export JSON
+                  </>
+                )}
               </button>
             </div>
             <p className="appearance-settings-note">

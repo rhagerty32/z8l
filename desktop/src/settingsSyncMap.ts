@@ -54,6 +54,7 @@ export const SYNCED_MAC_KEYS = [
   "z8l-slash-snippets",
   "z8l.mutedSenders",
   "z8l.mutedThreadIDs",
+  "z8l.pinnedThreads",
   "z8l.teamEmails",
   "z8l.savedSearches",
   "z8l.schedulePresets",
@@ -142,6 +143,7 @@ export const MAC_DEFAULTS: Record<string, unknown> = {
   "snippets.list": [],
   "muted.senders": { items: [], removed: [] },
   "muted.threads": { items: [], removed: [] },
+  "threads.pinned": { items: [], removed: [] },
   "team.members": [],
   "search.saved": [],
   "schedule.presets": { custom: [] },
@@ -214,7 +216,7 @@ export function mergeListValues(local: unknown, remote: unknown): ListValue {
   const kept: { id: string; [key: string]: unknown }[] = [];
   for (const item of items.values()) {
     const tomb = removed.get(item.id);
-    const addedAt = typeof item.mutedAt === "string" ? item.mutedAt : typeof item.addedAt === "string" ? item.addedAt : "";
+    const addedAt = typeof item.mutedAt === "string" ? item.mutedAt : typeof item.pinnedAt === "string" ? item.pinnedAt : typeof item.addedAt === "string" ? item.addedAt : "";
     if (tomb && (!addedAt || tomb >= addedAt)) continue;
     kept.push(item);
   }
@@ -274,7 +276,7 @@ export function lastWriteWins(local: Clocked | null, cloud: { updated_at: string
 export function isUnsetMacValue(settingKey: string, value: unknown, touched: boolean): boolean {
   if (touched) return false;
   const fallback = defaultForKey(settingKey);
-  if (settingKey === "muted.senders" || settingKey === "muted.threads") {
+  if (settingKey === "muted.senders" || settingKey === "muted.threads" || settingKey === "threads.pinned") {
     return listIds(value).length === 0 && normalizeList(value).removed.length === 0;
   }
   if (Array.isArray(fallback)) return Array.isArray(value) ? value.length === 0 : true;
@@ -381,6 +383,9 @@ export function macToCanonical(snapshot: LocalSnapshot, ctx: MapContext): Canoni
     const from = snapshot["z8l.sendAsFrom"]?.trim().toLowerCase();
     if (from && from.includes("@")) rows.push({ scope: scopeAccount, setting_key: "compose.default_from", value: from });
     if (review.settings) rows.push({ scope: scopeAccount, setting_key: "review.settings", value: review.settings });
+    const pinnedByAccount = asObject(parseJson(snapshot["z8l.pinnedThreads"])) ?? {};
+    const pinnedList = pinnedByAccount[email];
+    if (pinnedList) rows.push({ scope: scopeAccount, setting_key: "threads.pinned", value: normalizeList(pinnedList) });
   }
   for (const key of ["behavior.default_reply_mode", "behavior.auto_quote_original", "home.views"] as const) {
     if (ctx.held && key in ctx.held) rows.push({ scope: "global", setting_key: key, value: ctx.held[key] });
@@ -412,6 +417,13 @@ export function canonicalToMac(row: CanonicalRow, snapshot: LocalSnapshot, ctx: 
   if (key === "muted.threads") {
     const ids = mergeListValues(value, { items: [], removed: [] }).items.map((item) => item.id);
     return { writes: [{ key: "z8l.mutedThreadIDs", value: JSON.stringify(ids) }] };
+  }
+  if (key === "threads.pinned") {
+    const scopeEmail = row.scope.startsWith("account:") ? row.scope.slice("account:".length).trim().toLowerCase() : ctx.accountEmail.trim().toLowerCase();
+    if (!scopeEmail) return { writes: [] };
+    const byAccount = asObject(parseJson(snapshot["z8l.pinnedThreads"])) ?? {};
+    const merged = mergeListValues(byAccount[scopeEmail] ?? { items: [], removed: [] }, value);
+    return { writes: [{ key: "z8l.pinnedThreads", value: JSON.stringify({ ...byAccount, [scopeEmail]: merged }) }] };
   }
   if (key === "team.members") {
     const emails = asArray(value)
@@ -672,6 +684,7 @@ export function keysForMacLocalKey(localKey: string): string[] {
     "z8l-slash-snippets": ["snippets.list"],
     "z8l.mutedSenders": ["muted.senders"],
     "z8l.mutedThreadIDs": ["muted.threads"],
+    "z8l.pinnedThreads": ["threads.pinned"],
     "z8l.teamEmails": ["team.members"],
     "z8l.savedSearches": ["search.saved"],
     "z8l.schedulePresets": ["schedule.presets"],

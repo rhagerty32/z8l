@@ -122,7 +122,7 @@ export function mergeListValues(local: unknown, remote: unknown): ListValue {
   const kept: ListItem[] = [];
   for (const item of items.values()) {
     const tomb = removed.get(item.id);
-    const addedAt = typeof item.mutedAt === "string" ? item.mutedAt : typeof item.addedAt === "string" ? item.addedAt : "";
+    const addedAt = typeof item.mutedAt === "string" ? item.mutedAt : typeof item.pinnedAt === "string" ? item.pinnedAt : typeof item.addedAt === "string" ? item.addedAt : "";
     if (tomb && (!addedAt || tomb >= addedAt)) continue;
     kept.push(item);
   }
@@ -149,7 +149,7 @@ export function mergeSchedulePresets(local: unknown, remote: unknown): { custom:
 }
 
 export function isListKey(settingKey: string): boolean {
-  return settingKey === "muted.senders" || settingKey === "muted.threads";
+  return settingKey === "muted.senders" || settingKey === "muted.threads" || settingKey === "threads.pinned";
 }
 
 export function newestCursor(rows: { server_updated_at?: string }[], current: string): string {

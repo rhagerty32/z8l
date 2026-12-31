@@ -19,6 +19,7 @@ import { refreshLinearStatus } from "./linearStore.ts";
 import { refreshSlackStatus } from "./slackStore.ts";
 import { refreshTickTickStatus } from "./ticktickStore.ts";
 import { reloadPinnedReactions } from "./reactionEmoji.ts";
+import { reloadPinnedThreads } from "./pinnedThreads.ts";
 import { reloadReviewWindow } from "./reviewWindow.ts";
 import { reloadSchedulePresets } from "./schedulePresets.ts";
 import {
@@ -81,6 +82,7 @@ function reloadStores(): void {
   reloadTheme();
   reloadColorTheme();
   reloadPinnedReactions();
+  reloadPinnedThreads();
   reloadEditorSettings();
   reloadPluginHeaderOrder();
   reloadTrafficLights();

@@ -12,6 +12,7 @@ export const UI_SETTING_KEYS = [
   "z8l.desktopNotificationsEnabled",
   "z8l.dockUnreadBadge",
   "z8l.mutedThreadIDs",
+  "z8l.pinnedThreads",
   "z8l.mutedSenders",
   "z8l.messagePreviewLength",
   "z8l.threadList",

@@ -1381,6 +1381,7 @@ const PinCell = memo(function PinCell({
       onAuxClick={(event) => onThreadMiddleClick(conversation.id, event)}
       onPointerDown={(event) => {
         if (event.button === 0) warmThreadNow(conversation.id);
+        paintSelectionNow(event);
         beginRowSplitDrag(event, state, conversation, "");
       }}
       onPointerEnter={() => warmThreadOnHover(conversation.id)}
@@ -1584,6 +1585,7 @@ const ConversationRow = memo(function ConversationRow({
       onAuxClick={(event) => onThreadMiddleClick(conversation.id, event)}
       onPointerDown={(event) => {
         if (event.button === 0) warmThreadNow(conversation.id);
+        if (!sub) paintSelectionNow(event);
         if (sub) return;
         beginRowSplitDrag(event, state, conversation, preview);
       }}
@@ -1838,6 +1840,21 @@ function closeOpenForward(id: string): boolean {
   if (getForwardOpenParent() !== id) return false;
   requestForwardClose(id);
   return true;
+}
+
+/**
+ * Paint the selection background on pointerdown, before React renders the
+ * thread pane. The click that follows reconciles classes from state; this
+ * only moves the is-selected wash so selection feels instant.
+ */
+function paintSelectionNow(event: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; currentTarget: HTMLElement }) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
+  const el = event.currentTarget;
+  const list = el.closest(".list-pane") ?? el.ownerDocument;
+  for (const other of list.querySelectorAll(".conv-row.is-selected, .pin-cell.is-selected")) {
+    if (other !== el) other.classList.remove("is-selected");
+  }
+  el.classList.add("is-selected");
 }
 
 function clickConversation(

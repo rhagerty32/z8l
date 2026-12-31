@@ -9504,8 +9504,9 @@ button.list-search-title:focus-visible {
   box-shadow: none;
 }
 
-.pin-cell.is-selected {
-  background: var(--row-selected, color-mix(in srgb, var(--theme-selected, var(--selected)) 100%, transparent));
+.pin-cell.is-selected,
+.pin-cell.is-selected:hover {
+  background: var(--bg-sidebar);
 }
 
 .pin-cell.is-selected:focus-visible {
@@ -11113,6 +11114,12 @@ html[data-os-file-drag-blocked="1"][data-os-file-drag="1"] {
 .conv-row.is-selected {
   background: var(--bg-sidebar);
   box-shadow: none;
+}
+
+/* Selection paint is instant: never transition the row/pin background. */
+.conv-row,
+.pin-cell {
+  transition-property: padding, column-gap, grid-template-columns;
 }
 
 .conv-row.is-selected:hover {

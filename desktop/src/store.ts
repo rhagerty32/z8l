@@ -72,6 +72,7 @@ import {
 import { createReviewActions } from "./reviewActions";
 import { missingGoogleClientMessage } from "./oauthSetupCopy";
 import { popThreadQuery } from "./popThread";
+import { onPinnedThreadsChanged, pinnedListFor, reconcilePins, recordPinChange, seedPinnedList } from "./pinnedThreads";
 import { NotificationOpenQueue } from "./notificationOpen";
 import { mailMatches, uuidSearchConversationIDs, uuidSearchQuery } from "./mailSearch";
 import { filesPreview, invitesPreview, isUiPreviewEnv, mailSearchPreview, smartCardsPreview, spacesPreview } from "./uiPreview";
@@ -3318,6 +3319,25 @@ function checkScheduledSendFailures() {
   }
 }
 
+let pinnedSyncSubscribed = false;
+function reconcilePinnedConversations<T extends { id: string; pinnedAt: string | null }>(conversations: T[], email: string): T[] {
+  if (!email) return conversations;
+  const result = reconcilePins(conversations, pinnedListFor(email));
+  if (result.seed) seedPinnedList(email, result.seed);
+  for (const write of result.mainWrites) void desktopAPI()?.pin(write.id, write.pinned);
+  return result.conversations;
+}
+function subscribePinnedSync() {
+  if (pinnedSyncSubscribed) return;
+  pinnedSyncSubscribed = true;
+  onPinnedThreadsChanged(() => {
+    const email = state.account?.email ?? state.google?.email ?? "";
+    if (!email || state.conversations.length === 0) return;
+    const next = reconcilePinnedConversations(state.conversations, email);
+    if (next.some((c, i) => c !== state.conversations[i])) set({ conversations: next });
+  });
+}
+
 function applySnapshot(boot: Bootstrap, resetSelection = false) {
   if (!resetSelection && typeof boot.seq === "number" && boot.seq < mailSeq) return;
   if (boot.account || !boot.signingIn) noteAccountForLocalState(boot.account?.email ?? null);
@@ -3367,7 +3387,7 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
   const mail = overlayScheduledSends(pendingMail);
   const conversationSwap = new Map(pendingMail.conversationSwaps.map((swap) => [swap.localID, swap.gmailID]));
   const remoteLabels = applyRemoteGmailLabels(boot.gmailLabels);
-  const conversations = applyHeldLabelRemoves(
+  const conversations = reconcilePinnedConversations(applyHeldLabelRemoves(
     overlaySnoozeUnread(
       overlayConversationLabels(
         mail.conversations.map((conversation) => ({
@@ -3377,7 +3397,7 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
       ),
     ),
     pendingThreadLabelRemoves,
-  );
+  ), boot.account?.email ?? boot.google?.email ?? "");
   const popped = popThreadQuery();
   const locked = popped && conversations.some((item) => item.id === popped) ? popped : null;
   // A reload used to select the first listed row (pinned threads sort first) and only
@@ -4177,6 +4197,7 @@ function startSnoozeClock() {
 }
 
 export async function boot() {
+  subscribePinnedSync();
   const api = desktopAPI();
   if (!api || typeof api.bootstrap !== "function") {
     const previewSearch = mailSearchPreview();
@@ -6396,6 +6417,7 @@ export function actions() {
           c.id === id ? { ...c, pinnedAt: nextPinned } : c,
         ),
       });
+      recordPinChange(state.account?.email ?? state.google?.email ?? "", id, nextPinned);
       if (showsMail(state)) void desktopAPI()?.pin(id, Boolean(nextPinned));
       recordMailboxUndo(
         {

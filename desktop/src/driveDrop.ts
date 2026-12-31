@@ -20,14 +20,19 @@ export function driveFileIdFromUrl(url: string): string | null {
   return match?.[1] ?? null;
 }
 
-/** File ids already written into a reply draft as Drive links. */
+/**
+ * File ids of Drive links z8l uploaded into a reply draft. Picked links
+ * (data-z8l-drive-picked) are left out: the recipient-change sync that
+ * reads this removes everyone who is not on To/Cc, which must never run
+ * on a pre-existing file. Picked links share on send instead.
+ */
 export function driveFileIds(html: string): string[] {
   const ids: string[] = [];
-  const pattern = /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/g;
+  const pattern = /<a\b[^>]*\bhref="[^"]*drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)[^"]*"[^>]*>/gi;
   let match = pattern.exec(html);
   while (match) {
     const id = match[1];
-    if (id && !ids.includes(id)) ids.push(id);
+    if (id && !/\bdata-z8l-drive-picked="1"/i.test(match[0]) && !ids.includes(id)) ids.push(id);
     match = pattern.exec(html);
   }
   return ids;

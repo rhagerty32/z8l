@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { formatShortcut, getBinding, shortcutKeyParts } from "../shortcuts";
 import { actions, useAppPick } from "../store";
-import { conversationHasTodo, resolveTodoLabelId, todoRemoteCount } from "../todo";
+import { isSnoozed } from "../snooze";
+import { conversationHasTodo, resolveTodoLabelId, todoOpenCount, todoRemoteCount } from "../todo";
 import { Keycaps } from "./ShortcutHint";
 
 const RING_R = 6.25;
@@ -23,12 +24,20 @@ function storedPeak(): number {
  * reply send completing the to-do in store.ts — so every path animates alike.
  */
 export function TodoToggle({ conversationID }: { conversationID: string }) {
-  const { gmailLabels, conversations, labelCounts } = useAppPick(["gmailLabels", "conversations", "labelCounts"]);
+  const { gmailLabels, conversations, labelCounts, todoLingerId, selectedID } = useAppPick(["gmailLabels", "conversations", "labelCounts", "todoLingerId", "selectedID"]);
   const conversation = conversations.find((item) => item.id === conversationID);
   const labelId = resolveTodoLabelId(gmailLabels);
   const on = conversation ? conversationHasTodo(conversation, labelId) : false;
-  const localOpen = labelId ? conversations.filter((item) => conversationHasTodo(item, labelId)).length : 0;
-  const open = todoRemoteCount(labelCounts, labelId) ?? localOpen;
+  // Same count as the sidebar row: Gmail's total, floored at the to-dos
+  // this window can see, so a just-marked thread shows in both badges
+  // before the next counts refresh catches up.
+  const open = todoOpenCount(conversations, {
+    todoLabelId: labelId,
+    remote: todoRemoteCount(labelCounts, labelId),
+    lingerId: todoLingerId,
+    selectedId: selectedID,
+    isSnoozed,
+  });
 
   const [success, setSuccess] = useState(false);
   const prevOn = useRef(on);

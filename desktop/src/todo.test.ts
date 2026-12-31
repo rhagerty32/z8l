@@ -13,6 +13,7 @@ import {
   labelsForRowChips,
   resolveTodoLabelId,
   sidebarUserLabels,
+  todoOpenCount,
   todoRemoteCount,
 } from "./todo";
 
@@ -81,6 +82,42 @@ test("a sync snapshot does not put a removed label back", () => {
   const alreadyClear = applyHeldLabelRemoves([clear], held);
   assert.equal(alreadyClear[0], clear);
   assert.equal(held.has("t1"), true);
+});
+
+test("open count floors at visible to-dos while Gmail total lags a toggle", () => {
+  const thread = (id: string, mailbox: Conversation["mailbox"], labeled = true): Conversation => ({
+    id,
+    accountID: "me@x.com",
+    mailbox,
+    inboxTab: "primary",
+    subject: "Hi",
+    participantEmails: ["a@x.com"],
+    lastMessageAt: "2020-01-01T00:00:00.000Z",
+    unread: false,
+    localTitle: null,
+    pinnedAt: null,
+    userLabelIDs: labeled ? ["Label_abc"] : [],
+  });
+  const ctx = (remote: number | null, snoozed: string[] = []) => ({
+    todoLabelId: "Label_abc",
+    remote,
+    lingerId: null,
+    selectedId: null,
+    isSnoozed: (id: string) => snoozed.includes(id),
+  });
+  // Just marked: Gmail total still 0, but the thread is visibly a to-do.
+  assert.equal(todoOpenCount([thread("t1", "inbox")], ctx(0)), 1);
+  // The screenshot: total 1 is a trashed to-do the list hides, and the
+  // just-marked inbox thread is not in that total yet.
+  assert.equal(todoOpenCount([thread("t1", "inbox"), thread("t2", "trash")], ctx(1)), 1);
+  // Fresh total covering undownloaded threads wins over the visible floor.
+  assert.equal(todoOpenCount([thread("t1", "inbox"), thread("t2", "trash")], ctx(5)), 4);
+  // Snoozed and spammed to-dos are excluded; no remote falls back to visible.
+  assert.equal(todoOpenCount([thread("t1", "inbox"), thread("t2", "spam")], ctx(2, ["t1"])), 0);
+  assert.equal(todoOpenCount([thread("t1", "inbox"), thread("t2", "archive")], ctx(null)), 2);
+  // Linger row adds on top of the remote-derived count.
+  const linger = { ...ctx(1), lingerId: "t2", selectedId: "t2" };
+  assert.equal(todoOpenCount([thread("t1", "inbox"), thread("t2", "inbox", false)], linger), 2);
 });
 
 test("todo count uses Gmail threadsTotal", () => {

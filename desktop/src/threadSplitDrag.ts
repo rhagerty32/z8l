@@ -27,6 +27,8 @@ export type SplitDragStart = {
   height: number;
   offsetX: number;
   offsetY: number;
+  /** List row / pin cell to clone as the drag ghost; omit for the simplified fallback card. */
+  sourceEl?: HTMLElement | null;
 };
 
 type Session = SplitDragStart & {
@@ -35,6 +37,8 @@ type Session = SplitDragStart & {
   labelID: string | null;
   labelName: string | null;
   ghost: HTMLDivElement | null;
+  /** Ghost cloned at pointer-down, mounted only once the drag threshold is crossed. */
+  preparedGhost: HTMLDivElement | null;
   raf: number;
 };
 
@@ -86,12 +90,18 @@ export function setSplitListTarget(el: HTMLElement | null) {
   listEl = el;
 }
 
-export function listCardRect(conversationID: string): DOMRect | null {
+export function listCardElement(conversationID: string): HTMLElement | null {
   const id = CSS.escape(conversationID);
-  const el =
+  return (
     listEl?.querySelector<HTMLElement>(`.conv-row[data-conversation-id="${id}"]`) ??
-    listEl?.querySelector<HTMLElement>(`[data-conversation-id="${id}"]`);
-  return el?.getBoundingClientRect() ?? null;
+    listEl?.querySelector<HTMLElement>(`.pin-cell[data-conversation-id="${id}"]`) ??
+    listEl?.querySelector<HTMLElement>(`[data-conversation-id="${id}"]`) ??
+    null
+  );
+}
+
+export function listCardRect(conversationID: string): DOMRect | null {
+  return listCardElement(conversationID)?.getBoundingClientRect() ?? null;
 }
 
 export function consumeSplitDragClick() {
@@ -103,7 +113,19 @@ export function consumeSplitDragClick() {
 export function beginSplitDrag(start: SplitDragStart, event: PointerEvent) {
   if (event.button !== 0) return;
   if (session) finish(false, event.clientX, event.clientY);
-  session = { ...start, active: false, zone: null, labelID: null, labelName: null, ghost: null, raf: 0 };
+  // Clone the source row now, at pointer-down: once the drag activates the
+  // real row gains .is-split-source (dimmed) and loses its hover chrome, so
+  // a later clone would capture that state instead of the resting row.
+  session = {
+    ...start,
+    active: false,
+    zone: null,
+    labelID: null,
+    labelName: null,
+    ghost: null,
+    preparedGhost: cloneGhost(start),
+    raf: 0,
+  };
   const startX = event.clientX;
   const startY = event.clientY;
   const pointerId = event.pointerId;
@@ -274,7 +296,67 @@ function hitZone(x: number, y: number, prev: PlaceZone | null, draggedID: string
   });
 }
 
+/**
+ * Build the drag ghost from the source row/pin cell, or null when there is
+ * no source element (mountGhost then falls back to the simplified card).
+ * The clone is the resting row: hover chrome removed, no ids or
+ * conversation id for document-wide lookups to trip over, aria-hidden and
+ * inert. The wrapper carries the list pane's context classes (is-wide,
+ * is-sidebar-closed) so ancestor-scoped row styling still applies once the
+ * ghost is fixed-positioned on <body>, and is sized to the source rect.
+ */
+function cloneGhost(start: SplitDragStart): HTMLDivElement | null {
+  const source = start.sourceEl;
+  if (!source) return null;
+  const rect = source.getBoundingClientRect();
+  const width = rect.width || start.width;
+  const height = rect.height || start.height;
+  if (!width || !height) return null;
+
+  const clone = source.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll(".conv-hover-cluster, .pin-more").forEach((el) => el.remove());
+  clone.classList.remove(
+    "is-split-source",
+    "is-actions-open",
+    "is-attach-drop",
+    "is-file-drop",
+    "is-invalid",
+    "context-menu-return",
+    "command-palette-return",
+  );
+  // Virtualized rows are absolutely placed via inline top; the ghost clone
+  // fills its wrapper instead.
+  clone.style.top = "";
+  for (const el of [clone, ...clone.querySelectorAll("*")]) {
+    el.removeAttribute("id");
+    el.removeAttribute("data-conversation-id");
+  }
+  clone.setAttribute("aria-hidden", "true");
+  clone.inert = true;
+
+  const listPane = source.closest<HTMLElement>(".list-pane");
+  const contextClasses = listPane
+    ? [...listPane.classList].filter((name) => name !== "is-eject-target")
+    : [];
+  const ghost = document.createElement("div");
+  ghost.className = ["thread-split-ghost", ...contextClasses].join(" ");
+  ghost.setAttribute("aria-hidden", "true");
+  ghost.inert = true;
+  ghost.style.width = `${width}px`;
+  ghost.style.height = `${height}px`;
+  if (source.classList.contains("conv-row")) {
+    // Normally set inline on .list-rows; keep the row's own height in scope.
+    ghost.style.setProperty("--conv-row-height", `${height}px`);
+  }
+  ghost.append(clone);
+  return ghost;
+}
+
 function mountGhost(current: Session) {
+  if (current.preparedGhost) {
+    document.body.append(current.preparedGhost);
+    return current.preparedGhost;
+  }
   const ghost = document.createElement("div");
   ghost.className = "thread-split-ghost";
   ghost.style.width = `${Math.round(current.width)}px`;

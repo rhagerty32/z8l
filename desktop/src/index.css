@@ -10461,6 +10461,91 @@ html[data-os-file-drag-blocked="1"][data-os-file-drag="1"] {
   cursor: default;
 }
 
+.drive-picker-modal {
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+}
+
+.drive-picker-file-icon {
+  color: var(--text-2, color-mix(in srgb, var(--text) 55%, transparent)) !important;
+}
+
+.drive-picker-choice {
+  margin: 12px 0 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.drive-picker-picked {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0 0 10px;
+}
+
+.drive-picker-picked strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.92rem;
+}
+
+.drive-picker-picked small {
+  color: var(--text-2, color-mix(in srgb, var(--text) 55%, transparent));
+  font-size: 0.76rem;
+}
+
+.drive-picker-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.drive-picker-action {
+  flex: 1;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 620;
+  cursor: pointer;
+}
+
+.drive-picker-action.is-primary {
+  border-color: transparent;
+  background: #2684fc;
+  color: #fff;
+}
+
+.drive-picker-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.drive-picker-action:focus-visible,
+.drive-picker-grant:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.drive-picker-note {
+  margin: 8px 0 0;
+  color: var(--text-2, color-mix(in srgb, var(--text) 62%, transparent));
+  font-size: 0.82rem;
+}
+
+.drive-picker-share {
+  margin: 12px 0 0;
+}
+
+.drive-picker-grant {
+  width: auto;
+  padding: 0 14px;
+}
+
 .drive-folder-title {
   display: flex;
   align-items: center;
@@ -11973,6 +12058,10 @@ html.is-thread-splitting .thread-subject-handle {
   cursor: grabbing;
 }
 
+/* The ghost is the resting row itself, cloned at pointer-down, at 30%
+   opacity — no card chrome of its own. The wrapper also carries the list
+   pane's context classes, so these rules (later in the cascade than
+   .list-pane) strip the pane's background/radius back off. */
 .thread-split-ghost {
   position: fixed;
   top: 0;
@@ -11980,13 +12069,33 @@ html.is-thread-splitting .thread-subject-handle {
   z-index: 80;
   box-sizing: border-box;
   pointer-events: none;
-  padding: 6px 10px 7px;
-  border-radius: var(--well-radius);
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  opacity: 0.3;
   overflow: hidden;
   will-change: transform;
+}
+
+.thread-split-ghost * {
+  pointer-events: none !important;
+}
+
+/* The cloned row/pin fills the wrapper (sized to the source rect) instead
+   of its virtualized/list placement. */
+.thread-split-ghost > .conv-row,
+.thread-split-ghost > .pin-cell {
+  position: relative;
+  top: auto;
+  left: auto;
+  right: auto;
+  width: 100%;
+  height: 100%;
+  flex: none;
+  box-sizing: border-box;
+  transition: none;
 }
 
 .thread-split-ghost-title {
@@ -12007,14 +12116,10 @@ html.is-thread-splitting .thread-subject-handle {
   white-space: nowrap;
 }
 
+/* No zone hint on the ghost; placeGhost still writes the node, it just
+   never paints. */
 .thread-split-ghost-hint {
-  margin-top: 4px;
-  font-size: var(--type-caption);
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: none;
 }
 
 html.is-thread-splitting,

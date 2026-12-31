@@ -88,6 +88,43 @@ export function todoRemoteCount(counts: LabelCounts | null | undefined, todoLabe
   return row ? row.threadsTotal : null;
 }
 
+export type TodoOpenContext = TodoListContext & {
+  /** Gmail's threadsTotal for the backing label, or null before counts arrive. */
+  remote: number | null;
+  isSnoozed: (id: string) => boolean;
+};
+
+/**
+ * Open to-dos for both the sidebar row and the thread pill, so the two
+ * badges can never disagree. Gmail's total covers threads this window has
+ * not downloaded, minus the trashed/spammed/snoozed ones the list hides
+ * that this window knows about. But that total lags an optimistic toggle
+ * (the label write lands before the next counts refresh), so the threads
+ * visibly in the list are a floor: a just-marked to-do counts even while
+ * Gmail's total still describes the mailbox before the mark.
+ */
+export function todoOpenCount(conversations: readonly Conversation[], ctx: TodoOpenContext): number {
+  let visible = 0;
+  let excluded = 0;
+  let linger = 0;
+  for (const c of conversations) {
+    const snoozed = ctx.isSnoozed(c.id);
+    if (inTodoList(c, ctx) && !snoozed) {
+      visible += 1;
+      if (!conversationHasTodo(c, ctx.todoLabelId)) linger += 1;
+    } else if (
+      conversationHasTodo(c, ctx.todoLabelId) &&
+      (c.mailbox === "trash" || c.mailbox === "spam" || snoozed)
+    ) {
+      excluded += 1;
+    }
+  }
+  if (ctx.remote === null) return visible;
+  // A linger row (label just removed on reply) shows in the list but is no
+  // longer in Gmail's total, so it adds on top of the remote-derived count.
+  return Math.max(visible, Math.max(0, ctx.remote - excluded) + linger);
+}
+
 export function labelsForRowChips(labels: readonly GmailLabel[]): GmailLabel[] {
   return sidebarUserLabels(labels);
 }

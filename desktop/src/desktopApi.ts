@@ -101,6 +101,13 @@ export type DrivePreview = {
   childrenUnavailable: boolean;
 };
 
+/** One row in the composer Drive picker. */
+export type DrivePickerItem = DrivePreviewItem & {
+  driveId?: string;
+  canDownload: boolean;
+  canShare: boolean;
+};
+
 export type StoredShortcutBinding = { key: string; meta?: boolean; ctrl?: boolean; shift?: boolean; alt?: boolean };
 export type StoredShortcutPrefs = {
   version: 1;
@@ -1152,6 +1159,32 @@ export type DesktopAPI = {
   /** Disk path for a Finder drop. Empty when the file has none. */
   pathForDroppedFile?: (file: File) => string;
   drivePickerConfigured?: () => Promise<boolean>;
+  /** Whether the composer Drive picker can run, and whether full Drive access is granted. Never prompts. */
+  drivePickerStatus?: () => Promise<{ configured: boolean; granted: boolean }>;
+  /** Explicit grant from the picker's grant step. The only picker call that may open Google consent. */
+  drivePickerGrant?: () => Promise<{ ok: true; granted: boolean } | { ok: false; error: string }>;
+  driveListItems?: (input: { parentId: string; driveId?: string }) => Promise<
+    { ok: true; items: DrivePickerItem[] } | { ok: false; error: string; reason?: "needs-scope" }
+  >;
+  driveSearchItems?: (input: { query: string; space: "my" | "shared" }) => Promise<
+    { ok: true; items: DrivePickerItem[] } | { ok: false; error: string; reason?: "needs-scope" }
+  >;
+  /** Download a Drive file under 25 MB to attach it. Google-native files come back exported. */
+  driveDownloadFile?: (input: { fileId: string }) => Promise<
+    | { ok: true; filename: string; mimeType: string; byteCount: number; dataURL: string }
+    | { ok: false; error: string; reason?: "needs-scope" }
+  >;
+  /** Share picked links with To/Cc on send/schedule, without removing existing shares. */
+  driveShareLinks?: (input: {
+    links: Array<{ fileId: string; shares: Array<{ email: string; role: "reader" | "commenter" | "writer" }> }>;
+  }) => Promise<
+    | {
+        ok: true;
+        rejected: Array<{ fileId: string; email: string }>;
+        failed: Array<{ fileId: string; error: string }>;
+      }
+    | { ok: false; error: string; reason?: "needs-scope" }
+  >;
   driveEnsureFolder?: (
     name: string,
     parent?: { parentId: string },

@@ -11,6 +11,7 @@ import { preloadSlackSend } from "./SlackHeaderButton";
  */
 const SettingsModalView = lazyView(() => import("./SettingsModal"), "SettingsModal");
 export const ComposerHubSpotMenu = lazyView(() => import("./ComposerHubSpotMenu"), "ComposerHubSpotMenu");
+export const DrivePickerModal = lazyView(() => import("./DrivePickerModal"), "DrivePickerModal");
 export const RawHtmlViewer = lazyView(() => import("./RawHtmlViewer"), "RawHtmlViewer");
 export const HtmlPreviewModal = lazyView(() => import("./RawHtmlViewer"), "HtmlPreviewModal");
 export const SpacesView = lazyView(() => import("./spaces/SpacesView"), "SpacesView");
@@ -43,6 +44,7 @@ export function preloadLazyViews(): void {
   // never compete with the first interactions after launch.
   const queue = [
     ComposerHubSpotMenu.preload,
+    DrivePickerModal.preload,
     RawHtmlViewer.preload,
     HtmlPreviewModal.preload,
     SpacesView.preload,

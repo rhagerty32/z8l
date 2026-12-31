@@ -381,6 +381,12 @@ contextBridge.exposeInMainWorld("z8l", {
     }
   },
   drivePickerConfigured: () => ipcRenderer.invoke("z8l:drive-picker-configured"),
+  drivePickerStatus: () => ipcRenderer.invoke("z8l:drive-picker-status"),
+  drivePickerGrant: () => ipcRenderer.invoke("z8l:drive-picker-grant"),
+  driveListItems: (input) => ipcRenderer.invoke("z8l:drive-list-items", input),
+  driveSearchItems: (input) => ipcRenderer.invoke("z8l:drive-search-items", input),
+  driveDownloadFile: (input) => ipcRenderer.invoke("z8l:drive-download-file", input),
+  driveShareLinks: (input) => ipcRenderer.invoke("z8l:drive-share-links", input),
   driveEnsureFolder: (name, parent) => ipcRenderer.invoke("z8l:drive-ensure-folder", name, parent),
   driveListFolders: (input) => ipcRenderer.invoke("z8l:drive-list-folders", input),
   driveListDrives: () => ipcRenderer.invoke("z8l:drive-list-drives"),

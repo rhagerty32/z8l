@@ -1861,7 +1861,8 @@ function beginRowSplitDrag(
   if (event.metaKey || event.ctrlKey || event.shiftKey) return;
   const target = event.target as HTMLElement | null;
   if (target?.closest("button, input, .name-rename")) return;
-  const rect = event.currentTarget.getBoundingClientRect();
+  const sourceEl = event.currentTarget as HTMLElement;
+  const rect = sourceEl.getBoundingClientRect();
   const self = selfEmailSet(state.account);
   beginSplitDrag(
     {
@@ -1872,6 +1873,7 @@ function beginRowSplitDrag(
       height: rect.height,
       offsetX: event.clientX - rect.left,
       offsetY: event.clientY - rect.top,
+      sourceEl,
     },
     event.nativeEvent,
   );

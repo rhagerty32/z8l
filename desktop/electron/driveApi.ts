@@ -11,6 +11,7 @@ export type DriveResponse = {
   headers: { get(name: string): string | null };
   json(): Promise<unknown>;
   text(): Promise<string>;
+  arrayBuffer?: () => Promise<ArrayBuffer>;
 };
 
 export type DriveFetch = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string | Uint8Array }) => Promise<DriveResponse>;
@@ -349,7 +350,7 @@ export async function shareDriveFile(
   return { shared, rejected };
 }
 
-type ListedShare = { id: string; email: string; role: DriveShareRole };
+type ListedShare = { id: string; email: string; role: DriveShareRole; owner?: boolean };
 
 function shareRole(value: unknown): DriveShareRole {
   if (value === "writer" || value === "commenter") return value;
@@ -366,14 +367,61 @@ async function listUserShares(client: DriveClient, fileId: string): Promise<List
   return (json.permissions ?? []).flatMap((item) => {
     const id = typeof item.id === "string" ? item.id : "";
     const email = typeof item.emailAddress === "string" ? item.emailAddress.trim().toLowerCase() : "";
-    if (!id || item.type !== "user" || item.role === "owner" || !email.includes("@")) return [];
-    return [{ id, email, role: shareRole(item.role) }];
+    if (!id || item.type !== "user" || !email.includes("@")) return [];
+    return [{ id, email, role: shareRole(item.role), owner: item.role === "owner" }];
   });
 }
 
 export async function listDriveShares(client: DriveClient, fileId: string): Promise<Array<{ email: string; role: DriveShareRole }>> {
   const people = await listUserShares(client, fileId);
-  return people.map((person) => ({ email: person.email, role: person.role }));
+  return people
+    .filter((person) => !person.owner)
+    .map((person) => ({ email: person.email, role: person.role }));
+}
+
+const ROLE_RANK: Record<DriveShareRole, number> = { reader: 0, commenter: 1, writer: 2 };
+
+/**
+ * Share a pre-existing file with these people at at least these roles.
+ * Unlike syncDriveReaders (uploaded files, where leaving To/Cc unshares),
+ * this never removes or downgrades anyone: a picked file keeps every
+ * share it already had.
+ */
+export async function ensureDriveShares(
+  client: DriveClient,
+  args: { fileId: string; shares: Array<{ email: string; role: DriveShareRole }> },
+): Promise<{ shared: string[]; rejected: string[] }> {
+  const shared: string[] = [];
+  const rejected: string[] = [];
+  const people = await listUserShares(client, args.fileId);
+  for (const share of args.shares) {
+    const email = share.email.trim().toLowerCase();
+    if (!email.includes("@")) continue;
+    const role = shareRole(share.role);
+    const current = people.find((person) => person.email === email);
+    if (current?.owner || (current && ROLE_RANK[current.role] >= ROLE_RANK[role])) {
+      shared.push(email);
+      continue;
+    }
+    if (current) {
+      const response = await clientFetch(client)(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(args.fileId)}/permissions/${encodeURIComponent(current.id)}?sendNotificationEmail=false&supportsAllDrives=true`,
+        {
+          method: "PATCH",
+          headers: { Authorization: `Bearer ${client.token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ role }),
+        },
+      );
+      if (response.ok) shared.push(email);
+      else if (response.status === 400 || response.status === 403 || response.status === 404) rejected.push(email);
+      else throw new Error(await readError(response));
+      continue;
+    }
+    const created = await shareDriveFile(client, { fileId: args.fileId, shares: [{ email, role }] });
+    shared.push(...created.shared);
+    rejected.push(...created.rejected);
+  }
+  return { shared, rejected };
 }
 
 export async function setDriveShareRole(
@@ -503,5 +551,233 @@ export async function fetchDrivePreview(client: DriveClient, fileId: string): Pr
     children,
     hasMore: typeof json.nextPageToken === "string" && json.nextPageToken.length > 0,
     childrenUnavailable: false,
+  };
+}
+
+
+export type DrivePickerItem = DrivePreviewItem & {
+  driveId?: string;
+  canDownload: boolean;
+  canShare: boolean;
+};
+
+const PICKER_FIELDS =
+  "id,name,mimeType,size,modifiedTime,thumbnailLink,iconLink,webViewLink,driveId,capabilities(canDownload,canShare)";
+
+/** One Drive `files` resource as a picker row. Null when it has no usable id/name. */
+export function mapDrivePickerItem(raw: unknown): DrivePickerItem | null {
+  const base = mapDrivePreviewItem(raw);
+  if (!base || !raw || typeof raw !== "object") return null;
+  const item = raw as Record<string, unknown>;
+  const capabilities =
+    item.capabilities && typeof item.capabilities === "object"
+      ? (item.capabilities as Record<string, unknown>)
+      : {};
+  const driveId = typeof item.driveId === "string" && FOLDER_ID.test(item.driveId) ? item.driveId : undefined;
+  return {
+    ...base,
+    driveId,
+    // Absent capability means Drive did not restrict it in this listing.
+    canDownload: capabilities.canDownload !== false,
+    canShare: capabilities.canShare !== false,
+  };
+}
+
+export function driveItemListQuery(parentId: string): string {
+  const parent = driveFolderParentId(parentId);
+  return `'${parent}' in parents and trashed=false`;
+}
+
+export function driveItemSearchQuery(text: string): string {
+  const safe = text.trim().replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  if (!safe) throw new Error("Type a file name.");
+  if (safe.length > 80) throw new Error("That search is too long.");
+  return `name contains '${safe}' and trashed=false`;
+}
+
+async function listDriveItemsPage(
+  client: DriveClient,
+  query: string,
+  options: { corpora?: string; driveId?: string; pageSize: number; maxPages: number; maxItems: number },
+): Promise<DrivePickerItem[]> {
+  const call = clientFetch(client);
+  const items: DrivePickerItem[] = [];
+  let pageToken = "";
+  for (let page = 0; page < options.maxPages && items.length < options.maxItems; page += 1) {
+    const url = new URL("https://www.googleapis.com/drive/v3/files");
+    url.searchParams.set("q", query);
+    url.searchParams.set("fields", `nextPageToken,files(${PICKER_FIELDS})`);
+    url.searchParams.set("orderBy", "folder,name");
+    url.searchParams.set("pageSize", String(options.pageSize));
+    url.searchParams.set("spaces", "drive");
+    url.searchParams.set("supportsAllDrives", "true");
+    url.searchParams.set("includeItemsFromAllDrives", "true");
+    if (options.corpora) url.searchParams.set("corpora", options.corpora);
+    if (options.driveId) url.searchParams.set("driveId", options.driveId);
+    if (pageToken) url.searchParams.set("pageToken", pageToken);
+    const response = await call(url.toString(), { headers: { Authorization: `Bearer ${client.token}` } });
+    if (!response.ok) throw new Error(await readError(response));
+    const json = (await response.json()) as { nextPageToken?: unknown; files?: unknown };
+    for (const raw of Array.isArray(json.files) ? json.files : []) {
+      const item = mapDrivePickerItem(raw);
+      if (item) items.push(item);
+      if (items.length >= options.maxItems) break;
+    }
+    pageToken = typeof json.nextPageToken === "string" ? json.nextPageToken : "";
+    if (!pageToken) break;
+  }
+  return items;
+}
+
+/** Files and folders in one folder, for the composer Drive picker. */
+export async function listDriveItems(
+  client: DriveClient,
+  parentId: string,
+  driveId?: string,
+): Promise<DrivePickerItem[]> {
+  const shared = driveId ? driveFolderParentId(driveId) : "";
+  return listDriveItemsPage(client, driveItemListQuery(parentId), {
+    corpora: shared ? "drive" : undefined,
+    driveId: shared || undefined,
+    pageSize: 100,
+    maxPages: 5,
+    maxItems: 500,
+  });
+}
+
+/** Files and folders whose name matches, across My Drive or every shared drive. */
+export async function searchDriveItems(
+  client: DriveClient,
+  text: string,
+  space: "my" | "shared",
+): Promise<DrivePickerItem[]> {
+  const hits = await listDriveItemsPage(client, driveItemSearchQuery(text), {
+    corpora: space === "shared" ? "allDrives" : "user",
+    pageSize: 50,
+    maxPages: 3,
+    maxItems: 100,
+  });
+  return hits.filter((item) => (space === "shared" ? Boolean(item.driveId) : !item.driveId));
+}
+
+/** Google-native types that export to an attachable file, and what they become. */
+export const DRIVE_EXPORTS: Record<string, { mimeType: string; extension: string }> = {
+  "application/vnd.google-apps.document": {
+    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    extension: "docx",
+  },
+  "application/vnd.google-apps.spreadsheet": {
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    extension: "xlsx",
+  },
+  "application/vnd.google-apps.presentation": {
+    mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    extension: "pptx",
+  },
+  "application/vnd.google-apps.drawing": { mimeType: "image/png", extension: "png" },
+  "application/vnd.google-apps.script": {
+    mimeType: "application/vnd.google-apps.script+json",
+    extension: "json",
+  },
+};
+
+export function driveExportFor(mimeType: string): { mimeType: string; extension: string } | null {
+  return DRIVE_EXPORTS[mimeType] ?? null;
+}
+
+type DriveFileMeta = {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number | null;
+  canDownload: boolean;
+  shortcutTargetId: string | null;
+};
+
+async function readDriveFileMeta(client: DriveClient, fileId: string): Promise<DriveFileMeta> {
+  const id = driveFolderParentId(fileId);
+  const response = await clientFetch(client)(
+    `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?supportsAllDrives=true&fields=id,name,mimeType,size,capabilities(canDownload),shortcutDetails(targetId)`,
+    { headers: { Authorization: `Bearer ${client.token}` } },
+  );
+  if (!response.ok) throw new DriveApiError(response.status, await readError(response));
+  const json = (await response.json()) as Record<string, unknown>;
+  const capabilities =
+    json.capabilities && typeof json.capabilities === "object"
+      ? (json.capabilities as Record<string, unknown>)
+      : {};
+  const shortcut =
+    json.shortcutDetails && typeof json.shortcutDetails === "object"
+      ? (json.shortcutDetails as Record<string, unknown>)
+      : {};
+  const size = typeof json.size === "string" ? Number(json.size) : typeof json.size === "number" ? json.size : NaN;
+  return {
+    id: typeof json.id === "string" && json.id ? json.id : id,
+    name: typeof json.name === "string" && json.name.trim() ? json.name.trim() : "File",
+    mimeType: typeof json.mimeType === "string" ? json.mimeType : "",
+    size: Number.isFinite(size) && size >= 0 ? size : null,
+    canDownload: capabilities.canDownload !== false,
+    shortcutTargetId:
+      typeof shortcut.targetId === "string" && FOLDER_ID.test(shortcut.targetId) ? shortcut.targetId : null,
+  };
+}
+
+async function readDriveBody(response: DriveResponse, maxBytes: number): Promise<Uint8Array> {
+  const declared = Number(response.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared >= maxBytes) {
+    throw new Error("That file is 25 MB or larger. Attach it as a link instead.");
+  }
+  const body = response.arrayBuffer
+    ? new Uint8Array(await response.arrayBuffer())
+    : new Uint8Array(Buffer.from(await response.text(), "binary"));
+  if (body.byteLength >= maxBytes) {
+    throw new Error("That file is 25 MB or larger. Attach it as a link instead.");
+  }
+  return body;
+}
+
+/**
+ * Download one Drive file to attach it. Only files strictly under
+ * maxBytes come back: a stored size at/over the cap is refused before
+ * downloading, and a Google-native export (no stored size) is checked
+ * by content-length and again by the bytes that actually arrived.
+ */
+export async function downloadDriveFile(
+  client: DriveClient,
+  fileId: string,
+  maxBytes: number,
+): Promise<{ name: string; mimeType: string; byteCount: number; body: Uint8Array }> {
+  let meta = await readDriveFileMeta(client, fileId);
+  if (meta.mimeType === "application/vnd.google-apps.shortcut") {
+    if (!meta.shortcutTargetId) throw new Error("That shortcut doesn't point at a file.");
+    meta = await readDriveFileMeta(client, meta.shortcutTargetId);
+  }
+  if (meta.mimeType === FOLDER_MIME) throw new Error("Folders attach as a link.");
+  if (!meta.canDownload) throw new Error("Download is turned off for this file. Attach it as a link instead.");
+
+  const call = clientFetch(client);
+  const headers = { Authorization: `Bearer ${client.token}` };
+  const exported = driveExportFor(meta.mimeType);
+  if (meta.mimeType.startsWith("application/vnd.google-apps.") && !exported) {
+    throw new Error("This Google file can't be downloaded as an attachment. Attach it as a link instead.");
+  }
+  if (!exported && meta.size != null && meta.size >= maxBytes) {
+    throw new Error("That file is 25 MB or larger. Attach it as a link instead.");
+  }
+  const url = exported
+    ? `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(meta.id)}/export?mimeType=${encodeURIComponent(exported.mimeType)}`
+    : `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(meta.id)}?alt=media&supportsAllDrives=true`;
+  const response = await call(url, { headers });
+  if (!response.ok) throw new DriveApiError(response.status, await readError(response));
+  const body = await readDriveBody(response, maxBytes);
+  const name =
+    exported && !meta.name.toLowerCase().endsWith(`.${exported.extension}`)
+      ? `${meta.name}.${exported.extension}`
+      : meta.name;
+  return {
+    name,
+    mimeType: exported?.mimeType || meta.mimeType || "application/octet-stream",
+    byteCount: body.byteLength,
+    body,
   };
 }

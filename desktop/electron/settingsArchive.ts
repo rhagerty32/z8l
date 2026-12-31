@@ -98,3 +98,9 @@ export function parseSettingsArchive(text: string): SettingsArchive {
 export function serializeSettingsArchive(archive: SettingsArchive): string {
   return `${JSON.stringify(archive, null, 2)}\n`;
 }
+
+/** Downloads filename for a JSON settings export, dated in local time. */
+export function settingsJsonFilename(now = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `z8l-settings-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}.json`;
+}

@@ -114,4 +114,17 @@ test("no primary button paints itself from raw --accent or the old clay", () => 
     assert.match(block, /background: var\(--action\)/, selector);
     assert.match(block, /color: var\(--action-ink\)/, selector);
   }
+  // Feature stylesheets too: the eSignature Open button painted raw --accent
+  // (the theme selection gray) under --action-ink, unreadable until hover.
+  for (const [file, selector] of [
+    ["./esign/esign.css", ".esign-action {"],
+    ["./invites/invites.css", ".inv-avatar {"],
+  ] as const) {
+    const sheet = readFileSync(new URL(file, import.meta.url), "utf8");
+    const at = sheet.indexOf(selector);
+    assert.ok(at >= 0, selector);
+    const block = sheet.slice(at, sheet.indexOf("}", at));
+    assert.match(block, /background: var\(--action\)/, selector);
+    assert.match(block, /color: var\(--action-ink/, selector);
+  }
 });

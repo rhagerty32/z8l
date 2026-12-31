@@ -52,9 +52,17 @@ test("Loading the rest uses secondary text, not the hover tint", () => {
   assert.doesNotMatch(rule(".bubble.is-filling::after"), /var\(--muted\)/);
 });
 
-test("color themes never repaint the thread's secondary text or background", () => {
-  for (const name of ["--text-2", "--bg-thread", "--bg-list"]) {
-    assert.ok(!themeSource.includes(`"${name}"`), `${name} is set by applyColorTheme`);
+test("full-palette themes repaint thread surfaces only with readable secondary text", () => {
+  // T3-style themes carry their own surfaces; the invariant is contrast,
+  // not abstinence: palette secondary text stays 4.5:1 on its thread well.
+  assert.ok(themeSource.includes('"--text-2"'));
+  for (const preset of COLOR_PRESETS) {
+    if (!preset.palettes) continue;
+    for (const scheme of ["light", "dark"] as const) {
+      const palette = preset.palettes[scheme];
+      const ratio = contrastRatio(palette.textMuted, palette.thread);
+      assert.ok(ratio >= 4.5, `${preset.name} ${scheme}: ${ratio.toFixed(2)}:1`);
+    }
   }
 });
 

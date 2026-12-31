@@ -336,8 +336,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: calc(var(--tl-line-lh, 16px) + 2px);
-  margin-block: -1px;
+  height: var(--tl-line-lh, 16px);
+  margin-block: 0;
   padding: 0 7px 0 6px;
   border: 1px solid var(--pill-line, transparent);
   border-radius: 10px;
@@ -604,7 +604,7 @@
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--action);
   color: var(--action-ink, #fff);
   font-size: 8.5px;
   font-weight: 700;

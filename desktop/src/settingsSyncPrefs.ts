@@ -36,7 +36,7 @@ export const GENERIC_PREFS: GenericPref[] = [
   { local: "z8l.threadDoubleClick", setting: "mac.thread_double_click", kind: "string", fallback: "none" },
   { local: "z8l.threadMiddleClick", setting: "mac.thread_middle_click", kind: "string", fallback: "none" },
   { local: "z8l.collapsedLabelIds", setting: "mac.collapsed_label_ids", kind: "json", fallback: [] },
-  { local: "z8l.rowQuickActions", setting: "mac.row_quick_actions", kind: "json", fallback: { top: "archive", bottom: "todo" } },
+  { local: "z8l.rowQuickActions", setting: "mac.row_quick_actions", kind: "json", fallback: { left: "archive", right: "todo", side: "right", more: "end" } },
   {
     local: "z8l.threadRowLayout",
     setting: "mac.thread_row_layout",

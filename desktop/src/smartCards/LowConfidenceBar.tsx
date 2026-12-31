@@ -1,4 +1,4 @@
-import { Sparkles, X } from "lucide-react";
+import { ScanLine, X } from "lucide-react";
 
 export function LowConfidenceBar({
   title,
@@ -13,7 +13,7 @@ export function LowConfidenceBar({
 }) {
   return (
     <div className="sc-fallback" role="status">
-      <Sparkles size={14} strokeWidth={1.75} className="sc-fallback-icon" aria-hidden />
+      <ScanLine size={14} strokeWidth={1.75} className="sc-fallback-icon" aria-hidden />
       <div className="sc-fallback-text">
         <p className="sc-fallback-title">{title}</p>
         <p className="sc-fallback-sub">{subtitle}</p>

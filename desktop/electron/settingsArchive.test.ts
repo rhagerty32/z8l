@@ -5,6 +5,7 @@ import {
   buildSettingsArchive,
   parseSettingsArchive,
   serializeSettingsArchive,
+  settingsJsonFilename,
 } from "./settingsArchive.js";
 
 test("a settings archive keeps preferences and drops plugin keys", () => {
@@ -43,6 +44,11 @@ test("parseSettingsArchive round-trips a written file", () => {
   const parsed = parseSettingsArchive(written);
   assert.equal(parsed.uiSettings["z8l-theme"], "light");
   assert.equal(parsed.appIcon, "system");
+});
+
+test("settingsJsonFilename is dated in local time", () => {
+  assert.equal(settingsJsonFilename(new Date(2026, 11, 30)), "z8l-settings-2026-12-30.json");
+  assert.equal(settingsJsonFilename(new Date(2027, 0, 5)), "z8l-settings-2027-01-05.json");
 });
 
 test("parseSettingsArchive rejects junk and the wrong kind", () => {

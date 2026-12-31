@@ -87,35 +87,141 @@ export async function fetchWindowEvents(token: string, window: { startMs: number
   return (body.items ?? []).map(mapCalendarEvent).filter((row): row is CalendarEventRow => Boolean(row));
 }
 
-export type CalendarMatch = { id: string; responseStatus?: CalendarEventRow["responseStatus"]; status?: string };
+export type CalendarMatch = {
+  id: string;
+  responseStatus?: CalendarEventRow["responseStatus"];
+  status?: string;
+  /** Email on the matched event's `self` attendee entry — may be an alias, not the account email. */
+  selfEmail?: string;
+  recurringEventId?: string;
+  originalStartTime?: string;
+};
 
-/** The user's copy of an event by its iCalendar UID, or null when it is not on their calendar. */
-export async function findEventByICalUID(token: string, uid: string, fetchImpl: typeof fetch = fetch): Promise<CalendarMatch | null> {
-  const url = new URL(BASE);
-  url.searchParams.set("iCalUID", uid);
-  url.searchParams.set("showDeleted", "false");
-  url.searchParams.set("maxResults", "5");
-  url.searchParams.set("fields", "items(id,status,iCalUID,start,end,summary,attendees(email,self,responseStatus))");
-  const response = await fetchImpl(url.toString(), { headers: { Authorization: `Bearer ${token}` } });
-  if (!response.ok) throw await failure(response);
-  const body = (await response.json()) as { items?: { id?: string; status?: string; attendees?: { self?: boolean; responseStatus?: string }[] }[] };
-  const item = (body.items ?? []).find((entry) => entry.id && entry.status !== "cancelled") ?? (body.items ?? [])[0];
-  if (!item?.id) return null;
-  const me = (item.attendees ?? []).find((a) => a.self === true);
+export type CalendarLookupOptions = {
+  /** Normalized RECURRENCE-ID (`20261217T210000Z` or all-day `20261217`): answer this occurrence only. */
+  recurrenceId?: string;
+  /** The occurrence's actual start (it may have moved from its RECURRENCE-ID). */
+  startMs?: number;
+};
+
+type CalendarItem = {
+  id?: string;
+  status?: string;
+  recurringEventId?: string;
+  originalStartTime?: { dateTime?: string; date?: string };
+  start?: { dateTime?: string; date?: string };
+  attendees?: { email?: string; self?: boolean; responseStatus?: string }[];
+};
+
+function eventTimeMs(value: { dateTime?: string; date?: string } | undefined): number | null {
+  if (value?.dateTime) {
+    const ms = Date.parse(value.dateTime);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (value?.date) {
+    const ms = Date.parse(`${value.date}T00:00:00Z`);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
+
+/** Normalized RECURRENCE-ID to epoch ms (UTC), or null when it is not in a form we wrote. */
+export function recurrenceIdMs(recurrenceId: string): number | null {
+  const allDay = /^(\d{4})(\d{2})(\d{2})$/.exec(recurrenceId);
+  if (allDay) return Date.UTC(Number(allDay[1]), Number(allDay[2]) - 1, Number(allDay[3]));
+  const timed = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(recurrenceId);
+  if (timed) return Date.UTC(Number(timed[1]), Number(timed[2]) - 1, Number(timed[3]), Number(timed[4]), Number(timed[5]), Number(timed[6]));
+  return null;
+}
+
+function selfAttendee(item: CalendarItem) {
+  return (item.attendees ?? []).find((a) => a.self === true);
+}
+
+function toMatch(item: CalendarItem): CalendarMatch {
+  const me = selfAttendee(item);
   const answer = me?.responseStatus;
+  const originalMs = eventTimeMs(item.originalStartTime);
   return {
-    id: item.id,
+    id: item.id!,
     ...(answer === "accepted" || answer === "declined" || answer === "tentative" || answer === "needsAction" ? { responseStatus: answer } : {}),
     ...(item.status ? { status: item.status } : {}),
+    ...(me?.email ? { selfEmail: me.email.trim().toLowerCase() } : {}),
+    ...(item.recurringEventId ? { recurringEventId: item.recurringEventId } : {}),
+    ...(originalMs !== null ? { originalStartTime: new Date(originalMs).toISOString() } : {}),
   };
 }
 
-/** PATCH body that changes only the user's own response (Calendar API `attendeesOmitted`). */
+/**
+ * The user's copy of an event by its iCalendar UID, or null when it is not on their calendar.
+ * Hidden invitations are included (Google does not auto-add every invite), and among duplicate
+ * copies the one where the user is actually an attendee (`self`) wins — another copy may carry no
+ * answer for them at all. With a RECURRENCE-ID, only that occurrence matches: never the series.
+ */
+export async function findEventByICalUID(
+  token: string,
+  uid: string,
+  fetchImpl: typeof fetch = fetch,
+  options: CalendarLookupOptions = {},
+): Promise<CalendarMatch | null> {
+  const recurrenceId = options.recurrenceId?.trim() || "";
+  const recurrenceMs = recurrenceId ? recurrenceIdMs(recurrenceId) : null;
+  const url = new URL(BASE);
+  url.searchParams.set("iCalUID", uid);
+  url.searchParams.set("showDeleted", "false");
+  url.searchParams.set("showHiddenInvitations", "true");
+  if (recurrenceId) {
+    url.searchParams.set("singleEvents", "true");
+    const center = options.startMs !== undefined && Number.isFinite(options.startMs) ? options.startMs : recurrenceMs;
+    if (center !== null && center !== undefined) {
+      // The actual start is known from the invite; without it, allow a moved occurrence a month.
+      const pad = options.startMs !== undefined && Number.isFinite(options.startMs) ? 2 * 86_400_000 : 31 * 86_400_000;
+      url.searchParams.set("timeMin", new Date(center - pad).toISOString());
+      url.searchParams.set("timeMax", new Date(center + pad).toISOString());
+    }
+    url.searchParams.set("maxResults", "250");
+  } else {
+    url.searchParams.set("maxResults", "10");
+  }
+  url.searchParams.set(
+    "fields",
+    "items(id,status,iCalUID,recurringEventId,originalStartTime,start,end,summary,attendees(email,self,responseStatus))",
+  );
+  const response = await fetchImpl(url.toString(), { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) throw await failure(response);
+  const body = (await response.json()) as { items?: CalendarItem[] };
+  let items = (body.items ?? []).filter((entry) => entry.id);
+  if (recurrenceId) {
+    items = items.filter((entry) => {
+      const originalMs = eventTimeMs(entry.originalStartTime);
+      if (recurrenceMs !== null && originalMs !== null) return originalMs === recurrenceMs;
+      const startMs = eventTimeMs(entry.start);
+      return startMs !== null && (startMs === recurrenceMs || startMs === options.startMs);
+    });
+    if (!items.length) return null;
+  }
+  const live = items.filter((entry) => entry.status !== "cancelled");
+  const pool = live.length ? live : items;
+  const item = pool.find((entry) => selfAttendee(entry)) ?? pool[0];
+  return item?.id ? toMatch(item) : null;
+}
+
+/** PATCH body that changes only the user's own answer (Calendar API `attendeesOmitted`). */
 export function rsvpPatchBody(selfEmail: string, response: InviteRsvp): { attendeesOmitted: true; attendees: { email: string; responseStatus: InviteRsvp }[] } {
   return { attendeesOmitted: true, attendees: [{ email: selfEmail.trim().toLowerCase(), responseStatus: response }] };
 }
 
-/** Answer an invite on Google Calendar. Google tells the organizer, Outlook organizers included. */
+function answerApplied(body: unknown, selfEmail: string, response: InviteRsvp): boolean {
+  const attendees = (body as { attendees?: { email?: string; self?: boolean; responseStatus?: string }[] } | null)?.attendees ?? [];
+  const email = selfEmail.trim().toLowerCase();
+  return attendees.some((a) => (a.self === true || a.email?.trim().toLowerCase() === email) && a.responseStatus === response);
+}
+
+/**
+ * Answer an invite on Google Calendar. Google tells the organizer, Outlook organizers included.
+ * The result is verified: a PATCH naming an email that is not an attendee can return 200 without
+ * changing anything, and that must surface as an error instead of a saved-looking "Going".
+ */
 export async function rsvpOnCalendar(
   token: string,
   eventId: string,
@@ -125,11 +231,19 @@ export async function rsvpOnCalendar(
 ): Promise<void> {
   const url = new URL(`${BASE}/${encodeURIComponent(eventId)}`);
   url.searchParams.set("sendUpdates", "all");
-  url.searchParams.set("fields", "id");
+  url.searchParams.set("fields", "id,attendees(email,self,responseStatus)");
   const res = await fetchImpl(url.toString(), {
     method: "PATCH",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify(rsvpPatchBody(selfEmail, response)),
   });
   if (!res.ok) throw await failure(res);
+  const patched = await res.json().catch(() => null);
+  if (answerApplied(patched, selfEmail, response)) return;
+  // The PATCH response may omit attendees; one read-back decides whether the answer landed.
+  const readUrl = new URL(`${BASE}/${encodeURIComponent(eventId)}`);
+  readUrl.searchParams.set("fields", "id,attendees(email,self,responseStatus)");
+  const read = await fetchImpl(readUrl.toString(), { headers: { Authorization: `Bearer ${token}` } });
+  if (read.ok && answerApplied(await read.json().catch(() => null), selfEmail, response)) return;
+  throw new Error("Google Calendar didn't save your reply. Try again.");
 }

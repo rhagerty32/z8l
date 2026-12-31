@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bytesFromDataURL, createDriveFolder, DriveApiError, driveFolderListQuery, fetchDrivePreview, mapDrivePreviewItem, driveFolderSearchQuery, listDriveFolders, listDriveShares, listSharedDrives, searchDriveFolders, setDriveShareRole, shareDriveFile, syncDriveReaders, uploadDriveFile, type DriveFetch, type DriveResponse } from "./driveApi.js";
+import { bytesFromDataURL, createDriveFolder, downloadDriveFile, DriveApiError, driveExportFor, driveFolderListQuery, driveItemListQuery, driveItemSearchQuery, ensureDriveShares, fetchDrivePreview, listDriveItems, mapDrivePickerItem, mapDrivePreviewItem, driveFolderSearchQuery, listDriveFolders, listDriveShares, listSharedDrives, searchDriveFolders, searchDriveItems, setDriveShareRole, shareDriveFile, syncDriveReaders, uploadDriveFile, type DriveFetch, type DriveResponse } from "./driveApi.js";
 
 function response(status: number, body: unknown, headers: Record<string, string> = {}): DriveResponse {
   const raw = typeof body === "string" ? body : JSON.stringify(body);
@@ -10,6 +10,7 @@ function response(status: number, body: unknown, headers: Record<string, string>
     headers: { get: (name) => headers[name.toLowerCase()] ?? headers[name] ?? null },
     json: async () => (typeof body === "string" ? JSON.parse(body) : body),
     text: async () => raw,
+    arrayBuffer: async () => new TextEncoder().encode(raw).buffer as ArrayBuffer,
   };
 }
 
@@ -289,4 +290,146 @@ test("file preview does not list children; 403/404 carry their status", async ()
       return true;
     });
   }
+});
+
+
+test("picker list returns files and folders with size and capabilities", async () => {
+  const urls: string[] = [];
+  const fetch: DriveFetch = async (url) => {
+    urls.push(url);
+    return response(200, {
+      files: [
+        { id: "folder-a", name: "Briefs", mimeType: "application/vnd.google-apps.folder" },
+        {
+          id: "file-a",
+          name: "Deck.pptx",
+          mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+          size: "2048",
+          driveId: "drive-1",
+          capabilities: { canDownload: false, canShare: true },
+        },
+      ],
+    });
+  };
+  const items = await listDriveItems({ token: "tok", fetch }, "drive-1", "drive-1");
+  assert.equal(items.length, 2);
+  assert.equal(items[0]?.isFolder, true);
+  assert.equal(items[1]?.size, 2048);
+  assert.equal(items[1]?.canDownload, false);
+  assert.equal(items[1]?.canShare, true);
+  const url = new URL(urls[0]!);
+  assert.equal(url.searchParams.get("q"), "'drive-1' in parents and trashed=false");
+  assert.equal(url.searchParams.get("corpora"), "drive");
+  assert.match(url.searchParams.get("fields") ?? "", /capabilities\(canDownload,canShare\)/);
+  assert.equal(driveItemListQuery("root"), "'root' in parents and trashed=false");
+  assert.throws(() => driveItemListQuery("bad id"), /not valid/);
+});
+
+test("picker search splits My Drive from shared drives", async () => {
+  const fetch: DriveFetch = async () =>
+    response(200, {
+      files: [
+        { id: "file-a", name: "Legal brief", mimeType: "application/pdf", driveId: "drive-1" },
+        { id: "file-b", name: "Legal notes", mimeType: "application/pdf" },
+      ],
+    });
+  assert.deepEqual(
+    (await searchDriveItems({ token: "tok", fetch }, "Legal", "my")).map((item) => item.id),
+    ["file-b"],
+  );
+  assert.deepEqual(
+    (await searchDriveItems({ token: "tok", fetch }, "Legal", "shared")).map((item) => item.id),
+    ["file-a"],
+  );
+  assert.equal(driveItemSearchQuery("Legal's"), "name contains 'Legal\\'s' and trashed=false");
+  assert.equal(mapDrivePickerItem({ id: "bad id", name: "x" }), null);
+});
+
+test("download refuses a stored size at the cap before fetching bytes", async () => {
+  const urls: string[] = [];
+  const fetch: DriveFetch = async (url) => {
+    urls.push(url);
+    return response(200, { id: "file-1", name: "big.zip", mimeType: "application/zip", size: "100" });
+  };
+  await assert.rejects(downloadDriveFile({ token: "tok", fetch }, "file-1", 100), /25 MB or larger/);
+  assert.equal(urls.length, 1);
+});
+
+test("download fetches bytes under the cap and checks what arrived", async () => {
+  const fetch: DriveFetch = async (url) => {
+    if (url.includes("alt=media")) return response(200, "hello");
+    return response(200, { id: "file-1", name: "note.txt", mimeType: "text/plain", size: "5" });
+  };
+  const file = await downloadDriveFile({ token: "tok", fetch }, "file-1", 100);
+  assert.equal(file.name, "note.txt");
+  assert.equal(file.byteCount, 5);
+  assert.equal(new TextDecoder().decode(file.body), "hello");
+
+  const lying: DriveFetch = async (url) => {
+    if (url.includes("alt=media")) return response(200, "x".repeat(100));
+    return response(200, { id: "file-1", name: "note.txt", mimeType: "text/plain", size: "5" });
+  };
+  await assert.rejects(downloadDriveFile({ token: "tok", fetch: lying }, "file-1", 100), /25 MB or larger/);
+});
+
+test("a Google Doc exports to docx and the export is size-checked", async () => {
+  assert.equal(driveExportFor("application/vnd.google-apps.document")?.extension, "docx");
+  assert.equal(driveExportFor("application/vnd.google-apps.form"), null);
+  const urls: string[] = [];
+  const fetch: DriveFetch = async (url) => {
+    urls.push(url);
+    if (url.includes("/export?")) return response(200, "docx-bytes");
+    return response(200, {
+      id: "doc-1",
+      name: "Notes",
+      mimeType: "application/vnd.google-apps.document",
+    });
+  };
+  const file = await downloadDriveFile({ token: "tok", fetch }, "doc-1", 100);
+  assert.equal(file.name, "Notes.docx");
+  assert.match(file.mimeType, /wordprocessingml/);
+  assert.match(urls[1] ?? "", /\/export\?mimeType=/);
+
+  const huge: DriveFetch = async (url) => {
+    if (url.includes("/export?")) return response(200, "x".repeat(100));
+    return response(200, { id: "doc-1", name: "Notes", mimeType: "application/vnd.google-apps.document" });
+  };
+  await assert.rejects(downloadDriveFile({ token: "tok", fetch: huge }, "doc-1", 100), /25 MB or larger/);
+});
+
+test("ensure shares adds and raises roles without removing or downgrading anyone", async () => {
+  const calls: string[] = [];
+  const fetch: DriveFetch = async (url, init) => {
+    const method = init?.method ?? "GET";
+    calls.push(`${method} ${url} ${String(init?.body ?? "")}`);
+    if (method === "GET") {
+      return response(200, {
+        permissions: [
+          { id: "owner", type: "user", role: "owner", emailAddress: "me@example.com" },
+          { id: "perm-ada", type: "user", role: "reader", emailAddress: "ada@example.com" },
+          { id: "perm-bea", type: "user", role: "writer", emailAddress: "bea@example.com" },
+          { id: "perm-old", type: "user", role: "reader", emailAddress: "old@example.com" },
+        ],
+      });
+    }
+    return response(200, { id: "perm" });
+  };
+  const result = await ensureDriveShares(
+    { token: "tok", fetch },
+    {
+      fileId: "file-1",
+      shares: [
+        { email: "ada@example.com", role: "commenter" },
+        { email: "bea@example.com", role: "reader" },
+        { email: "me@example.com", role: "reader" },
+        { email: "new@example.com", role: "reader" },
+      ],
+    },
+  );
+  assert.deepEqual(result.shared, ["ada@example.com", "bea@example.com", "me@example.com", "new@example.com"]);
+  assert.deepEqual(result.rejected, []);
+  assert.ok(calls.some((call) => call.startsWith("PATCH") && call.includes("/permissions/perm-ada")));
+  assert.equal(calls.some((call) => call.startsWith("DELETE")), false);
+  assert.equal(calls.some((call) => call.includes("perm-bea")), false);
+  assert.equal(calls.filter((call) => call.startsWith("POST")).length, 1);
 });

@@ -163,7 +163,7 @@ export const MAC_DEFAULTS: Record<string, unknown> = {
   "home.labels_on_home": false,
   "home.views": [],
   "appearance.theme_mode": "dark",
-  "appearance.color_theme": { presetId: "z8l", windowGradient: false, custom: {} },
+  "appearance.color_theme": { presetId: "z8l", windowGradient: false, windowGradientIntensity: 62, windowGradientAngle: 165, custom: {} },
   "review.groups": [],
   "ai.apple_intelligence": { enabled: true, draftedReplies: true, replySuggestions: true, summaries: true, dictation: true, dictationEngine: "enhanced" },
   "reactions.pinned": [],

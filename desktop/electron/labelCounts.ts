@@ -86,6 +86,16 @@ export function shiftLabelCounts(counts: LabelCounts, before: CountedThread, aft
   }
   if (before.mailbox === "drafts" && next.DRAFT) bump(next, "DRAFT", "threadsTotal", -1);
   if (after.mailbox === "drafts" && next.DRAFT) bump(next, "DRAFT", "threadsTotal", 1);
+  // A user label's total moves with membership, whatever the mailbox: the
+  // To do badge reads threadsTotal, so marking a thread must move it now,
+  // not at the next counts refresh. Trashing keeps the label (and total);
+  // only adding/removing the label itself shifts it.
+  for (const id of before.userLabelIDs) {
+    if (!after.userLabelIDs.includes(id) && next[id]) bump(next, id, "threadsTotal", -1);
+  }
+  for (const id of after.userLabelIDs) {
+    if (!before.userLabelIDs.includes(id) && next[id]) bump(next, id, "threadsTotal", 1);
+  }
   return next;
 }
 

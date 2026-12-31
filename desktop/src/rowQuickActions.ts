@@ -1,12 +1,25 @@
 import type { Mailbox } from "./types.ts";
 import type { ShortcutId } from "./shortcuts.ts";
 
-/** Hover quick actions: the two icon buttons that appear in a list row's left gutter. One pref, two slots. */
+/**
+ * Hover actions: up to two custom icon buttons plus the conversation •••,
+ * shown left to right in one pill over a list row's top corner. One pref:
+ * the left and right custom slots, which side of the row the pill sits on,
+ * and whether ••• is first or last in the pill.
+ */
 export type RowQuickAction = "none" | "archive" | "read" | "remind" | "pin" | "mute" | "spam" | "trash" | "pop" | "todo";
+export type RowQuickSide = "left" | "right";
+export type RowQuickMorePosition = "start" | "end";
+export type RowQuickSlot = "left" | "right";
 
-export type RowQuickSlots = { top: RowQuickAction; bottom: RowQuickAction };
+export type RowQuickSlots = {
+  left: RowQuickAction;
+  right: RowQuickAction;
+  side: RowQuickSide;
+  more: RowQuickMorePosition;
+};
 
-export const DEFAULT_ROW_QUICK: RowQuickSlots = { top: "archive", bottom: "todo" };
+export const DEFAULT_ROW_QUICK: RowQuickSlots = { left: "archive", right: "todo", side: "right", more: "end" };
 
 /** Order matches the conversation menu, so the picker reads like the right-click menu. */
 export const ROW_QUICK_ACTIONS: { id: RowQuickAction; title: string; detail: string }[] = [
@@ -24,20 +37,30 @@ export const ROW_QUICK_ACTIONS: { id: RowQuickAction; title: string; detail: str
 
 const IDS = new Set(ROW_QUICK_ACTIONS.map((item) => item.id));
 
-/** Unknown ids fall back to the default slot. Two equal non-empty slots keep the top one and reset the bottom. */
+/**
+ * Unknown ids fall back per slot; a duplicate right slot becomes none.
+ * Legacy prefs stored the stacked gutter as { top, bottom } — top becomes
+ * the cluster's left action and bottom its right action, so the order a
+ * user already chose survives the move to a left-to-right pill.
+ */
 export function sanitizeRowQuick(raw: unknown): RowQuickSlots {
-  const value = raw && typeof raw === "object" ? (raw as Partial<Record<keyof RowQuickSlots, unknown>>) : {};
+  const value = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const pick = (v: unknown, fallback: RowQuickAction): RowQuickAction =>
     typeof v === "string" && IDS.has(v as RowQuickAction) ? (v as RowQuickAction) : fallback;
-  const top = pick(value.top, DEFAULT_ROW_QUICK.top);
-  let bottom = pick(value.bottom, DEFAULT_ROW_QUICK.bottom);
-  if (bottom !== "none" && bottom === top) bottom = "none";
-  return { top, bottom };
+  const left = pick(value.left ?? value.top, DEFAULT_ROW_QUICK.left);
+  let right = pick(value.right ?? value.bottom, DEFAULT_ROW_QUICK.right);
+  if (right !== "none" && right === left) right = "none";
+  return {
+    left,
+    right,
+    side: value.side === "left" || value.side === "right" ? value.side : DEFAULT_ROW_QUICK.side,
+    more: value.more === "start" || value.more === "end" ? value.more : DEFAULT_ROW_QUICK.more,
+  };
 }
 
 /** Picking the other slot's action swaps the two slots instead of showing the same button twice. */
-export function assignRowQuick(current: RowQuickSlots, slot: keyof RowQuickSlots, action: RowQuickAction): RowQuickSlots {
-  const other: keyof RowQuickSlots = slot === "top" ? "bottom" : "top";
+export function assignRowQuick(current: RowQuickSlots, slot: RowQuickSlot, action: RowQuickAction): RowQuickSlots {
+  const other: RowQuickSlot = slot === "left" ? "right" : "left";
   if (action !== "none" && current[other] === action) return { ...current, [slot]: action, [other]: current[slot] };
   return { ...current, [slot]: action };
 }

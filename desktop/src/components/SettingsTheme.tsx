@@ -1,17 +1,15 @@
-import { Check, Monitor, Moon, Pencil, Share, Sparkles, Sun, Upload } from "lucide-react";
+import { Check, Copy, Download, Library, Monitor, Moon, Paintbrush, Pencil, Plus, Sun, Trash2, Upload, X } from "lucide-react";
 import {
   useCallback,
   useEffect,
-  useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { patchAppPrefs, useAppPrefs } from "../appPrefs";
@@ -27,27 +25,36 @@ import { actions } from "../store";
 import { currentVerticalOn } from "../verticalSession";
 import { settingsFindId } from "../settingsKeyboard";
 import { InfoTip } from "./InfoTip";
+import { ThemeHexPicker, type HexPickerAnchor } from "./ThemeHexPicker";
+import { findHexTokens, hexTokenAt, normalizeHex, type HexToken } from "../themeHex";
 import {
   COLOR_PRESETS,
-  COLOR_TOKENS,
-  applyImportedColors,
-  formatThemeExport,
   getColorTheme,
-  hexToHsl,
-  hslToHex,
-  parseHex,
-  parseThemeExport,
+  applyThemeCard,
+  contrastFg,
+  deleteCustomTheme,
+  effectiveThemeCardId,
+  paletteFromCore,
   resolveColors,
+  resolvePalette,
+  saveCustomTheme,
+  setPreviewScheme,
+  setThemePreview,
   schemeFromMode,
-  setColorPreset,
-  setColorToken,
   setWindowGradient,
+  setWindowGradientSettings,
   subscribeColorTheme,
-  surpriseColors,
   type ColorScheme,
-  type ColorToken,
-  type ThemeColors,
+  type SavedCustomTheme,
+  type ThemePalette,
 } from "../colorTheme";
+import {
+  formatCustomThemeJson,
+  llmThemePrompt,
+  parseCustomThemeJson,
+  themeDownloadFilename,
+} from "../themeJson";
+import { pushActionToast } from "../actionToast";
 import {
   getShowTrafficLights,
   setShowTrafficLights,
@@ -113,12 +120,6 @@ export function SettingsTheme() {
     getShowTrafficLights,
   );
   const paneRef = useRef<HTMLDivElement>(null);
-  const [importing, setImporting] = useState(false);
-  const [tokenEdits, setTokenEdits] = useState(0);
-  const onTokenEditing = useCallback((on: boolean) => {
-    setTokenEdits((count) => Math.max(0, count + (on ? 1 : -1)));
-  }, []);
-  const editing = importing || tokenEdits > 0;
 
   const onPaneKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -146,7 +147,7 @@ export function SettingsTheme() {
   return (
     <div
       ref={paneRef}
-      className={editing ? "settings-theme is-editing" : "settings-theme"}
+      className="settings-theme"
       onKeyDown={onPaneKeyDown}
     >
       <header className="settings-header">
@@ -182,8 +183,8 @@ export function SettingsTheme() {
           </div>
         </AppearanceWell>
 
-        <AppearanceWell kicker="Color theme" info="Colors follow Color mode.">
-          <ColorThemeStudio onImportingChange={setImporting} onTokenEditing={onTokenEditing} />
+        <AppearanceWell>
+          <ColorThemeStudio />
         </AppearanceWell>
 
         <LayoutWell />
@@ -458,7 +459,7 @@ function AppearanceWell({
   wide,
   children,
 }: {
-  kicker: string;
+  kicker?: string;
   note?: ReactNode;
   /** Tooltip-only explanation, shown behind an ⓘ next to the kicker. */
   info?: string;
@@ -473,8 +474,9 @@ function AppearanceWell({
   return (
     <section
       className={wide ? "appearance-settings-well is-wide" : "appearance-settings-well"}
-      data-settings-find={settingsFindId(kicker)}
+      data-settings-find={kicker ? settingsFindId(kicker) : "themes"}
     >
+      {kicker || extra ? (
       <div
         className={`${extra ? "appearance-settings-section-head is-split" : "appearance-settings-section-head"}${switchExtra ? " settings-switch-row" : ""}`}
         onClick={
@@ -495,6 +497,7 @@ function AppearanceWell({
         </div>
         {extra}
       </div>
+      ) : null}
       {children}
     </section>
   );
@@ -514,376 +517,514 @@ function useResolvedScheme(): ColorScheme {
   return mode === "system" ? (systemLight ? "light" : "dark") : schemeFromMode(mode);
 }
 
-function ColorThemeStudio({
-  onImportingChange,
-  onTokenEditing,
-}: {
-  onImportingChange: (open: boolean) => void;
-  onTokenEditing: (on: boolean) => void;
-}) {
-  const colorTheme = useSyncExternalStore(subscribeColorTheme, getColorTheme, getColorTheme);
-  const scheme = useResolvedScheme();
-  const colors = resolveColors(colorTheme, scheme);
-  const [tab, setTab] = useState<"presets" | "custom">(colorTheme.presetId === "custom" ? "custom" : "presets");
-  const [shareNote, setShareNote] = useState<string | null>(null);
-  const [importOpen, setImportOpen] = useState(false);
-  const [importValue, setImportValue] = useState("");
-  const [importError, setImportError] = useState<string | null>(null);
-  const importButtonRef = useRef<HTMLButtonElement>(null);
+type ThemeCardModel = {
+  cardId: string;
+  name: string;
+  purpose?: string;
+  light: ThemePalette;
+  dark: ThemePalette;
+  custom?: SavedCustomTheme;
+};
 
-  useEffect(() => {
-    onImportingChange(importOpen);
-  }, [importOpen, onImportingChange]);
-
-  const cancelImport = useCallback(() => {
-    setImportOpen(false);
-    setImportValue("");
-    setImportError(null);
-    queueMicrotask(() => importButtonRef.current?.focus({ preventScroll: true }));
-  }, []);
-
-  useEffect(() => {
-    if (!importOpen) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.isComposing || event.key === "Process") return;
-      if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.target instanceof HTMLElement && event.target.closest("input.theme-color-hex")) return;
-      event.preventDefault();
-      event.stopPropagation();
-      cancelImport();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [importOpen, cancelImport]);
-
-  const share = async () => {
-    const payload = formatThemeExport(colors);
-    try {
-      await navigator.clipboard.writeText(payload);
-      setShareNote("Copied");
-    } catch {
-      setShareNote(payload);
-    }
-    window.setTimeout(() => setShareNote(null), 2400);
-  };
-
-  const applyImport = () => {
-    const parsed = parseThemeExport(importValue);
-    if (!parsed) {
-      setImportError("Use four hex colors, like #111111,#2A2A2A,#5B9CFF,#A3A3A3");
-      return;
-    }
-    applyImportedColors(parsed);
-    setImportError(null);
-    setImportOpen(false);
-    setImportValue("");
-    setTab("custom");
-  };
-
-  return (
-    <div className="color-theme-studio">
-      <div className="theme-tabs" role="tablist" aria-label="Theme source" data-theme-group="theme-tabs">
-        <button
-          className={tab === "presets" ? "theme-tab is-active" : "theme-tab"}
-          type="button"
-          role="tab"
-          aria-selected={tab === "presets"}
-          data-theme-item=""
-          onClick={() => setTab("presets")}
-        >
-          z8l themes
-        </button>
-        <button
-          className={tab === "custom" ? "theme-tab is-active" : "theme-tab"}
-          type="button"
-          role="tab"
-          aria-selected={tab === "custom"}
-          data-theme-item=""
-          onClick={() => setTab("custom")}
-        >
-          Custom theme
-        </button>
-      </div>
-
-      {tab === "presets" ? (
-        <div className="theme-preset-grid" role="listbox" aria-label="Theme presets" data-theme-group="presets">
-          {COLOR_PRESETS.map((preset) => {
-            const active = colorTheme.presetId === preset.id;
-            const swatches = colorsForPreview(preset, scheme);
-            return (
-              <button
-                key={preset.id}
-                className={active ? "theme-preset is-active" : "theme-preset"}
-                type="button"
-                role="option"
-                aria-selected={active}
-                data-theme-item=""
-                title={preset.purpose}
-                onClick={() => setColorPreset(preset.id)}
-              >
-                <span className="theme-preset-copy">
-                  <strong>{preset.name}</strong>
-                </span>
-                <span className="theme-orb" aria-hidden style={{ boxShadow: themeOrbEdge(scheme) }}>
-                  <span className="theme-orb-fill" style={themeOrbFill(swatches, scheme)} />
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      ) : (
-        <>
-          <div className="appearance-settings-section-head">
-            <h4 className="appearance-settings-kicker is-sub">
-              Theme colors
-              <InfoTip text="Edit light colors in Light mode, dark colors in Dark mode." />
-            </h4>
-          </div>
-          <div className="theme-color-actions">
-            <button className="ghost-chip" type="button" onClick={() => void share()}>
-              <Share size={13} strokeWidth={1.75} aria-hidden />
-              Share
-            </button>
-            <InfoTip text="Copy theme colors to clipboard." />
-            <button
-              ref={importButtonRef}
-              className="ghost-chip"
-              type="button"
-              aria-expanded={importOpen}
-              onClick={() => setImportOpen((open) => !open)}
-            >
-              <Upload size={13} strokeWidth={1.75} aria-hidden />
-              Import
-            </button>
-            <InfoTip text="Paste four hex colors." />
-            <button
-              className="ghost-chip"
-              type="button"
-              onClick={() => {
-                surpriseColors();
-                setTab("custom");
-              }}
-            >
-              <Sparkles size={13} strokeWidth={1.75} aria-hidden />
-              Surprise me
-            </button>
-            <InfoTip text="Random colors." />
-            {shareNote ? <span className="theme-color-note">{shareNote}</span> : null}
-          </div>
-          {importOpen ? (
-            <div className="theme-import-row" data-theme-import="">
-              <input
-                className="settings-text-input"
-                value={importValue}
-                placeholder="#111111,#2A2A2A,#5B9CFF,#A3A3A3"
-                aria-label="Import theme colors"
-                onChange={(event) => setImportValue(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    applyImport();
-                  }
-                }}
-              />
-              <button className="settings-save" type="button" onClick={applyImport}>
-                Apply
-              </button>
-              <InfoTip text="Four comma-separated hex colors." />
-              {importError ? <span className="theme-color-note is-error">{importError}</span> : null}
-            </div>
-          ) : null}
-          <div className="theme-color-grid">
-            {COLOR_TOKENS.map((token) => (
-              <ColorField
-                key={`${scheme}-${token.id}`}
-                token={token.id}
-                label={token.label}
-                detail={token.detail}
-                value={colors[token.id]}
-                scheme={scheme}
-                onEditingChange={onTokenEditing}
-              />
-            ))}
-          </div>
-          <div
-            className="pref-section-head theme-gradient-head settings-switch-row"
-            onClick={(event) => {
-              if ((event.target as HTMLElement).closest("button, input, select, textarea, a")) return;
-              setWindowGradient(!colorTheme.windowGradient);
-            }}
-          >
-            <div className="appearance-settings-section-head">
-              <strong className="appearance-gradient-label">
-                Window gradient
-                <i className="theme-gradient-swatch" aria-hidden />
-                <InfoTip text="Blend navigation and selected-item colors in window chrome." />
-              </strong>
-            </div>
-            <PrefSwitch
-              label="Window gradient"
-              on={colorTheme.windowGradient}
-              onChange={setWindowGradient}
-            />
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-function colorsForPreview(
-  preset: { light: ThemeColors; dark: ThemeColors },
-  scheme: ColorScheme,
-): ThemeColors {
-  return preset[scheme];
-}
-
-/** Soft mesh used by the T3 Code theme orbs: a paper base plus two color blooms. */
-function themeOrbFill(colors: ThemeColors, scheme: ColorScheme): CSSProperties {
-  const light = scheme === "light";
-  const base = `color-mix(in oklab, ${colors.navigation} 80%, ${light ? "#ffffff" : "#09090b"})`;
-  const accentAt = light ? "72% 22%" : "28% 78%";
-  const actionAt = light ? "18% 82%" : "82% 18%";
-  const selectedAt = light ? "46% 48%" : "54% 36%";
-  const accentMid = light ? 72 : 62;
+function themeOrbStyle(palette: ThemePalette): CSSProperties {
   return {
-    backgroundColor: base,
-    backgroundImage: [
-      `radial-gradient(circle at ${accentAt} in oklab, ${colors.presence} 0%, color-mix(in oklab, ${colors.presence} ${accentMid}%, transparent) 28%, transparent 58%)`,
-      `radial-gradient(circle at ${actionAt} in oklab, color-mix(in oklab, ${colors.notifications} 45%, transparent) 0%, transparent 55%)`,
-      `radial-gradient(circle at ${selectedAt} in oklab, color-mix(in oklab, ${colors.selected} 70%, transparent) 0%, transparent 62%)`,
+    background: [
+      `radial-gradient(circle at 32% 26%, color-mix(in srgb, ${palette.selected} 78%, transparent) 0%, transparent 64%)`,
+      `radial-gradient(circle at 74% 80%, color-mix(in srgb, ${palette.presence} 72%, transparent) 0%, transparent 58%)`,
+      `linear-gradient(160deg, ${palette.list} 0%, ${palette.navigation} 100%)`,
     ].join(", "),
   };
 }
 
-function themeOrbEdge(scheme: ColorScheme): string {
-  return scheme === "dark"
-    ? "inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 1px 2px rgb(0 0 0 / 0.18)"
-    : "inset 0 0 0 1px rgb(0 0 0 / 0.10), 0 1px 2px rgb(0 0 0 / 0.08)";
+function ThemeCardOrb({
+  palette,
+  mode,
+  active,
+  label,
+  onPick,
+}: {
+  palette: ThemePalette;
+  mode: ColorScheme;
+  active: boolean;
+  label: string;
+  onPick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={active ? "theme-card-orb is-active" : "theme-card-orb"}
+      aria-label={`Use ${label} for ${mode} mode`}
+      aria-pressed={active}
+      title={`Use for ${mode} mode`}
+      data-theme-item=""
+      onClick={(event) => {
+        event.stopPropagation();
+        onPick();
+      }}
+    >
+      <span className="theme-card-orb-fill" aria-hidden style={themeOrbStyle(palette)} />
+      {active ? (
+        <>
+          <span className="theme-card-orb-ring" aria-hidden style={{ boxShadow: `inset 0 0 0 2px ${palette.presence}` }} />
+          <span className="theme-card-orb-badge" aria-hidden>
+            {mode === "light" ? <Sun size={10} strokeWidth={2} /> : <Moon size={10} strokeWidth={2} />}
+          </span>
+        </>
+      ) : null}
+    </button>
+  );
 }
 
-function ColorField({
-  token,
-  label,
-  detail,
-  value,
-  scheme,
-  onEditingChange,
-}: {
-  token: ColorToken;
-  label: string;
-  detail: string;
-  value: string;
-  scheme: ColorScheme;
-  onEditingChange: (on: boolean) => void;
-}) {
-  const swatchRef = useRef<HTMLButtonElement>(null);
-  const hexRef = useRef<HTMLInputElement>(null);
-  const cancelRef = useRef(false);
-  const onEditingChangeRef = useRef(onEditingChange);
-  onEditingChangeRef.current = onEditingChange;
-  const [draft, setDraft] = useState(value);
-  const [editing, setEditing] = useState(false);
-  const [open, setOpen] = useState(false);
+function ColorThemeStudio() {
+  const colorTheme = useSyncExternalStore(subscribeColorTheme, getColorTheme, getColorTheme);
+  const scheme = useResolvedScheme();
+  const [editor, setEditor] = useState<{ title: string; initialText: string; nonce: number } | null>(null);
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  // Export success morphs the button itself into a green check for a
+  // couple of seconds — the toast is too far from the click to notice.
+  const [exportedCardId, setExportedCardId] = useState<string | null>(null);
+  const exportedTimer = useRef<number | null>(null);
+  const markExported = (id: string) => {
+    if (exportedTimer.current) window.clearTimeout(exportedTimer.current);
+    setExportedCardId(id);
+    exportedTimer.current = window.setTimeout(() => setExportedCardId(null), 2000);
+  };
+  useEffect(() => () => {
+    if (exportedTimer.current) window.clearTimeout(exportedTimer.current);
+  }, []);
+  const cardRefs = useRef(new Map<string, HTMLElement>());
+  const cardRects = useRef(new Map<string, DOMRect>());
 
-  const shown = editing ? draft : value;
+  // Toast overlay, never inline text — feedback must not shift the grid.
+  const flash = (message: string) => pushActionToast({ verb: message, undoable: false, ttlMs: 3_000 });
 
-  const commit = (raw: string) => {
-    const parsed = parseHex(raw);
-    if (parsed) setColorToken(token, parsed, scheme);
-    else setDraft(value);
+  const lightOwner = effectiveThemeCardId(colorTheme, "light");
+  const darkOwner = effectiveThemeCardId(colorTheme, "dark");
+
+  // Four defaults; premade catalog themes appear only once added (or while
+  // one is the current selection from before the catalog split).
+  const visiblePresets = COLOR_PRESETS.filter(
+    (preset) =>
+      !preset.catalog ||
+      lightOwner === `preset:${preset.id}` ||
+      darkOwner === `preset:${preset.id}`,
+  );
+  const cards: ThemeCardModel[] = [
+    ...visiblePresets.map((preset) => ({
+      cardId: `preset:${preset.id}`,
+      name: preset.name,
+      purpose: preset.purpose,
+      light: preset.palettes?.light ?? paletteFromCore(preset.light, "light"),
+      dark: preset.palettes?.dark ?? paletteFromCore(preset.dark, "dark"),
+    })),
+    ...colorTheme.customThemes.map((theme) => ({
+      cardId: `custom:${theme.id}`,
+      name: theme.name,
+      purpose: theme.description || undefined,
+      light: theme.light,
+      dark: theme.dark,
+      custom: theme,
+    })),
+  ];
+  if (lightOwner === "custom-colors" || darkOwner === "custom-colors") {
+    cards.push({
+      cardId: "custom-colors",
+      name: "Custom colors",
+      purpose: "Your hand-picked theme colors.",
+      light: paletteFromCore(colorTheme.custom.light, "light"),
+      dark: paletteFromCore(colorTheme.custom.dark, "dark"),
+    });
+  }
+
+  const uniqueThemeId = (base: string) => {
+    const trimmed = base.slice(0, 64);
+    let id = trimmed;
+    let n = 2;
+    while (
+      colorTheme.customThemes.some((theme) => theme.id === id) ||
+      COLOR_PRESETS.some((preset) => preset.id === id)
+    ) {
+      id = `${trimmed.slice(0, 60)}-${n++}`;
+    }
+    return id;
   };
 
-  useEffect(() => {
-    if (!editing && !open) return;
-    onEditingChangeRef.current(true);
-    return () => onEditingChangeRef.current(false);
-  }, [editing, open]);
+  const openEditor = (title: string, initialText: string) =>
+    setEditor({ title, initialText, nonce: Date.now() });
 
-  useEffect(() => {
-    if (!editing) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.isComposing || event.key === "Process") return;
-      if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
-      const input = hexRef.current;
-      if (!input || event.target !== input) return;
-      event.preventDefault();
-      event.stopPropagation();
-      cancelRef.current = true;
-      setDraft(value);
-      const next = input.closest(".theme-color-field")?.querySelector<HTMLElement>(".theme-color-edit");
-      setEditing(false);
-      (next ?? input).focus({ preventScroll: true });
+  const createTheme = () => {
+    // Seed from what is on screen now: each mode's effective palette.
+    const light = resolvePalette(colorTheme, "light") ?? paletteFromCore(resolveColors(colorTheme, "light"), "light");
+    const dark = resolvePalette(colorTheme, "dark") ?? paletteFromCore(resolveColors(colorTheme, "dark"), "dark");
+    openEditor(
+      "Create theme",
+      formatCustomThemeJson({
+        id: uniqueThemeId("custom-theme"),
+        name: "Custom theme",
+        description: "",
+        author: "",
+        light,
+        dark,
+      }),
+    );
+  };
+
+  const duplicateCard = (card: ThemeCardModel) => {
+    openEditor(
+      "Duplicate theme",
+      formatCustomThemeJson({
+        id: uniqueThemeId(`${card.custom?.id ?? card.cardId.replace(/^preset:/, "")}-copy`),
+        name: `${card.name.slice(0, 75)} copy`,
+        description: card.custom?.description ?? "",
+        author: card.custom?.author ?? "",
+        light: card.light,
+        dark: card.dark,
+      }),
+    );
+  };
+
+  // FLIP: when a card leaves the grid, remaining cards slide from their
+  // old positions to the new layout instead of snapping.
+  const cardIds = cards.map((card) => card.cardId).join("|");
+  useLayoutEffect(() => {
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const next = new Map<string, DOMRect>();
+    for (const [id, el] of cardRefs.current) {
+      if (!el.isConnected) continue;
+      const rect = el.getBoundingClientRect();
+      next.set(id, rect);
+      const prev = cardRects.current.get(id);
+      if (!reduced && prev && (prev.left !== rect.left || prev.top !== rect.top)) {
+        el.animate(
+          [
+            { transform: `translate(${prev.left - rect.left}px, ${prev.top - rect.top}px)` },
+            { transform: "translate(0, 0)" },
+          ],
+          { duration: 300, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+        );
+      }
+    }
+    cardRects.current = next;
+  }, [cardIds]);
+
+  const deleteCard = (card: ThemeCardModel) => {
+    if (!card.custom) return;
+    const id = card.custom.id;
+    const finish = () => {
+      deleteCustomTheme(id);
+      setConfirmDeleteId(null);
+      setDeletingId(null);
+      flash(`Deleted “${card.name}”`);
     };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [editing, value]);
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      finish();
+      return;
+    }
+    // Animate the card away first; removal then FLIPs the grid closed.
+    setDeletingId(id);
+    window.setTimeout(finish, 260);
+  };
+
+  const shareCard = async (card: ThemeCardModel) => {
+    if (!card.custom) return;
+    const filename = themeDownloadFilename(card.name);
+    const contents = `${formatCustomThemeJson(card.custom)}\n`;
+    try {
+      const api = desktopAPI();
+      if (api?.saveDownloadFile) {
+        const result = await api.saveDownloadFile(filename, contents);
+        if (!result.ok) throw new Error(result.error ?? "save failed");
+        markExported(card.custom.id);
+        return;
+      }
+      const blob = new Blob([contents], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      markExported(card.custom.id);
+    } catch {
+      flash("Could not save the theme file — open Edit and export the JSON instead.");
+    }
+  };
 
   return (
-    <div className="theme-color-item">
-      <span className="theme-color-label">
-        {label}
-        {detail ? <InfoTip text={detail} /> : null}
-      </span>
-      <div className="theme-color-field" data-color-dial-anchor="">
-        <button
-          ref={swatchRef}
-          className={open ? "theme-color-swatch is-open" : "theme-color-swatch"}
-          type="button"
-          style={{ background: value, color: value }}
-          aria-label={`${label} color`}
-          aria-expanded={open}
-          onClick={() => setOpen((next) => !next)}
-        />
-        <input
-          ref={hexRef}
-          className="theme-color-hex"
-          value={shown}
-          spellCheck={false}
-          aria-label={`${label} hex`}
-          onFocus={() => {
-            setDraft(value);
-            setEditing(true);
-          }}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={() => {
-            const cancelled = cancelRef.current;
-            cancelRef.current = false;
-            setEditing(false);
-            if (cancelled) {
-              setDraft(value);
-              return;
-            }
-            commit(draft);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              commit(draft);
-              const next = event.currentTarget.closest(".theme-color-field")?.querySelector<HTMLElement>(".theme-color-edit");
-              next?.focus();
-            }
-          }}
-        />
-        <button
-          className="theme-color-edit"
-          type="button"
-          aria-label={`Pick ${label}`}
-          aria-expanded={open}
-          onClick={() => setOpen((next) => !next)}
-        >
-          <Pencil size={14} strokeWidth={1.75} />
-        </button>
+    <div className="color-theme-studio">
+      <div className="theme-grid-head">
+        <h4 className="theme-grid-title">Themes</h4>
+        <div className="theme-grid-actions">
+          <button type="button" className="theme-grid-btn" onClick={createTheme}>
+            <Paintbrush size={13} strokeWidth={1.75} aria-hidden /> Create theme
+          </button>
+          <button type="button" className="theme-grid-btn" onClick={() => setCatalogOpen(true)}>
+            <Library size={13} strokeWidth={1.75} aria-hidden /> Catalog
+          </button>
+        </div>
       </div>
-      {open ? (
-        <ColorDial
-          label={label}
-          value={value}
-          anchorRef={swatchRef}
-          onChange={(hex) => setColorToken(token, hex, scheme)}
-          onClose={() => {
-            setOpen(false);
-            swatchRef.current?.focus({ preventScroll: true });
+      <div className="theme-card-grid" data-theme-group="themes">
+        {cards.map((card) => {
+          const lightActive = lightOwner === card.cardId;
+          const darkActive = darkOwner === card.cardId;
+          const confirming = card.custom && confirmDeleteId === card.custom.id;
+          return (
+            <div
+              key={card.cardId}
+              ref={(el) => {
+                if (el) cardRefs.current.set(card.cardId, el);
+                else cardRefs.current.delete(card.cardId);
+              }}
+              className={
+                "theme-card" +
+                (lightActive || darkActive ? " is-active" : "") +
+                (deletingId === card.custom?.id ? " is-deleting" : "")
+              }
+              title={card.purpose}
+              onClick={() => applyThemeCard(card.cardId)}
+            >
+              <div className="theme-card-orbs">
+                <ThemeCardOrb
+                  palette={card.light}
+                  mode="light"
+                  active={lightActive}
+                  label={card.name}
+                  onPick={() => applyThemeCard(card.cardId, "light")}
+                />
+                <ThemeCardOrb
+                  palette={card.dark}
+                  mode="dark"
+                  active={darkActive}
+                  label={card.name}
+                  onPick={() => applyThemeCard(card.cardId, "dark")}
+                />
+              </div>
+              <div className="theme-card-foot">
+                <button
+                  type="button"
+                  className="theme-card-name"
+                  aria-pressed={lightActive && darkActive}
+                  title={`Use ${card.name} for both light and dark`}
+                  data-theme-item=""
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    applyThemeCard(card.cardId);
+                  }}
+                >
+                  {card.name}
+                </button>
+                <span className="theme-card-actions" onClick={(event) => event.stopPropagation()}>
+                  {confirming ? (
+                    <span key="confirm" className="theme-card-actions-swap">
+                      <button
+                        type="button"
+                        className="theme-card-confirm-btn"
+                        autoFocus
+                        onClick={() => setConfirmDeleteId(null)}
+                      >
+                        Keep
+                      </button>
+                      <button
+                        type="button"
+                        className="theme-card-confirm-btn is-delete"
+                        onClick={() => deleteCard(card)}
+                      >
+                        Delete
+                      </button>
+                    </span>
+                  ) : (
+                    <span key="icons" className="theme-card-actions-swap">
+                      <button
+                        type="button"
+                        className="theme-card-action"
+                        aria-label={`Duplicate ${card.name}`}
+                        title="Duplicate theme"
+                        onClick={() => duplicateCard(card)}
+                      >
+                        <Copy size={14} strokeWidth={1.75} aria-hidden />
+                      </button>
+                      {card.custom ? (
+                        <>
+                          <button
+                            type="button"
+                            className="theme-card-action"
+                            aria-label={`Edit ${card.name}`}
+                            title="Edit theme"
+                            onClick={() => openEditor("Edit theme", formatCustomThemeJson(card.custom!))}
+                          >
+                            <Pencil size={14} strokeWidth={1.75} aria-hidden />
+                          </button>
+                          <button
+                            type="button"
+                            className={
+                              "theme-card-action export-morph" +
+                              (exportedCardId === card.custom.id ? " is-export-success" : "")
+                            }
+                            aria-label={
+                              exportedCardId === card.custom.id
+                                ? `Exported ${card.name} to Downloads`
+                                : `Share ${card.name}`
+                            }
+                            title={
+                              exportedCardId === card.custom.id
+                                ? "Saved to Downloads"
+                                : "Download theme JSON to share"
+                            }
+                            onClick={() => void shareCard(card)}
+                          >
+                            {exportedCardId === card.custom.id ? (
+                              <Check key="check" className="export-morph-check" size={14} strokeWidth={2.5} aria-hidden />
+                            ) : (
+                              <Upload key="share" size={14} strokeWidth={1.75} aria-hidden />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            className="theme-card-action is-danger"
+                            aria-label={`Delete ${card.name}`}
+                            title="Delete theme"
+                            onClick={() => setConfirmDeleteId(card.custom!.id)}
+                          >
+                            <Trash2 size={14} strokeWidth={1.75} aria-hidden />
+                          </button>
+                        </>
+                      ) : null}
+                    </span>
+                  )}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div
+        className="pref-section-head theme-gradient-head settings-switch-row"
+        onClick={(event) => {
+          if ((event.target as HTMLElement).closest("button, input, select, textarea, a")) return;
+          setWindowGradient(!colorTheme.windowGradient);
+        }}
+      >
+        <div className="appearance-settings-section-head">
+          <strong className="appearance-gradient-label">
+            Window gradient
+            <i className="theme-gradient-swatch" aria-hidden />
+            <InfoTip text="Blend navigation and selected-item colors in window chrome." />
+          </strong>
+        </div>
+        <PrefSwitch
+          label="Window gradient"
+          on={colorTheme.windowGradient}
+          onChange={setWindowGradient}
+        />
+      </div>
+      <div
+        className={
+          colorTheme.windowGradient
+            ? "theme-gradient-sliders is-open"
+            : "theme-gradient-sliders"
+        }
+        aria-hidden={!colorTheme.windowGradient}
+      >
+        <div className="theme-gradient-sliders-inner">
+          <div className="layout-breakpoint theme-gradient-slider">
+            <span className="layout-breakpoint-head">
+              <span>Intensity</span>
+              <span className="glass-opacity-value">
+                <button
+                  type="button"
+                  className="glass-opacity-reset"
+                  aria-label="Reset intensity to 62 percent"
+                  title="Reset to 62%"
+                  disabled={colorTheme.windowGradientIntensity === 62}
+                  tabIndex={colorTheme.windowGradient ? 0 : -1}
+                  onClick={() => setWindowGradientSettings(62, colorTheme.windowGradientAngle)}
+                >
+                  <Icon name="undo" size={13} />
+                </button>
+                <strong>{colorTheme.windowGradientIntensity}%</strong>
+              </span>
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={colorTheme.windowGradientIntensity}
+              tabIndex={colorTheme.windowGradient ? 0 : -1}
+              style={{ "--breakpoint-fill": `${colorTheme.windowGradientIntensity}%` } as CSSProperties}
+              aria-label="Window gradient intensity"
+              aria-valuetext={`${colorTheme.windowGradientIntensity} percent`}
+              onChange={(event) =>
+                setWindowGradientSettings(Number(event.target.value), colorTheme.windowGradientAngle)
+              }
+            />
+            <span className="layout-breakpoint-scale" aria-hidden>
+              <span>Subtle</span>
+              <span>Bold</span>
+            </span>
+          </div>
+          <div className="layout-breakpoint theme-gradient-slider">
+            <span className="layout-breakpoint-head">
+              <span>Angle</span>
+              <span className="glass-opacity-value">
+                <button
+                  type="button"
+                  className="glass-opacity-reset"
+                  aria-label="Reset angle to 165 degrees"
+                  title="Reset to 165°"
+                  disabled={colorTheme.windowGradientAngle === 165}
+                  tabIndex={colorTheme.windowGradient ? 0 : -1}
+                  onClick={() => setWindowGradientSettings(colorTheme.windowGradientIntensity, 165)}
+                >
+                  <Icon name="undo" size={13} />
+                </button>
+                <strong>{colorTheme.windowGradientAngle}°</strong>
+              </span>
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={360}
+              step={1}
+              value={colorTheme.windowGradientAngle}
+              tabIndex={colorTheme.windowGradient ? 0 : -1}
+              style={
+                { "--breakpoint-fill": `${(colorTheme.windowGradientAngle / 360) * 100}%` } as CSSProperties
+              }
+              aria-label="Window gradient angle"
+              aria-valuetext={`${colorTheme.windowGradientAngle} degrees`}
+              onChange={(event) =>
+                setWindowGradientSettings(colorTheme.windowGradientIntensity, Number(event.target.value))
+              }
+            />
+            <span className="layout-breakpoint-scale" aria-hidden>
+              <span>0°</span>
+              <span>360°</span>
+            </span>
+          </div>
+        </div>
+      </div>
+      {catalogOpen ? (
+        <ThemeCatalogModal
+          scheme={scheme}
+          colorTheme={colorTheme}
+          onClose={() => setCatalogOpen(false)}
+          onAdded={(name) => flash(`“${name}” added and applied`)}
+        />
+      ) : null}
+      {editor ? (
+        <CustomThemeEditorModal
+          key={editor.nonce}
+          title={editor.title}
+          initialText={editor.initialText}
+          scheme={scheme}
+          onClose={() => setEditor(null)}
+          onSaved={(name) => {
+            setEditor(null);
+            flash(`Saved “${name}”`);
           }}
         />
       ) : null}
@@ -891,237 +1032,838 @@ function ColorField({
   );
 }
 
-type DialKind = "hue" | "saturation" | "lightness";
+/** Mini z8l window so a theme reads as the real app: sidebar, thread
+ *  list, reading pane, composer, badges — all from the palette. */
+function ThemeMiniPreview({ palette }: { palette: ThemePalette }) {
+  const navInk = contrastFg(palette.navigation);
+  const selectedInk = contrastFg(palette.selected);
+  const rows = [
+    { initials: "LM", sender: "Lorenzo Vitale", subject: "Signed portal fee schedule", preview: "Ashley Moore and Lorenzo Vitale", time: "9:41 AM", unread: true, selected: true, cc: false },
+    { initials: "V", sender: "Vercel", subject: "Deployment ready: z8l-web", preview: "Preview deployment is live", time: "Dec 24", unread: false, selected: false, cc: true },
+    { initials: "JP", sender: "June Park", subject: "Re: Thursday sync", preview: "Sounds good — see you then", time: "Mon", unread: true, selected: false, cc: false },
+  ];
+  return (
+    <div
+      className="theme-mini"
+      aria-hidden
+      style={{ background: palette.canvas, color: palette.text, borderColor: palette.border }}
+    >
+      <div className="theme-mini-sidebar" style={{ background: palette.navigation, color: navInk }}>
+        <div className="theme-mini-brand">
+          <span className="theme-mini-logo" style={{ background: palette.presence, color: contrastFg(palette.presence) }}>z</span>
+          <strong>z8l</strong>
+        </div>
+        <div className="theme-mini-nav is-selected" style={{ background: palette.selected, color: selectedInk }}>
+          <span>Inbox</span>
+          <span className="theme-mini-count" style={{ background: palette.notifications, color: contrastFg(palette.notifications) }}>2</span>
+        </div>
+        <div className="theme-mini-nav"><span>To do</span><span className="theme-mini-nav-count">5</span></div>
+        <div className="theme-mini-nav"><span>Sent</span></div>
+        <div className="theme-mini-nav"><span>Scheduled</span></div>
+        <div className="theme-mini-labels">
+          <span><i style={{ background: palette.presence }} />Work</span>
+          <span><i style={{ background: palette.notifications }} />Receipts</span>
+        </div>
+      </div>
+      <div className="theme-mini-list" style={{ background: palette.list, borderColor: palette.border }}>
+        <div className="theme-mini-list-head">
+          <strong>Inbox</strong>
+          <span className="theme-mini-search" style={{ background: palette.hover, color: palette.textFaint, borderColor: palette.border }}>Search</span>
+        </div>
+        {rows.map((row) => (
+          <div
+            key={row.subject}
+            className={row.selected ? "theme-mini-row is-selected" : "theme-mini-row"}
+            style={row.selected ? { background: palette.selected, color: selectedInk } : undefined}
+          >
+            <span
+              className="theme-mini-avatar"
+              style={{
+                background: row.selected ? selectedInk : palette.hover,
+                color: contrastFg(row.selected ? selectedInk : palette.hover),
+                borderColor: palette.border,
+              }}
+            >
+              {row.initials}
+            </span>
+            <span className="theme-mini-row-copy">
+              <span className="theme-mini-row-top">
+                <strong>{row.sender}</strong>
+                {row.cc ? (
+                  <span className="theme-mini-cc" style={{ borderColor: palette.border, color: palette.textMuted }}>Cc</span>
+                ) : null}
+                <em style={{ color: row.selected ? selectedInk : palette.textFaint }}>{row.time}</em>
+              </span>
+              <span className="theme-mini-subject">{row.subject}</span>
+              <span className="theme-mini-preview" style={{ color: row.selected ? selectedInk : palette.textMuted }}>
+                {row.preview}
+              </span>
+            </span>
+            {row.unread ? <i className="theme-mini-unread" style={{ background: palette.presence }} /> : null}
+          </div>
+        ))}
+      </div>
+      <div className="theme-mini-thread" style={{ background: palette.thread, borderColor: palette.border }}>
+        <div className="theme-mini-thread-head">
+          <strong>Signed portal fee schedule</strong>
+          <span className="theme-mini-todo" style={{ background: palette.elevated, borderColor: palette.border, color: palette.text }}>
+            <i style={{ borderColor: palette.presence }} /> To do
+          </span>
+        </div>
+        <div className="theme-mini-sender">
+          <span
+            className="theme-mini-avatar"
+            style={{ background: palette.hover, color: contrastFg(palette.hover), borderColor: palette.border }}
+          >
+            LM
+          </span>
+          <span>
+            <strong>Lorenzo Vitale</strong>
+            <em style={{ color: palette.textFaint }}>to Ryan · 9:41 AM</em>
+          </span>
+        </div>
+        <p style={{ color: palette.textMuted }}>
+          The updated fee schedule is attached. Rates hold through the end of the quarter, and the
+          portal copy matches what we signed.
+        </p>
+        <div className="theme-mini-composer" style={{ background: palette.elevated, borderColor: palette.border }}>
+          <span style={{ color: palette.textFaint }}>Reply to Lorenzo…</span>
+          <span className="theme-mini-send" style={{ background: palette.selected, color: selectedInk }}>Send</span>
+        </div>
+      </div>
+    </div>
+  );
+}
 
-const DIALS: { kind: DialKind; label: string; max: number }[] = [
-  { kind: "hue", label: "Hue", max: 360 },
-  { kind: "saturation", label: "Saturation", max: 100 },
-  { kind: "lightness", label: "Lightness", max: 100 },
-];
-
-function ColorDial({
-  label,
-  value,
-  anchorRef,
-  onChange,
+function CustomThemeEditorModal({
+  title,
+  initialText,
+  scheme,
   onClose,
+  onSaved,
 }: {
-  label: string;
-  value: string;
-  anchorRef: RefObject<HTMLButtonElement | null>;
-  onChange: (hex: string) => void;
+  title: string;
+  initialText: string;
+  scheme: ColorScheme;
   onClose: () => void;
+  onSaved: (name: string) => void;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const labelId = useId();
-  const [hsl, setHsl] = useState(() => hexToHsl(value) ?? { h: 12, s: 78, l: 54 });
-  const hslRef = useRef(hsl);
-  hslRef.current = hsl;
-  const [coords, setCoords] = useState({ top: 0, left: 0 });
-  const [placed, setPlaced] = useState(false);
+  const colorTheme = useSyncExternalStore(subscribeColorTheme, getColorTheme, getColorTheme);
+  const [text, setText] = useState(initialText);
+  const [errors, setErrors] = useState<string[]>([]);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const textRef = useRef(text);
+  textRef.current = text;
+  const parsed = text.trim() ? parseCustomThemeJson(text) : { theme: null, errors: [], warnings: [] };
+  // Last valid theme holds the preview while a hex is half-typed, so the
+  // app behind the modal never flickers back to the saved theme.
+  const [lastValid, setLastValid] = useState(() => parseCustomThemeJson(initialText).theme);
+  const lastValidRef = useRef(lastValid);
+  lastValidRef.current = lastValid;
+  const previewPalette =
+    parsed.theme?.[scheme] ?? lastValid?.[scheme] ?? resolvePalette(colorTheme, scheme);
 
-  const commit = (next: { h: number; s: number; l: number }) => {
-    setHsl(next);
-    onChange(hslToHex(next.h, next.s, next.l));
-  };
+  const flash = (message: string) => pushActionToast({ verb: message, undoable: false, ttlMs: 3_000 });
 
-  const setChannel = (kind: DialKind, raw: number) => {
-    const current = hslRef.current;
-    if (kind === "hue") {
-      let h = raw;
-      if (h > 360) h = 360;
-      if (h < 0) h = ((h % 360) + 360) % 360;
-      commit({ ...current, h });
-      return;
-    }
-    const amount = Math.min(100, Math.max(0, raw));
-    commit(kind === "saturation" ? { ...current, s: amount } : { ...current, l: amount });
+  // --- Hex picker (option A) -------------------------------------------------
+  const tokens = useMemo(() => findHexTokens(text), [text]);
+  const invalidTokens = tokens.filter((token) => !token.valid);
+  const [caret, setCaret] = useState(0);
+  const [exported, setExported] = useState(false);
+  const exportedTimer = useRef<number | null>(null);
+  const markExported = () => {
+    if (exportedTimer.current) window.clearTimeout(exportedTimer.current);
+    setExported(true);
+    exportedTimer.current = window.setTimeout(() => setExported(false), 2000);
   };
+  useEffect(() => () => {
+    if (exportedTimer.current) window.clearTimeout(exportedTimer.current);
+  }, []);
+  const [editorFocused, setEditorFocused] = useState(false);
+  const [scroll, setScroll] = useState({ top: 0, left: 0 });
+  const [metrics, setMetrics] = useState({ charWidth: 7.23, lineHeight: 18 });
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
+  const [picker, setPicker] = useState<{
+    token: HexToken;
+    original: string;
+    originalValue: string;
+    current: string;
+    anchor: HexPickerAnchor;
+  } | null>(null);
+  const pickerRef = useRef(picker);
+  pickerRef.current = picker;
 
   useEffect(() => {
-    const parsed = hexToHsl(value);
-    if (!parsed) return;
-    const current = hslRef.current;
-    if (parseHex(hslToHex(current.h, current.s, current.l)) === parseHex(value)) return;
-    setHsl(parsed);
-  }, [value]);
-
-  useLayoutEffect(() => {
-    const pop = ref.current;
-    const anchor = anchorRef.current;
-    if (!pop || !anchor) return;
-    const place = () => {
-      const a = anchor.getBoundingClientRect();
-      const p = pop.getBoundingClientRect();
-      let top = a.top - 8 - p.height;
-      let left = a.left - 8;
-      if (top < 12) top = a.bottom + 8;
-      if (left + p.width > window.innerWidth - 12) left = window.innerWidth - 12 - p.width;
-      if (left < 12) left = 12;
-      setCoords({ top, left });
-      setPlaced(true);
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    const measure = () => {
+      const style = getComputedStyle(textarea);
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.font = style.font;
+        const charWidth = ctx.measureText("MMMMMMMMMM").width / 10;
+        const lineHeight = Number.parseFloat(style.lineHeight) || 18;
+        setMetrics({ charWidth, lineHeight });
+      }
+      setViewport({ width: textarea.clientWidth, height: textarea.clientHeight });
     };
-    place();
-    const id = window.requestAnimationFrame(place);
-    window.addEventListener("resize", place);
-    return () => {
-      window.cancelAnimationFrame(id);
-      window.removeEventListener("resize", place);
-    };
-  }, [anchorRef]);
-
-  useLayoutEffect(() => {
-    const first = ref.current?.querySelector<HTMLElement>("[data-dial='hue']");
-    first?.focus({ preventScroll: true });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(textarea);
+    return () => observer.disconnect();
   }, []);
 
-  useEffect(() => {
-    const onDown = (event: MouseEvent) => {
-      const target = event.target;
-      if (ref.current?.contains(target as Node)) return;
-      const anchor = anchorRef.current?.closest("[data-color-dial-anchor]");
-      if (target instanceof Node && anchor?.contains(target)) return;
-      onClose();
-    };
-    window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
-  }, [onClose]);
+  const backdropText = useMemo(() => {
+    if (!tokens.length) return text;
+    const chars = text.split("");
+    for (const token of tokens) {
+      if (chars[token.start - 1] === '"') chars[token.start - 1] = " ";
+      if (chars[token.end] === '"') chars[token.end] = " ";
+    }
+    return chars.join("");
+  }, [text, tokens]);
+  const caretLine = text.slice(0, caret).split("\n").length - 1;
+  const activeToken = picker
+    ? tokens.find((token) => token.start === picker.token.start) ?? picker.token
+    : tokens.find((token) => token.line === caretLine) ?? null;
+  const tokenX = (token: HexToken) =>
+    1 + 14 + token.column * metrics.charWidth - scroll.left;
+  const lineY = (line: number) => 1 + 12 + line * metrics.lineHeight - scroll.top;
+  // Chips, swatches, and underlines only render fully inside the textarea
+  // viewport, so nothing spills past the container border while scrolling
+  // or when the editor is resized shorter than the JSON.
+  const visibleTokens = tokens.filter((token) => {
+    if (!viewport.height || !viewport.width) return true;
+    const top = lineY(token.line);
+    const left = tokenX(token) - 19;
+    const width = token.value.length * metrics.charWidth + 25;
+    return (
+      top >= 1 &&
+      top + metrics.lineHeight <= viewport.height - 1 &&
+      left >= 1 &&
+      left + width <= viewport.width - 1
+    );
+  });
+  const visibleInvalidTokens = visibleTokens.filter((token) => !token.valid);
+  const highlightLine = activeToken?.line ?? caretLine;
+  const highlightVisible =
+    !viewport.height ||
+    (lineY(highlightLine) >= 1 &&
+      lineY(highlightLine) + metrics.lineHeight <= viewport.height - 1);
 
+  const previewText = (nextText: string) => {
+    const next = parseCustomThemeJson(nextText);
+    if (next.theme) {
+      setLastValid(next.theme);
+      setThemePreview({ light: next.theme.light, dark: next.theme.dark });
+    }
+    return next;
+  };
+
+  const openPicker = (token: HexToken) => {
+    const normalized = normalizeHex(token.value);
+    const textarea = textareaRef.current;
+    if (!normalized || !textarea) return;
+    const rect = textarea.getBoundingClientRect();
+    const x = rect.left + tokenX(token);
+    const y = rect.top + lineY(token.line);
+    setCaret(token.start);
+    setPicker({
+      token,
+      original: normalized,
+      originalValue: token.value,
+      current: normalized,
+      anchor: { left: x, right: x + token.value.length * metrics.charWidth, top: y, bottom: y + metrics.lineHeight },
+    });
+  };
+
+  const applyPickerColor = (hex: string) => {
+    const open = pickerRef.current;
+    if (!open) return;
+    const current = textRef.current;
+    const nextText = current.slice(0, open.token.start) + hex + current.slice(open.token.end);
+    textRef.current = nextText;
+    setText(nextText);
+    setPicker({
+      ...open,
+      current: hex,
+      token: { ...open.token, value: hex, end: open.token.start + hex.length },
+    });
+    previewText(nextText);
+  };
+
+  const closePicker = (restore: boolean) => {
+    const open = pickerRef.current;
+    if (!open) return;
+    let selection = open.token.end;
+    if (restore) {
+      const current = textRef.current;
+      const nextText =
+        current.slice(0, open.token.start) + open.originalValue + current.slice(open.token.end);
+      textRef.current = nextText;
+      setText(nextText);
+      previewText(nextText);
+      selection = open.token.start + open.originalValue.length;
+    }
+    setPicker(null);
+    const textarea = textareaRef.current;
+    textarea?.focus({ preventScroll: true });
+    textarea?.setSelectionRange(selection, selection);
+    setCaret(selection);
+  };
+  const closePickerRef = useRef(closePicker);
+  closePickerRef.current = closePicker;
+
+  // Live preview: valid JSON recolors the whole app behind the modal as
+  // you type; closing it restores the saved theme. A partial hex keeps
+  // the last valid preview (amber underline in the editor, no flicker).
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (!text.trim()) {
+        setErrors([]);
+        setWarnings([]);
+        setLastValid(null);
+        setThemePreview(null);
+        return;
+      }
+      const next = parseCustomThemeJson(text);
+      const partialHex = findHexTokens(text).some((token) => !token.valid);
+      setErrors(
+        partialHex
+          ? next.errors.filter((error) => !error.includes("must be a hex color"))
+          : next.errors,
+      );
+      if (next.theme) {
+        setWarnings(next.warnings);
+        setLastValid(next.theme);
+        setThemePreview({ light: next.theme.light, dark: next.theme.dark });
+      } else if (lastValidRef.current) {
+        setThemePreview({
+          light: lastValidRef.current.light,
+          dark: lastValidRef.current.dark,
+        });
+      } else {
+        setWarnings(next.warnings);
+        setThemePreview(null);
+      }
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [text]);
+  useEffect(() => () => setThemePreview(null), []);
+
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    textareaRef.current?.focus({ preventScroll: true });
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Tab") {
+        const modal = textareaRef.current?.closest(".theme-editor-modal");
+        if (!modal) return;
+        const focusables = [...modal.querySelectorAll<HTMLElement>(
+          "button:not(:disabled), textarea, input:not([hidden]), [tabindex=\"0\"]",
+        )].filter((el) => el.offsetParent !== null);
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+        return;
+      }
+      if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      // Esc with the picker open restores the color from when it opened;
+      // a second Esc closes the editor.
+      if (pickerRef.current) closePickerRef.current(true);
+      else onCloseRef.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      opener?.focus({ preventScroll: true });
+    };
+  }, []);
+
+  const copyText = async (value: string, message: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      flash(message);
+    } catch {
+      flash("Copy failed — select the JSON and copy it manually.");
+    }
+  };
+  const save = () => {
+    const next = parseCustomThemeJson(text);
+    setErrors(next.errors);
+    setWarnings(next.warnings);
+    if (!next.theme) return;
+    // Add mode never silently overwrites an existing theme with the
+    // same id; it lands as a numbered copy instead.
+    if (title === "Add theme" && next.theme.id) {
+      const existing = new Set(getColorTheme().customThemes.map((theme) => theme.id));
+      if (existing.has(next.theme.id)) {
+        let n = 2;
+        let id = `${next.theme.id.slice(0, 60)}-${n}`;
+        while (existing.has(id)) id = `${next.theme.id.slice(0, 60)}-${++n}`;
+        next.theme = { ...next.theme, id };
+      }
+    }
+    const saved = saveCustomTheme(next.theme);
+    onSaved(saved.name);
+  };
+  const exportJson = async () => {
+    const next = parseCustomThemeJson(text);
+    if (!next.theme) {
+      setErrors(next.errors);
+      return;
+    }
+    const filename = themeDownloadFilename(next.theme.name);
+    const contents = `${formatCustomThemeJson(next.theme)}\n`;
+    try {
+      const api = desktopAPI();
+      if (api?.saveDownloadFile) {
+        const result = await api.saveDownloadFile(filename, contents);
+        if (!result.ok) throw new Error(result.error ?? "save failed");
+        markExported();
+        return;
+      }
+      const blob = new Blob([contents], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      markExported();
+    } catch {
+      flash("Could not save the theme file.");
+    }
+  };
+
+  return createPortal(
+    <div
+      className="theme-editor-backdrop"
+      onMouseDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (picker) closePicker(false);
+        else onClose();
+      }}
+    >
+      <div className="theme-editor-modal" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="theme-editor-head">
+          <div>
+            <h3>{title}</h3>
+            <p>Edit the JSON, preview it live, save it to your themes.</p>
+          </div>
+          <button type="button" className="theme-editor-close" aria-label="Close theme editor" onClick={onClose}>
+            <X size={16} strokeWidth={1.75} aria-hidden />
+          </button>
+        </div>
+        <div className="theme-editor-body">
+          <div className="theme-json-editor">
+            {previewPalette ? <ThemeMiniPreview palette={previewPalette} /> : null}
+            <div
+              className={
+                "theme-json-codewrap" +
+                (invalidTokens.length ? " has-partial-hex" : errors.length ? " is-invalid" : "")
+              }
+            >
+              {(editorFocused || picker) && highlightVisible ? (
+                <div
+                  className="theme-json-line-highlight"
+                  aria-hidden
+                  style={{
+                    top: lineY(highlightLine) + 1,
+                    height: metrics.lineHeight - 2,
+                  }}
+                />
+              ) : null}
+              <pre
+                className="theme-json-backdrop"
+                aria-hidden
+                style={{ transform: `translate(${-scroll.left}px, ${-scroll.top}px)` }}
+              >
+                {backdropText}
+              </pre>
+              <textarea
+                ref={textareaRef}
+                className="theme-json-input"
+                value={text}
+                spellCheck={false}
+                aria-label="Custom theme JSON"
+                aria-invalid={errors.length > 0 || invalidTokens.length > 0}
+                rows={16}
+                placeholder="Paste theme JSON from an LLM, a T3 Code theme file, or a z8l share link…"
+                onChange={(event) => {
+                  setText(event.target.value);
+                  setCaret(event.target.selectionStart ?? 0);
+                }}
+                onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+                onScroll={(event) =>
+                  setScroll({ top: event.currentTarget.scrollTop, left: event.currentTarget.scrollLeft })
+                }
+                onFocus={(event) => {
+                  setEditorFocused(true);
+                  setCaret(event.currentTarget.selectionStart ?? 0);
+                }}
+                onKeyUp={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+                onMouseUp={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
+                onBlur={() => setEditorFocused(false)}
+                onClick={(event) => {
+                  if (!event.altKey) return;
+                  const token = hexTokenAt(tokens, event.currentTarget.selectionStart ?? 0);
+                  if (token?.valid) {
+                    event.preventDefault();
+                    openPicker(token);
+                  }
+                }}
+              />
+              {visibleTokens.map((token) => (
+                <span
+                  key={`chip-${token.start}-${token.key}`}
+                  aria-hidden
+                  className={
+                    "theme-json-hex-chip" +
+                    (!token.valid ? " is-partial" : activeToken?.start === token.start ? " is-active" : "")
+                  }
+                  style={{
+                    left: tokenX(token) - 19,
+                    top: lineY(token.line) + 1,
+                    width: token.value.length * metrics.charWidth + 25,
+                    height: metrics.lineHeight - 2,
+                  }}
+                />
+              ))}
+              {visibleTokens.map((token) => (
+                <button
+                  key={`${token.start}-${token.key}`}
+                  type="button"
+                  tabIndex={-1}
+                  data-hex-picker-trigger=""
+                  className={token.valid ? "theme-json-swatch" : "theme-json-swatch is-partial"}
+                  style={{
+                    left: tokenX(token) - 16,
+                    top: lineY(token.line) + (metrics.lineHeight - 12) / 2,
+                    background: token.valid ? token.value : "transparent",
+                  }}
+                  aria-label={token.valid ? `Pick a color for ${token.key}` : `${token.key} is a partial hex`}
+                  title={token.valid ? `Pick a color for ${token.key}` : undefined}
+                  disabled={!token.valid}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => openPicker(token)}
+                />
+              ))}
+              {visibleInvalidTokens.map((token) => (
+                <span
+                  key={`underline-${token.start}`}
+                  className="theme-json-partial-underline"
+                  aria-hidden
+                  style={{
+                    left: tokenX(token),
+                    top: lineY(token.line) + metrics.lineHeight - 3,
+                    width: Math.max(token.value.length, 1) * metrics.charWidth,
+                  }}
+                />
+              ))}
+              {picker ? (
+                <ThemeHexPicker
+                  key={`${picker.token.start}-${picker.original}`}
+                  tokenKey={picker.token.key}
+                  section={picker.token.section}
+                  original={picker.original}
+                  current={picker.current}
+                  anchor={picker.anchor}
+                  onChange={applyPickerColor}
+                  onKeep={() => closePicker(false)}
+                  onError={flash}
+                />
+              ) : null}
+            </div>
+            {errors.length ? (
+              <ul className="theme-json-messages is-error">
+                {errors.map((error) => <li key={error}>{error}</li>)}
+              </ul>
+            ) : null}
+            {warnings.length ? (
+              <ul className="theme-json-messages is-warning">
+                {warnings.slice(0, 6).map((warning) => <li key={warning}>{warning}</li>)}
+                {warnings.length > 6 ? <li>…and {warnings.length - 6} more contrast warnings.</li> : null}
+              </ul>
+            ) : null}
+            <div className="theme-color-actions theme-json-actions">
+              <button className="settings-save theme-json-save" type="button" disabled={!parsed.theme} onClick={save}>
+                Save theme
+              </button>
+              <button
+                className="ghost-chip"
+                type="button"
+                onClick={() => void copyText(llmThemePrompt(parsed.theme ?? undefined), "LLM prompt copied")}
+              >
+                <Copy size={13} strokeWidth={1.75} aria-hidden /> Copy LLM prompt
+              </button>
+              <button className="ghost-chip" type="button" onClick={() => fileRef.current?.click()}>
+                <Upload size={13} strokeWidth={1.75} aria-hidden /> Import file
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".json,application/json,text/plain"
+                hidden
+                aria-label="Import theme JSON file"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (!file) return;
+                  void file.text().then((contents) => {
+                    setPicker(null);
+                    setText(contents);
+                    flash(`Imported ${file.name} — review, then Save`);
+                  });
+                }}
+              />
+              <button
+                className={"ghost-chip export-morph theme-export-btn" + (exported ? " is-export-success" : "")}
+                type="button"
+                aria-live="polite"
+                onClick={() => void exportJson()}
+              >
+                {exported ? (
+                  <>
+                    <Check key="check" className="export-morph-check" size={13} strokeWidth={2.5} aria-hidden /> Exported
+                  </>
+                ) : (
+                  <>
+                    <Download key="download" size={13} strokeWidth={1.75} aria-hidden /> Export JSON
+                  </>
+                )}
+              </button>
+            </div>
+            <p className="appearance-settings-note">
+              Paste JSON from an LLM, a T3 Code theme file, or a z8l share link. Valid edits preview live; nothing is saved until you press Save theme.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+
+/** Soft mesh used by the T3 Code theme orbs: a paper base plus two color blooms. */
+
+
+
+function ThemeCatalogModal({
+  colorTheme,
+  scheme,
+  onClose,
+  onAdded,
+}: {
+  colorTheme: ReturnType<typeof getColorTheme>;
+  scheme: ColorScheme;
+  onClose: () => void;
+  onAdded: (name: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  // Light/dark tabs are a temporary demo: they flip the previewed scheme
+  // (and the data-theme attribute CSS keys off) without saving the real
+  // color-mode setting, and closing the catalog restores it exactly.
+  const [demoScheme, setDemoScheme] = useState<ColorScheme>(scheme);
+  useEffect(() => {
+    const root = document.documentElement;
+    const original = root.getAttribute("data-theme");
+    root.setAttribute("data-theme", demoScheme);
+    setPreviewScheme(demoScheme);
+    window.dispatchEvent(new Event("z8l-theme-change"));
+    return () => {
+      if (original === "light" || original === "dark") root.setAttribute("data-theme", original);
+      else root.removeAttribute("data-theme");
+      setPreviewScheme(null);
+      window.dispatchEvent(new Event("z8l-theme-change"));
+    };
+  }, [demoScheme]);
+  const previewTimer = useRef<number | null>(null);
+  const clearTimer = useRef<number | null>(null);
+  const clearPreview = useCallback(() => {
+    if (previewTimer.current) window.clearTimeout(previewTimer.current);
+    if (clearTimer.current) window.clearTimeout(clearTimer.current);
+    previewTimer.current = null;
+    clearTimer.current = null;
+    setThemePreview(null);
+  }, []);
+  // Hover/focus previews the theme live across the app; leaving reverts to
+  // the selected theme. Debounced both ways so sweeping the grid does not
+  // flicker the whole window through every card.
+  const preview = useCallback(
+    (preset: (typeof COLOR_PRESETS)[number]) => {
+      if (clearTimer.current) window.clearTimeout(clearTimer.current);
+      clearTimer.current = null;
+      if (previewTimer.current) window.clearTimeout(previewTimer.current);
+      previewTimer.current = window.setTimeout(() => {
+        setThemePreview({
+          light: preset.palettes?.light ?? paletteFromCore(preset.light, "light"),
+          dark: preset.palettes?.dark ?? paletteFromCore(preset.dark, "dark"),
+        });
+      }, 90);
+    },
+    [],
+  );
+  const scheduleClear = useCallback(() => {
+    if (previewTimer.current) window.clearTimeout(previewTimer.current);
+    previewTimer.current = null;
+    if (clearTimer.current) window.clearTimeout(clearTimer.current);
+    clearTimer.current = window.setTimeout(() => setThemePreview(null), 140);
+  }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.isComposing || event.key === "Process") return;
       if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
     };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      clearPreview();
+    };
+  }, [onClose, clearPreview]);
+
+  const catalog = COLOR_PRESETS.filter(
+    (preset) =>
+      preset.catalog &&
+      (preset.name.toLowerCase().includes(query.trim().toLowerCase()) ||
+        preset.purpose.toLowerCase().includes(query.trim().toLowerCase())),
+  );
+
+  const add = (preset: (typeof COLOR_PRESETS)[number]) => {
+    // Click/Add commits the preview: the theme joins the grid as the
+    // user's editable copy and applies to both modes.
+    clearPreview();
+    if (colorTheme.customThemes.some((theme) => theme.id === preset.id)) {
+      applyThemeCard(`custom:${preset.id}`);
+    } else {
+      saveCustomTheme({
+        id: preset.id,
+        name: preset.name,
+        description: preset.purpose,
+        author: "",
+        light: preset.palettes?.light ?? paletteFromCore(preset.light, "light"),
+        dark: preset.palettes?.dark ?? paletteFromCore(preset.dark, "dark"),
+      });
+    }
+    onAdded(preset.name);
+  };
 
   return createPortal(
     <div
-      ref={ref}
-      className="color-dial"
-      role="dialog"
-      aria-label={`${label} color`}
-      style={{ top: coords.top, left: coords.left, visibility: placed ? "visible" : "hidden" }}
+      className="theme-editor-backdrop is-catalog"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
     >
-      {DIALS.map((dial) => (
-        <DialTrack
-          key={dial.kind}
-          kind={dial.kind}
-          label={dial.label}
-          labelId={`${labelId}-${dial.kind}`}
-          max={dial.max}
-          hsl={hsl}
-          onValue={(next) => setChannel(dial.kind, next)}
-        />
-      ))}
+      <div className="theme-editor-modal is-catalog" role="dialog" aria-modal="true" aria-label="Theme catalog">
+        <div className="theme-editor-head">
+          <div>
+            <h3>Theme catalog</h3>
+            <p>Hover to preview live. Click a theme to add and apply it. Light/dark tabs only demo — your color mode stays put.</p>
+          </div>
+          <button type="button" className="theme-editor-close" aria-label="Close theme catalog" onClick={onClose}>
+            <X size={16} strokeWidth={1.75} aria-hidden />
+          </button>
+        </div>
+        <div className="theme-editor-body">
+          <div className="theme-catalog-toolbar">
+            <input
+              className="settings-text-input theme-catalog-search"
+              value={query}
+              placeholder="Search themes"
+              aria-label="Search theme catalog"
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <div className="theme-catalog-tabs" role="tablist" aria-label="Preview color mode">
+              {(["light", "dark"] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={demoScheme === tab}
+                  className={demoScheme === tab ? "theme-catalog-tab is-active" : "theme-catalog-tab"}
+                  onClick={() => setDemoScheme(tab)}
+                >
+                  {tab === "light" ? (
+                    <Sun size={13} strokeWidth={1.75} aria-hidden />
+                  ) : (
+                    <Moon size={13} strokeWidth={1.75} aria-hidden />
+                  )}
+                  {tab === "light" ? "Light" : "Dark"}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="theme-card-grid theme-catalog-grid">
+            {catalog.map((preset) => {
+              const added = colorTheme.customThemes.some((theme) => theme.id === preset.id);
+              const light = preset.palettes?.light ?? paletteFromCore(preset.light, "light");
+              const dark = preset.palettes?.dark ?? paletteFromCore(preset.dark, "dark");
+              return (
+                <div
+                  key={preset.id}
+                  className="theme-card"
+                  title={preset.purpose}
+                  onMouseEnter={() => preview(preset)}
+                  onMouseLeave={scheduleClear}
+                  onClick={() => add(preset)}
+                >
+                  <div className="theme-card-orbs">
+                    <span className="theme-card-orb is-static" aria-hidden>
+                      <span className="theme-card-orb-fill" style={themeOrbStyle(light)} />
+                    </span>
+                    <span className="theme-card-orb is-static" aria-hidden>
+                      <span className="theme-card-orb-fill" style={themeOrbStyle(dark)} />
+                    </span>
+                  </div>
+                  <div className="theme-card-foot">
+                    <span className="theme-card-name">{preset.name}</span>
+                    <button
+                      type="button"
+                      className="theme-grid-btn"
+                      onFocus={() => preview(preset)}
+                      onBlur={scheduleClear}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        add(preset);
+                      }}
+                    >
+                      {added ? (
+                        <>
+                          <Check size={13} strokeWidth={2} aria-hidden /> Added
+                        </>
+                      ) : (
+                        <>
+                          <Plus size={13} strokeWidth={1.75} aria-hidden /> Add
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {catalog.length === 0 ? <p className="appearance-settings-note">No catalog themes match.</p> : null}
+        </div>
+      </div>
     </div>,
     document.body,
-  );
-}
-
-function dialValue(kind: DialKind, hsl: { h: number; s: number; l: number }): number {
-  if (kind === "hue") return hsl.h;
-  if (kind === "saturation") return hsl.s;
-  return hsl.l;
-}
-
-function dialTrack(kind: DialKind, hsl: { h: number; s: number; l: number }): string {
-  if (kind === "hue") {
-    const stops = [];
-    for (let degrees = 0; degrees <= 360; degrees += 30) {
-      stops.push(`${hslToHex(degrees, 100, 54)} ${((degrees / 360) * 100).toFixed(2)}%`);
-    }
-    return `linear-gradient(90deg, ${stops.join(", ")})`;
-  }
-  if (kind === "saturation") {
-    return `linear-gradient(90deg, ${hslToHex(hsl.h, 0, hsl.l)}, ${hslToHex(hsl.h, 100, hsl.l)})`;
-  }
-  return `linear-gradient(90deg, ${hslToHex(hsl.h, hsl.s, 0)}, ${hslToHex(hsl.h, hsl.s, 50)}, ${hslToHex(hsl.h, hsl.s, 100)})`;
-}
-
-function DialTrack({
-  kind,
-  label,
-  labelId,
-  max,
-  hsl,
-  onValue,
-}: {
-  kind: DialKind;
-  label: string;
-  labelId: string;
-  max: number;
-  hsl: { h: number; s: number; l: number };
-  onValue: (value: number) => void;
-}) {
-  const value = dialValue(kind, hsl);
-  const fraction = Math.min(1, Math.max(0, value / max));
-  const knob = hslToHex(hsl.h, hsl.s, hsl.l);
-
-  const applyPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    const knobSize = 22;
-    const span = Math.max(1, rect.width - knobSize);
-    const t = Math.min(1, Math.max(0, (event.clientX - rect.left - knobSize / 2) / span));
-    onValue(t * max);
-  };
-
-  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
-    const step = event.key === "ArrowRight" || event.key === "ArrowUp" ? 2 : event.key === "ArrowLeft" || event.key === "ArrowDown" ? -2 : 0;
-    if (event.key === "Home") {
-      event.preventDefault();
-      event.stopPropagation();
-      onValue(0);
-      return;
-    }
-    if (event.key === "End") {
-      event.preventDefault();
-      event.stopPropagation();
-      onValue(max);
-      return;
-    }
-    if (!step) return;
-    event.preventDefault();
-    event.stopPropagation();
-    onValue(value + step);
-  };
-
-  return (
-    <div className="color-dial-row">
-      <span className="color-dial-label" id={labelId}>
-        {label}
-      </span>
-      <div
-        className="color-dial-track"
-        data-dial={kind}
-        role="slider"
-        tabIndex={0}
-        aria-labelledby={labelId}
-        aria-valuemin={0}
-        aria-valuemax={max}
-        aria-valuenow={Math.round(value)}
-        onPointerDown={(event) => {
-          event.currentTarget.setPointerCapture(event.pointerId);
-          applyPointer(event);
-        }}
-        onPointerMove={(event) => {
-          if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-          applyPointer(event);
-        }}
-        onKeyDown={onKeyDown}
-      >
-        <span className="color-dial-bar" style={{ background: dialTrack(kind, hsl) }} />
-        <span
-          className="color-dial-knob"
-          style={{ background: knob, left: `calc(${fraction} * (100% - 22px))` }}
-        />
-      </div>
-    </div>
   );
 }
 

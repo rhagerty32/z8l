@@ -30,29 +30,32 @@ test("preview: seed 0 keeps mailbox order, Randomize shuffles deterministically,
   assert.deepEqual(listed.length, 200, "input untouched");
 });
 
-test("meatball: absolute overlay, hover reveals by paint only, nothing moves", () => {
+test("hover pill: one cluster, time crossfades, nothing moves", () => {
   const css = strip(read("index.css"));
-  // The time wrap is the overlay's anchor; the button is out of flow, left of the time.
-  assert.match(css, /\.tl-time-wrap\{[^}]*position:relative/);
-  const base = css.match(/\.conv-row \.conv-more\[data-row-action="more"\]\{([^}]*)\}/);
-  assert.ok(base, "meatball overlay rule exists");
-  assert.match(base[1], /position:absolute/);
-  assert.match(base[1], /right:calc\(100% \+ 2px\)/);
-  assert.match(base[1], /opacity:0/);
-  assert.match(base[1], /visibility:hidden/);
-  assert.match(base[1], /pointer-events:none/);
-  // Reveal rules may only paint: no width/margin/display geometry that could shift the row.
+  assert.match(css, /\.conv-row>\.conv-hover-cluster\{[^}]*position:absolute/);
+  assert.match(css, /\.conv-row>\.conv-hover-cluster\.is-side-right\{right:8px/);
+  assert.match(css, /\.conv-row>\.conv-hover-cluster\.is-side-left\{left:8px/);
+  // The old meatball-left-of-time overlay is gone.
+  assert.doesNotMatch(css, /right:calc\(100% \+ 2px\)/);
   const geometry = /\b(?:width|height|min-width|min-height|margin[a-z-]*|padding[a-z-]*|display|flex[a-z-]*|grid[a-z-]*|gap|line-height|font-size|font-weight|letter-spacing)\s*:/;
-  for (const m of css.matchAll(/([^{}]*\.conv-more\[data-row-action="more"\][^{}]*)\{([^}]*)\}/g)) {
-    if (!/:hover|:focus|is-actions-open/.test(m[1])) continue;
+  for (const m of css.matchAll(/([^{}]*\.conv-hover-cluster[^{}]*|[^{}]*\[data-hover-replaces-time\][^{}]*)\{([^}]*)\}/g)) {
+    if (!/:hover|:focus|is-actions-open|is-quick-hot|is-quick-shown/.test(m[1])) continue;
+    if (/\.conv-hover-cluster \.conv-/.test(m[1])) continue; // button sizing inside the pill, not row geometry
     assert.doesNotMatch(m[2], geometry, `${m[1].trim()} must not change geometry`);
   }
-  assert.match(css, /\.conv-row:hover \.conv-more\[data-row-action="more"\][^{]*\{[^}]*opacity:1/);
-  assert.match(css, /\.conv-row\.is-actions-open \.conv-more\[data-row-action="more"\]/);
-  assert.match(css, /\.conv-more\[data-row-action="more"\]:focus-visible/);
-  // Rename still hides it, and reduced motion kills the fade.
-  assert.match(css, /\.conv-row:has\(\.name-rename\) \.conv-more\[data-row-action="more"\]\{[^}]*opacity:0/);
-  assert.match(css, /prefers-reduced-motion: reduce\)\{[^}]*\.conv-more\[data-row-action="more"\]\{transition:none\}/);
+  assert.match(css, /\.conv-row:hover>\.conv-hover-cluster/);
+  assert.match(css, /\.conv-row\.is-actions-open>\.conv-hover-cluster/);
+  assert.match(css, /\.conv-hover-cluster \.conv-more\[data-row-action="more"\]:focus-visible/);
+  assert.match(css, /\.conv-row:has\(\.name-rename\)>\.conv-hover-cluster,[^}]*\{opacity:0/);
+  assert.match(css, /prefers-reduced-motion:reduce\)\{\.conv-row>\.conv-hover-cluster/);
+  // Editor preview: first row forced shown, time faded with it, same pill.
+  assert.match(css, /\.tl-editor-preview \.conv-row\.is-quick-shown>\.conv-hover-cluster\{opacity:1/);
+  const editor = read("components/ThreadRowEditor.tsx");
+  assert.match(editor, /<RowQuickActions conversation=\{conversation\} more=\{<InertMore \/>\} inert \/>/);
+  assert.match(editor, /title: "Left"/);
+  assert.match(editor, /title: "Right"/);
+  assert.match(editor, /Pill position/);
+  assert.match(editor, /••• position/);
 });
 
 test("editor preview: real list, inert clicks, own scroll region", () => {
@@ -67,4 +70,25 @@ test("editor preview: real list, inert clicks, own scroll region", () => {
   const css = strip(read("index.css"));
   assert.match(css, /\.tl-editor-preview\{[^}]*overflow-y:auto/);
   assert.match(css, /\.tl-editor-preview\{[^}]*overscroll-behavior:contain/);
+});
+
+test("narrow rows: sender truncates before the status pill, never under it", () => {
+  const css = read("index.css");
+  // Sender always shrinkable (avatar-first layouts included).
+  assert.match(css, /\.tl-sender \{[^}]*flex: 0 1 auto;/);
+  assert.doesNotMatch(css, /flex: 0 0\.001 auto/);
+  // Lane sides are display:contents: text flexes directly in the lane and
+  // expands into available space; the spacer collapses before it truncates.
+  assert.match(css, /\.tl-lane-side\{display:contents\}/);
+  assert.match(css, /\.tl-spacer\{flex:1 1 0;min-width:0\}/);
+  assert.doesNotMatch(css, /\.tl-sender\{max-width:140px\}/);
+});
+
+test("rows reserve no action rail; hover pill overlays instead", () => {
+  const css = read("index.css");
+  assert.match(css, /\.conv-row \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
+  assert.doesNotMatch(css, /grid-template-columns: 10px minmax\(0, 1fr\)/);
+  assert.doesNotMatch(css, /padding-right: 30px/);
+  assert.doesNotMatch(css, /padding-right: 52px/);
+  assert.match(css, /is-sidebar-closed \.conv-row>\.conv-hover-cluster\.is-side-right\{right:8px\}/);
 });

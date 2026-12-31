@@ -61,6 +61,9 @@ test("an empty Finder type list is still claimed, and a text drag is not", () =>
   claimOsFileDrag(event);
   assert.equal(event.prevented, true);
   assert.equal(event.dataTransfer.dropEffect, "copy");
+  // Behind Settings the drag is refused: not-allowed cursor, no drop.
+  claimOsFileDrag(event, true);
+  assert.equal(event.dataTransfer.dropEffect, "none");
 });
 
 test("a Finder file drag is a file drop, and a message attachment is not", () => {
@@ -153,4 +156,55 @@ test("a local file becomes a draft attachment", async () => {
   assert.match(added[0]?.dataURL ?? "", /^data:text\/plain/);
   assert.equal(added[1]?.kind, "image");
   assert.match(added[1]?.dataURL ?? "", /^data:image\/png/);
+});
+
+test("drag feedback targets: rows and thread pane own their feedback, elsewhere is window", async () => {
+  const { osDragTarget } = await import("./localFileDrop.ts");
+  assert.deepEqual(osDragTarget(null), { overThread: false, overRow: false, overList: false, overSidebar: false, rowSender: "", rowId: "", rowSubject: "" });
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+  // Message iframes must not swallow a Finder drag.
+  assert.match(css, /html\[data-os-file-drag="1"\] iframe \{[^}]*pointer-events: none/);
+  // OS files highlight the target row/pin, with a label chip.
+  assert.match(css, /\.conv-row\.is-file-drop/);
+  assert.match(css, /\.pin-cell\.is-file-drop/);
+  assert.match(css, /content: "\\2713  Drop to attach"/);
+  // Window-wide washed overlay for the can-drop / can't-drop family.
+  assert.match(css, /\.os-file-drag-overlay \{[^}]*position: fixed/);
+  assert.match(css, /\.os-file-drag-overlay \{[^}]*pointer-events: none/);
+  assert.match(css, /\.os-file-drag-scrim \{[^}]*backdrop-filter: blur/);
+  // The thread list is cut out of the wash: faint tint, no blur, so rows
+  // stay readable while aiming for a drop target.
+  assert.match(css, /\.os-file-drag-list-tint \{[^}]*background: color-mix\(in srgb, var\(--bg-elev\) 10%/);
+  assert.doesNotMatch(css, /\.os-file-drag-list-tint \{[^}]*backdrop-filter/);
+  assert.match(css, /\.os-file-drag-overlay\.is-blocked \{[^}]*cursor: not-allowed/);
+  assert.match(css, /\.os-file-drag-overlay\.is-leaving \.os-file-drag-scrim/);
+  assert.match(css, /\.drop-art-card\.is-doc/);
+  assert.match(css, /\.drop-art-badge\.is-ok/);
+  assert.match(css, /\.drop-art-badge\.is-no/);
+  // Split halves: the cold half dims, crossing the seam swaps in 160ms.
+  assert.match(css, /\.attach-drop-half:not\(\.is-hot\) > \* \{[^}]*opacity: 0\.62/);
+  assert.match(css, /\.attach-drop-half \{[^}]*transition:[^}]*160ms/);
+  const overlay = readFileSync(new URL("./components/OsFileDragOverlay.tsx", import.meta.url), "utf8");
+  assert.match(overlay, /Can't drop here/);
+  assert.match(overlay, /Close Settings to attach this file to a message/);
+  assert.match(overlay, /Attach to \$\{sender\}/);
+  assert.match(overlay, /Drop to start a new message/);
+  assert.match(overlay, /querySelector<HTMLElement>\("\.list-pane"\)/);
+  assert.match(overlay, /clipPath: scrimClipPath\(\s*listRect,/);
+  // The main sidebar is cut out of the wash while aiming at the list.
+  assert.match(overlay, /data-slot="sidebar-container"/);
+  assert.match(overlay, /shownDrag\.overList \|\| shownDrag\.overSidebar/);
+  // Headline shift rides a variable the entrance animation shares, so it
+  // starts at its final x instead of snapping when the scale-in ends.
+  assert.match(css, /--os-drag-stage-x: min\(14vw, 180px\)/);
+  assert.match(css, /@keyframes drop-stage-in \{[^}]*translateX\(var\(--os-drag-stage-x/);
+  const list = readFileSync(new URL("./components/ConversationList.tsx", import.meta.url), "utf8");
+  assert.match(list, /attachDrop\.file && osRowHot \? \(attachDrop\.invalid \? "is-file-drop is-invalid" : "is-file-drop"\)/);
+  const drop = readFileSync(new URL("./attachmentDrop.ts", import.meta.url), "utf8");
+  // Parked drag with no related target stays over the pane (geometry check).
+  assert.match(drop, /x >= rect\.left && x <= rect\.right/);
+  // Unclaimed drops: settings is a silent no-op (no toast), nothing-open starts a message.
+  assert.doesNotMatch(drop, /Close Settings to attach that file/);
+  assert.match(drop, /beginCompose\(\)/);
 });

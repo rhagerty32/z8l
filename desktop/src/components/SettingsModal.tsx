@@ -86,6 +86,8 @@ function shouldIgnoreEscape(target: EventTarget | null, root: HTMLElement | null
   if (document.querySelector(".person-popover, .sp-acc-info-pop")) return true;
   if (document.querySelector(".label-color-picker")) return true;
   if (document.querySelector(".color-dial")) return true;
+  // Nested editor modals (theme JSON, thread-row customize) own Escape.
+  if (document.querySelector(".theme-editor-modal, .tl-editor-overlay")) return true;
   if (root?.querySelector(".label-delete-dialog")) return true;
   if (root?.querySelector(".filter-delete-dialog")) return true;
   if (root?.querySelector(".settings-filters.is-editing")) return true;

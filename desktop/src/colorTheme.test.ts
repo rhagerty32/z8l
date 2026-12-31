@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   COLOR_PRESETS,
   contrastFg,
   contrastRatio,
   formatThemeExport,
+  paletteFromCore,
   paletteFromHue,
   hexToHsl,
   hslToHex,
@@ -12,7 +14,11 @@ import {
   parseHex,
   parseThemeExport,
   relativeLuminance,
+  effectiveThemeCardId,
   resolveColors,
+  resolvePalette,
+  DEFAULT_COLORS,
+  type ColorThemeState,
   type ColorScheme,
   type ThemeColors,
 } from "./colorTheme.ts";
@@ -122,5 +128,80 @@ test("paletteFromHue stays light/dark friendly", () => {
     const palette = paletteFromHue(hue);
     assertReadable("dark", palette.dark, `hue-${hue}`);
     assertReadable("light", palette.light, `hue-${hue}`);
+  }
+});
+
+test("adapted T3 built-ins carry full palettes", () => {
+  for (const id of ["graphite-teal", "monochrome-graphite"]) {
+    const preset = COLOR_PRESETS.find((item) => item.id === id);
+    assert.ok(preset?.palettes, id);
+    assert.equal(preset.palettes.dark.navigation, preset.dark.navigation);
+    assert.equal(preset.palettes.light.selected, preset.light.selected);
+  }
+});
+
+test("per-mode theme halves pin light and dark independently", () => {
+  const state: ColorThemeState = {
+    presetId: "z8l",
+    windowGradient: false,
+    windowGradientIntensity: 62,
+    windowGradientAngle: 165,
+    custom: { light: { ...DEFAULT_COLORS.light }, dark: { ...DEFAULT_COLORS.dark } },
+    customThemes: [],
+    activeCustomThemeId: null,
+    modeThemes: { light: "preset:graphite-teal", dark: "preset:monochrome-graphite" },
+  };
+  assert.equal(effectiveThemeCardId(state, "light"), "preset:graphite-teal");
+  assert.equal(effectiveThemeCardId(state, "dark"), "preset:monochrome-graphite");
+  assert.equal(resolveColors(state, "light").selected, "#0F766E");
+  assert.equal(resolveColors(state, "dark").selected, "#E8E8E6");
+  assert.equal(resolvePalette(state, "light")?.canvas, "#F3F7F6");
+  assert.equal(resolvePalette(state, "dark")?.canvas, "#17181A");
+  const unpinned: ColorThemeState = { ...state, modeThemes: { light: null, dark: null } };
+  assert.equal(effectiveThemeCardId(unpinned, "dark"), "preset:z8l");
+  assert.equal(resolvePalette(unpinned, "dark"), null);
+});
+
+test("four locked defaults and an even catalog", () => {
+  assert.deepEqual(
+    COLOR_PRESETS.filter((preset) => !preset.catalog).map((preset) => preset.id),
+    ["z8l", "graphite-teal", "monochrome-graphite", "harbor"],
+  );
+  const catalog = COLOR_PRESETS.filter((preset) => preset.catalog);
+  assert.equal(catalog.length, 18);
+  assert.equal(catalog.length % 2, 0);
+  assert.ok(catalog.some((preset) => preset.id === "copper-canyon"));
+});
+
+test("appearance has no listed theme-color settings and catalog backdrop stays clear", () => {
+  const settings = readFileSync(new URL("./components/SettingsTheme.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(settings, />\s*Theme colors\s*</);
+  assert.doesNotMatch(settings, /Surprise me/);
+  assert.doesNotMatch(settings, /> Add theme/);
+  assert.match(settings, /> Create theme/);
+  assert.match(settings, /> Catalog/);
+  assert.match(settings, /className="theme-editor-backdrop is-catalog"/);
+  const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+  assert.match(
+    css,
+    /\.theme-editor-backdrop\.is-catalog \{[^}]*background: transparent;[^}]*backdrop-filter: none;/s,
+  );
+});
+
+test("contrastFg stays readable on every theme surface and gray", () => {
+  const surfaces = ["navigation", "selected", "presence", "notifications", "hover", "elevated"] as const;
+  for (const preset of COLOR_PRESETS) {
+    for (const scheme of ["dark", "light"] as const) {
+      for (const surface of surfaces) {
+        const palette = preset.palettes?.[scheme] ?? paletteFromCore(preset[scheme], scheme);
+        const bg = palette[surface];
+        const ratio = contrastRatio(bg, contrastFg(bg));
+        assert.ok(ratio >= 4.5, `${preset.id} ${scheme} ${surface} ${bg} ratio ${ratio.toFixed(2)}`);
+      }
+    }
+  }
+  for (let v = 0; v <= 255; v += 5) {
+    const hex = `#${v.toString(16).padStart(2, "0").repeat(3)}`;
+    assert.ok(contrastRatio(hex, contrastFg(hex)) >= 4.5, `${hex} ratio`);
   }
 });

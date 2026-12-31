@@ -4,6 +4,7 @@ import {
   DEFAULT_ROW_LAYOUT,
   ROW_LAYOUT_PRESETS,
   addSpacer,
+  hoverClusterReplacesTime,
   hoverLanesFromSlots,
   itemVisible,
   layoutEquals,
@@ -17,7 +18,7 @@ import {
   normalizeThreadRowLayoutPref,
   removeSpacer,
   setItemForm,
-  slotsFromHover,
+  slotsFromHoverLanes,
 } from "./threadRowLayout.ts";
 import { THREAD_LIST_PRESETS, sanitizeThreadList } from "./threadListSettings.ts";
 
@@ -122,16 +123,37 @@ test("migration keeps a custom mix recognizable", () => {
   assert.equal(legacy.time, "inline");
 });
 
-test("hover lanes cap at two active, order is top then bottom", () => {
-  const lanes = hoverLanesFromSlots({ top: "archive", bottom: "todo" });
-  assert.deepEqual(lanes.active, ["archive", "todo"]);
-  assert.equal(moveHoverAction(lanes, "hidden", 0, "active", 2).ok, false);
-  const one = moveHoverAction(lanes, "active", 0, "hidden", 0).lanes;
-  assert.deepEqual(slotsFromHover(one.active), { top: "todo", bottom: "none" });
-  const swapped = moveHoverAction(lanes, "active", 1, "active", 0).lanes;
-  assert.deepEqual(slotsFromHover(swapped.active), { top: "todo", bottom: "archive" });
-  assert.deepEqual(slotsFromHover(["pin", "mute", "spam"]), { top: "pin", bottom: "mute" });
-  assert.deepEqual(hoverLanesFromSlots({ top: "none", bottom: "none" }).active, []);
+test("hover lanes are Left / Right / Hidden, one action per visible slot", () => {
+  const lanes = hoverLanesFromSlots({ left: "archive", right: "todo", side: "right", more: "end" });
+  assert.deepEqual(lanes.left, ["archive"]);
+  assert.deepEqual(lanes.right, ["todo"]);
+  assert.ok(!lanes.hidden.includes("archive") && !lanes.hidden.includes("todo"));
+  // Left <-> Right swaps.
+  const swapped = moveHoverAction(lanes, "left", 0, "right", 0).lanes;
+  assert.deepEqual([swapped.left, swapped.right], [["todo"], ["archive"]]);
+  // Hidden onto an occupied slot replaces it; the occupant returns to Hidden.
+  const pinAt = lanes.hidden.indexOf("pin");
+  const replaced = moveHoverAction(lanes, "hidden", pinAt, "left", 0).lanes;
+  assert.deepEqual(replaced.left, ["pin"]);
+  assert.ok(replaced.hidden.includes("archive"));
+  // Hiding leaves the slot empty; slots carry side/more through.
+  const one = moveHoverAction(lanes, "left", 0, "hidden", 0).lanes;
+  assert.deepEqual(slotsFromHoverLanes(one, { left: "archive", right: "todo", side: "left", more: "start" }), {
+    left: "none",
+    right: "todo",
+    side: "left",
+    more: "start",
+  });
+  assert.deepEqual(hoverLanesFromSlots({ left: "none", right: "none", side: "right", more: "end" }).left, []);
+});
+
+test("the right pill replaces the time only when the time is on the first line", () => {
+  assert.equal(hoverClusterReplacesTime(ROW_LAYOUT_PRESETS.classic, "right"), true);
+  assert.equal(hoverClusterReplacesTime(ROW_LAYOUT_PRESETS.classic, "left"), false);
+  const timeHidden = normalizeThreadRowLayout({ top: ["sender:name"], middle: ["subject:truncate"], bottom: [], hidden: ["time"] });
+  assert.equal(hoverClusterReplacesTime(timeHidden, "right"), false);
+  const timeLower = normalizeThreadRowLayout({ top: ["sender:name"], middle: ["subject:truncate", "spacer", "time"], bottom: [], hidden: [] });
+  assert.equal(hoverClusterReplacesTime(timeLower, "right"), false);
 });
 
 test("stored pref normalizes and re-derives its preset", () => {

@@ -8,6 +8,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { createPortal } from "react-dom";
 import { CornerDownRight } from "lucide-react";
 import { useAttachmentDrop } from "../attachmentDrop";
+import { osFileDragState, subscribeOsFileDrag } from "../localFileDrop";
 import { getAppPrefs, isThreadMuted, useAppPrefs, type ThreadDoubleClick, type ThreadMiddleClick } from "../appPrefs";
 import {
   accountPerson,
@@ -75,7 +76,8 @@ import { holdQuickRow } from "../rowQuickInput";
 import { Avatar } from "./Avatar";
 import { ThreadRowBody } from "./ThreadRowBody";
 import type { ThreadListSettings } from "../threadListSettings";
-import { itemVisible, layoutRowGeometry, type ThreadRowLayout } from "../threadRowLayout";
+import { hoverClusterReplacesTime, itemVisible, layoutRowGeometry, type ThreadRowLayout } from "../threadRowLayout";
+import type { RowQuickSide } from "../rowQuickActions";
 import { RawMessageSheet, type RawSection } from "./Thread";
 import { ContextMenu, contextMenuReturnTarget, restoreContextMenuFocus } from "./ContextMenu";
 import { ConversationLabelMarks } from "./LabelTag";
@@ -909,6 +911,7 @@ export const ConversationList = memo(function ConversationList({ onSearch }: { o
   const rowCommon = {
     tl,
     layout,
+    hoverSide: prefs.rowQuickActions.side,
     wide: rowsWide,
     people: rowPeople,
     labels: state.gmailLabels,
@@ -1266,6 +1269,7 @@ type RowProps = {
   conversation: Conversation;
   tl: ThreadListSettings;
   layout: ThreadRowLayout;
+  hoverSide: RowQuickSide;
   wide: boolean;
   people: RowPeople;
   labels: GmailLabel[];
@@ -1302,6 +1306,20 @@ function useDraftIcon(id: string, scheduled: boolean, timeShowsDraft: boolean, h
   });
 }
 
+/** True while a Finder drag is over this row, per the global drag state.
+ *  Gating on it (not just the row's own dragleave) keeps a missed leave
+ *  from stranding the ring after the pointer moves into the thread pane. */
+function useOsRowHot(id: string): boolean {
+  return useSyncExternalStore(
+    subscribeOsFileDrag,
+    () => {
+      const drag = osFileDragState();
+      return drag.active && drag.overRow && drag.rowId === id;
+    },
+    () => false,
+  );
+}
+
 const PinCell = memo(function PinCell({
   conversation,
   people: state,
@@ -1326,6 +1344,7 @@ const PinCell = memo(function PinCell({
   const title = esignTitle || conversationTitle(conversation, state.people, self);
   const drag = useSplitDrag();
   const attachDrop = useAttachmentDrop(conversation.id, { files: true });
+  const osRowHot = useOsRowHot(conversation.id);
   const source = drag.active && drag.conversationID === conversation.id;
   const splitOpen = Boolean(slot);
   const onMenu = (x: number, y: number, returnTo: HTMLElement) => openMenu(conversation.id, x, y, returnTo);
@@ -1348,10 +1367,13 @@ const PinCell = memo(function PinCell({
         source ? "is-split-source" : "",
         actionsOpen ? "is-actions-open" : "",
         attachDrop.over ? "is-attach-drop" : "",
+        attachDrop.file && osRowHot ? (attachDrop.invalid ? "is-file-drop is-invalid" : "is-file-drop") : "",
       ]
         .filter(Boolean)
         .join(" ")}
       data-conversation-id={conversation.id}
+      data-drop-sender={title}
+      data-drop-subject={title}
       role="button"
       tabIndex={0}
       aria-selected={checked}
@@ -1437,6 +1459,7 @@ const ConversationRow = memo(function ConversationRow({
   conversation,
   tl,
   layout,
+  hoverSide,
   wide,
   messages,
   top,
@@ -1453,6 +1476,7 @@ const ConversationRow = memo(function ConversationRow({
 }: RowProps & { messages: Message[]; top: number }) {
   const drag = useSplitDrag();
   const attachDrop = useAttachmentDrop(conversation.id, { files: true });
+  const osRowHot = useOsRowHot(conversation.id);
   const source = drag.active && drag.conversationID === conversation.id;
   const splitOpen = Boolean(slot);
   const onMenu = (x: number, y: number, returnTo: HTMLElement) => openMenu(conversation.id, x, y, returnTo);
@@ -1533,7 +1557,8 @@ const ConversationRow = memo(function ConversationRow({
       style={{ top, "--tl-pad": `${geo.pad}px`, "--tl-first-lh": `${geo.firstLine}px` } as CSSProperties}
       data-tl-density={tl.density}
       data-tl-unread={tl.unread}
-      data-tl-quick={geo.quick}
+      data-hover-side={hoverSide}
+      data-hover-replaces-time={hoverClusterReplacesTime(layout, hoverSide) || undefined}
       className={[
         "conv-row",
         "tl-row",
@@ -1546,9 +1571,12 @@ const ConversationRow = memo(function ConversationRow({
         sub ? "is-forward-sub" : "",
         actionsOpen ? "is-actions-open" : "",
         attachDrop.over ? "is-attach-drop" : "",
+        attachDrop.file && osRowHot ? (attachDrop.invalid ? "is-file-drop is-invalid" : "is-file-drop") : "",
         todoLinger ? "is-todo-linger" : "",
       ].join(" ")}
       data-conversation-id={conversation.id}
+      data-drop-sender={sender}
+      data-drop-subject={subject || detail}
       role="button"
       tabIndex={0}
       aria-selected={checked}
@@ -1591,7 +1619,7 @@ const ConversationRow = memo(function ConversationRow({
       onDragLeave={attachDrop.onDragLeave}
       onDrop={attachDrop.onDrop}
     >
-      <RowQuickActions conversation={conversation} />
+      <RowQuickActions conversation={conversation} more={<OverflowMoreButton menuOpen={actionsOpen} className="conv-more" onOpenMenu={onMenu} />} />
       <ThreadRowBody
         tl={tl}
         layout={layout}
@@ -1692,7 +1720,6 @@ const ConversationRow = memo(function ConversationRow({
             </span>
           ) : null
         }
-        more={<OverflowMoreButton menuOpen={actionsOpen} className="conv-more" onOpenMenu={onMenu} />}
       />
     </div>
   );
@@ -1834,7 +1861,8 @@ function beginRowSplitDrag(
   if (event.metaKey || event.ctrlKey || event.shiftKey) return;
   const target = event.target as HTMLElement | null;
   if (target?.closest("button, input, .name-rename")) return;
-  const rect = event.currentTarget.getBoundingClientRect();
+  const sourceEl = event.currentTarget as HTMLElement;
+  const rect = sourceEl.getBoundingClientRect();
   const self = selfEmailSet(state.account);
   beginSplitDrag(
     {
@@ -1845,6 +1873,7 @@ function beginRowSplitDrag(
       height: rect.height,
       offsetX: event.clientX - rect.left,
       offsetY: event.clientY - rect.top,
+      sourceEl,
     },
     event.nativeEvent,
   );

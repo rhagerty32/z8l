@@ -28,3 +28,10 @@ test("a Drive link in the draft yields its file id", () => {
   assert.equal(driveFileIdFromUrl("https://drive.google.com/file/d/abc_123-XYZ/view"), "abc_123-XYZ");
   assert.equal(driveFileIdFromUrl("https://example.com/file"), null);
 });
+
+test("picked Drive links stay out of the uploaded-file reader sync", () => {
+  const html =
+    `<a href="https://drive.google.com/file/d/uploaded1/view">clip.mp4</a>` +
+    `<a href="https://drive.google.com/file/d/picked1/view" data-z8l-drive-picked="1">Brief</a>`;
+  assert.deepEqual(driveFileIds(html), ["uploaded1"]);
+});

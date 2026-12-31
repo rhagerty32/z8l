@@ -41,6 +41,9 @@ import { applyComposerLink, selectionLinkDraft } from "../composerLink";
 import { driveFileIdFromUrl, driveReaders } from "../driveDrop";
 import { givenNameFrom } from "../person";
 import { DriveLinkAccess } from "./DriveLinkAccess";
+import { DriveMark } from "./DriveMark";
+import { driveSharesForSend, pickedDriveFileIds, pickedDriveLinkHtml } from "../drivePicker";
+import type { DriveReader, DriveShareRole } from "../driveFolderAsk";
 import { presetPaint, type ComposeColorPresetId } from "../composeColors";
 import {
   canCommitSlash,
@@ -166,7 +169,7 @@ import {
   toggleComposerReview,
   useReviewWindow,
 } from "../reviewWindow";
-import { ComposerHubSpotMenu } from "./lazyViews";
+import { ComposerHubSpotMenu, DrivePickerModal } from "./lazyViews";
 import { ComposerSizeMenu, focusRing, focusSibling, primeRovingTab } from "./ComposerSizeMenu";
 import { shouldWarnForgottenAttachment } from "../emailExtract";
 import {
@@ -467,7 +470,6 @@ function ComposerView({
   onDraftReply,
   isDraftingReply = false,
   draftReplyEnabled = false,
-  draftReplyHelp = "",
   suggestionHtml = null,
   suggestionPending = false,
   onAcceptSuggestion,
@@ -601,6 +603,17 @@ function ComposerView({
   const savedSelection = useRef<Range | null>(null);
   const linkRange = useRef<Range | null>(null);
   const [linkMenu, setLinkMenu] = useState<{ x: number; y: number; fileId: string | null } | null>(null);
+  const [drivePickerOpen, setDrivePickerOpen] = useState(false);
+  /** Null while checking. False hides the Drive tool (web preview, no Google config). */
+  const [drivePickerAvailable, setDrivePickerAvailable] = useState<boolean | null>(null);
+  const [driveSharing, setDriveSharing] = useState(false);
+  const driveShareInFlight = useRef(false);
+  /** Roles chosen in the picker, by file then email. New To/Cc default to Can view. */
+  const driveRolesRef = useRef<Record<string, Record<string, DriveShareRole>>>({});
+  const addressingRef = useRef(addressing);
+  addressingRef.current = addressing;
+  const pendingAttachmentsRef = useRef(pendingAttachments);
+  pendingAttachmentsRef.current = pendingAttachments;
   const [accessMenu, setAccessMenu] = useState<{ x: number; y: number; fileId: string } | null>(null);
   const [linkEditToken, setLinkEditToken] = useState(0);
   const syncRaf = useRef<number | undefined>(undefined);
@@ -718,6 +731,8 @@ function ComposerView({
     setMarkdownPasteOpen(false);
     setSizedImage(null);
     setAttachWarn(false);
+    setDrivePickerOpen(false);
+    driveRolesRef.current = {};
     history.current = createComposerHistory();
     // A pending coalesced edit belonged to the previous session's draft.
     pendingEmitRef.current?.cancel();
@@ -736,6 +751,31 @@ function ComposerView({
     refreshHubSpotApi();
     void refreshGoHighLevelStatus();
   }, []);
+
+  const canAttachFiles = Boolean(onPendingAttachmentsChange);
+  useEffect(() => {
+    if (!canAttachFiles) {
+      setDrivePickerAvailable(false);
+      return;
+    }
+    const api = desktopAPI();
+    if (!api?.drivePickerStatus || !api.driveListItems) {
+      setDrivePickerAvailable(false);
+      return;
+    }
+    let cancel = false;
+    void api.drivePickerStatus().then(
+      (status) => {
+        if (!cancel) setDrivePickerAvailable(status.configured);
+      },
+      () => {
+        if (!cancel) setDrivePickerAvailable(false);
+      },
+    );
+    return () => {
+      cancel = true;
+    };
+  }, [canAttachFiles, accountId]);
 
   useEffect(() => {
     const onSelection = () => {
@@ -1738,6 +1778,7 @@ function ComposerView({
 
   const hasFormatButtons =
     dictation.visible ||
+    (canAttachFiles && drivePickerAvailable !== false) ||
     Boolean(onPendingAttachmentsChange) ||
     Boolean(onDraftReply) ||
     Boolean(onScheduleLater) ||
@@ -1838,9 +1879,15 @@ function ComposerView({
     hasBody,
     oversized,
   });
-  const sendReady = !sendBlock && !scheduling && !queueing;
+  const sendReady = !sendBlock && !scheduling && !queueing && !driveSharing;
   sendReadyRef.current = sendReady;
-  const sendTitle = queueing ? "Queueing…" : scheduling ? "Scheduling…" : (sendBlock ?? (reviewOn ? "Send with review" : "Send"));
+  const sendTitle = driveSharing
+    ? "Sharing Drive link…"
+    : queueing
+      ? "Queueing…"
+      : scheduling
+        ? "Scheduling…"
+        : (sendBlock ?? (reviewOn ? "Send with review" : "Send"));
 
   useEffect(() => {
     if (!queueing && !scheduling) {
@@ -1888,18 +1935,150 @@ function ComposerView({
     setExpanded(false);
   };
 
+  /** To/Cc people for Drive sharing. Bcc is never on the list. */
+  const drivePeople = (): DriveReader[] =>
+    driveReaders(addressingRef.current?.to ?? [], addressingRef.current?.cc ?? []).map((email) => {
+      const known = people?.find((person) => person.email.toLowerCase() === email);
+      const name = givenNameFrom(known?.name || email);
+      return {
+        email,
+        name: name || email,
+        pictureURL: known?.pictureURL,
+        initials: known?.initials,
+        color: known?.color,
+      };
+    });
+
+  /**
+   * Share picked Drive links with the current To/Cc before the message
+   * goes out. Best effort like the uploaded-file sync: a share Drive
+   * refuses is named in a toast and the send still happens, since the
+   * file may already be open to them another way.
+   */
+  const sharePickedDriveLinks = async (html: string): Promise<void> => {
+    const links = driveSharesForSend(
+      html,
+      addressingRef.current?.to ?? [],
+      addressingRef.current?.cc ?? [],
+      driveRolesRef.current,
+    );
+    if (!links.length) return;
+    const api = desktopAPI();
+    if (!api?.driveShareLinks) return;
+    try {
+      const result = await api.driveShareLinks({ links });
+      if (!result.ok) {
+        pushActionToast({
+          verb:
+            result.reason === "needs-scope"
+              ? "Drive link sent without sharing — grant Drive access to share it"
+              : result.error || "Couldn't share the Drive link",
+          undoable: false,
+          tone: "error",
+        });
+        return;
+      }
+      const refused = [...new Set(result.rejected.map((item) => item.email))];
+      if (refused.length) {
+        pushActionToast({
+          verb: `Drive didn't share with ${refused.join(", ")}`,
+          undoable: false,
+          tone: "error",
+        });
+      } else if (result.failed.length) {
+        pushActionToast({
+          verb: result.failed[0]?.error || "Couldn't share the Drive link",
+          undoable: false,
+          tone: "error",
+        });
+      }
+    } catch {
+      pushActionToast({ verb: "Couldn't share the Drive link", undoable: false, tone: "error" });
+    }
+  };
+
+  /**
+   * Run `go` after sharing picked links. A tick first lets a just-committed
+   * typed recipient land in addressing before the share list is read.
+   * Without a picked link, `go` runs synchronously as before.
+   */
+  const afterDriveShare = (html: string, go: () => void) => {
+    if (!pickedDriveFileIds(html).length) {
+      go();
+      return;
+    }
+    if (driveShareInFlight.current) return;
+    driveShareInFlight.current = true;
+    setDriveSharing(true);
+    void (async () => {
+      try {
+        await new Promise((resolve) => window.setTimeout(resolve, 0));
+        await sharePickedDriveLinks(html);
+      } finally {
+        driveShareInFlight.current = false;
+        setDriveSharing(false);
+      }
+      go();
+    })();
+  };
+
+  const insertDriveLink = (
+    item: { id: string; name: string; webViewLink: string },
+    roles: Record<string, DriveShareRole>,
+  ) => {
+    driveRolesRef.current = { ...driveRolesRef.current, [item.id]: roles };
+    setDrivePickerOpen(false);
+    const root = ref.current;
+    if (!root) return;
+    allowReplyFieldFocus();
+    root.focus({ preventScroll: true });
+    restoreSelection();
+    insertHtmlInEditor(root, pickedDriveLinkHtml(item.name, item.webViewLink));
+    emitChange();
+  };
+
+  const attachDriveFile = (file: {
+    filename: string;
+    mimeType: string;
+    byteCount: number;
+    dataURL: string;
+  }) => {
+    setDrivePickerOpen(false);
+    onPendingAttachmentsChange?.([
+      ...pendingAttachmentsRef.current,
+      {
+        id: crypto.randomUUID(),
+        filename: file.filename,
+        byteCount: file.byteCount,
+        kind: file.mimeType.startsWith("image/") ? ("image" as const) : ("file" as const),
+        mimeType: file.mimeType,
+        dataURL: file.dataURL,
+      },
+    ]);
+    setAttachWarn(false);
+    attachOverride.current = false;
+    const root = ref.current;
+    if (root) {
+      allowReplyFieldFocus();
+      root.focus({ preventScroll: true });
+      restoreSelection();
+    }
+  };
+
   const deliver = () => {
     // The draft the send reads must include the last coalesced keystrokes.
     const flushed = flushPendingEmit();
-    if (!sendReady) return;
+    if (!sendReady || driveShareInFlight.current) return;
     dictation.stop();
     collapseExpanded();
     handoffSource.current = flushed;
     const followUp = followUpRef.current;
     followUpRef.current = undefined;
-    if (followUp) onSend(followUp);
-    else if (reviewOn) onSendReviewed?.();
-    else onSend();
+    afterDriveShare(flushed, () => {
+      if (followUp) onSend(followUp);
+      else if (reviewOn) onSendReviewed?.();
+      else onSend();
+    });
   };
 
   const trySend = (followUp?: ModifiedSendFollowUp) => {
@@ -1912,6 +2091,7 @@ function ComposerView({
     const readyNow =
       !scheduling &&
       !queueing &&
+      !driveSharing &&
       !composerSendBlockReason({
         hasTo: hasRecipient(addressing, pendingTo),
         hasBody: hasBodyNow,
@@ -2014,13 +2194,13 @@ function ComposerView({
     const send = onSendReviewedRef.current;
     if (!key || !account || !send) return;
     commitPendingRecipients();
-    const bodyReady =
-      sendWithoutBody || editorCanSend(flushPendingEmitRef.current(), pendingAttachments.length);
+    const flushed = flushPendingEmitRef.current();
+    const bodyReady = sendWithoutBody || editorCanSend(flushed, pendingAttachments.length);
     if (!bodyReady || !hasRecipient(addressing, pendingTo) || oversized || scheduling) return;
     const current = composerReview(key, account);
     if (!reviewReady(account, current)) return;
     if (!current.enabled) setComposerReview(key, account, { enabled: true });
-    send();
+    afterDriveShare(flushed, send);
   };
 
   const rememberOrigin = (event: { relatedTarget: EventTarget | null; currentTarget: Node }) => {
@@ -3285,21 +3465,43 @@ function ComposerView({
                       <Paperclip size={15} strokeWidth={1.75} aria-hidden />
                     </button>
                   ) : null}
-                  {onDraftReply ? (
-                    <button
-                      className={isDraftingReply ? "composer-tool is-drafting" : "composer-tool"}
-                      type="button"
-                      data-composer-tool=""
-                      title={draftReplyHelp}
-                      aria-label={draftReplyHelp || "Draft a reply"}
-                      disabled={isDraftingReply || !draftReplyEnabled}
-                      aria-busy={isDraftingReply || undefined}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={onDraftReply}
-                    >
-                      <AppleIntelligenceIcon size={15} />
-                    </button>
-                  ) : null}
+                </div>
+                <button
+                  className={formatOn ? "composer-tool composer-format-toggle is-active" : "composer-tool composer-format-toggle"}
+                  type="button"
+                  data-composer-tool=""
+                  title="Format"
+                  aria-label="Format"
+                  aria-pressed={formatOn}
+                  aria-expanded={formatOn}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setFormatOn((on) => !on)}
+                >
+                  <span aria-hidden>Aa</span>
+                </button>
+                {canAttachFiles && drivePickerAvailable !== false ? (
+                  <button
+                    className="composer-tool composer-drive-tool"
+                    type="button"
+                    data-composer-tool=""
+                    title={
+                      drivePickerAvailable === null ? "Checking Drive access…" : "Insert from Drive"
+                    }
+                    aria-label="Insert from Drive"
+                    disabled={drivePickerAvailable === null}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      captureSelection();
+                    }}
+                    onClick={() => setDrivePickerOpen(true)}
+                  >
+                    <DriveMark size={16} />
+                  </button>
+                ) : null}
+                {showHubSpot || showGoHighLevel ? (
+                  <>
+                    <span className="composer-toolbar-sep composer-plugin-sep" aria-hidden />
+                    <div className="composer-toolbar-group composer-plugin-group">
                   {showHubSpot ? (
                     <ComposerHubSpotMenu draftId={hubspotDraftId} recipientEmails={hubspotEmails} />
                   ) : null}
@@ -3317,20 +3519,9 @@ function ComposerView({
                       <img src={gohighlevelIcon} alt="" width={15} height={15} draggable={false} />
                     </button>
                   ) : null}
-                </div>
-                <button
-                  className={formatOn ? "composer-tool composer-format-toggle is-active" : "composer-tool composer-format-toggle"}
-                  type="button"
-                  data-composer-tool=""
-                  title="Format"
-                  aria-label="Format"
-                  aria-pressed={formatOn}
-                  aria-expanded={formatOn}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => setFormatOn((on) => !on)}
-                >
-                  <span aria-hidden>Aa</span>
-                </button>
+                    </div>
+                  </>
+                ) : null}
                 <div
                   className={formatOn ? "composer-format-reveal is-open" : "composer-format-reveal"}
                   inert={!formatOn}
@@ -3485,17 +3676,7 @@ function ComposerView({
                         fileId={accessMenu.fileId}
                         x={accessMenu.x}
                         y={accessMenu.y}
-                        people={driveReaders(addressing?.to ?? [], addressing?.cc ?? []).map((email) => {
-                          const known = people?.find((person) => person.email.toLowerCase() === email);
-                          const name = givenNameFrom(known?.name || email);
-                          return {
-                            email,
-                            name: name || email,
-                            pictureURL: known?.pictureURL,
-                            initials: known?.initials,
-                            color: known?.color,
-                          };
-                        })}
+                        people={drivePeople()}
                         onClose={() => setAccessMenu(null)}
                       />
                     ) : null}
@@ -3539,10 +3720,11 @@ function ComposerView({
                       disabled={!sendReady}
                       unavailable={scheduleHelp}
                       onSchedule={(sendAt) => {
+                        if (driveShareInFlight.current) return;
                         commitPendingRecipients();
-                        flushPendingEmit();
+                        const flushed = flushPendingEmit();
                         collapseExpanded();
-                        onScheduleLater(sendAt);
+                        afterDriveShare(flushed, () => onScheduleLater(sendAt));
                       }}
                     />
                   ) : null}
@@ -3571,6 +3753,14 @@ function ComposerView({
         ) : null}
         </div>
       </div>
+      {drivePickerOpen ? (
+        <DrivePickerModal
+          people={drivePeople()}
+          onClose={() => setDrivePickerOpen(false)}
+          onAttach={attachDriveFile}
+          onInsertLink={insertDriveLink}
+        />
+      ) : null}
     </div>
   );
 }

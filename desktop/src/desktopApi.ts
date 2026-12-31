@@ -101,6 +101,13 @@ export type DrivePreview = {
   childrenUnavailable: boolean;
 };
 
+/** One row in the composer Drive picker. */
+export type DrivePickerItem = DrivePreviewItem & {
+  driveId?: string;
+  canDownload: boolean;
+  canShare: boolean;
+};
+
 export type StoredShortcutBinding = { key: string; meta?: boolean; ctrl?: boolean; shift?: boolean; alt?: boolean };
 export type StoredShortcutPrefs = {
   version: 1;
@@ -882,7 +889,7 @@ export type DesktopAPI = {
   /** The user's events two hours either side of an invite, for its card's day view. */
   inviteDay?: (request: { uid: string; startMs: number; endMs: number }) => Promise<InviteDayWire>;
   /** Yes / Maybe / No through Google Calendar. `needsGrant` asks the window to run calendarGrant first. */
-  inviteRsvp?: (request: { uid: string; response: "accepted" | "declined" | "tentative" }) => Promise<{ ok: true } | { ok: false; needsGrant?: boolean; error?: string }>;
+  inviteRsvp?: (request: { uid: string; recurrenceId?: string; startMs?: number; response: "accepted" | "declined" | "tentative" }) => Promise<{ ok: true } | { ok: false; needsGrant?: boolean; error?: string }>;
   /** Spaces sync with Supabase, as the Supabase user linked to the signed-in Google account. */
   /** Header-only copies (sender, recipients, files, short excerpt) of the given threads from the local cache. */
   spacesThreadMeta?: (ids: string[]) => Promise<Record<string, Message[]>>;
@@ -1095,6 +1102,15 @@ export type DesktopAPI = {
   exportSettings?: (
     uiSettings: Record<string, string>,
   ) => Promise<{ ok: true; path: string } | { ok: false; canceled?: boolean; error?: string }>;
+  /** Write settings as pretty JSON straight into Downloads, dated filename. No secrets. */
+  exportSettingsJson?: (
+    uiSettings: Record<string, string>,
+  ) => Promise<{ ok: true; path: string; filename: string } | { ok: false; error?: string }>;
+  /** Write a text file into Downloads under a pre-chosen name, uniquified. */
+  saveDownloadFile?: (
+    filename: string,
+    contents: string,
+  ) => Promise<{ ok: true; path: string; filename: string } | { ok: false; error?: string }>;
   /** Read a .z8l file and replace preferences on this Mac. Sign-in stays put. */
   importSettings?: () => Promise<
     | { ok: true; uiSettings: Record<string, string> }
@@ -1143,6 +1159,32 @@ export type DesktopAPI = {
   /** Disk path for a Finder drop. Empty when the file has none. */
   pathForDroppedFile?: (file: File) => string;
   drivePickerConfigured?: () => Promise<boolean>;
+  /** Whether the composer Drive picker can run, and whether full Drive access is granted. Never prompts. */
+  drivePickerStatus?: () => Promise<{ configured: boolean; granted: boolean }>;
+  /** Explicit grant from the picker's grant step. The only picker call that may open Google consent. */
+  drivePickerGrant?: () => Promise<{ ok: true; granted: boolean } | { ok: false; error: string }>;
+  driveListItems?: (input: { parentId: string; driveId?: string }) => Promise<
+    { ok: true; items: DrivePickerItem[] } | { ok: false; error: string; reason?: "needs-scope" }
+  >;
+  driveSearchItems?: (input: { query: string; space: "my" | "shared" }) => Promise<
+    { ok: true; items: DrivePickerItem[] } | { ok: false; error: string; reason?: "needs-scope" }
+  >;
+  /** Download a Drive file under 25 MB to attach it. Google-native files come back exported. */
+  driveDownloadFile?: (input: { fileId: string }) => Promise<
+    | { ok: true; filename: string; mimeType: string; byteCount: number; dataURL: string }
+    | { ok: false; error: string; reason?: "needs-scope" }
+  >;
+  /** Share picked links with To/Cc on send/schedule, without removing existing shares. */
+  driveShareLinks?: (input: {
+    links: Array<{ fileId: string; shares: Array<{ email: string; role: "reader" | "commenter" | "writer" }> }>;
+  }) => Promise<
+    | {
+        ok: true;
+        rejected: Array<{ fileId: string; email: string }>;
+        failed: Array<{ fileId: string; error: string }>;
+      }
+    | { ok: false; error: string; reason?: "needs-scope" }
+  >;
   driveEnsureFolder?: (
     name: string,
     parent?: { parentId: string },

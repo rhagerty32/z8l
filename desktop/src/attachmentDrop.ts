@@ -6,8 +6,10 @@ import type { DriveReader } from "./driveFolderAsk";
 import { placeAttachmentOnThread } from "./attachmentFileActions";
 import { attachmentDragFromEvent, endAttachmentDrag, type AttachmentDrag } from "./attachmentDrag";
 import {
+  OS_FILE_DRAG_CANCELLED_EVENT,
   attachmentsFromLocalFiles,
   classifyThreadDrop,
+  isOsFileDragCancelled,
   previewOsDrag,
   readOsDrop,
   shouldClaimOsFileDrag,
@@ -16,6 +18,7 @@ import {
 } from "./localFileDrop";
 import { actions, getState } from "./store";
 import { threadOpenedByFileDrop } from "./threadFileDrop";
+import { requestComposerCommand } from "./composerCommands";
 
 /** Prefer this window's copy of the message so bytes already cached here are reused. */
 function dragInThisWindow(drag: AttachmentDrag): AttachmentDrag {
@@ -61,6 +64,7 @@ async function addOsFilesToThread(
   if (!added.length) return refuseDrop(refusal, tooLarge);
   for (const file of added) actions().addDraftAttachment(threadID, file);
   const state = getState();
+  if (state.spacesOpen) actions().closeSpaces();
   // A subthread is already on screen. Opening it as the main thread removes the return bar.
   if (
     threadOpenedByFileDrop({
@@ -72,6 +76,8 @@ async function addOsFilesToThread(
   ) {
     actions().selectConversation(threadID);
   }
+  // Land in the reply box with the file ready; nothing sends until Ryan does.
+  window.requestAnimationFrame(() => requestComposerCommand("open"));
   return true;
 }
 
@@ -90,14 +96,32 @@ export async function addOsFilesToCompose(files: File[], refusal: "folder" | "pr
 }
 
 function placeUnclaimedOsDrop(data: DataTransfer | null): void {
+  if (isOsFileDragCancelled()) return;
   if (!data || !shouldClaimOsFileDrag(data)) return;
   const dropped = readOsDrop(data);
   const state = getState();
+  if (state.settingsOpen) {
+    // The can't-drop overlay already said so; dropping does nothing, no toast.
+    return;
+  }
   if (state.composing) {
     void addOsFilesToCompose(dropped.files, dropped.refusal);
     return;
   }
-  if (state.selectedID) void addOsFilesToThread(state.selectedID, dropped.files, dropped.refusal);
+  if (state.selectedID) {
+    void addOsFilesToThread(state.selectedID, dropped.files, dropped.refusal);
+    return;
+  }
+  // Nothing open: start a new message with the file already attached.
+  if (!state.account && !state.uiPreview) {
+    pushActionToast({ verb: "Sign in to attach that file", undoable: false, tone: "error" });
+    return;
+  }
+  if (state.spacesOpen) actions().closeSpaces();
+  actions().beginCompose();
+  void addOsFilesToCompose(dropped.files, dropped.refusal).then((ok) => {
+    if (ok) window.requestAnimationFrame(() => requestComposerCommand("open"));
+  });
 }
 
 let unclaimedInstalled = false;
@@ -129,20 +153,51 @@ function useDropTarget(
   const settleTimer = useRef<number | undefined>(undefined);
   const phase = useRef<null | "leave" | "settle">(null);
   useEffect(() => () => window.clearTimeout(settleTimer.current), []);
+  // Esc cancelled the drag: drop the local highlight at once, not on leave.
+  useEffect(() => {
+    const onCancelled = () => {
+      window.clearTimeout(settleTimer.current);
+      phase.current = null;
+      setLeaving(false);
+      setSettling(false);
+      setOver(null);
+    };
+    window.addEventListener(OS_FILE_DRAG_CANCELLED_EVENT, onCancelled);
+    return () => window.removeEventListener(OS_FILE_DRAG_CANCELLED_EVENT, onCancelled);
+  }, []);
   const cancelHold = () => {
     window.clearTimeout(settleTimer.current);
+    if (phase.current === null) return;
     phase.current = null;
     setLeaving(false);
     setSettling(false);
   };
   const take = (event: ReactDragEvent) => {
     const kind = kindFor(event);
-    if (!kind) return null;
+    if (!kind) {
+      // Cancelled (Esc) OS drag: claim it as no-drop so nothing re-lights.
+      if (isOsFileDragCancelled()) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "none";
+      }
+      return null;
+    }
     event.preventDefault();
     return kind;
   };
   const remember = (event: ReactDragEvent, kind: ThreadDrop) => {
-    if (kind === "file" || kind === "invalid") setPreview(previewOsDrag(event.dataTransfer));
+    if (kind !== "file" && kind !== "invalid") return;
+    const next = previewOsDrag(event.dataTransfer);
+    // dragover fires at display rate; a fresh object here re-rendered the
+    // whole row every event even though the preview never changed.
+    setPreview((prev) =>
+      prev.count === next.count &&
+      prev.bytes === next.bytes &&
+      prev.blocked === next.blocked &&
+      prev.maxBytes === next.maxBytes
+        ? prev
+        : next,
+    );
   };
   const onDragEnter = (event: ReactDragEvent) => {
     const kind = take(event);
@@ -166,6 +221,14 @@ function useDropTarget(
   const onDragLeave = (event: ReactDragEvent) => {
     const next = event.relatedTarget;
     if (next instanceof Node && event.currentTarget.contains(next)) return;
+    // Finder/Electron often report no related target mid-drag. Only leave
+    // when the pointer is actually outside this target, or the overlay
+    // flickers off while parked over the pane.
+    if (!next) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const { clientX: x, clientY: y } = event;
+      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return;
+    }
     if (phase.current === "settle") return;
     if (over !== "file" && over !== "invalid") {
       setOver(null);

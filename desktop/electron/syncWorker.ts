@@ -3708,7 +3708,14 @@ class SyncWorker {
       ...prev.filter((id) => !removeIds.includes(id)),
       ...addIds.filter((id) => !prev.includes(id) && !removeIds.includes(id)),
     ];
-    const undo = this.undoConversationPatch(conversationID, { userLabelIDs: next });
+    const undoPatch = this.undoConversationPatch(conversationID, { userLabelIDs: next });
+    // Sidebar badges (a label's unread, To do's total) move with the toggle,
+    // not at the next counts refresh; a failed write puts both back.
+    const undoCount = this.countChange(conversation, { ...countSnap(conversation), userLabelIDs: next });
+    const undo = () => {
+      undoPatch();
+      undoCount();
+    };
     this.cache = patchConversation(this.cache, conversationID, { userLabelIDs: next });
     this.admitConversation(conversationID);
     this.persist();

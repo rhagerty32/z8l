@@ -69,6 +69,27 @@ test("reading, trashing, and filing a draft move only the labels that counted th
   assert.equal(drafted.UNREAD?.threadsUnread, 10);
 });
 
+test("label membership moves threadsTotal; trashing keeps it", () => {
+  // Marking To do: the badge reads threadsTotal, so it moves on the toggle.
+  const marked = shiftLabelCounts(counts(), { ...thread, userLabelIDs: [] }, thread);
+  assert.equal(marked.Label_1?.threadsTotal, 6);
+  assert.equal(marked.Label_1?.threadsUnread, 3);
+  const unmarked = shiftLabelCounts(counts(), thread, { ...thread, userLabelIDs: [] });
+  assert.equal(unmarked.Label_1?.threadsTotal, 4);
+  assert.equal(unmarked.Label_1?.threadsUnread, 1);
+  // Read state does not move a read thread's label total either way.
+  const readMarked = shiftLabelCounts(
+    counts(),
+    { ...thread, unread: false, userLabelIDs: [] },
+    { ...thread, unread: false },
+  );
+  assert.equal(readMarked.Label_1?.threadsTotal, 6);
+  assert.equal(readMarked.Label_1?.threadsUnread, 2);
+  // Trashing keeps the Gmail label, so its total stands.
+  const trashed = shiftLabelCounts(counts(), thread, { ...thread, mailbox: "trash", inboxTab: null });
+  assert.equal(trashed.Label_1?.threadsTotal, 5);
+});
+
 test("a count map round-trips and ignores junk", () => {
   const stored = normalizeLabelCounts(counts());
   assert.equal(labelCountsEqual(stored, counts()), true);

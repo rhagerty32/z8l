@@ -154,7 +154,7 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "threadlist", label: "Inbox sort", keywords: "z8l gmail tabs primary social promotions updates forums behavior" },
   { section: "threadlist", label: "Double-click a thread", keywords: "rename archive unread pop out double click behavior" },
   { section: "threadlist", label: "Middle-click a thread", keywords: "middle click wheel aux read unread archive trash delete todo to do remind pin mute spam pop rename behavior" },
-  { section: "threadlist", label: "Customize thread appearance", keywords: "hover actions gutter buttons archive read layout row top middle bottom hidden sender subject preview time preset classic subject first compact conversation custom density unread dot bold background avatars attachment reply count appearance editor drag" },
+  { section: "threadlist", label: "Customize thread appearance", keywords: "hover actions pill cluster left right meatball buttons archive read layout row top middle bottom hidden sender subject preview time preset classic subject first compact conversation custom density unread dot bold background avatars attachment reply count appearance editor drag" },
   { section: "reading", label: "Sender icons", keywords: "avatar photo pfp site icon face circle fill profile pictures" },
   { section: "reading", label: "Collapse repeated messages", keywords: "long runs collapse same sender digest auto" },
   { section: "reading", label: "Width", keywords: "comfortable wide full column composer max width" },

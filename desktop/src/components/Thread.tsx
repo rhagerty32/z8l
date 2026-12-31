@@ -37,7 +37,7 @@ import { allowReplyFieldFocus } from "../replyFocus";
 import { accountAvatarPerson, conversationTitle, dateSeparator, messageTime, personForEmail, sameClockMinute, snippet, withAccountPhoto } from "../format";
 import { scheduledBubbleLabel } from "../sendFixes";
 import { scheduledSendForMessage } from "../scheduledSends";
-import { beginSplitDrag, consumeSplitDragClick, listCardRect, useSplitDrag } from "../threadSplitDrag";
+import { beginSplitDrag, consumeSplitDragClick, listCardElement, useSplitDrag } from "../threadSplitDrag";
 import { Icon } from "../icons";
 import { TodoToggle } from "./TodoToggle";
 import { RecipientName } from "./RecipientName";
@@ -2283,7 +2283,10 @@ export function Thread({
   const startPaneDrag = (event: { button: number; currentTarget: HTMLElement; clientX: number; clientY: number; nativeEvent: PointerEvent }) => {
     if (!canDragPane || event.button !== 0) return;
     const handle = event.currentTarget.getBoundingClientRect();
-    const card = listCardRect(conversation.id);
+    // Clone the list row/pin cell as the ghost when it is rendered; without
+    // one, beginSplitDrag falls back to the simplified title/snippet card.
+    const sourceEl = listCardElement(conversation.id);
+    const card = sourceEl?.getBoundingClientRect() ?? null;
     const width = Math.round(card?.width ?? Math.max(handle.width, 160));
     const height = Math.round(card?.height ?? Math.max(handle.height, 28));
     beginSplitDrag(
@@ -2295,6 +2298,7 @@ export function Thread({
         height,
         offsetX: Math.min(Math.max(event.clientX - handle.left, 12), width - 12),
         offsetY: Math.min(Math.max(height / 2, 8), height - 6),
+        sourceEl,
       },
       event.nativeEvent,
     );

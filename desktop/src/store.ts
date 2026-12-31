@@ -178,6 +178,7 @@ import {
   resolveTodoLabelId,
   TODO_GMAIL_LABEL_NAME,
   applyHeldLabelRemoves,
+  todoOpenCount,
   todoRemoteCount,
 } from "./todo";
 import { applyModifiedSend, nextUnreadThreadId, type ModifiedSendFollowUp } from "./modifiedSend";
@@ -2880,30 +2881,10 @@ export function todoCount(
   const labels = s.gmailLabels ?? state.gmailLabels;
   const todoLabelId = resolveTodoLabelId(labels);
   const remote = todoRemoteCount(s.labelCounts ?? state.labelCounts, todoLabelId);
-  if (remote !== null) {
-    // Gmail's label total includes trashed/spammed/snoozed to-dos the list
-    // hides; subtract the ones this window knows. A linger row (label just
-    // removed on reply) shows in the list but not in Gmail's total.
-    let excluded = 0;
-    let linger = 0;
-    for (const c of s.conversations) {
-      const isLinger =
-        (s.todoLingerId ?? state.todoLingerId) === c.id && (s.selectedID ?? state.selectedID) === c.id;
-      if (todoLabelId && (c.userLabelIDs ?? []).includes(todoLabelId)) {
-        if (c.mailbox === "trash" || c.mailbox === "spam" || isSnoozed(c.id)) excluded += 1;
-      } else if (isLinger && c.mailbox !== "trash" && c.mailbox !== "spam" && !isSnoozed(c.id)) {
-        linger += 1;
-      }
-    }
-    return Math.max(0, remote - excluded) + linger;
-  }
-  const ctx = {
-    todoLabelId,
-    lingerId: s.todoLingerId ?? state.todoLingerId,
-    selectedId: s.selectedID ?? state.selectedID,
-  };
-  return memoCount(s, `todo|${todoLabelId ?? ""}`, () =>
-    s.conversations.filter((c) => !isSnoozed(c.id) && inTodoList(c, ctx)).length,
+  const lingerId = s.todoLingerId ?? state.todoLingerId;
+  const selectedId = s.selectedID ?? state.selectedID;
+  return memoCount(s, `todo|${todoLabelId ?? ""}|${remote ?? ""}|${lingerId ?? ""}|${selectedId ?? ""}`, () =>
+    todoOpenCount(s.conversations, { todoLabelId, remote, lingerId, selectedId, isSnoozed }),
   );
 }
 

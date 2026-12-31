@@ -8734,66 +8734,192 @@ html[data-os-file-drag="1"] iframe {
   pointer-events: none !important;
 }
 
-/* OS file over a thread row/pin: this thread takes the drop. */
+/* OS file over a thread row/pin: this thread takes the drop. The row lifts
+   above the washed window overlay with a green ring and label. */
 .conv-row.is-file-drop,
 .pin-cell.is-file-drop {
   position: relative;
-  background: color-mix(in srgb, var(--point) 26%, transparent);
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--point) 80%, transparent);
+  z-index: 130;
+  border-radius: 10px;
+  background: var(--bg-elev);
+  box-shadow:
+    inset 0 0 0 1.5px #2f9e63,
+    0 10px 28px rgb(0 0 0 / 0.18);
+  transform: translateY(-1px);
+  transition: transform 120ms ease-out, box-shadow 120ms ease-out, background 120ms ease-out;
+}
+.conv-row.is-file-drop .conv-hover-cluster {
+  opacity: 0 !important;
+  visibility: hidden !important;
 }
 .conv-row.is-file-drop::after,
 .pin-cell.is-file-drop::after {
-  content: "Drop to attach";
+  content: "\2713  Drop to attach";
   position: absolute;
   top: 50%;
   right: 10px;
   transform: translateY(-50%);
   z-index: 5;
-  padding: 3px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
   background: var(--bg-elev);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--point) 55%, transparent), 0 4px 14px rgb(0 0 0 / 0.18);
+  box-shadow: 0 0 0 1px #2f9e63, 0 4px 14px rgb(0 0 0 / 0.18);
   color: var(--text);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 650;
   pointer-events: none;
   white-space: nowrap;
 }
 .conv-row.is-file-drop.is-invalid,
 .pin-cell.is-file-drop.is-invalid {
-  background: color-mix(in srgb, #c47a72 16%, transparent);
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #c47a72 65%, transparent);
+  box-shadow:
+    inset 0 0 0 1.5px #d9534f,
+    0 10px 28px rgb(0 0 0 / 0.18);
 }
 .conv-row.is-file-drop.is-invalid::after,
 .pin-cell.is-file-drop.is-invalid::after {
   content: "Can't attach";
-  box-shadow: 0 0 0 1px color-mix(in srgb, #c47a72 55%, transparent), 0 4px 14px rgb(0 0 0 / 0.18);
+  box-shadow: 0 0 0 1px #d9534f, 0 4px 14px rgb(0 0 0 / 0.18);
 }
 
-/* Finder drag over the rest of the window (sidebar, list chrome, spaces). */
+/* Drop-overlay family: full-window washed/frosted overlay, tilted file
+   cards, bold headline. Can-drop (general + thread-row morph) and
+   can't-drop behind Settings share the wash; only the badge/copy differ. */
 .os-file-drag-overlay {
   position: fixed;
-  inset: 10px;
+  inset: 0;
   z-index: 120;
   display: grid;
   place-items: center;
-  border: 1.5px dashed color-mix(in srgb, #7f9a74 72%, var(--border));
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--bg) 34%, transparent);
+  background: color-mix(in srgb, var(--bg-elev) 80%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+  backdrop-filter: blur(16px) saturate(1.15);
   pointer-events: none;
+  cursor: copy;
   animation: attach-drop-scrim-in 140ms ease-out;
 }
-.os-file-drag-card {
+.os-file-drag-overlay.is-blocked {
+  background: color-mix(in srgb, #d9534f 5%, color-mix(in srgb, var(--bg-elev) 84%, transparent));
+  cursor: not-allowed;
+}
+.os-file-drag-overlay.is-leaving {
+  animation: attach-drop-scrim-out 120ms ease-out forwards;
+}
+.os-file-drag-stage {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 26px 34px;
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--bg-elev) 94%, transparent);
-  box-shadow: 0 0 0 1px var(--border), 0 18px 50px rgb(0 0 0 / 0.22);
+  gap: 14px;
+  max-width: min(660px, 92vw);
+  padding: 24px;
   text-align: center;
-  animation: attach-drop-zone-in 140ms ease-out;
+  transition: transform 160ms ease-in-out;
+  animation: drop-stage-in 140ms ease-out;
+}
+.os-file-drag-overlay.is-leaving .os-file-drag-stage {
+  animation: drop-stage-out 120ms ease-out forwards;
+}
+/* Over a row the copy steps right, clear of the lifted row in the list. */
+.os-file-drag-overlay.is-row .os-file-drag-stage {
+  transform: translateX(min(14vw, 180px));
+}
+.os-file-drag-overlay .attach-drop-title {
+  font-size: 30px;
+}
+.os-file-drag-overlay .attach-drop-note {
+  font-size: 13.5px;
+}
+html[data-os-file-drag="1"] {
+  cursor: copy;
+}
+html[data-os-file-drag-blocked="1"][data-os-file-drag="1"] {
+  cursor: not-allowed;
+}
+
+/* Headline/subtext crossfade when the target morphs (general <-> row). */
+.drop-copy {
+  display: grid;
+  justify-items: center;
+}
+.drop-copy-layer {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+}
+.drop-copy-layer.is-in {
+  animation: drop-copy-in 130ms ease-out;
+}
+.drop-copy-layer.is-out {
+  animation: drop-copy-out 130ms ease-out forwards;
+}
+
+/* Three tilted file cards + check/no badge, shared by every drop state. */
+.drop-art {
+  --drop-card: 64px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: calc(var(--drop-card) * 1.14);
+  padding: 0 10px;
+}
+.drop-art-card {
+  display: grid;
+  place-items: center;
+  width: var(--drop-card);
+  height: var(--drop-card);
+  margin: 0 calc(var(--drop-card) * -0.09);
+  border-radius: calc(var(--drop-card) * 0.22);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--bg-elev) 88%, transparent),
+    0 12px 26px rgb(0 0 0 / 0.22);
+}
+.drop-art-card svg {
+  width: 52%;
+  height: 52%;
+}
+.drop-art-card.is-doc {
+  background: linear-gradient(145deg, #6ea8e8, #4a86d8);
+  transform: rotate(-8deg) translateY(4px);
+  animation: drop-art-doc-in 140ms ease-out;
+}
+.drop-art-card.is-image {
+  z-index: 2;
+  background: linear-gradient(145deg, #57b98a, #35966b);
+  transform: translateY(-3px);
+  animation: drop-art-image-in 140ms ease-out;
+}
+.drop-art-card.is-video {
+  background: linear-gradient(145deg, #a487e0, #8563cc);
+  transform: rotate(8deg) translateY(4px);
+  animation: drop-art-video-in 140ms ease-out;
+}
+.drop-art-badge {
+  position: absolute;
+  right: 16px;
+  bottom: -4px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 2.5px color-mix(in srgb, var(--bg-elev) 92%, transparent),
+    0 6px 16px rgb(0 0 0 / 0.28);
+  animation: drop-badge-breathe 2.4s ease-in-out infinite alternate;
+}
+.drop-art-badge svg {
+  width: 16px;
+  height: 16px;
+}
+.drop-art-badge.is-ok {
+  background: #2f9e63;
+}
+.drop-art-badge.is-no {
+  background: #e5484d;
 }
 
 /* The draft editor rejects a Finder file. Let the pane take the drop. */
@@ -8872,9 +8998,8 @@ html[data-os-file-drag="1"] iframe {
   inset: 0;
   z-index: 30;
   display: grid;
-  padding: 16px;
   pointer-events: none;
-  background: color-mix(in srgb, var(--bg-thread) 28%, transparent);
+  cursor: copy;
   animation: attach-drop-scrim-in 140ms ease-out;
 }
 
@@ -8883,72 +9008,61 @@ html[data-os-file-drag="1"] iframe {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
-  border: 1.5px dashed color-mix(in srgb, #7f9a74 72%, var(--border));
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--bg-thread) 88%, transparent);
+  padding: 24px 18px;
+  background: color-mix(in srgb, var(--bg-elev) 82%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+  backdrop-filter: blur(16px) saturate(1.15);
   text-align: center;
-  transform-origin: center bottom;
-  animation: attach-drop-zone-in 140ms ease-out;
+  animation: drop-stage-in 140ms ease-out;
+}
+.attach-drop .drop-art {
+  --drop-card: 52px;
 }
 
+.attach-drop.is-invalid {
+  cursor: not-allowed;
+}
 .attach-drop.is-invalid .attach-drop-zone {
-  border-color: color-mix(in srgb, #c47a72 70%, var(--border));
-  background: color-mix(in srgb, #c47a72 8%, var(--bg-thread));
+  background: color-mix(in srgb, #d9534f 6%, color-mix(in srgb, var(--bg-elev) 84%, transparent));
 }
 
 .attach-drop.is-settling {
   animation: attach-drop-scrim-out 300ms cubic-bezier(0.2, 0, 0, 1) forwards;
 }
-
-.attach-drop.is-settling .attach-drop-zone {
+.attach-drop.is-settling .attach-drop-zone,
+.attach-drop.is-settling .attach-drop-half {
   animation: attach-drop-flow 300ms cubic-bezier(0.2, 0, 0, 1) forwards;
 }
 
 .attach-drop.is-leaving {
   animation: attach-drop-scrim-out 120ms ease-out forwards;
 }
-
-.attach-drop.is-leaving .attach-drop-zone {
-  animation: attach-drop-zone-out 120ms ease-out forwards;
-}
-
-.attach-drop-icon {
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  border-radius: 14px;
-  color: #6d8b68;
-  background: color-mix(in srgb, #7f9a74 16%, var(--bg-thread));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, #7f9a74 45%, transparent);
-}
-
-.attach-drop.is-invalid .attach-drop-icon {
-  color: #a85b54;
-  background: color-mix(in srgb, #c47a72 14%, var(--bg-thread));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, #c47a72 45%, transparent);
+.attach-drop.is-leaving .attach-drop-zone,
+.attach-drop.is-leaving .attach-drop-half {
+  animation: drop-stage-out 120ms ease-out forwards;
 }
 
 .attach-drop-title {
-  margin: 6px 0 0;
+  margin: 4px 0 0;
   color: var(--text);
-  font-size: 1.05rem;
-  font-weight: 650;
-  letter-spacing: -0.02em;
+  font-size: 24px;
+  font-weight: 750;
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
 }
 
 .attach-drop-note {
   margin: 0;
   color: var(--text-2, color-mix(in srgb, var(--text) 62%, transparent));
-  font-size: 0.84rem;
+  font-size: 13px;
   line-height: 1.45;
 }
 
 .attach-drop.is-split {
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
 }
 
 /* Leave the red return bar clear. The two file targets fill the rest of the subthread. */
@@ -8962,6 +9076,8 @@ html[data-os-file-drag="1"] iframe {
   grid-template-rows: minmax(0, 1fr);
 }
 
+/* Washed halves. The hot half lifts/saturates with a solid ring; the other
+   dims to .62. Crossing the seam swaps both with the same 160ms ease. */
 .attach-drop-half {
   display: flex;
   flex-direction: column;
@@ -8969,38 +9085,48 @@ html[data-os-file-drag="1"] iframe {
   justify-content: center;
   gap: 10px;
   min-width: 0;
-  padding: 24px 16px;
-  border: 1.5px dashed color-mix(in srgb, var(--border) 80%, transparent);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--bg-thread) 88%, transparent);
+  padding: 24px 18px;
   text-align: center;
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+  backdrop-filter: blur(16px) saturate(1.15);
+  box-shadow: inset 0 0 0 1.5px transparent;
+  transition: background 160ms ease-in-out, box-shadow 160ms ease-in-out;
 }
-
+.attach-drop-half > * {
+  transition: opacity 160ms ease-in-out, filter 160ms ease-in-out, transform 160ms ease-in-out;
+}
+.attach-drop-half:not(.is-hot) > * {
+  opacity: 0.62;
+  filter: saturate(0.45);
+}
+.attach-drop-half.is-hot .drop-art,
+.attach-drop-half.is-hot .drop-drive-art {
+  transform: translateY(-4px) scale(1.06);
+  filter: saturate(1.12);
+}
 .attach-drop-half.is-attach {
-  border-color: color-mix(in srgb, #7f9a74 62%, var(--border));
-  background: color-mix(in srgb, #7f9a74 10%, var(--bg-thread));
+  background: color-mix(in srgb, #2f9e63 9%, color-mix(in srgb, var(--bg-elev) 80%, transparent));
 }
-
 .attach-drop-half.is-attach.is-hot {
-  border-color: #6d8b68;
-  background: color-mix(in srgb, #7f9a74 28%, var(--bg-thread));
+  background: color-mix(in srgb, #2f9e63 17%, color-mix(in srgb, var(--bg-elev) 84%, transparent));
+  box-shadow: inset 0 0 0 1.5px #2f9e63;
 }
-
 .attach-drop-half.is-drive {
-  border-color: color-mix(in srgb, #2684fc 62%, var(--border));
-  background: color-mix(in srgb, #2684fc 10%, var(--bg-thread));
+  background: color-mix(in srgb, #2684fc 9%, color-mix(in srgb, var(--bg-elev) 80%, transparent));
 }
-
 .attach-drop-half.is-drive.is-hot {
-  border-color: #2684fc;
-  background: color-mix(in srgb, #2684fc 26%, var(--bg-thread));
+  background: color-mix(in srgb, #2684fc 17%, color-mix(in srgb, var(--bg-elev) 84%, transparent));
+  box-shadow: inset 0 0 0 1.5px #2684fc;
+}
+.drop-drive-art {
+  display: grid;
+  place-items: center;
+  height: calc(52px * 1.14);
+}
+.drop-drive-art svg {
+  filter: drop-shadow(0 10px 20px rgb(0 0 0 / 0.22));
 }
 
-.attach-drop-half.is-drive .attach-drop-icon {
-  color: #2684fc;
-  background: color-mix(in srgb, #2684fc 16%, var(--bg-thread));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, #2684fc 42%, transparent);
-}
 
 .drive-folder-scrim {
   position: fixed;
@@ -9645,11 +9771,13 @@ html[data-os-file-drag="1"] iframe {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-top: 8px;
-  padding: 0.28rem 0.7rem;
+  margin-top: 4px;
+  padding: 0.3rem 0.72rem;
   border-radius: 999px;
   background: var(--bg-elev, var(--bg-thread));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 80%, transparent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--border) 90%, transparent),
+    0 4px 14px rgb(0 0 0 / 0.12);
   color: var(--text-2, var(--text));
   font-size: 0.78rem;
   font-weight: 560;
@@ -9712,22 +9840,80 @@ html[data-os-file-drag="1"] iframe {
   to { opacity: 1; transform: none; }
 }
 
+@keyframes drop-stage-in {
+  from { opacity: 0; transform: scale(0.94); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes drop-stage-out {
+  to { opacity: 0; transform: scale(0.97); }
+}
+@keyframes drop-art-doc-in {
+  from { transform: rotate(0deg) translateY(2px) scale(0.94); }
+  to { transform: rotate(-8deg) translateY(4px) scale(1); }
+}
+@keyframes drop-art-image-in {
+  from { transform: translateY(2px) scale(0.94); }
+  to { transform: translateY(-3px) scale(1); }
+}
+@keyframes drop-art-video-in {
+  from { transform: rotate(0deg) translateY(2px) scale(0.94); }
+  to { transform: rotate(8deg) translateY(4px) scale(1); }
+}
+@keyframes drop-badge-breathe {
+  from { transform: scale(1); }
+  to { transform: scale(1.05); }
+}
+@keyframes drop-copy-in {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes drop-copy-out {
+  to { opacity: 0; transform: translateY(-5px); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .attach-drop,
   .attach-drop-zone,
+  .attach-drop-half,
   .attach-drop.is-settling,
   .attach-drop.is-settling .attach-drop-zone,
+  .attach-drop.is-settling .attach-drop-half,
+  .os-file-drag-overlay,
+  .os-file-drag-stage,
+  .drop-art-card,
+  .drop-copy-layer.is-in,
   .thread-pane.is-attach-landed .composer-card,
   .thread-pane.is-attach-landed .composer-file-slot {
     animation-duration: 120ms;
     animation-name: attach-drop-scrim-in;
   }
-
   .attach-drop.is-settling,
   .attach-drop.is-settling .attach-drop-zone,
+  .attach-drop.is-settling .attach-drop-half,
   .attach-drop.is-leaving,
-  .attach-drop.is-leaving .attach-drop-zone {
+  .attach-drop.is-leaving .attach-drop-zone,
+  .attach-drop.is-leaving .attach-drop-half,
+  .os-file-drag-overlay.is-leaving,
+  .os-file-drag-overlay.is-leaving .os-file-drag-stage,
+  .drop-copy-layer.is-out {
     animation-name: attach-drop-scrim-out;
+  }
+  .drop-art-badge {
+    animation: none;
+  }
+  .attach-drop-half,
+  .attach-drop-half > *,
+  .os-file-drag-stage,
+  .conv-row.is-file-drop,
+  .pin-cell.is-file-drop {
+    transition: none;
+  }
+  .attach-drop-half.is-hot .drop-art,
+  .attach-drop-half.is-hot .drop-drive-art,
+  .os-file-drag-overlay.is-row .os-file-drag-stage,
+  .conv-row.is-file-drop,
+  .pin-cell.is-file-drop {
+    transform: none;
   }
 }
 

@@ -223,6 +223,12 @@ export type OsFileDragState = {
   overThread: boolean;
   /** Pointer is over a thread row/pin, which highlights itself. */
   overRow: boolean;
+  /** Sender/title of the row under the pointer, for "Attach to <sender>". */
+  rowSender: string;
+  /** Conversation id of the row under the pointer. */
+  rowId: string;
+  /** Subject of the row under the pointer. */
+  rowSubject: string;
   preview: OsDragPreview;
 };
 
@@ -230,6 +236,9 @@ const idleDrag: OsFileDragState = {
   active: false,
   overThread: false,
   overRow: false,
+  rowSender: "",
+  rowId: "",
+  rowSubject: "",
   preview: { count: 0, bytes: 0, blocked: false, maxBytes: 0 },
 };
 let dragState: OsFileDragState = idleDrag;
@@ -250,6 +259,9 @@ function setDragState(next: OsFileDragState) {
     dragState.active === next.active &&
     dragState.overThread === next.overThread &&
     dragState.overRow === next.overRow &&
+    dragState.rowSender === next.rowSender &&
+    dragState.rowId === next.rowId &&
+    dragState.rowSubject === next.rowSubject &&
     dragState.preview.count === next.preview.count &&
     dragState.preview.bytes === next.preview.bytes
   ) {
@@ -267,39 +279,67 @@ function endOsFileDrag() {
 }
 
 /** Where the pointer is, for choosing which drop feedback to show. */
-export function osDragTarget(target: EventTarget | null): { overThread: boolean; overRow: boolean } {
+export function osDragTarget(target: EventTarget | null): {
+  overThread: boolean;
+  overRow: boolean;
+  rowSender: string;
+  rowId: string;
+  rowSubject: string;
+} {
   const el = typeof Element !== "undefined" && target instanceof Element ? target : null;
-  if (!el) return { overThread: false, overRow: false };
+  if (!el) return { overThread: false, overRow: false, rowSender: "", rowId: "", rowSubject: "" };
+  const row = el.closest<HTMLElement>("[data-conversation-id]");
+  const text = (selector: string) => row?.querySelector(selector)?.textContent?.trim() ?? "";
   return {
     overThread: Boolean(el.closest(".thread-pane")),
-    overRow: Boolean(el.closest("[data-conversation-id]")),
+    overRow: Boolean(row),
+    rowSender: row?.dataset.dropSender?.trim() || text(".tl-sender-text") || text(".pin-title"),
+    rowId: row?.dataset.conversationId ?? "",
+    rowSubject: row?.dataset.dropSubject?.trim() || text(".tl-subject"),
   };
 }
 
 function noteOsFileDrag(event: DragEvent) {
   if (!shouldClaimOsFileDrag(event.dataTransfer)) return;
   document.documentElement.dataset.osFileDrag = "1";
-  const { overThread, overRow } = osDragTarget(event.target);
-  setDragState({ active: true, overThread, overRow, preview: previewOsDrag(event.dataTransfer) });
+  const { overThread, overRow, rowSender, rowId, rowSubject } = osDragTarget(event.target);
+  setDragState({ active: true, overThread, overRow, rowSender, rowId, rowSubject, preview: previewOsDrag(event.dataTransfer) });
   window.clearTimeout(dragHeartbeat);
   // dragover repeats while the drag is alive, even parked. Silence means it ended outside.
   dragHeartbeat = window.setTimeout(endOsFileDrag, 1200);
 }
 
+let osFileDropBlocked = false;
+
+/**
+ * A modal (Settings) is open, so no drop can land: dragover says `none`,
+ * which gives the not-allowed cursor and cancels the drop on macOS.
+ */
+export function setOsFileDropBlocked(blocked: boolean): void {
+  osFileDropBlocked = blocked;
+  if (typeof document === "undefined") return;
+  if (blocked) document.documentElement.dataset.osFileDragBlocked = "1";
+  else delete document.documentElement.dataset.osFileDragBlocked;
+}
+
 /**
  * Let the page receive a Finder drop.
- * `dropEffect` stays `copy`. macOS cancels the drop when dragover says `none`.
- * The drop event still reaches the draft. This only stops the window from navigating to the file.
+ * `dropEffect` stays `copy` (the copy cursor), except while a modal blocks
+ * attaching, when it is `none`. The drop event still reaches the draft.
+ * This only stops the window from navigating to the file.
  */
-export function claimOsFileDrag(event: {
-  type: string;
-  dataTransfer: DataTransfer | null;
-  preventDefault(): void;
-}): void {
+export function claimOsFileDrag(
+  event: {
+    type: string;
+    dataTransfer: DataTransfer | null;
+    preventDefault(): void;
+  },
+  blocked: boolean = osFileDropBlocked,
+): void {
   if (!shouldClaimOsFileDrag(event.dataTransfer)) return;
   event.preventDefault();
   if (event.type === "drop" || !event.dataTransfer) return;
-  event.dataTransfer.dropEffect = "copy";
+  event.dataTransfer.dropEffect = blocked ? "none" : "copy";
 }
 
 /** Let the page receive OS file drops, and keep the window from opening the file itself. */

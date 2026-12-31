@@ -8,6 +8,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { createPortal } from "react-dom";
 import { CornerDownRight } from "lucide-react";
 import { useAttachmentDrop } from "../attachmentDrop";
+import { osFileDragState, subscribeOsFileDrag } from "../localFileDrop";
 import { getAppPrefs, isThreadMuted, useAppPrefs, type ThreadDoubleClick, type ThreadMiddleClick } from "../appPrefs";
 import {
   accountPerson,
@@ -1305,6 +1306,20 @@ function useDraftIcon(id: string, scheduled: boolean, timeShowsDraft: boolean, h
   });
 }
 
+/** True while a Finder drag is over this row, per the global drag state.
+ *  Gating on it (not just the row's own dragleave) keeps a missed leave
+ *  from stranding the ring after the pointer moves into the thread pane. */
+function useOsRowHot(id: string): boolean {
+  return useSyncExternalStore(
+    subscribeOsFileDrag,
+    () => {
+      const drag = osFileDragState();
+      return drag.active && drag.overRow && drag.rowId === id;
+    },
+    () => false,
+  );
+}
+
 const PinCell = memo(function PinCell({
   conversation,
   people: state,
@@ -1329,6 +1344,7 @@ const PinCell = memo(function PinCell({
   const title = esignTitle || conversationTitle(conversation, state.people, self);
   const drag = useSplitDrag();
   const attachDrop = useAttachmentDrop(conversation.id, { files: true });
+  const osRowHot = useOsRowHot(conversation.id);
   const source = drag.active && drag.conversationID === conversation.id;
   const splitOpen = Boolean(slot);
   const onMenu = (x: number, y: number, returnTo: HTMLElement) => openMenu(conversation.id, x, y, returnTo);
@@ -1351,11 +1367,13 @@ const PinCell = memo(function PinCell({
         source ? "is-split-source" : "",
         actionsOpen ? "is-actions-open" : "",
         attachDrop.over ? "is-attach-drop" : "",
-        attachDrop.file ? (attachDrop.invalid ? "is-file-drop is-invalid" : "is-file-drop") : "",
+        attachDrop.file && osRowHot ? (attachDrop.invalid ? "is-file-drop is-invalid" : "is-file-drop") : "",
       ]
         .filter(Boolean)
         .join(" ")}
       data-conversation-id={conversation.id}
+      data-drop-sender={title}
+      data-drop-subject={title}
       role="button"
       tabIndex={0}
       aria-selected={checked}
@@ -1458,6 +1476,7 @@ const ConversationRow = memo(function ConversationRow({
 }: RowProps & { messages: Message[]; top: number }) {
   const drag = useSplitDrag();
   const attachDrop = useAttachmentDrop(conversation.id, { files: true });
+  const osRowHot = useOsRowHot(conversation.id);
   const source = drag.active && drag.conversationID === conversation.id;
   const splitOpen = Boolean(slot);
   const onMenu = (x: number, y: number, returnTo: HTMLElement) => openMenu(conversation.id, x, y, returnTo);
@@ -1552,10 +1571,12 @@ const ConversationRow = memo(function ConversationRow({
         sub ? "is-forward-sub" : "",
         actionsOpen ? "is-actions-open" : "",
         attachDrop.over ? "is-attach-drop" : "",
-        attachDrop.file ? (attachDrop.invalid ? "is-file-drop is-invalid" : "is-file-drop") : "",
+        attachDrop.file && osRowHot ? (attachDrop.invalid ? "is-file-drop is-invalid" : "is-file-drop") : "",
         todoLinger ? "is-todo-linger" : "",
       ].join(" ")}
       data-conversation-id={conversation.id}
+      data-drop-sender={sender}
+      data-drop-subject={subject || detail}
       role="button"
       tabIndex={0}
       aria-selected={checked}

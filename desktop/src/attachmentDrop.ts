@@ -98,7 +98,7 @@ function placeUnclaimedOsDrop(data: DataTransfer | null): void {
   const dropped = readOsDrop(data);
   const state = getState();
   if (state.settingsOpen) {
-    pushActionToast({ verb: "Close Settings to attach that file", undoable: false, tone: "error" });
+    // The can't-drop overlay already said so; dropping does nothing, no toast.
     return;
   }
   if (state.composing) {

@@ -74,21 +74,33 @@ test("sidebar send queue uses text actions, not filled pills", () => {
   assert.match(bodiesFor(".sidebar-send-queue-hairline"), /animation:\s*send-undo-hairline/);
 });
 
-test("sidebar-closed undo floats as a bottom-left pill, smooth on toggle", () => {
+test("sidebar-closed undo floats centered on the thread list pane, smooth on toggle", () => {
   const sidebar = readFileSync(join(here, "components/Sidebar.tsx"), "utf8");
   assert.match(sidebar, /floating\n\s+visible=\{isMobile \? !openMobile : !interactive\}/);
   assert.match(sidebar, /inert=\{!visible\}/);
+  // The list pane is the anchor; the pill centers on its real rect at any
+  // pane width/layout, caps its width to the pane, and falls back to the
+  // old bottom-left spot when no list pane exists.
+  assert.match(bodiesFor(".list-pane"), /anchor-name:\s*--z8l-thread-list/);
   const pill = bodiesFor(".sidebar-send-queue.is-floating");
   assert.match(pill, /position:\s*fixed/);
-  assert.match(pill, /left:\s*12px/);
+  assert.match(pill, /position-anchor:\s*--z8l-thread-list/);
+  assert.match(pill, /left:\s*anchor\(center, calc\(12px \+ min\(124px, 50vw - 12px\)\)\)/);
+  assert.match(pill, /width:\s*min\(248px, calc\(anchor-size\(width, 272px\) - 24px\), calc\(100vw - 24px\)\)/);
   assert.match(pill, /bottom:\s*12px/);
   assert.match(pill, /opacity:\s*0/);
   assert.match(pill, /visibility:\s*hidden/);
+  assert.match(pill, /transform:\s*translate\(-50%, 8px\) scale\(0\.98\)/);
   assert.match(pill, /transition:[\s\S]*200ms/);
   const shown = bodiesFor(".sidebar-send-queue.is-floating.is-visible");
   assert.match(shown, /opacity:\s*1/);
   assert.match(shown, /visibility:\s*visible/);
+  assert.match(shown, /transform:\s*translateX\(-50%\)/);
   assert.match(shown, /pointer-events:\s*auto/);
+  // Reduced motion drops the travel but keeps the centering shift.
+  const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce) {\n  .sidebar-send-queue.is-floating"));
+  assert.match(reduced, /transition:\s*none/);
+  assert.match(reduced, /transform:\s*translateX\(-50%\)/);
 });
 
 test("review, schedule, and send share one enable predicate", () => {

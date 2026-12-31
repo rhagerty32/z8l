@@ -457,7 +457,7 @@ function SidebarSendQueue({
   failed: number;
   undoIDs: readonly string[];
   undoUntil: Record<string, number>;
-  /** Bottom-left pill shown only while the sidebar itself is closed. */
+  /** Pill centered on the thread list, shown only while the sidebar is closed. */
   floating?: boolean;
   visible?: boolean;
 }) {

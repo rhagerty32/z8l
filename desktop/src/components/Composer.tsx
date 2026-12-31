@@ -508,6 +508,7 @@ function ComposerView({
   scheduling = false,
   queueing = false,
   draftSaveKey,
+  liveTypingControl,
 }: {
   placeholder: string;
   value: string;
@@ -566,6 +567,12 @@ function ComposerView({
   queueing?: boolean;
   /** Draft-sync key for the Saving / Saved caption. */
   draftSaveKey?: string;
+  /** Live-typing stream state for this 1:1 thread; click pauses/resumes this thread. */
+  liveTypingControl?: {
+    state: "streaming" | "ready" | "paused";
+    counterpartName: string;
+    onToggle: () => void;
+  } | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const pointerFocus = useRef(false);
@@ -3528,6 +3535,32 @@ function ComposerView({
                     onClick={() => setDrivePickerOpen(true)}
                   >
                     <DriveMark size={16} />
+                  </button>
+                ) : null}
+                {liveTypingControl ? (
+                  <button
+                    className={`composer-tool composer-live-typing is-${liveTypingControl.state}`}
+                    type="button"
+                    data-composer-tool=""
+                    title={
+                      liveTypingControl.state === "paused"
+                        ? `Live typing paused for this thread — click to resume`
+                        : liveTypingControl.state === "streaming"
+                          ? `Streaming your reply to ${liveTypingControl.counterpartName} — click to pause this thread`
+                          : `Live typing on for ${liveTypingControl.counterpartName} — click to pause this thread`
+                    }
+                    aria-label={
+                      liveTypingControl.state === "paused"
+                        ? "Resume live typing for this thread"
+                        : "Pause live typing for this thread"
+                    }
+                    aria-pressed={liveTypingControl.state !== "paused"}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={liveTypingControl.onToggle}
+                  >
+                    <span className="live-typing-icon" aria-hidden>
+                      <i /><i /><i />
+                    </span>
                   </button>
                 ) : null}
                 {showHubSpot || showGoHighLevel ? (

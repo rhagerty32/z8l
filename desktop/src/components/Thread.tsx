@@ -45,7 +45,7 @@ import { stepPersonItem } from "../personPopoverNav";
 import { bubbleName, givenNameFrom, initialsFrom, isOwnMessage, selfEmailSet } from "../person";
 import { queuedIDForMessage, sentMessageRenderKey } from "../pendingSendOverlay";
 import { messageSendPhase, SEND_UNDO_MS, undoHairlineDelayMs } from "../sendMotion";
-import { getAppPrefs, previewBodyCap, useAppPrefs } from "../appPrefs";
+import { getAppPrefs, patchAppPrefs, previewBodyCap, useAppPrefs } from "../appPrefs";
 import { bodyLikelyOverflows } from "../bodyOverflow";
 import type { ModifiedSendFollowUp } from "../modifiedSend";
 import { richPreviewBodyCap } from "../htmlFrameSize";
@@ -53,7 +53,7 @@ import { reportTyping, typerLabel, useCounterpartStreamReady, useThreadStream, u
 import {
   STREAM_THROTTLE_MS,
   pairwiseCounterpart,
-  sanitizeStreamText,
+  sanitizeStreamHtml,
   streamRoomId,
 } from "../typingStream";
 import { normalizeRfcMessageID, sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
@@ -163,6 +163,7 @@ import { Avatar } from "./Avatar";
 import { ThreadStartHeader } from "./ThreadStartHeader";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
 import { Composer, scheduleHelpFor } from "./Composer";
+import { looksLikeMarkdown, markdownToHtml } from "../composerPasteMarkdown";
 import { getReplyDraft, replyDrafts, setReplyDraftIfUnchanged, useReplyDraftExternal, useReplyDraftHasText } from "../replyDrafts";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { PluginMenuItems } from "./PluginModals";
@@ -761,19 +762,16 @@ export function Thread({
   );
   // Live typing (Labs, off by default): only a pairwise thread addressed to
   // exactly the one counterpart can stream, and only on the pair's own room.
-  const liveTyping = prefs.liveTyping;
   const counterpart = useMemo(
     () =>
-      liveTyping
-        ? pairwiseCounterpart({
-            participantEmails: conversation.participantEmails.filter(
-              (email) => !isHubSpotLoggingBccEmail(email),
-            ),
-            selfEmails,
-            addressing,
-          })
-        : null,
-    [liveTyping, conversation.participantEmails, selfEmails, addressing],
+      pairwiseCounterpart({
+        participantEmails: conversation.participantEmails.filter(
+          (email) => !isHubSpotLoggingBccEmail(email),
+        ),
+        selfEmails,
+        addressing,
+      }),
+    [conversation.participantEmails, selfEmails, addressing],
   );
   const rootMessageId = useMemo(() => {
     for (const message of messages) {
@@ -788,6 +786,14 @@ export function Thread({
     conversation.participantEmails.find((email) => selfEmails.has(email.toLowerCase())) ??
     state.account?.email ??
     "";
+  const liveTypingThreadKey =
+    counterpart && rootMessageId && selfEmail
+      ? `${selfEmail.toLowerCase()}|${counterpart}|${rootMessageId}`
+      : null;
+  const liveTypingPaused = Boolean(
+    liveTypingThreadKey && prefs.liveTypingPausedThreads.includes(liveTypingThreadKey),
+  );
+  const liveTyping = prefs.liveTyping && !liveTypingPaused;
   const [streamRoom, setStreamRoom] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -1996,11 +2002,9 @@ export function Thread({
               id: streamRoom,
               to: counterpart,
               ready: true,
-              text:
+              html:
                 focused && counterpartReady
-                  ? sanitizeStreamText(
-                      splitSignature(previewFromHTML(getReplyDraft(conversation.id))).body,
-                    )
+                  ? sanitizeStreamHtml(streamDraftHtml(getReplyDraft(conversation.id)))
                   : "",
             }
           : null;
@@ -2661,33 +2665,32 @@ export function Thread({
             ),
             onOpen: showForward,
             onClose: closeForward,
-            typers: [
-              ...typers.map((typer) => (
-                <TypingBubble
-                  key={typer.email}
-                  compact={prefs.threadDensity === "compact"}
-                  person={personForTyper(state, typer)}
-                  label={typerLabel(typer)}
-                  streamText={
-                    liveStream && typer.email.toLowerCase() === liveStream.email.toLowerCase()
-                      ? liveStream.text
-                      : undefined
-                  }
-                />
-              )),
-              ...(liveStream?.text &&
-              !typers.some((typer) => typer.email.toLowerCase() === liveStream.email.toLowerCase())
-                ? [
-                    <TypingBubble
-                      key={`stream-${liveStream.email}`}
-                      compact={prefs.threadDensity === "compact"}
-                      person={personForTyper(state, liveStream)}
-                      label={typerLabel(liveStream)}
-                      streamText={liveStream.text}
-                    />,
-                  ]
-                : []),
-            ],
+            typers: (
+              <TypingPresenceList
+                key="typing-presence"
+                compact={prefs.threadDensity === "compact"}
+                items={[
+                  ...typers.map((typer) => ({
+                    key: typer.email.toLowerCase(),
+                    person: personForTyper(state, typer),
+                    label: typerLabel(typer),
+                    streamHtml:
+                      liveStream && typer.email.toLowerCase() === liveStream.email.toLowerCase()
+                        ? liveStream.html
+                        : undefined,
+                  })),
+                  ...(liveStream?.html &&
+                  !typers.some((typer) => typer.email.toLowerCase() === liveStream.email.toLowerCase())
+                    ? [{
+                        key: `stream-${liveStream.email.toLowerCase()}`,
+                        person: personForTyper(state, liveStream),
+                        label: typerLabel(liveStream),
+                        streamHtml: liveStream.html,
+                      }]
+                    : []),
+                ]}
+              />
+            ),
           })
           )}
           </>
@@ -2817,6 +2820,25 @@ export function Thread({
           if (forwardPanel) closeForward();
           actions().applyReplyMode(conversation.id, mode);
         }}
+        liveTypingControl={
+          prefs.liveTyping && counterpart && liveTypingThreadKey && !forwardPanel && !noReplyThread
+            ? {
+                state: liveTypingPaused
+                  ? "paused"
+                  : counterpartReady && draftHasText
+                    ? "streaming"
+                    : "ready",
+                counterpartName: counterpart,
+                onToggle: () =>
+                  patchAppPrefs((prev) => ({
+                    ...prev,
+                    liveTypingPausedThreads: liveTypingPaused
+                      ? prev.liveTypingPausedThreads.filter((key) => key !== liveTypingThreadKey)
+                      : [...new Set([...prev.liveTypingPausedThreads, liveTypingThreadKey])],
+                  })),
+              }
+            : null
+        }
         dock="reply"
         canDiscard={Boolean(
           (forwardPanel ? false : draftHasText) ||
@@ -3057,20 +3079,124 @@ function personForTyper(state: ThreadPaneState, typer: { email: string; name: st
   };
 }
 
+/** Draft HTML for live typing; literal markdown becomes the rich text it describes. */
+function streamDraftHtml(draft: string): string {
+  const plain = splitSignature(previewFromHTML(draft)).body;
+  const hasRichTags = /<(strong|b|em|i|u|s|strike|a|ul|ol|li|blockquote|pre|code|h[1-6])\b/i.test(draft);
+  return !hasRichTags && looksLikeMarkdown(plain) ? markdownToHtml(plain) : draft;
+}
+
+type TypingPresenceItem = {
+  key: string;
+  person: Person;
+  label: string;
+  streamHtml?: string;
+};
+
+/**
+ * Typing/ghost rows enter, resize, and exit by measured height instead of
+ * popping into the timeline. Removed rows are retained for the exit, so the
+ * thread below slides closed; the existing stick-to-bottom pin follows the
+ * gradual height change when the reader is at the tail. Reduced motion gets
+ * immediate entry/exit with no height animation.
+ */
+function TypingPresenceList({ items, compact }: { items: TypingPresenceItem[]; compact: boolean }) {
+  const [rendered, setRendered] = useState<Array<TypingPresenceItem & { exiting: boolean }>>([]);
+  useEffect(() => {
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setRendered((prev) => {
+      const nextKeys = new Set(items.map((item) => item.key));
+      const exiting = reduced
+        ? []
+        : prev
+            .filter((item) => !nextKeys.has(item.key))
+            .map((item) => ({ ...item, exiting: true }));
+      return [...items.map((item) => ({ ...item, exiting: false })), ...exiting];
+    });
+    if (reduced) return;
+    const timer = window.setTimeout(() => {
+      setRendered((prev) => prev.filter((item) => !item.exiting));
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [items]);
+  return (
+    <>
+      {rendered.map((item) => (
+        <TypingPresenceRow key={item.key} item={item} compact={compact} />
+      ))}
+    </>
+  );
+}
+
+function TypingPresenceRow({
+  item,
+  compact,
+}: {
+  item: TypingPresenceItem & { exiting: boolean };
+  compact: boolean;
+}) {
+  const innerRef = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(0);
+  const [entered, setEntered] = useState(false);
+  useLayoutEffect(() => {
+    const inner = innerRef.current;
+    if (!inner) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const measure = () => {
+      if (!item.exiting) setHeight(inner.scrollHeight);
+    };
+    const frame = window.requestAnimationFrame(() => {
+      measure();
+      setEntered(true);
+    });
+    if (reduced) {
+      setHeight(item.exiting ? 0 : inner.scrollHeight);
+      return () => window.cancelAnimationFrame(frame);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(inner);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, [item.exiting, item.streamHtml, compact]);
+  useEffect(() => {
+    if (!item.exiting) return;
+    const frame = window.requestAnimationFrame(() => setHeight(0));
+    return () => window.cancelAnimationFrame(frame);
+  }, [item.exiting]);
+  return (
+    <div
+      className={`typing-presence-item${entered ? " is-entered" : ""}${item.exiting ? " is-exiting" : ""}`}
+      style={{ height }}
+      aria-hidden={item.exiting || undefined}
+    >
+      <div ref={innerRef} className="typing-presence-inner">
+        <TypingBubble
+          compact={compact}
+          person={item.person}
+          label={item.label}
+          streamHtml={item.streamHtml}
+        />
+      </div>
+    </div>
+  );
+}
+
 const TypingBubble = memo(TypingBubbleView);
 function TypingBubbleView({
   person,
   label,
   compact,
-  streamText,
+  streamHtml,
 }: {
   person: Person;
   label: string;
   compact: boolean;
   /** Live-typing ghost text. Empty/undefined shows the typing dots. */
-  streamText?: string;
+  streamHtml?: string;
 }) {
-  const streaming = Boolean(streamText);
+  const streaming = Boolean(streamHtml);
   return (
     <div className={compact ? "bubble-row is-in is-compact is-typing" : "bubble-row is-in is-typing"}>
       <div className="bubble-avatar">
@@ -3087,18 +3213,10 @@ function TypingBubbleView({
             className="bubble is-ghost"
             aria-label={`${label} is writing a message`}
           >
-            <p className="bubble-ghost-text" aria-hidden>
-              {streamText!.split(/(\s+)/).map((part, index) =>
-                /^\s+$/.test(part) ? (
-                  part
-                ) : (
-                  <span key={index} className="bubble-ghost-word">
-                    {part}
-                  </span>
-                ),
-              )}
+            <div className="bubble-ghost-text" aria-hidden>
+              <span dangerouslySetInnerHTML={{ __html: sanitizeStreamHtml(streamHtml!) }} />
               <span className="bubble-ghost-caret" />
-            </p>
+            </div>
           </div>
         ) : (
           <div className="bubble is-typing" aria-label={`${label} is typing`}>

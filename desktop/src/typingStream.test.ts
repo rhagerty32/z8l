@@ -5,7 +5,9 @@ import {
   counterpartStreamReady,
   isStreamRoomId,
   pairwiseCounterpart,
+  sanitizeStreamHtml,
   sanitizeStreamText,
+  streamHtmlFromText,
   streamForThread,
   streamRoomId,
   streamRoomSeed,
@@ -66,7 +68,7 @@ test("cap: plain text, controls stripped, tail wins past 500", () => {
 
 test("render gating: opt-in, expected counterpart, addressed to me, this room", async () => {
   const roomId = await streamRoomId(RYAN, DEAN, ROOT);
-  const stream = { email: DEAN, to: RYAN, text: "hi", ready: true, ids: [roomId!] };
+  const stream = { email: DEAN, to: RYAN, html: "hi", ready: true, ids: [roomId!] };
   const base = { enabled: true, selfEmail: RYAN, counterpart: DEAN, roomId, streams: [stream] };
   assert.equal(streamForThread(base), stream);
   assert.equal(counterpartStreamReady(base), true);
@@ -80,4 +82,14 @@ test("render gating: opt-in, expected counterpart, addressed to me, this room", 
   assert.equal(streamForThread({ ...base, streams: [{ ...stream, ids: [ROOT] }] }), null);
   assert.equal(streamForThread({ ...base, streams: [{ ...stream, ready: false }] }), null);
   assert.equal(streamForThread({ ...base, counterpart: null }), null);
+});
+
+test("rich text: formatting and newlines survive, unsafe markup does not", () => {
+  assert.equal(
+    sanitizeStreamHtml('<div onclick="x()"><strong>Bold</strong><br><a href="javascript:alert(1)">bad</a> <a href="https://example.com">good</a><script>alert(1)</script><img src=x onerror=alert(1)></div>'),
+    '<div><strong>Bold</strong><br><a>bad</a> <a href="https://example.com" target="_blank" rel="noreferrer noopener">good</a></div>',
+  );
+  assert.equal(sanitizeStreamHtml('<span style="color:#f00;background:url(javascript:x);font-weight:700">red</span>'), '<span style="color:#f00;font-weight:700">red</span>');
+  assert.equal(streamHtmlFromText("one\ntwo"), "one<br>two");
+  assert.equal(sanitizeStreamHtml("<div><strong>unclosed"), "<div><strong>unclosed</strong></div>");
 });

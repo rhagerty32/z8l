@@ -561,7 +561,7 @@ export type TypingPeer = {
 };
 
 /**
- * Live typing (Labs, both sides opt in): a counterpart's unsent reply text
+ * Live typing (Labs, both sides opt in): a counterpart's unsent rich-text reply
  * on the pair's stream room. Only rendered for the addressee, from the
  * expected counterpart. Never persisted or logged.
  */
@@ -569,7 +569,7 @@ export type TypingStreamPeer = {
   email: string;
   name: string;
   to: string;
-  text: string;
+  html: string;
   ready: boolean;
   ids: string[];
 };
@@ -583,7 +583,7 @@ export type TypingSnapshot = {
 export type TypingStreamView = {
   id: string;
   to: string;
-  text: string;
+  html: string;
   ready: boolean;
 };
 

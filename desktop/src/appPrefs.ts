@@ -187,6 +187,8 @@ export type AppPrefs = {
    * person in a 1:1 thread also has it on. See typingStream.ts.
    */
   liveTyping: boolean;
+  /** Pairwise thread keys where live typing is paused until resumed. Device-local. */
+  liveTypingPausedThreads: string[];
 };
 
 export { MODIFIED_SEND_ACTIONS };
@@ -259,6 +261,7 @@ export const PREF_KEYS = {
   telemetryConsentVersion: "z8l.telemetryConsentVersion",
   labsLargerSearchModel: "z8l.labsLargerSearchModel",
   liveTyping: "z8l.liveTyping",
+  liveTypingPausedThreads: "z8l.liveTypingPausedThreads",
 } as const;
 
 export const UNREAD_ACCENTS: { id: UnreadAccent; title: string; hex: string }[] = [
@@ -379,6 +382,7 @@ const DEFAULTS: AppPrefs = {
   telemetryConsentVersion: 0,
   labsLargerSearchModel: false,
   liveTyping: false,
+  liveTypingPausedThreads: [],
 };
 
 const listeners = new Set<() => void>();
@@ -553,7 +557,15 @@ function loadPrefs(): AppPrefs {
     telemetryConsentVersion: readConsentVersion(),
     labsLargerSearchModel: readBool(PREF_KEYS.labsLargerSearchModel, DEFAULTS.labsLargerSearchModel),
     liveTyping: readBool(PREF_KEYS.liveTyping, DEFAULTS.liveTyping),
+    liveTypingPausedThreads: sanitizeLiveTypingPausedThreads(
+      readJSON(scopedStorageKey(PREF_KEYS.liveTypingPausedThreads), []),
+    ),
   };
+}
+
+function sanitizeLiveTypingPausedThreads(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((item): item is string => typeof item === "string" && item.length > 0 && item.length <= 500))].slice(0, 500);
 }
 
 function sanitizeDriveFolder(value: unknown): { id: string; name: string } | null {
@@ -852,6 +864,9 @@ function commit(next: AppPrefs) {
   persistNumber(PREF_KEYS.telemetryConsentVersion, next.telemetryConsentVersion);
   persistBool(PREF_KEYS.labsLargerSearchModel, next.labsLargerSearchModel);
   persistBool(PREF_KEYS.liveTyping, next.liveTyping);
+  if (localStateAccount()) {
+    persistJSON(scopedStorageKey(PREF_KEYS.liveTypingPausedThreads), sanitizeLiveTypingPausedThreads(next.liveTypingPausedThreads));
+  }
   applyListChrome(next);
   publishMailWatchPrefs(next);
   publishTelemetryPrefs(next);
@@ -1108,6 +1123,9 @@ subscribeLocalStateAccount((account, previous) => {
       : [],
     collapsedLabelIds: account
       ? sanitizeCollapsedLabelIds(readJSON(scopedStorageKey(PREF_KEYS.collapsedLabelIds), []))
+      : [],
+    liveTypingPausedThreads: account
+      ? sanitizeLiveTypingPausedThreads(readJSON(scopedStorageKey(PREF_KEYS.liveTypingPausedThreads), []))
       : [],
   });
 });

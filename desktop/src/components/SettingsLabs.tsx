@@ -36,8 +36,8 @@ const PAGE_COPY: Record<LabsPage, { title: string; detail: string; pageDetail: s
   },
   typing: {
     title: "Live typing",
-    detail: "See a one-to-one reply as it is written — only when you both turn it on.",
-    pageDetail: "Off by default. Nothing streams unless you both opt in.",
+    detail: "See each other’s 1:1 replies as they’re written.",
+    pageDetail: "Off by default. Both people must opt in.",
   },
 };
 
@@ -163,7 +163,7 @@ export function SettingsLabs() {
           {page === "typing" ? (
             <GeneralSection
               kicker="Live typing"
-              note="In a one-to-one thread, if you and the other person both turn this on, each of you sees the other's reply appear as it is typed (up to 500 characters), before it is sent. It clears when they send, click away, or switch threads, and this feature never saves drafts. Group threads never stream, and turning it off stops both sending and seeing live text. This switch is for this Mac only."
+              note="In 1:1 threads, you and the other person see each other’s replies live, formatting included. Pause any thread from the composer. Nothing is saved."
               extra={
                 <PrefSwitch
                   label="Live typing"

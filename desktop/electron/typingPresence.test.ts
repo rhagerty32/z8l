@@ -279,12 +279,12 @@ test("live typing: two instances stream only on the pairwise room, cap, clear, a
 
   const ryan = makeClient("a");
   const dean = makeClient("b");
-  const view = (email: string, name: string, to: string, text: string, typing = text.length > 0) => ({
+  const view = (email: string, name: string, to: string, html: string, typing = html.length > 0) => ({
     ids: [MESSAGE],
     typing,
     email,
     name,
-    stream: { id: STREAM, to, text, ready: true },
+    stream: { id: STREAM, to, html, ready: true },
   });
 
   // Both opted in, thread open, nothing typed: ready announcements cross.
@@ -293,29 +293,29 @@ test("live typing: two instances stream only on the pairwise room, cap, clear, a
   await clock.advance(TYPING_JOIN_DEBOUNCE_MS);
   await settle();
   assert.deepEqual(
-    dean.typing.snapshot().streams.map((s) => [s.email, s.to, s.ready, s.text]),
+    dean.typing.snapshot().streams.map((s) => [s.email, s.to, s.ready, s.html]),
     [["ryan@spotparking.com", "dean@spotparking.com", true, ""]],
   );
   assert.equal(ryan.typing.snapshot().streams[0]?.email, "dean@spotparking.com");
 
   // Ryan types: Dean sees the text on the stream room and dots on the Message-ID room.
-  ryan.typing.setView(1, view("ryan@spotparking.com", "Ryan", "dean@spotparking.com", "hello Dean"));
+  ryan.typing.setView(1, view("ryan@spotparking.com", "Ryan", "dean@spotparking.com", "<div><strong>hello</strong> Dean<br>next line</div><script>alert(1)</script>"));
   await settle();
-  assert.equal(dean.typing.snapshot().streams[0]?.text, "hello Dean");
+  assert.equal(dean.typing.snapshot().streams[0]?.html, "<div><strong>hello</strong> Dean<br>next line</div>");
   assert.deepEqual(dean.typing.snapshot().typers.map((t) => t.email), ["ryan@spotparking.com"]);
   const messageRoom = `realtime:type:${channelFor(MESSAGE)}`;
   for (const message of ryan.socket.sent.filter((m) => m.event === "broadcast" && m.topic === messageRoom)) {
-    assert.equal(message.payload.payload.text, undefined, "draft text never rides a Message-ID room");
+    assert.equal(message.payload.payload.html, undefined, "draft text never rides a Message-ID room");
   }
 
-  // Over the cap: the receiver keeps 500 characters, tail last.
+  // Over the cap: sanitized HTML stays bounded.
   ryan.typing.setView(
     1,
-    view("ryan@spotparking.com", "Ryan", "dean@spotparking.com", `${"x".repeat(600)}tail`),
+    view("ryan@spotparking.com", "Ryan", "dean@spotparking.com", `<div>${"x".repeat(7000)}tail</div>`),
   );
   await settle();
-  assert.equal(dean.typing.snapshot().streams[0]?.text.length, 500);
-  assert.ok(dean.typing.snapshot().streams[0]?.text.endsWith("tail"));
+  assert.ok((dean.typing.snapshot().streams[0]?.html.length ?? 0) <= 6010);
+  assert.ok(dean.typing.snapshot().streams[0]?.html.includes("…"));
 
   // Clear (send/blur/switch all land here): stream and dots retract at once.
   ryan.typing.setView(1, { ids: [MESSAGE], typing: false, email: "ryan@spotparking.com", name: "Ryan", stream: null });
@@ -330,14 +330,14 @@ test("live typing: two instances stream only on the pairwise room, cap, clear, a
     typing: true,
     email: "ryan@spotparking.com",
     name: "Ryan",
-    stream: { id: MESSAGE, to: "dean@spotparking.com", text: "secret group text", ready: true },
+    stream: { id: MESSAGE, to: "dean@spotparking.com", html: "secret group text", ready: true },
   });
   ryan.typing.setView(1, {
     ids: [MESSAGE],
     typing: true,
     email: "ryan@spotparking.com",
     name: "Ryan",
-    stream: { id: STREAM, to: "ryan@spotparking.com", text: "secret self text", ready: true },
+    stream: { id: STREAM, to: "ryan@spotparking.com", html: "secret self text", ready: true },
   });
   await settle();
   const leaked = ryan.socket.sent
@@ -349,7 +349,7 @@ test("live typing: two instances stream only on the pairwise room, cap, clear, a
   // Stale sweep drops a stream whose sender vanished without clearing.
   ryan.typing.setView(1, view("ryan@spotparking.com", "Ryan", "dean@spotparking.com", "still here"));
   await settle();
-  assert.equal(dean.typing.snapshot().streams[0]?.text, "still here");
+  assert.equal(dean.typing.snapshot().streams[0]?.html, "still here");
   await clock.advance(TYPING_STALE_MS + 1);
   dean.typing.sweep();
   assert.deepEqual(dean.typing.snapshot().streams, []);

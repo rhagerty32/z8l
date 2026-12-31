@@ -29,7 +29,7 @@ export type TypingStreamPeer = {
   email: string;
   name: string;
   to: string;
-  text: string;
+  html: string;
   ready: boolean;
   /** The stream room id we heard them on. */
   ids: string[];
@@ -59,11 +59,119 @@ export function sanitizeStreamText(raw: string): string {
   return `…${clean.slice(-(STREAM_TEXT_CAP - 1))}`;
 }
 
+
+/** Most sanitized rich-text HTML that ever rides a stream room. */
+export const STREAM_HTML_CAP = 6000;
+const STREAM_ALLOWED_TAGS = new Set([
+  "a", "b", "blockquote", "br", "code", "div", "em", "h1", "h2", "h3", "h4", "h5", "h6",
+  "i", "li", "ol", "p", "pre", "s", "span", "strike", "strong", "u", "ul",
+]);
+const STREAM_DROP_BLOCKS = /<(script|style|iframe|object|embed|form|button|textarea|select|svg|math|template|head|title|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+
+function decodeStreamEntities(value: string): string {
+  return value
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(Math.min(0x10ffff, parseInt(hex, 16) || 0)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Math.min(0x10ffff, parseInt(dec, 10) || 0)))
+    .replace(/&nbsp;/gi, "\u00a0").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&amp;/gi, "&");
+}
+function escapeStreamText(value: string): string {
+  return decodeStreamEntities(value)
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+function escapeStreamAttr(value: string): string {
+  return escapeStreamText(value).replace(/"/g, "&quot;");
+}
+function safeStreamHref(raw: string): string | null {
+  const href = decodeStreamEntities(raw).replace(/[\u0000-\u0020\u007f]/g, "");
+  return /^(https?:\/\/|mailto:)/i.test(href) && href.length <= 1000 ? href : null;
+}
+function safeStreamStyle(raw: string): string {
+  const allowed = new Set([
+    "background-color", "color", "font-family", "font-size", "font-style", "font-weight",
+    "text-align", "text-decoration", "text-decoration-line",
+  ]);
+  const out: string[] = [];
+  for (const part of decodeStreamEntities(raw).split(";")) {
+    const colon = part.indexOf(":");
+    if (colon < 0) continue;
+    const prop = part.slice(0, colon).trim().toLowerCase();
+    const value = part.slice(colon + 1).trim();
+    if (!allowed.has(prop) || !value || value.length > 100) continue;
+    if (/url\s*\(|expression|javascript:|[<>{}\\]/i.test(value)) continue;
+    if (!/^[a-z0-9\s#.,%()+\-]+$/i.test(value)) continue;
+    out.push(`${prop}:${value}`);
+  }
+  return out.join(";");
+}
+
+/**
+ * Allowlist-sanitize rich draft HTML for the wire and again before render.
+ * Formatting, links, lists, quotes, code, headings and line breaks survive;
+ * scripts, event handlers, images, classes/ids and unsafe URLs/styles do not.
+ * Output is balanced and capped, so a truncated stream is still valid HTML.
+ */
+export function sanitizeStreamHtml(raw: string): string {
+  const source = raw.replace(/<!--[\s\S]*?-->/g, "").replace(STREAM_DROP_BLOCKS, "");
+  const tokens = source.match(/<[^>]*>|[^<]+|</g) ?? [];
+  const stack: string[] = [];
+  let out = "";
+  let visible = "";
+  for (const token of tokens) {
+    if (out.length >= STREAM_HTML_CAP) break;
+    if (!token.startsWith("<") || token === "<") {
+      const text = escapeStreamText(token);
+      const room = STREAM_HTML_CAP - out.length;
+      out += text.slice(0, room);
+      visible += decodeStreamEntities(token);
+      continue;
+    }
+    const match = token.match(/^<\s*(\/?)\s*([a-z][a-z0-9-]*)\b([^>]*)>$/i);
+    if (!match) continue;
+    const closing = match[1] === "/";
+    const tag = match[2]!.toLowerCase();
+    const attrs = match[3] ?? "";
+    if (!STREAM_ALLOWED_TAGS.has(tag)) continue;
+    if (closing) {
+      const at = stack.lastIndexOf(tag);
+      if (at < 0) continue;
+      while (stack.length > at) out += `</${stack.pop()}>`;
+      continue;
+    }
+    if (tag === "br") { out += "<br>"; visible += "\n"; continue; }
+    let attrText = "";
+    const style = attrs.match(/\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const cleanStyle = style ? safeStreamStyle(style[1] ?? style[2] ?? style[3] ?? "") : "";
+    if (cleanStyle) attrText += ` style="${escapeStreamAttr(cleanStyle)}"`;
+    if (tag === "a") {
+      const hrefMatch = attrs.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+      const href = hrefMatch ? safeStreamHref(hrefMatch[1] ?? hrefMatch[2] ?? hrefMatch[3] ?? "") : null;
+      if (href) attrText += ` href="${escapeStreamAttr(href)}" target="_blank" rel="noreferrer noopener"`;
+    }
+    const open = `<${tag}${attrText}>`;
+    if (out.length + open.length > STREAM_HTML_CAP) break;
+    out += open;
+    if (!/\/\s*$/.test(attrs)) stack.push(tag);
+    else out += `</${tag}>`;
+  }
+  if (!visible.replace(/\u00a0/g, " ").trim()) return "";
+  if (out.length >= STREAM_HTML_CAP) out = out.slice(0, STREAM_HTML_CAP) + "…";
+  while (stack.length) out += `</${stack.pop()}>`;
+  return out.trim();
+}
+
+/** Legacy/plain stream text as safe rich HTML, preserving every newline. */
+export function streamHtmlFromText(raw: string): string {
+  const clean = sanitizeStreamText(raw);
+  return clean ? escapeStreamText(clean).replace(/\n/g, "<br>") : "";
+}
+
 type StreamView = {
   /** Pairwise stream room id (`z8l-stream-v1.<sha256>`), never a Message-ID. */
   id: string;
   to: string;
-  text: string;
+  html: string;
   ready: boolean;
 };
 
@@ -92,7 +200,7 @@ type Streamer = {
   email: string;
   name: string;
   to: string;
-  text: string;
+  html: string;
   ready: boolean;
   roomId: string;
   at: number;
@@ -126,7 +234,7 @@ export function typingBroadcast(payload: unknown): {
   on: boolean;
   ready: boolean;
   to: string;
-  text: string;
+  html: string;
 } | null {
   if (!payload || typeof payload !== "object") return null;
   const body = payload as {
@@ -136,6 +244,7 @@ export function typingBroadcast(payload: unknown): {
     ready?: unknown;
     to?: unknown;
     text?: unknown;
+    html?: unknown;
   };
   if (typeof body.email !== "string") return null;
   const email = body.email.trim();
@@ -146,14 +255,19 @@ export function typingBroadcast(payload: unknown): {
   // Stream fields only mean anything on a stream room (see note()). A dots
   // payload carries none of them, so text can never ride a Message-ID room.
   const to = typeof body.to === "string" ? body.to.trim() : "";
-  const text = typeof body.text === "string" ? sanitizeStreamText(body.text) : "";
+  const html =
+    typeof body.html === "string"
+      ? sanitizeStreamHtml(body.html)
+      : typeof body.text === "string"
+        ? streamHtmlFromText(body.text)
+        : "";
   return {
     email,
     name,
     on: body.on,
     ready: body.ready === true,
     to: to.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(to) ? to : "",
-    text,
+    html,
   };
 }
 
@@ -166,8 +280,8 @@ export function typingBroadcast(payload: unknown): {
  * Live typing (Labs, off by default, both sides opt in) adds one pairwise
  * stream room per open 1:1 thread: its id is a SHA-256 of both addresses and
  * the thread's first Message-ID, minted through the same `typing-join`. Only
- * that room ever carries draft text (`{email, name, on, ready, to, text}`,
- * capped, plain text); Message-ID rooms keep carrying dots only, so group
+ * that room ever carries draft text (`{email, name, on, ready, to, html}`,
+ * capped, allowlist-sanitized rich text); Message-ID rooms keep carrying dots only, so group
  * threads cannot stream. `ready` is the opt-in announcement: the renderer
  * sends no text until the counterpart announced ready on the pair's room,
  * and only renders text from the expected counterpart addressed to itself.
@@ -188,7 +302,7 @@ export function createTypingPresence(deps: TypingDeps) {
   const typers = new Map<string, Typer>();
   const streamers = new Map<string, Streamer>();
   /** Last stream payload announced per sender window, so removals can retract it. */
-  const streamAnnounced = new Map<number, { id: string; to: string; text: string; ready: boolean }>();
+  const streamAnnounced = new Map<number, { id: string; to: string; html: string; ready: boolean }>();
   let lastSpeaker = { email: "", name: "" };
   let retryAt = 0;
   let generation = 0;
@@ -219,7 +333,7 @@ export function createTypingPresence(deps: TypingDeps) {
           email: hit.email,
           name: hit.name,
           to: hit.to,
-          text: hit.text,
+          html: hit.html,
           ready: hit.ready,
           ids: [hit.roomId],
         }))
@@ -338,7 +452,7 @@ export function createTypingPresence(deps: TypingDeps) {
         on: false,
         ready: false,
         to: prev.to,
-        text: "",
+        html: "",
       });
       streamAnnounced.delete(senderId);
     }
@@ -349,17 +463,17 @@ export function createTypingPresence(deps: TypingDeps) {
       if (!room || !joined.has(room.topic)) continue;
       const prev = streamAnnounced.get(senderId);
       const changed =
-        !prev || prev.id !== stream.id || prev.to !== stream.to || prev.text !== stream.text || prev.ready !== stream.ready;
+        !prev || prev.id !== stream.id || prev.to !== stream.to || prev.html !== stream.html || prev.ready !== stream.ready;
       if (!force && !changed) continue;
       sendStream(stream.id, {
         email: view.email,
         name: view.name || view.email,
-        on: stream.text.length > 0,
+        on: stream.html.length > 0,
         ready: stream.ready,
         to: stream.to,
-        text: stream.text,
+        html: stream.html,
       });
-      streamAnnounced.set(senderId, { id: stream.id, to: stream.to, text: stream.text, ready: stream.ready });
+      streamAnnounced.set(senderId, { id: stream.id, to: stream.to, html: stream.html, ready: stream.ready });
     }
   }
 
@@ -397,7 +511,7 @@ export function createTypingPresence(deps: TypingDeps) {
 
   function noteStream(
     roomId: string,
-    body: { email: string; name: string; ready: boolean; to: string; text: string },
+    body: { email: string; name: string; ready: boolean; to: string; html: string },
   ): void {
     const key = `${body.email.toLowerCase()}|${roomId}`;
     if (!body.ready || !body.to) {
@@ -408,7 +522,7 @@ export function createTypingPresence(deps: TypingDeps) {
       email: body.email,
       name: body.name || body.email,
       to: body.to,
-      text: body.text,
+      html: body.html,
       ready: true,
       roomId,
       at: deps.clock.now(),
@@ -594,19 +708,24 @@ export function createTypingPresence(deps: TypingDeps) {
    */
   function readStreamView(raw: unknown, email: string): StreamView | null {
     if (!raw || typeof raw !== "object" || !email.includes("@")) return null;
-    const body = raw as { id?: unknown; to?: unknown; text?: unknown; ready?: unknown };
+    const body = raw as { id?: unknown; to?: unknown; text?: unknown; html?: unknown; ready?: unknown };
     if (typeof body.id !== "string" || !isStreamRoomId(body.id)) return null;
     const to = typeof body.to === "string" ? body.to.trim() : "";
     if (to.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(to)) return null;
     if (to.toLowerCase() === email.toLowerCase()) return null;
     if (body.ready !== true) return null;
-    const text = typeof body.text === "string" ? sanitizeStreamText(body.text) : "";
-    return { id: body.id, to, text, ready: true };
+    const html =
+    typeof body.html === "string"
+      ? sanitizeStreamHtml(body.html)
+      : typeof body.text === "string"
+        ? streamHtmlFromText(body.text)
+        : "";
+    return { id: body.id, to, html, ready: true };
   }
 
   function sameView(a: View, b: View): boolean {
     const streamKey = (view: View) =>
-      view.stream ? `${view.stream.id}\n${view.stream.to}\n${view.stream.text}` : "";
+      view.stream ? `${view.stream.id}\n${view.stream.to}\n${view.stream.html}` : "";
     return (
       a.typing === b.typing &&
       a.email === b.email &&

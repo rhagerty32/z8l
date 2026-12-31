@@ -63,6 +63,7 @@ import {
   visibleStreamParticipants,
 } from "../typingStream";
 import { simulatedFrame, simulatedPeerEmails, useTypingSimulation } from "../typingSimulation";
+import { positionGhostCaret, reconcileGhostBody } from "../ghostBody";
 import { normalizeRfcMessageID, sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt, previewFromHTML } from "../replyDraft";
 import { replyPlaceholderText } from "../replyPlaceholder";
@@ -2784,6 +2785,7 @@ export function Thread({
               <TypingPresenceList
                 key="typing-presence"
                 compact={prefs.threadDensity === "compact"}
+                runStyle={prefs.threadRunStyle}
                 items={[
                   ...typers.map((typer) => ({
                     key: typer.email.toLowerCase(),
@@ -3223,7 +3225,15 @@ type TypingPresenceItem = {
  * gradual height change when the reader is at the tail. Reduced motion gets
  * immediate entry/exit with no height animation.
  */
-function TypingPresenceList({ items, compact }: { items: TypingPresenceItem[]; compact: boolean }) {
+function TypingPresenceList({
+  items,
+  compact,
+  runStyle,
+}: {
+  items: TypingPresenceItem[];
+  compact: boolean;
+  runStyle: ThreadRunStyle;
+}) {
   const [rendered, setRendered] = useState<Array<TypingPresenceItem & { exiting: boolean }>>([]);
   useEffect(() => {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -3245,7 +3255,7 @@ function TypingPresenceList({ items, compact }: { items: TypingPresenceItem[]; c
   return (
     <>
       {rendered.map((item) => (
-        <TypingPresenceRow key={item.key} item={item} compact={compact} />
+        <TypingPresenceRow key={item.key} item={item} compact={compact} runStyle={runStyle} />
       ))}
     </>
   );
@@ -3254,9 +3264,11 @@ function TypingPresenceList({ items, compact }: { items: TypingPresenceItem[]; c
 function TypingPresenceRow({
   item,
   compact,
+  runStyle,
 }: {
   item: TypingPresenceItem & { exiting: boolean };
   compact: boolean;
+  runStyle: ThreadRunStyle;
 }) {
   const innerRef = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
@@ -3297,6 +3309,7 @@ function TypingPresenceRow({
       <div ref={innerRef} className="typing-presence-inner">
         <TypingBubble
           compact={compact}
+          runStyle={runStyle}
           person={item.person}
           label={item.label}
           streamHtml={item.streamHtml}
@@ -3306,24 +3319,82 @@ function TypingPresenceRow({
   );
 }
 
+/**
+ * The streamed draft in the exact row/avatar/meta/body structure of the
+ * sent message it will become — same classes, same font size and layout,
+ * with opacity as the only difference. Words fade/blur in and out as the
+ * stream changes (ghostBody.ts); the caret is an absolutely positioned
+ * overlay at the end of the text, styled like the main composer's caret,
+ * so it never moves the text it points at.
+ */
+function GhostBody({ html, label }: { html: string; label: string }) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const caretRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    const caret = caretRef.current;
+    if (!body || !caret) return;
+    const placeCaret = () => positionGhostCaret(body, caret);
+    reconcileGhostBody(body, html, {
+      reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      onLayoutChange: placeCaret,
+    });
+    placeCaret();
+    // Solid while words are arriving, blinking once they stop — the same
+    // behaviour as the native caret in the main composer.
+    for (const animation of caret.getAnimations()) animation.currentTime = 0;
+  }, [html]);
+  useEffect(() => {
+    const body = bodyRef.current;
+    const caret = caretRef.current;
+    if (!body || !caret || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => positionGhostCaret(body, caret));
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <div className="bubble is-ghost" aria-label={`${label} is writing a message`}>
+      <div className="message-clamp">
+        <div ref={bodyRef} className="bubble-body is-html" aria-hidden />
+      </div>
+      <span ref={caretRef} className="bubble-ghost-caret" aria-hidden />
+    </div>
+  );
+}
+
 const TypingBubble = memo(TypingBubbleView);
 function TypingBubbleView({
   person,
   label,
   compact,
+  runStyle,
   streamHtml,
 }: {
   person: Person;
   label: string;
   compact: boolean;
+  runStyle: ThreadRunStyle;
   /** Live-typing ghost text. Empty/undefined shows the typing dots. */
   streamHtml?: string;
 }) {
   const streaming = Boolean(streamHtml);
   return (
-    <div className={compact ? "bubble-row is-in is-compact is-typing" : "bubble-row is-in is-typing"}>
+    <div
+      className={[
+        "bubble-row",
+        "is-in",
+        compact ? "is-compact" : "",
+        `is-run-${runStyle}`,
+        "is-role-solo",
+        streaming ? "is-ghost-row" : "is-typing",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+    >
       <div className="bubble-avatar">
-        <Avatar person={person} size={compact ? 22 : 28} title={person.email} />
+        <div className="bubble-avatar-face">
+          <Avatar person={person} size={compact ? 22 : 28} title={person.email} />
+        </div>
       </div>
       <div className="bubble-col">
         <div className="bubble-meta">
@@ -3332,15 +3403,7 @@ function TypingBubbleView({
           </strong>
         </div>
         {streaming ? (
-          <div
-            className="bubble is-ghost"
-            aria-label={`${label} is writing a message`}
-          >
-            <div className="bubble-ghost-text" aria-hidden>
-              <span dangerouslySetInnerHTML={{ __html: sanitizeStreamHtml(streamHtml!) }} />
-              <span className="bubble-ghost-caret" />
-            </div>
-          </div>
+          <GhostBody html={sanitizeStreamHtml(streamHtml!)} label={label} />
         ) : (
           <div className="bubble is-typing" aria-label={`${label} is typing`}>
             <span className="imessage-dots" aria-hidden>

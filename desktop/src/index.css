@@ -16265,7 +16265,11 @@ mark.thread-find.is-current {
   min-height: 0;
   margin: 0 auto;
   border-radius: 1px;
-  background: color-mix(in srgb, var(--text-3) 38%, transparent);
+  /* Opaque, mixed against the thread surface rather than transparent:
+     segments overlap the next row's segment to bridge the padding gap,
+     and translucent paint double-darkened every overlap into a visible
+     darker dash. Opaque paint makes the line one uniform colour. */
+  background: color-mix(in srgb, var(--text-3) 38%, var(--bg-thread));
 }
 
 .bubble-row.is-run-spine.is-role-first .bubble-spine,
@@ -30513,60 +30517,81 @@ button.pks-disclosure:focus-visible,
 }
 
 /*
- * Live-typing ghost: text that is being written, not sent. Flat like every
- * other message — no surface — with softened ink and a blinking caret saying
- * "not final". Words fade in as they land. Height grows line by line and the
- * thread's stick-to-bottom pin absorbs it, so a reader at the tail never
- * sees a jump and a reader scrolled up is never yanked down.
+ * Live-typing ghost: a draft being written, rendered in the exact row,
+ * avatar, meta, and body structure of the sent message it will become
+ * (.bubble > .message-clamp > .bubble-body.is-html at 14px/1.55). Opacity
+ * is the only difference from sent — the body sits at dictation's volatile
+ * 0.55 and lands at 1 — so nothing moves, resizes, or reflows on send.
+ * No smaller UI text, no colour or transform overrides. Words fade/blur
+ * in and out like inline dictation (380ms, opacity 0, blur(4px)); deleted
+ * words hold their layout until the fade ends, then the typing row's
+ * measured height slides the thread closed.
  */
 .bubble.is-ghost {
-  animation: ghost-in 220ms var(--ease-out);
+  user-select: none;
 }
 
-.bubble-ghost-text {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: color-mix(in srgb, var(--text) 78%, var(--bg-thread));
-  overflow-wrap: anywhere;
+.bubble.is-ghost > .message-clamp {
+  opacity: 0.55;
 }
 
-.bubble-ghost-word {
-  animation: ghost-word-in 240ms var(--ease-out) both;
+/* A streamed link is not final yet; it must not be clickable mid-draft. */
+.bubble.is-ghost a {
+  pointer-events: none;
 }
 
+.bubble-ghost-word.is-entering {
+  animation: bubble-ghost-word-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.bubble-ghost-word.is-leaving {
+  animation: bubble-ghost-word-out 380ms ease-in both;
+}
+
+@keyframes bubble-ghost-word-in {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
+@keyframes bubble-ghost-word-out {
+  from {
+    opacity: 1;
+    filter: blur(0);
+  }
+  to {
+    opacity: 0;
+    filter: blur(4px);
+  }
+}
+
+/*
+ * The ghost caret: same shape and blink as the main composer's native
+ * caret (2px bar, font-box height set from JS, solid while words arrive),
+ * in the accent. --action-text is the accent after actionPalette()
+ * contrast correction — raw --accent is a pale pastel in several light
+ * catalog themes and would vanish on the thread surface. Absolutely
+ * positioned at the end of the streamed text, so it has zero layout
+ * impact and the ghost box stays identical to the sent message's.
+ */
 .bubble-ghost-caret {
-  display: inline-block;
+  position: absolute;
+  z-index: 1;
   width: 2px;
-  height: 14px;
-  margin-left: 2px;
+  height: 16.8px;
   border-radius: 1px;
-  background: var(--accent);
-  vertical-align: -2px;
-  animation: ghost-caret-blink 1.06s steps(1) infinite;
+  background: var(--action-text);
+  visibility: hidden;
+  pointer-events: none;
+  animation: bubble-ghost-caret-blink 1.06s steps(1) infinite;
 }
 
-@keyframes ghost-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes ghost-word-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes ghost-caret-blink {
+@keyframes bubble-ghost-caret-blink {
   0%,
   55% {
     opacity: 1;
@@ -30578,15 +30603,11 @@ button.pks-disclosure:focus-visible,
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bubble.is-ghost,
-  .bubble-ghost-word,
+  .bubble-ghost-word.is-entering,
+  .bubble-ghost-word.is-leaving,
   .bubble-ghost-caret {
     animation: none;
   }
-}
-
-.bubble-row.is-typing {
-  animation: typing-row-in 180ms var(--ease-out);
 }
 
 /* Incoming messages are flat text. This chip is the only filled bubble, so it has to
@@ -30676,22 +30697,7 @@ button.pks-disclosure:focus-visible,
   }
 }
 
-@keyframes typing-row-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .bubble-row.is-typing {
-    animation: none;
-  }
-
   .bubble.is-typing .imessage-dots i {
     animation: none;
     opacity: 0.72;
@@ -39842,7 +39848,20 @@ a.contact-page-link:hover {
 @media (prefers-reduced-motion:reduce){.inv-pill{transition:none}}
 
 
-/* Live-typing composer indicator: three rising bars while streaming. */
+/*
+ * Live-typing composer indicator. Waiting is three dots on the baseline;
+ * ready/streaming morphs them up into bars — height, corner radius, colour
+ * and opacity all transition with a left-to-right stagger, so the dots
+ * visibly grow into bars instead of snapping. Streaming then dances the
+ * bars with scaleY from the same baseline (transform, so entering and
+ * leaving the dance is smooth too). Accent states use --action-text, the
+ * contrast-corrected accent, like the ghost caret.
+ */
+.composer-live-typing {
+  transition:
+    color 380ms ease,
+    background-color 380ms ease;
+}
 .composer-live-typing .live-typing-icon {
   display: inline-flex;
   align-items: flex-end;
@@ -39854,10 +39873,30 @@ a.contact-page-link:hover {
 .composer-live-typing .live-typing-icon i {
   display: block;
   width: 3px;
-  height: 5px;
-  border-radius: 2px;
+  height: 3px;
+  border-radius: 999px;
   background: currentColor;
   opacity: 0.45;
+  transform-origin: 50% 100%;
+  transition:
+    height 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 300ms ease;
+}
+.composer-live-typing .live-typing-icon i:nth-child(1) {
+  --ready-h: 8px;
+  --dance-max: 1.6;
+  transition-delay: 0ms;
+}
+.composer-live-typing .live-typing-icon i:nth-child(2) {
+  --ready-h: 12px;
+  --dance-max: 1.15;
+  transition-delay: 70ms;
+}
+.composer-live-typing .live-typing-icon i:nth-child(3) {
+  --ready-h: 8px;
+  --dance-max: 1.6;
+  transition-delay: 140ms;
 }
 .composer-live-typing.is-waiting { color: var(--text-3); }
 .composer-live-typing.is-waiting .live-typing-icon i {
@@ -39869,54 +39908,55 @@ a.contact-page-link:hover {
   0%, 100% { opacity: 0.25; }
   50% { opacity: 0.7; }
 }
-.composer-live-typing.is-ready { color: var(--accent); }
-.composer-live-typing.is-ready .live-typing-icon i { opacity: 0.9; height: 8px; }
-.composer-live-typing.is-ready .live-typing-icon i:nth-child(2) { height: 12px; }
-.composer-live-typing.is-streaming { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.composer-live-typing.is-ready,
+.composer-live-typing.is-streaming { color: var(--action-text); }
+.composer-live-typing.is-ready .live-typing-icon i,
+.composer-live-typing.is-streaming .live-typing-icon i {
+  height: var(--ready-h);
+  border-radius: 2px;
+  opacity: 0.9;
+}
+.composer-live-typing.is-streaming {
+  background: color-mix(in srgb, var(--action-text) 12%, transparent);
+}
 .composer-live-typing.is-streaming .live-typing-icon i {
   opacity: 1;
-  animation: live-typing-bars 900ms ease-in-out infinite;
+  animation: live-typing-bars 900ms ease-in-out infinite alternate;
 }
 .composer-live-typing.is-streaming .live-typing-icon i:nth-child(2) { animation-delay: 150ms; }
 .composer-live-typing.is-streaming .live-typing-icon i:nth-child(3) { animation-delay: 300ms; }
 .composer-live-typing.is-paused { color: var(--text-3); }
 .composer-live-typing.is-paused .live-typing-icon i { height: 3px; opacity: 0.35; }
 @keyframes live-typing-bars {
-  0%, 100% { height: 5px; }
-  50% { height: 13px; }
+  from { transform: scaleY(1); }
+  to { transform: scaleY(var(--dance-max)); }
 }
-.bubble-ghost-text :where(p, div, ul, ol, blockquote, pre, h1, h2, h3, h4, h5, h6) { margin: 0 0 0.45em; }
-.bubble-ghost-text :where(p, div, ul, ol, blockquote, pre, h1, h2, h3, h4, h5, h6):last-child { margin-bottom: 0; }
-.bubble-ghost-text ul { padding-left: 1.35em; list-style: disc; }
-.bubble-ghost-text ol { padding-left: 1.35em; list-style: decimal; }
-.bubble-ghost-text blockquote { border-left: 2px solid var(--border); padding-left: 0.7em; }
-.bubble-ghost-text pre { white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
-.bubble-ghost-text code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.92em; }
-.bubble-ghost-text a { color: var(--accent); text-decoration: underline; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) {
+  .composer-live-typing,
+  .composer-live-typing .live-typing-icon i {
+    transition: none;
+  }
   .composer-live-typing.is-streaming .live-typing-icon i,
-  .composer-live-typing.is-waiting .live-typing-icon i { animation: none; height: 10px; }
+  .composer-live-typing.is-waiting .live-typing-icon i { animation: none; }
 }
 
 
-/* Typing ghost entry/exit/resize: measured-height slide, never a jump. */
+/* Typing ghost entry/exit/resize: measured-height slide, never a jump.
+   Height and opacity only — no transform, so the ghost text itself never
+   moves relative to where the sent message will sit. */
 .typing-presence-item {
   overflow: hidden;
   opacity: 0;
-  transform: translateY(4px);
   transition:
     height 260ms var(--ease-out),
-    opacity 200ms ease,
-    transform 260ms var(--ease-out);
-  will-change: height, opacity, transform;
+    opacity 200ms ease;
+  will-change: height, opacity;
 }
 .typing-presence-item.is-entered {
   opacity: 1;
-  transform: none;
 }
 .typing-presence-item.is-exiting {
   opacity: 0;
-  transform: translateY(-3px);
 }
 .typing-presence-inner {
   min-height: 0;
@@ -39924,7 +39964,6 @@ a.contact-page-link:hover {
 @media (prefers-reduced-motion: reduce) {
   .typing-presence-item {
     opacity: 1;
-    transform: none;
     transition: none;
     will-change: auto;
   }

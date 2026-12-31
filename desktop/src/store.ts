@@ -75,7 +75,7 @@ import { popThreadQuery } from "./popThread";
 import { onPinnedThreadsChanged, pinnedListFor, reconcilePins, recordPinChange, seedPinnedList } from "./pinnedThreads";
 import { NotificationOpenQueue } from "./notificationOpen";
 import { mailMatches, uuidSearchConversationIDs, uuidSearchQuery } from "./mailSearch";
-import { filesPreview, invitesPreview, isUiPreviewEnv, mailSearchPreview, smartCardsPreview, spacesPreview } from "./uiPreview";
+import { bubblesPreview, filesPreview, invitesPreview, isUiPreviewEnv, mailSearchPreview, smartCardsPreview, spacesPreview } from "./uiPreview";
 import type {
   Account,
   Attachment,
@@ -4361,6 +4361,14 @@ export async function boot() {
         const open = fixtures.smartCardsPreviewOpen(smartCardsSeed.mode);
         if (open) actions().openConversation(open);
       }
+    }
+    // UI preview only: short Dean/Ryan exchange for bubble + typing-demo shots.
+    if (bubblesPreview()) {
+      const fixtures = await import("./uiPreviewBubbles");
+      const snapshot = fixtures.bubblesPreviewSnapshot();
+      applySnapshot(snapshot, true);
+      set({ messages: snapshot.messages });
+      actions().openConversation(fixtures.BUBBLES_PREVIEW_THREAD_ID);
     }
     // UI preview only: Spaces shaped like the Figma frames.
     const spacesSeed = spacesPreview();

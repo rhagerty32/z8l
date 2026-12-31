@@ -1013,3 +1013,10 @@ export function smartCardsPreview(): { mode: string } | null {
   if (!raw || raw === "0" || raw === "off") return null;
   return { mode: raw };
 }
+
+/** Message bubbles + fake Dean typing demo: `?bubbles=1` seeds a short Dean/Ryan thread. */
+export function bubblesPreview(): boolean {
+  if (!UI_PREVIEW || typeof window === "undefined") return false;
+  const raw = (new URLSearchParams(window.location.search).get("bubbles") ?? "").trim().toLowerCase();
+  return raw === "1" || raw === "on" || raw === "dean";
+}

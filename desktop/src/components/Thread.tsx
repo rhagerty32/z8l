@@ -50,6 +50,15 @@ import { bodyLikelyOverflows } from "../bodyOverflow";
 import type { ModifiedSendFollowUp } from "../modifiedSend";
 import { richPreviewBodyCap } from "../htmlFrameSize";
 import { reportTyping, typerLabel, useThreadTypers } from "../typingStore";
+import { bubbleSurfaceFor } from "../bubbleSurface";
+import {
+  DEMO_DEAN,
+  DEMO_STORAGE_KEY,
+  DEMO_TICK_MS,
+  demoFrameAt,
+  demoTypingEnabled,
+  type DemoFrame,
+} from "../demoTyping";
 import { sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
 import { assembleReply, buildDraftPrompt } from "../replyDraft";
 import { replyPlaceholderText } from "../replyPlaceholder";
@@ -749,6 +758,7 @@ export function Thread({
   );
   const draftHasText = useReplyDraftHasText(conversation.id);
   const typers = useThreadTypers(conversation, messages);
+  const demoFrame = useDemoTyper(conversation.id);
   const typingKeys = useMemo(
     () => typingKeysForThread(conversation, messages),
     [conversation.gmailThreadID, messages],
@@ -2535,14 +2545,30 @@ export function Thread({
             ),
             onOpen: showForward,
             onClose: closeForward,
-            typers: typers.map((typer) => (
-              <TypingBubble
-                key={typer.email}
-                compact={prefs.threadDensity === "compact"}
-                person={personForTyper(state, typer)}
-                label={typerLabel(typer)}
-              />
-            )),
+            typers: [
+              ...typers
+                .filter((typer) => !demoFrame || typer.email.toLowerCase() !== DEMO_DEAN.email)
+                .map((typer) => (
+                  <TypingBubble
+                    key={typer.email}
+                    compact={prefs.threadDensity === "compact"}
+                    person={personForTyper(state, typer)}
+                    label={typerLabel(typer)}
+                  />
+                )),
+              ...(demoFrame
+                ? [
+                    <TypingBubble
+                      key="demo-dean"
+                      compact={prefs.threadDensity === "compact"}
+                      person={personForTyper(state, DEMO_DEAN)}
+                      label={DEMO_DEAN.name}
+                      streamText={demoFrame.text}
+                      demo
+                    />,
+                  ]
+                : []),
+            ],
           })
           )}
           </>
@@ -2912,16 +2938,56 @@ function personForTyper(state: ThreadPaneState, typer: { email: string; name: st
   };
 }
 
+/**
+ * DEMO ONLY (see demoTyping.ts): fake Dean typing/streaming for this thread.
+ * Dev/UI-preview gated, fake text only, nothing over the wire. Delete this
+ * hook and its call site with demoTyping.ts to remove the demo.
+ */
+function useDemoTyper(conversationID: string): DemoFrame | null {
+  const [frame, setFrame] = useState<DemoFrame | null>(null);
+  useEffect(() => {
+    const enabled = demoTypingEnabled({
+      dev: import.meta.env.DEV,
+      uiPreview: isUiPreviewEnv(),
+      conversationID,
+      search: window.location.search,
+      stored: window.localStorage.getItem(DEMO_STORAGE_KEY),
+    });
+    if (!enabled) {
+      setFrame(null);
+      return;
+    }
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const started = performance.now();
+    const tick = () => {
+      if (document.visibilityState !== "hidden") {
+        setFrame(demoFrameAt(performance.now() - started, reduced));
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, DEMO_TICK_MS);
+    return () => window.clearInterval(id);
+  }, [conversationID]);
+  return frame && frame.phase !== "rest" ? frame : null;
+}
+
 const TypingBubble = memo(TypingBubbleView);
 function TypingBubbleView({
   person,
   label,
   compact,
+  streamText,
+  demo,
 }: {
   person: Person;
   label: string;
   compact: boolean;
+  /** Ghost text streamed so far. Empty/undefined shows the typing dots. */
+  streamText?: string;
+  /** Fake demo typer: label it so it never reads as a real draft. */
+  demo?: boolean;
 }) {
+  const streaming = Boolean(streamText);
   return (
     <div className={compact ? "bubble-row is-in is-compact is-typing" : "bubble-row is-in is-typing"}>
       <div className="bubble-avatar">
@@ -2929,15 +2995,36 @@ function TypingBubbleView({
       </div>
       <div className="bubble-col">
         <div className="bubble-meta">
-          <strong className="bubble-name">{label} is typing…</strong>
-        </div>
-        <div className="bubble is-typing" aria-label={`${label} is typing`}>
-          <span className="imessage-dots" aria-hidden>
-            <i />
-            <i />
-            <i />
+          <strong className="bubble-name">{label}</strong>
+          <span className="bubble-typing-status" role="status">
+            {streaming ? "is writing…" : "is typing…"}
           </span>
+          {demo ? <span className="bubble-demo-chip">Demo</span> : null}
         </div>
+        {streaming ? (
+          <div
+            className="bubble is-ghost"
+            aria-label={`${label} is writing a message${demo ? " (demo preview, fake text)" : ""}`}
+          >
+            <p className="bubble-ghost-text" aria-hidden>
+              {streamText!.split(" ").map((word, index, words) => (
+                <span key={index} className="bubble-ghost-word">
+                  {word}
+                  {index < words.length - 1 ? " " : ""}
+                </span>
+              ))}
+              <span className="bubble-ghost-caret" />
+            </p>
+          </div>
+        ) : (
+          <div className="bubble is-typing" aria-label={`${label} is typing`}>
+            <span className="imessage-dots" aria-hidden>
+              <i />
+              <i />
+              <i />
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -3907,6 +3994,16 @@ function BubbleView({
     }
   };
 
+  const chatSurface =
+    bubbleSurfaceFor({
+      body: visibleBody,
+      rich: richLayout,
+      card: Boolean(
+        esign || message.invite || inviteLike || liveCard || supportTicket || reviewNotice,
+      ),
+      scheduled,
+      partial: Boolean(message.isPartial),
+    }) === "chat";
   const expandable = previewCap != null && bodyOverflows && !supportTicket;
   const clamped = expandable && !bodyOpen;
 
@@ -4102,6 +4199,7 @@ function BubbleView({
           aria-label={`Message from ${bubbleSenderLabel(outgoing, who.name)}`}
           className={[
             "bubble",
+            chatSurface ? "is-chat" : "",
             richLayout ? "is-rich-mail" : "",
             filling ? "is-filling" : "",
             clamped ? "is-clamped" : "",

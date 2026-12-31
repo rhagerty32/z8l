@@ -1,4 +1,4 @@
-import { Check, Copy, Download, Library, Link2, Monitor, Moon, Paintbrush, Pencil, Plus, Sun, Trash2, Upload, X } from "lucide-react";
+import { Check, Copy, Download, Library, Monitor, Moon, Paintbrush, Pencil, Plus, Sun, Trash2, Upload, X } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -52,8 +52,9 @@ import {
   formatCustomThemeJson,
   llmThemePrompt,
   parseCustomThemeJson,
-  themeShareCode,
+  themeDownloadFilename,
 } from "../themeJson";
+import { pushActionToast } from "../actionToast";
 import {
   getShowTrafficLights,
   setShowTrafficLights,
@@ -577,7 +578,6 @@ function ThemeCardOrb({
 function ColorThemeStudio() {
   const colorTheme = useSyncExternalStore(subscribeColorTheme, getColorTheme, getColorTheme);
   const scheme = useResolvedScheme();
-  const [shareNote, setShareNote] = useState<string | null>(null);
   const [editor, setEditor] = useState<{ title: string; initialText: string; nonce: number } | null>(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -585,10 +585,8 @@ function ColorThemeStudio() {
   const cardRefs = useRef(new Map<string, HTMLElement>());
   const cardRects = useRef(new Map<string, DOMRect>());
 
-  const flash = (message: string) => {
-    setShareNote(message);
-    window.setTimeout(() => setShareNote(null), 2600);
-  };
+  // Toast overlay, never inline text — feedback must not shift the grid.
+  const flash = (message: string) => pushActionToast({ verb: message, undoable: false, ttlMs: 3_000 });
 
   const lightOwner = effectiveThemeCardId(colorTheme, "light");
   const darkOwner = effectiveThemeCardId(colorTheme, "dark");
@@ -719,11 +717,26 @@ function ColorThemeStudio() {
 
   const shareCard = async (card: ThemeCardModel) => {
     if (!card.custom) return;
+    const filename = themeDownloadFilename(card.name);
+    const contents = `${formatCustomThemeJson(card.custom)}\n`;
     try {
-      await navigator.clipboard.writeText(themeShareCode(card.custom));
-      flash(`Share link for “${card.name}” copied`);
+      const api = desktopAPI();
+      if (api?.saveDownloadFile) {
+        const result = await api.saveDownloadFile(filename, contents);
+        if (!result.ok) throw new Error(result.error ?? "save failed");
+        flash(`Saved ${result.filename} to Downloads`);
+        return;
+      }
+      const blob = new Blob([contents], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      flash(`Saved ${filename} to Downloads`);
     } catch {
-      flash("Copy failed — open Edit and copy the JSON instead.");
+      flash("Could not save the theme file — open Edit and export the JSON instead.");
     }
   };
 
@@ -740,7 +753,6 @@ function ColorThemeStudio() {
           </button>
         </div>
       </div>
-      {shareNote ? <p className="theme-color-note">{shareNote}</p> : null}
       <div className="theme-card-grid" data-theme-group="themes">
         {cards.map((card) => {
           const lightActive = lightOwner === card.cardId;
@@ -836,7 +848,7 @@ function ColorThemeStudio() {
                             type="button"
                             className="theme-card-action"
                             aria-label={`Share ${card.name}`}
-                            title="Share theme"
+                            title="Download theme JSON to share"
                             onClick={() => void shareCard(card)}
                           >
                             <Upload size={14} strokeWidth={1.75} aria-hidden />
@@ -1113,7 +1125,6 @@ function CustomThemeEditorModal({
   const [text, setText] = useState(initialText);
   const [errors, setErrors] = useState<string[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
-  const [note, setNote] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const textRef = useRef(text);
@@ -1127,10 +1138,7 @@ function CustomThemeEditorModal({
   const previewPalette =
     parsed.theme?.[scheme] ?? lastValid?.[scheme] ?? resolvePalette(colorTheme, scheme);
 
-  const flash = (message: string) => {
-    setNote(message);
-    window.setTimeout(() => setNote(null), 2600);
-  };
+  const flash = (message: string) => pushActionToast({ verb: message, undoable: false, ttlMs: 3_000 });
 
   // --- Hex picker (option A) -------------------------------------------------
   const tokens = useMemo(() => findHexTokens(text), [text]);
@@ -1375,20 +1383,33 @@ function CustomThemeEditorModal({
     const saved = saveCustomTheme(next.theme);
     onSaved(saved.name);
   };
-  const exportJson = () => {
+  const exportJson = async () => {
     const next = parseCustomThemeJson(text);
     if (!next.theme) {
       setErrors(next.errors);
       return;
     }
-    const blob = new Blob([formatCustomThemeJson(next.theme)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `${next.theme.id ?? "z8l-theme"}.json`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-    flash("Theme JSON downloaded");
+    const filename = themeDownloadFilename(next.theme.name);
+    const contents = `${formatCustomThemeJson(next.theme)}\n`;
+    try {
+      const api = desktopAPI();
+      if (api?.saveDownloadFile) {
+        const result = await api.saveDownloadFile(filename, contents);
+        if (!result.ok) throw new Error(result.error ?? "save failed");
+        flash(`Saved ${result.filename} to Downloads`);
+        return;
+      }
+      const blob = new Blob([contents], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      flash(`Saved ${filename} to Downloads`);
+    } catch {
+      flash("Could not save the theme file.");
+    }
   };
 
   return createPortal(
@@ -1572,20 +1593,9 @@ function CustomThemeEditorModal({
                   });
                 }}
               />
-              <button className="ghost-chip" type="button" onClick={exportJson}>
+              <button className="ghost-chip" type="button" onClick={() => void exportJson()}>
                 <Download size={13} strokeWidth={1.75} aria-hidden /> Export JSON
               </button>
-              <button
-                className="ghost-chip"
-                type="button"
-                onClick={() => {
-                  if (parsed.theme) void copyText(themeShareCode(parsed.theme), "Share link copied");
-                  else setErrors(parsed.errors);
-                }}
-              >
-                <Link2 size={13} strokeWidth={1.75} aria-hidden /> Copy share link
-              </button>
-              {note ? <span className="theme-color-note">{note}</span> : null}
             </div>
             <p className="appearance-settings-note">
               Paste JSON from an LLM, a T3 Code theme file, or a z8l share link. Valid edits preview live; nothing is saved until you press Save theme.

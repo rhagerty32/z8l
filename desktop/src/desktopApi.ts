@@ -1095,6 +1095,15 @@ export type DesktopAPI = {
   exportSettings?: (
     uiSettings: Record<string, string>,
   ) => Promise<{ ok: true; path: string } | { ok: false; canceled?: boolean; error?: string }>;
+  /** Write settings as pretty JSON straight into Downloads, dated filename. No secrets. */
+  exportSettingsJson?: (
+    uiSettings: Record<string, string>,
+  ) => Promise<{ ok: true; path: string; filename: string } | { ok: false; error?: string }>;
+  /** Write a text file into Downloads under a pre-chosen name, uniquified. */
+  saveDownloadFile?: (
+    filename: string,
+    contents: string,
+  ) => Promise<{ ok: true; path: string; filename: string } | { ok: false; error?: string }>;
   /** Read a .z8l file and replace preferences on this Mac. Sign-in stays put. */
   importSettings?: () => Promise<
     | { ok: true; uiSettings: Record<string, string> }

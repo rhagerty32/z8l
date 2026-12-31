@@ -5,6 +5,7 @@ import {
   formatCustomThemeJson,
   llmThemePrompt,
   parseCustomThemeJson,
+  themeDownloadFilename,
   themeShareCode,
 } from "./themeJson.ts";
 
@@ -59,4 +60,10 @@ test("share links and LLM prompt carry the full schema", () => {
   }
   assert.match(prompt, /4\.5:1/);
   assert.match(prompt, /ONLY one JSON object/);
+});
+
+test("themeDownloadFilename pre-names the file after the theme", () => {
+  assert.equal(themeDownloadFilename("Newsroom"), "Newsroom.json");
+  assert.equal(themeDownloadFilename("  My / Cool: Theme? "), "My Cool Theme.json");
+  assert.equal(themeDownloadFilename(""), "z8l-theme.json");
 });

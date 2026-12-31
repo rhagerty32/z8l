@@ -174,6 +174,7 @@ import {
   buildSettingsArchive,
   parseSettingsArchive,
   serializeSettingsArchive,
+  settingsJsonFilename,
 } from "./settingsArchive.js";
 import { blobsDir, contactNotesPath, contactOverridesPath, deviceSyncIdentityPath, mailDbPath, prefsPath, userDataDir } from "./paths.js";
 import { DeviceSyncService, identityFileIO } from "./deviceSync/service.js";
@@ -1675,34 +1676,67 @@ function registerIpc() {
       source: text(raw.source, 80),
     });
   });
+  const currentSettingsArchive = (uiSettings: unknown) =>
+    buildSettingsArchive({
+      uiSettings: {
+        ...prefsStore.loadUiSettingsRaw(),
+        ...(uiSettings && typeof uiSettings === "object" && !Array.isArray(uiSettings)
+          ? (uiSettings as Record<string, unknown>)
+          : {}),
+      },
+      shortcuts: prefsStore.loadShortcuts(),
+      appIcon: prefsStore.load().appIcon,
+      contactOverrides: loadContactOverrides(),
+      contactNotes: loadContactNotes(),
+    });
+  /** Write a text file into Downloads, uniquifying the name instead of overwriting. */
+  const saveToDownloads = (filename: string, contents: string): string => {
+    const safe = path.basename(filename).replace(/[\\/:*?"<>|]/g, " ").trim() || "z8l-download.json";
+    const dir = app.getPath("downloads");
+    const ext = path.extname(safe);
+    const stem = ext ? safe.slice(0, -ext.length) : safe;
+    let filePath = path.join(dir, safe);
+    for (let n = 2; fs.existsSync(filePath); n += 1) filePath = path.join(dir, `${stem} ${n}${ext}`);
+    fs.writeFileSync(filePath, contents, { mode: 0o600 });
+    return filePath;
+  };
+  ipcMain.handle("z8l:export-settings-json", async (_event, uiSettings: unknown) => {
+    try {
+      const archive = currentSettingsArchive(uiSettings);
+      const filePath = saveToDownloads(settingsJsonFilename(), serializeSettingsArchive(archive));
+      return { ok: true, path: filePath, filename: path.basename(filePath) };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Could not export settings." };
+    }
+  });
+  ipcMain.handle("z8l:save-download-file", async (_event, filename: unknown, contents: unknown) => {
+    try {
+      if (typeof filename !== "string" || typeof contents !== "string" || contents.length > 2_000_000) {
+        return { ok: false, error: "Could not save that file." };
+      }
+      const filePath = saveToDownloads(filename, contents);
+      return { ok: true, path: filePath, filename: path.basename(filePath) };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Could not save that file." };
+    }
+  });
   ipcMain.handle("z8l:export-settings", async (event, uiSettings: unknown) => {
     const win = windowFrom(event);
     const picked = win
       ? await dialog.showSaveDialog(win, {
           title: "Export settings",
           defaultPath: "z8l-settings.z8l",
-          filters: [{ name: "z8l settings", extensions: ["z8l"] }],
+          filters: [{ name: "z8l settings", extensions: ["z8l", "json"] }],
         })
       : await dialog.showSaveDialog({
           title: "Export settings",
           defaultPath: "z8l-settings.z8l",
-          filters: [{ name: "z8l settings", extensions: ["z8l"] }],
+          filters: [{ name: "z8l settings", extensions: ["z8l", "json"] }],
         });
     if (picked.canceled || !picked.filePath) return { ok: false, canceled: true };
     const filePath = picked.filePath.toLowerCase().endsWith(".z8l") ? picked.filePath : `${picked.filePath}.z8l`;
     try {
-      const archive = buildSettingsArchive({
-        uiSettings: {
-          ...prefsStore.loadUiSettingsRaw(),
-          ...(uiSettings && typeof uiSettings === "object" && !Array.isArray(uiSettings)
-            ? (uiSettings as Record<string, unknown>)
-            : {}),
-        },
-        shortcuts: prefsStore.loadShortcuts(),
-        appIcon: prefsStore.load().appIcon,
-        contactOverrides: loadContactOverrides(),
-        contactNotes: loadContactNotes(),
-      });
+      const archive = currentSettingsArchive(uiSettings);
       fs.writeFileSync(filePath, serializeSettingsArchive(archive), { mode: 0o600 });
       return { ok: true, path: filePath };
     } catch (error) {
@@ -1715,12 +1749,12 @@ function registerIpc() {
       ? await dialog.showOpenDialog(win, {
           title: "Import settings",
           properties: ["openFile"],
-          filters: [{ name: "z8l settings", extensions: ["z8l"] }],
+          filters: [{ name: "z8l settings", extensions: ["z8l", "json"] }],
         })
       : await dialog.showOpenDialog({
           title: "Import settings",
           properties: ["openFile"],
-          filters: [{ name: "z8l settings", extensions: ["z8l"] }],
+          filters: [{ name: "z8l settings", extensions: ["z8l", "json"] }],
         });
     const filePath = picked.filePaths[0];
     if (picked.canceled || !filePath) return { ok: false, canceled: true };

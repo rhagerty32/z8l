@@ -236,6 +236,12 @@ export function formatCustomThemeJson(theme: CustomThemeInput | SavedCustomTheme
   );
 }
 
+/** Pre-named download filename for sharing a theme as a JSON file. */
+export function themeDownloadFilename(name: string): string {
+  const clean = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().replace(/^\.+/, "");
+  return `${clean || "z8l-theme"}.json`;
+}
+
 export function themeShareCode(theme: CustomThemeInput | SavedCustomTheme): string {
   const json = JSON.stringify(JSON.parse(formatCustomThemeJson(theme)));
   const bytes = new TextEncoder().encode(json);

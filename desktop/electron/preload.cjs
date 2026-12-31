@@ -315,6 +315,8 @@ contextBridge.exposeInMainWorld("z8l", {
   setAppIcon: (style) => ipcRenderer.invoke("z8l:set-app-icon", style),
   appIconInfo: () => ipcRenderer.invoke("z8l:app-icon-info"),
   exportSettings: (uiSettings) => ipcRenderer.invoke("z8l:export-settings", uiSettings),
+  exportSettingsJson: (uiSettings) => ipcRenderer.invoke("z8l:export-settings-json", uiSettings),
+  saveDownloadFile: (filename, contents) => ipcRenderer.invoke("z8l:save-download-file", filename, contents),
   importSettings: () => ipcRenderer.invoke("z8l:import-settings"),
   resetSettings: () => ipcRenderer.invoke("z8l:reset-settings"),
   reloadApp: () => ipcRenderer.invoke("z8l:reload-app"),

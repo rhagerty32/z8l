@@ -5,7 +5,7 @@ import { settingsFindId } from "../settingsKeyboard";
 
 export function SettingsTransfer({ preview }: { preview: boolean }) {
   const api = desktopAPI();
-  const [busy, setBusy] = useState<"export" | "import" | "reset" | null>(null);
+  const [busy, setBusy] = useState<"export" | "exportJson" | "import" | "reset" | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,6 +37,25 @@ export function SettingsTransfer({ preview }: { preview: boolean }) {
         return;
       }
       setStatus("Settings exported.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not export settings.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const exportSettingsJson = async () => {
+    if (busy || !api.exportSettingsJson) return;
+    setBusy("exportJson");
+    setError(null);
+    setStatus(null);
+    try {
+      const result = await api.exportSettingsJson(collectLocalSettings(localStorage));
+      if (!result || !result.ok) {
+        setError(result?.error ?? "Could not export settings.");
+        return;
+      }
+      setStatus(`Saved ${result.filename} to Downloads.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not export settings.");
     } finally {
@@ -96,6 +115,11 @@ export function SettingsTransfer({ preview }: { preview: boolean }) {
           <button className="ghost-chip" type="button" disabled={busy !== null} onClick={() => void exportSettings()}>
             {busy === "export" ? "Exporting" : "Export"}
           </button>
+          {api.exportSettingsJson ? (
+            <button className="ghost-chip" type="button" disabled={busy !== null} onClick={() => void exportSettingsJson()}>
+              {busy === "exportJson" ? "Exporting" : "Export JSON"}
+            </button>
+          ) : null}
           <button className="ghost-chip" type="button" disabled={busy !== null} onClick={() => void importSettings()}>
             {busy === "import" ? "Importing" : "Import"}
           </button>

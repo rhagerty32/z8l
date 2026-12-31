@@ -49,18 +49,15 @@ import { getAppPrefs, previewBodyCap, useAppPrefs } from "../appPrefs";
 import { bodyLikelyOverflows } from "../bodyOverflow";
 import type { ModifiedSendFollowUp } from "../modifiedSend";
 import { richPreviewBodyCap } from "../htmlFrameSize";
-import { reportTyping, typerLabel, useThreadTypers } from "../typingStore";
-import { bubbleSurfaceFor } from "../bubbleSurface";
+import { reportTyping, typerLabel, useCounterpartStreamReady, useThreadStream, useThreadTypers } from "../typingStore";
 import {
-  DEMO_DEAN,
-  DEMO_STORAGE_KEY,
-  DEMO_TICK_MS,
-  demoFrameAt,
-  demoTypingEnabled,
-  type DemoFrame,
-} from "../demoTyping";
-import { sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
-import { assembleReply, buildDraftPrompt } from "../replyDraft";
+  STREAM_THROTTLE_MS,
+  pairwiseCounterpart,
+  sanitizeStreamText,
+  streamRoomId,
+} from "../typingStream";
+import { normalizeRfcMessageID, sharedTypingIds, typingKeysForThread } from "../threadFingerprint";
+import { assembleReply, buildDraftPrompt, previewFromHTML } from "../replyDraft";
 import { replyPlaceholderText } from "../replyPlaceholder";
 import { ArrowLeft, Check, ChevronUp, Copy, FileCode, Forward, Hash, Quote, Reply, ReplyAll } from "lucide-react";
 import { mailboxBackLabel } from "../inboxSort";
@@ -758,11 +755,54 @@ export function Thread({
   );
   const draftHasText = useReplyDraftHasText(conversation.id);
   const typers = useThreadTypers(conversation, messages);
-  const demoFrame = useDemoTyper(conversation.id);
   const typingKeys = useMemo(
     () => typingKeysForThread(conversation, messages),
     [conversation.gmailThreadID, messages],
   );
+  // Live typing (Labs, off by default): only a pairwise thread addressed to
+  // exactly the one counterpart can stream, and only on the pair's own room.
+  const liveTyping = prefs.liveTyping;
+  const counterpart = useMemo(
+    () =>
+      liveTyping
+        ? pairwiseCounterpart({
+            participantEmails: conversation.participantEmails.filter(
+              (email) => !isHubSpotLoggingBccEmail(email),
+            ),
+            selfEmails,
+            addressing,
+          })
+        : null,
+    [liveTyping, conversation.participantEmails, selfEmails, addressing],
+  );
+  const rootMessageId = useMemo(() => {
+    for (const message of messages) {
+      const id = normalizeRfcMessageID(message.rfcMessageID);
+      if (id) return id;
+    }
+    return null;
+  }, [messages]);
+  // The address this thread knows me by (alias-safe), so both sides hash the
+  // same pair into the stream room even when the account address differs.
+  const selfEmail =
+    conversation.participantEmails.find((email) => selfEmails.has(email.toLowerCase())) ??
+    state.account?.email ??
+    "";
+  const [streamRoom, setStreamRoom] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setStreamRoom(null);
+    if (!counterpart || !rootMessageId || !selfEmail) return;
+    void streamRoomId(selfEmail, counterpart, rootMessageId).then((room) => {
+      if (live) setStreamRoom(room);
+    });
+    return () => {
+      live = false;
+    };
+  }, [counterpart, rootMessageId, selfEmail]);
+  const streamGate = { enabled: liveTyping, selfEmail, counterpart, roomId: streamRoom };
+  const counterpartReady = useCounterpartStreamReady(streamGate);
+  const liveStream = useThreadStream(streamGate);
   const scroller = useRef<HTMLDivElement>(null);
   const forwardScroller = useRef<HTMLDivElement>(null);
   const composerDock = useRef<HTMLDivElement>(null);
@@ -1934,25 +1974,101 @@ export function Thread({
   useEffect(() => {
     if (!active) return;
     const ids = sharedTypingIds(typingKeys);
-    const visible = typeof document === "undefined" || document.visibilityState !== "hidden";
-    reportTyping(visible ? ids : [], visible && draftHasText && ids.length > 0, {
+    const who = {
       email: state.account?.email ?? "",
       name: state.account?.displayName ?? "",
-    });
-    const onVisible = () => {
-      const shown = document.visibilityState !== "hidden";
-      reportTyping(shown ? ids : [], shown && draftHasText && ids.length > 0, {
-        email: state.account?.email ?? "",
-        name: state.account?.displayName ?? "",
-      });
     };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [active, conversation.id, draftHasText, typingKeys, state.account?.email, state.account?.displayName]);
+    // Live typing: announce ready while this pairwise thread is open and
+    // visible; send draft text only while the composer is focused, the
+    // counterpart announced ready too (both sides opted in), and there is
+    // text. Blur, send (draft clears), hiding, and thread switch all clear.
+    let focused = Boolean(
+      composerDock.current && document.activeElement && composerDock.current.contains(document.activeElement),
+    );
+    let throttle: number | undefined;
+    const send = () => {
+      window.clearTimeout(throttle);
+      throttle = undefined;
+      const visible = document.visibilityState !== "hidden";
+      const stream =
+        visible && liveTyping && counterpart && streamRoom && !forwardPanel && !noReplyThread
+          ? {
+              id: streamRoom,
+              to: counterpart,
+              ready: true,
+              text:
+                focused && counterpartReady
+                  ? sanitizeStreamText(
+                      splitSignature(previewFromHTML(getReplyDraft(conversation.id))).body,
+                    )
+                  : "",
+            }
+          : null;
+      reportTyping(visible ? ids : [], visible && draftHasText && ids.length > 0, who, stream);
+    };
+    const schedule = () => {
+      if (throttle !== undefined) return;
+      throttle = window.setTimeout(send, STREAM_THROTTLE_MS);
+    };
+    const onDraftChange = (id: string) => {
+      if (id !== conversation.id) return;
+      // A cleared draft (send, discard) retracts the ghost at once.
+      if (!getReplyDraft(id)) send();
+      else schedule();
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      const inside = Boolean(
+        composerDock.current && event.target instanceof Node && composerDock.current.contains(event.target),
+      );
+      if (inside === focused) return;
+      focused = inside;
+      send();
+    };
+    const onFocusOut = (event: FocusEvent) => {
+      if (!focused) return;
+      const next = event.relatedTarget;
+      if (next instanceof Node && composerDock.current?.contains(next)) return;
+      focused = false;
+      send();
+    };
+    const onWindowBlur = () => {
+      if (!focused) return;
+      focused = false;
+      send();
+    };
+    send();
+    const unsubscribeDraft = replyDrafts.subscribeChange(onDraftChange);
+    document.addEventListener("visibilitychange", send);
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("focusout", onFocusOut);
+    window.addEventListener("blur", onWindowBlur);
+    return () => {
+      window.clearTimeout(throttle);
+      unsubscribeDraft();
+      document.removeEventListener("visibilitychange", send);
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("focusout", onFocusOut);
+      window.removeEventListener("blur", onWindowBlur);
+    };
+  }, [
+    active,
+    conversation.id,
+    draftHasText,
+    typingKeys,
+    state.account?.email,
+    state.account?.displayName,
+    liveTyping,
+    counterpart,
+    streamRoom,
+    counterpartReady,
+    forwardPanel,
+    noReplyThread,
+  ]);
 
   useEffect(() => {
     if (!active) return;
-    return () => reportTyping([], false, { email: state.account?.email ?? "", name: state.account?.displayName ?? "" });
+    return () =>
+      reportTyping([], false, { email: state.account?.email ?? "", name: state.account?.displayName ?? "" }, null);
   }, [active, conversation.id, state.account?.email, state.account?.displayName]);
 
   useEffect(() => {
@@ -2546,25 +2662,28 @@ export function Thread({
             onOpen: showForward,
             onClose: closeForward,
             typers: [
-              ...typers
-                .filter((typer) => !demoFrame || typer.email.toLowerCase() !== DEMO_DEAN.email)
-                .map((typer) => (
-                  <TypingBubble
-                    key={typer.email}
-                    compact={prefs.threadDensity === "compact"}
-                    person={personForTyper(state, typer)}
-                    label={typerLabel(typer)}
-                  />
-                )),
-              ...(demoFrame
+              ...typers.map((typer) => (
+                <TypingBubble
+                  key={typer.email}
+                  compact={prefs.threadDensity === "compact"}
+                  person={personForTyper(state, typer)}
+                  label={typerLabel(typer)}
+                  streamText={
+                    liveStream && typer.email.toLowerCase() === liveStream.email.toLowerCase()
+                      ? liveStream.text
+                      : undefined
+                  }
+                />
+              )),
+              ...(liveStream?.text &&
+              !typers.some((typer) => typer.email.toLowerCase() === liveStream.email.toLowerCase())
                 ? [
                     <TypingBubble
-                      key="demo-dean"
+                      key={`stream-${liveStream.email}`}
                       compact={prefs.threadDensity === "compact"}
-                      person={personForTyper(state, DEMO_DEAN)}
-                      label={DEMO_DEAN.name}
-                      streamText={demoFrame.text}
-                      demo
+                      person={personForTyper(state, liveStream)}
+                      label={typerLabel(liveStream)}
+                      streamText={liveStream.text}
                     />,
                   ]
                 : []),
@@ -2938,54 +3057,18 @@ function personForTyper(state: ThreadPaneState, typer: { email: string; name: st
   };
 }
 
-/**
- * DEMO ONLY (see demoTyping.ts): fake Dean typing/streaming for this thread.
- * Dev/UI-preview gated, fake text only, nothing over the wire. Delete this
- * hook and its call site with demoTyping.ts to remove the demo.
- */
-function useDemoTyper(conversationID: string): DemoFrame | null {
-  const [frame, setFrame] = useState<DemoFrame | null>(null);
-  useEffect(() => {
-    const enabled = demoTypingEnabled({
-      dev: import.meta.env.DEV,
-      uiPreview: isUiPreviewEnv(),
-      conversationID,
-      search: window.location.search,
-      stored: window.localStorage.getItem(DEMO_STORAGE_KEY),
-    });
-    if (!enabled) {
-      setFrame(null);
-      return;
-    }
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const started = performance.now();
-    const tick = () => {
-      if (document.visibilityState !== "hidden") {
-        setFrame(demoFrameAt(performance.now() - started, reduced));
-      }
-    };
-    tick();
-    const id = window.setInterval(tick, DEMO_TICK_MS);
-    return () => window.clearInterval(id);
-  }, [conversationID]);
-  return frame && frame.phase !== "rest" ? frame : null;
-}
-
 const TypingBubble = memo(TypingBubbleView);
 function TypingBubbleView({
   person,
   label,
   compact,
   streamText,
-  demo,
 }: {
   person: Person;
   label: string;
   compact: boolean;
-  /** Ghost text streamed so far. Empty/undefined shows the typing dots. */
+  /** Live-typing ghost text. Empty/undefined shows the typing dots. */
   streamText?: string;
-  /** Fake demo typer: label it so it never reads as a real draft. */
-  demo?: boolean;
 }) {
   const streaming = Boolean(streamText);
   return (
@@ -2995,24 +3078,25 @@ function TypingBubbleView({
       </div>
       <div className="bubble-col">
         <div className="bubble-meta">
-          <strong className="bubble-name">{label}</strong>
-          <span className="bubble-typing-status" role="status">
-            {streaming ? "is writing…" : "is typing…"}
-          </span>
-          {demo ? <span className="bubble-demo-chip">Demo</span> : null}
+          <strong className="bubble-name" role="status">
+            {label} {streaming ? "is writing…" : "is typing…"}
+          </strong>
         </div>
         {streaming ? (
           <div
             className="bubble is-ghost"
-            aria-label={`${label} is writing a message${demo ? " (demo preview, fake text)" : ""}`}
+            aria-label={`${label} is writing a message`}
           >
             <p className="bubble-ghost-text" aria-hidden>
-              {streamText!.split(" ").map((word, index, words) => (
-                <span key={index} className="bubble-ghost-word">
-                  {word}
-                  {index < words.length - 1 ? " " : ""}
-                </span>
-              ))}
+              {streamText!.split(/(\s+)/).map((part, index) =>
+                /^\s+$/.test(part) ? (
+                  part
+                ) : (
+                  <span key={index} className="bubble-ghost-word">
+                    {part}
+                  </span>
+                ),
+              )}
               <span className="bubble-ghost-caret" />
             </p>
           </div>
@@ -3994,16 +4078,6 @@ function BubbleView({
     }
   };
 
-  const chatSurface =
-    bubbleSurfaceFor({
-      body: visibleBody,
-      rich: richLayout,
-      card: Boolean(
-        esign || message.invite || inviteLike || liveCard || supportTicket || reviewNotice,
-      ),
-      scheduled,
-      partial: Boolean(message.isPartial),
-    }) === "chat";
   const expandable = previewCap != null && bodyOverflows && !supportTicket;
   const clamped = expandable && !bodyOpen;
 
@@ -4199,7 +4273,6 @@ function BubbleView({
           aria-label={`Message from ${bubbleSenderLabel(outgoing, who.name)}`}
           className={[
             "bubble",
-            chatSurface ? "is-chat" : "",
             richLayout ? "is-rich-mail" : "",
             filling ? "is-filling" : "",
             clamped ? "is-clamped" : "",

@@ -187,10 +187,11 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "labs", label: "Sync plugin keys", keywords: "plugin keys sync recovery pairing qr iphone encryption e2ee ciphertext" },
   { section: "devices", label: "Paired devices", keywords: "phone sync pair pairing qr iphone mobile transfer wifi lan unpair add a phone" },
   { section: "labs", label: "Larger search model", keywords: "labs experimental larger search model semantic bge download reindex" },
+  { section: "labs", label: "Live typing", keywords: "labs live typing stream streaming draft ghost writing preview opt in privacy" },
 ];
 
 /** Labs subpages. Each experiment gets its own page inside Settings › Labs. */
-export type LabsPage = "ai" | "search" | "keys" | "composer";
+export type LabsPage = "ai" | "search" | "keys" | "composer" | "typing";
 
 /** The Labs page a settings target lives on, so search drills straight into it. */
 export function labsPageForTarget(id: string | null | undefined): LabsPage | null {
@@ -203,6 +204,8 @@ export function labsPageForTarget(id: string | null | undefined): LabsPage | nul
       return "keys";
     case "composer-during-preview":
       return "composer";
+    case "live-typing":
+      return "typing";
     default:
       return null;
   }

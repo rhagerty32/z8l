@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ChevronLeft, ChevronRight, Cpu, Eye, KeyRound, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Cpu, Eye, KeyRound, MessagesSquare, Search } from "lucide-react";
 import { patchAppPrefs, useAppPrefs } from "../appPrefs";
 import { desktopAPI, type PluginKeySyncStatus } from "../desktopApi";
 import { pluginKeySyncPreview } from "../pluginKeySyncPreview";
@@ -33,6 +33,11 @@ const PAGE_COPY: Record<LabsPage, { title: string; detail: string; pageDetail: s
     title: "Composer during preview",
     detail: "Keep the composer in view over attachment previews.",
     pageDetail: "The composer stays visible while you preview an attachment.",
+  },
+  typing: {
+    title: "Live typing",
+    detail: "See a one-to-one reply as it is written — only when you both turn it on.",
+    pageDetail: "Off by default. Nothing streams unless you both opt in.",
   },
 };
 
@@ -155,6 +160,19 @@ export function SettingsLabs() {
             />
           ) : null}
           {page === "keys" ? <SettingsPluginKeySync /> : null}
+          {page === "typing" ? (
+            <GeneralSection
+              kicker="Live typing"
+              note="In a one-to-one thread, if you and the other person both turn this on, each of you sees the other's reply appear as it is typed (up to 500 characters), before it is sent. It clears when they send, click away, or switch threads, and this feature never saves drafts. Group threads never stream, and turning it off stops both sending and seeing live text. This switch is for this Mac only."
+              extra={
+                <PrefSwitch
+                  label="Live typing"
+                  on={prefs.liveTyping}
+                  onChange={(on) => patchAppPrefs({ liveTyping: on })}
+                />
+              }
+            />
+          ) : null}
           {page === "composer" ? (
             <GeneralSection
               kicker="Composer during preview"
@@ -203,6 +221,12 @@ export function SettingsLabs() {
       icon: Eye,
       status: prefs.composerDuringPreview ? "On" : "Off",
       statusOn: prefs.composerDuringPreview,
+    },
+    {
+      id: "typing",
+      icon: MessagesSquare,
+      status: prefs.liveTyping ? "On" : "Off",
+      statusOn: prefs.liveTyping,
     },
   ];
 

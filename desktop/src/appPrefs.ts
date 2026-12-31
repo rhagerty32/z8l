@@ -181,6 +181,12 @@ export type AppPrefs = {
   telemetryConsentVersion: number;
   /** Labs › Larger search model (bge-base). Off = the default small model. Device-local, never synced. */
   labsLargerSearchModel: boolean;
+  /**
+   * Labs › Live typing. Off by default; device-local, never synced, so opting
+   * in on one Mac does not opt in another. Text only flows when the other
+   * person in a 1:1 thread also has it on. See typingStream.ts.
+   */
+  liveTyping: boolean;
 };
 
 export { MODIFIED_SEND_ACTIONS };
@@ -252,6 +258,7 @@ export const PREF_KEYS = {
   usageStatsEnabled: "z8l.usageStatsEnabled",
   telemetryConsentVersion: "z8l.telemetryConsentVersion",
   labsLargerSearchModel: "z8l.labsLargerSearchModel",
+  liveTyping: "z8l.liveTyping",
 } as const;
 
 export const UNREAD_ACCENTS: { id: UnreadAccent; title: string; hex: string }[] = [
@@ -371,6 +378,7 @@ const DEFAULTS: AppPrefs = {
   usageStatsEnabled: false,
   telemetryConsentVersion: 0,
   labsLargerSearchModel: false,
+  liveTyping: false,
 };
 
 const listeners = new Set<() => void>();
@@ -544,6 +552,7 @@ function loadPrefs(): AppPrefs {
     usageStatsEnabled: readBool(PREF_KEYS.usageStatsEnabled, DEFAULTS.usageStatsEnabled),
     telemetryConsentVersion: readConsentVersion(),
     labsLargerSearchModel: readBool(PREF_KEYS.labsLargerSearchModel, DEFAULTS.labsLargerSearchModel),
+    liveTyping: readBool(PREF_KEYS.liveTyping, DEFAULTS.liveTyping),
   };
 }
 
@@ -842,6 +851,7 @@ function commit(next: AppPrefs) {
   persistBool(PREF_KEYS.usageStatsEnabled, next.usageStatsEnabled);
   persistNumber(PREF_KEYS.telemetryConsentVersion, next.telemetryConsentVersion);
   persistBool(PREF_KEYS.labsLargerSearchModel, next.labsLargerSearchModel);
+  persistBool(PREF_KEYS.liveTyping, next.liveTyping);
   applyListChrome(next);
   publishMailWatchPrefs(next);
   publishTelemetryPrefs(next);

@@ -1,7 +1,7 @@
 /**
  * Message-bubble fixtures for UI preview only (`?bubbles=1`): a short Dean/Ryan
- * exchange with grouped runs, one long flat letter, and the fake Dean typing
- * demo tail. `bubblesPreview()` is false in a normal build, so the one dynamic
+ * exchange with grouped runs and one long flat letter. `bubblesPreview()` is
+ * false in a normal build, so the one dynamic
  * import of this file is dropped.
  */
 import type { Bootstrap } from "./desktopApi.ts";
@@ -36,7 +36,7 @@ const SEEDS: Seed[] = [
   {
     from: DEAN,
     at: 24,
-    body: "One longer note so the flat letter shape stays honest: when a message runs past a few lines it should keep reading like email, with the avatar and meta line carrying the structure instead of a giant tinted wall of text. That keeps the pane calm at wide widths, leaves rich mail cards room to be cards, and reserves the soft bubble surface for the short back-and-forth that actually feels like a conversation. If this paragraph ever gets a bubble, the threshold is wrong.",
+    body: "One longer note so the flat letter shape stays honest: messages read like email, with the avatar and meta line carrying the structure and a hairline between senders. That keeps the pane calm at wide widths, leaves rich mail cards room to be cards, and keeps short back-and-forth in the same reading column as everything else.",
   },
   { from: ME, at: 9, body: "Perfect — merging after CI." },
 ];
@@ -52,6 +52,7 @@ export function bubblesPreviewSnapshot(): Bootstrap {
     recipientEmails: [seed.from === ME ? DEAN : ME],
     attachments: [],
     gmailMessageID: `g-bubbles-${index + 1}`,
+    rfcMessageID: `pv-bubbles-${index + 1}@z8l.preview`,
   }));
   const conversation: Conversation = {
     id: BUBBLES_PREVIEW_THREAD_ID,

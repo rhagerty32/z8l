@@ -19,8 +19,52 @@ export type TypingPeer = {
   ids: string[];
 };
 
+/**
+ * Live typing (Labs, both sides opt in): a counterpart's unsent reply text,
+ * heard on the pair's stream room. `to` is who it is addressed to; the
+ * renderer only shows it to that person, from the expected counterpart.
+ * Never persisted or logged here.
+ */
+export type TypingStreamPeer = {
+  email: string;
+  name: string;
+  to: string;
+  text: string;
+  ready: boolean;
+  /** The stream room id we heard them on. */
+  ids: string[];
+};
+
 export type TypingSnapshot = {
   typers: TypingPeer[];
+  streams: TypingStreamPeer[];
+};
+
+/** Most draft characters that ever ride a stream room. Keep in step with src/typingStream.ts. */
+export const STREAM_TEXT_CAP = 500;
+const STREAM_ROOM_ID = /^z8l-stream-v1\.[0-9a-f]{64}$/;
+
+export function isStreamRoomId(id: string): boolean {
+  return STREAM_ROOM_ID.test(id);
+}
+
+/** Plain text, capped. Applied on the way out and on the way in. */
+export function sanitizeStreamText(raw: string): string {
+  const clean = raw
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  if (clean.length <= STREAM_TEXT_CAP) return clean;
+  return `…${clean.slice(-(STREAM_TEXT_CAP - 1))}`;
+}
+
+type StreamView = {
+  /** Pairwise stream room id (`z8l-stream-v1.<sha256>`), never a Message-ID. */
+  id: string;
+  to: string;
+  text: string;
+  ready: boolean;
 };
 
 type View = {
@@ -28,6 +72,7 @@ type View = {
   typing: boolean;
   email: string;
   name: string;
+  stream: StreamView | null;
 };
 
 type Room = {
@@ -40,6 +85,16 @@ type Typer = {
   email: string;
   name: string;
   ids: Set<string>;
+  at: number;
+};
+
+type Streamer = {
+  email: string;
+  name: string;
+  to: string;
+  text: string;
+  ready: boolean;
+  roomId: string;
   at: number;
 };
 
@@ -65,16 +120,41 @@ export function isSharedTypingId(id: string): boolean {
   return /^[\x21-\x7e]+$/.test(id);
 }
 
-export function typingBroadcast(payload: unknown): { email: string; name: string; on: boolean } | null {
+export function typingBroadcast(payload: unknown): {
+  email: string;
+  name: string;
+  on: boolean;
+  ready: boolean;
+  to: string;
+  text: string;
+} | null {
   if (!payload || typeof payload !== "object") return null;
-  const body = payload as { email?: unknown; name?: unknown; on?: unknown };
+  const body = payload as {
+    email?: unknown;
+    name?: unknown;
+    on?: unknown;
+    ready?: unknown;
+    to?: unknown;
+    text?: unknown;
+  };
   if (typeof body.email !== "string") return null;
   const email = body.email.trim();
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(email)) return null;
   if (typeof body.name !== "string" || body.name.length > 80) return null;
   if (typeof body.on !== "boolean") return null;
   const name = body.name.replace(/[\u0000-\u001f]/g, "").trim();
-  return { email, name, on: body.on };
+  // Stream fields only mean anything on a stream room (see note()). A dots
+  // payload carries none of them, so text can never ride a Message-ID room.
+  const to = typeof body.to === "string" ? body.to.trim() : "";
+  const text = typeof body.text === "string" ? sanitizeStreamText(body.text) : "";
+  return {
+    email,
+    name,
+    on: body.on,
+    ready: body.ready === true,
+    to: to.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(to) ? to : "",
+    text,
+  };
 }
 
 /**
@@ -82,6 +162,19 @@ export function typingBroadcast(payload: unknown): { email: string; name: string
  * shared Message-ID (`type:<hmac>`). The room name is minted by `typing-join`, so two people on any
  * network who both have that message meet there. The app broadcasts `{email, name, on}` while a draft
  * has text. Mail pings stay on the mailbox channel; a rejected typing room does not drop them.
+ *
+ * Live typing (Labs, off by default, both sides opt in) adds one pairwise
+ * stream room per open 1:1 thread: its id is a SHA-256 of both addresses and
+ * the thread's first Message-ID, minted through the same `typing-join`. Only
+ * that room ever carries draft text (`{email, name, on, ready, to, text}`,
+ * capped, plain text); Message-ID rooms keep carrying dots only, so group
+ * threads cannot stream. `ready` is the opt-in announcement: the renderer
+ * sends no text until the counterpart announced ready on the pair's room,
+ * and only renders text from the expected counterpart addressed to itself.
+ * The relay JWT binds rooms, not identity — `email` in a payload is
+ * self-asserted by an authenticated z8l client that knows the room id, so
+ * the unguessable pairwise room plus the renderer's counterpart check is
+ * the binding. Stream text is never persisted or logged.
  */
 export function createTypingPresence(deps: TypingDeps) {
   let channel: RealtimeChannel | null = null;
@@ -93,13 +186,16 @@ export function createTypingPresence(deps: TypingDeps) {
   const joined = new Set<string>();
   const announced = new Set<string>();
   const typers = new Map<string, Typer>();
+  const streamers = new Map<string, Streamer>();
+  /** Last stream payload announced per sender window, so removals can retract it. */
+  const streamAnnounced = new Map<number, { id: string; to: string; text: string; ready: boolean }>();
   let lastSpeaker = { email: "", name: "" };
   let retryAt = 0;
   let generation = 0;
   let busy = false;
   let queued = false;
   let queuedForce = false;
-  let snapshot: TypingSnapshot = { typers: [] };
+  let snapshot: TypingSnapshot = { typers: [], streams: [] };
   let pulseTimer: ReturnType<typeof setInterval> | null = null;
   let sweepTimer: ReturnType<typeof setInterval> | null = null;
   let timersArmed = false;
@@ -117,6 +213,16 @@ export function createTypingPresence(deps: TypingDeps) {
     const next: TypingSnapshot = {
       typers: [...typers.values()]
         .map((hit) => ({ email: hit.email, name: hit.name, ids: [...hit.ids].sort() }))
+        .sort((a, b) => a.email.localeCompare(b.email)),
+      streams: [...streamers.values()]
+        .map((hit) => ({
+          email: hit.email,
+          name: hit.name,
+          to: hit.to,
+          text: hit.text,
+          ready: hit.ready,
+          ids: [hit.roomId],
+        }))
         .sort((a, b) => a.email.localeCompare(b.email)),
     };
     if (JSON.stringify(next) === JSON.stringify(snapshot)) return;
@@ -153,12 +259,15 @@ export function createTypingPresence(deps: TypingDeps) {
     out.push(id);
   }
 
-  /** Rooms to join: the thread being typed in first, then any open thread, capped at 8. */
+  /** Rooms to join: the thread being typed in first, then stream rooms, then any open thread, capped at 8. */
   function desiredIds(): string[] {
     const out: string[] = [];
     for (const view of views.values()) {
       if (!view.typing) continue;
       for (const id of view.ids) pushId(out, id);
+    }
+    for (const view of views.values()) {
+      if (view.stream) pushId(out, view.stream.id);
     }
     for (const view of views.values()) {
       for (const id of view.ids) pushId(out, id);
@@ -187,6 +296,12 @@ export function createTypingPresence(deps: TypingDeps) {
     channel.broadcastRoom(room.topic, "typing", { email, name: name || email, on });
   }
 
+  function sendStream(id: string, payload: Record<string, unknown>): void {
+    const room = roomFor(id);
+    if (!room || !channel || !joined.has(room.topic)) return;
+    channel.broadcastRoom(room.topic, "typing", payload);
+  }
+
   function publish(force: boolean): void {
     const who = speaker();
     const want = typingIds();
@@ -202,6 +317,50 @@ export function createTypingPresence(deps: TypingDeps) {
       sendFlag(id, true, who.email, who.name);
       announced.add(id);
     }
+    publishStreams(force);
+  }
+
+  /**
+   * Stream rooms: announce ready + current text, retract on removal. Text
+   * changes arrive via setView (renderer-throttled); the 2s pulse re-sends
+   * so a counterpart who opens the thread mid-draft catches up and the
+   * receiver's stale sweep stays fed. A clear (empty text, ready off, view
+   * gone) goes out immediately, before any room leave.
+   */
+  function publishStreams(force: boolean): void {
+    for (const [senderId, prev] of [...streamAnnounced]) {
+      const view = views.get(senderId);
+      if (view?.stream && view.stream.id === prev.id && view.stream.to === prev.to) continue;
+      const who = view && view.email.includes("@") ? view : speaker();
+      sendStream(prev.id, {
+        email: who.email,
+        name: who.name || who.email,
+        on: false,
+        ready: false,
+        to: prev.to,
+        text: "",
+      });
+      streamAnnounced.delete(senderId);
+    }
+    for (const [senderId, view] of views) {
+      const stream = view.stream;
+      if (!stream || !view.email.includes("@")) continue;
+      const room = roomFor(stream.id);
+      if (!room || !joined.has(room.topic)) continue;
+      const prev = streamAnnounced.get(senderId);
+      const changed =
+        !prev || prev.id !== stream.id || prev.to !== stream.to || prev.text !== stream.text || prev.ready !== stream.ready;
+      if (!force && !changed) continue;
+      sendStream(stream.id, {
+        email: view.email,
+        name: view.name || view.email,
+        on: stream.text.length > 0,
+        ready: stream.ready,
+        to: stream.to,
+        text: stream.text,
+      });
+      streamAnnounced.set(senderId, { id: stream.id, to: stream.to, text: stream.text, ready: stream.ready });
+    }
   }
 
   function leaveSocketRooms(): void {
@@ -214,6 +373,10 @@ export function createTypingPresence(deps: TypingDeps) {
   function note(messageId: string, payload: unknown): void {
     const body = typingBroadcast(payload);
     if (!body || isSelf(body.email)) return;
+    if (isStreamRoomId(messageId)) {
+      noteStream(messageId, body);
+      return;
+    }
     const key = body.email.toLowerCase();
     if (!body.on) {
       const hit = typers.get(key);
@@ -229,6 +392,27 @@ export function createTypingPresence(deps: TypingDeps) {
     hit.ids.add(messageId);
     hit.at = deps.clock.now();
     typers.set(key, hit);
+    emit();
+  }
+
+  function noteStream(
+    roomId: string,
+    body: { email: string; name: string; ready: boolean; to: string; text: string },
+  ): void {
+    const key = `${body.email.toLowerCase()}|${roomId}`;
+    if (!body.ready || !body.to) {
+      if (streamers.delete(key)) emit();
+      return;
+    }
+    streamers.set(key, {
+      email: body.email,
+      name: body.name || body.email,
+      to: body.to,
+      text: body.text,
+      ready: true,
+      roomId,
+      at: deps.clock.now(),
+    });
     emit();
   }
 
@@ -288,6 +472,8 @@ export function createTypingPresence(deps: TypingDeps) {
       const who = speaker();
       for (const id of [...announced]) sendFlag(id, false, who.email, who.name);
       announced.clear();
+      publishStreams(true);
+      streamAnnounced.clear();
       leaveSocketRooms();
       rooms = [];
       roomsKey = "";
@@ -376,7 +562,10 @@ export function createTypingPresence(deps: TypingDeps) {
   }
 
   function readView(raw: unknown): View {
-    const body = raw && typeof raw === "object" ? (raw as { ids?: unknown; typing?: unknown; email?: unknown; name?: unknown }) : {};
+    const body =
+      raw && typeof raw === "object"
+        ? (raw as { ids?: unknown; typing?: unknown; email?: unknown; name?: unknown; stream?: unknown })
+        : {};
     const ids: string[] = [];
     if (Array.isArray(body.ids)) {
       for (const item of body.ids) {
@@ -388,11 +577,43 @@ export function createTypingPresence(deps: TypingDeps) {
     }
     const email = typeof body.email === "string" ? body.email.trim().slice(0, 254) : "";
     const name = typeof body.name === "string" ? body.name.replace(/[\u0000-\u001f]/g, "").trim().slice(0, 80) : "";
-    return { ids, typing: body.typing === true && ids.length > 0 && email.includes("@"), email, name };
+    return {
+      ids,
+      typing: body.typing === true && ids.length > 0 && email.includes("@"),
+      email,
+      name,
+      stream: readStreamView(body.stream, email),
+    };
+  }
+
+  /**
+   * A stream view is only ever a pairwise room: the id must have the stream
+   * shape (never a Message-ID, so text cannot reach a group room), the
+   * counterpart must be one valid address other than the sender, and text is
+   * capped here even if the renderer already capped it.
+   */
+  function readStreamView(raw: unknown, email: string): StreamView | null {
+    if (!raw || typeof raw !== "object" || !email.includes("@")) return null;
+    const body = raw as { id?: unknown; to?: unknown; text?: unknown; ready?: unknown };
+    if (typeof body.id !== "string" || !isStreamRoomId(body.id)) return null;
+    const to = typeof body.to === "string" ? body.to.trim() : "";
+    if (to.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(to)) return null;
+    if (to.toLowerCase() === email.toLowerCase()) return null;
+    if (body.ready !== true) return null;
+    const text = typeof body.text === "string" ? sanitizeStreamText(body.text) : "";
+    return { id: body.id, to, text, ready: true };
   }
 
   function sameView(a: View, b: View): boolean {
-    return a.typing === b.typing && a.email === b.email && a.name === b.name && a.ids.join("\n") === b.ids.join("\n");
+    const streamKey = (view: View) =>
+      view.stream ? `${view.stream.id}\n${view.stream.to}\n${view.stream.text}` : "";
+    return (
+      a.typing === b.typing &&
+      a.email === b.email &&
+      a.name === b.name &&
+      a.ids.join("\n") === b.ids.join("\n") &&
+      streamKey(a) === streamKey(b)
+    );
   }
 
   function setView(senderId: number, raw: unknown): void {
@@ -421,7 +642,9 @@ export function createTypingPresence(deps: TypingDeps) {
     joined.clear();
     if (!next) {
       announced.clear();
+      streamAnnounced.clear();
       typers.clear();
+      streamers.clear();
       emit();
       refreshTimers();
       return;
@@ -436,6 +659,12 @@ export function createTypingPresence(deps: TypingDeps) {
     for (const [key, hit] of typers) {
       if (now - hit.at > TYPING_STALE_MS) {
         typers.delete(key);
+        changed = true;
+      }
+    }
+    for (const [key, hit] of streamers) {
+      if (now - hit.at > TYPING_STALE_MS) {
+        streamers.delete(key);
         changed = true;
       }
     }
@@ -460,7 +689,9 @@ export function createTypingPresence(deps: TypingDeps) {
    * typing presence costs zero wakeups instead of three a second forever.
    */
   function refreshTimers(): void {
-    const wantPulse = timersArmed && (typingIds().size > 0 || announced.size > 0);
+    const wantPulse =
+      timersArmed &&
+      (typingIds().size > 0 || announced.size > 0 || [...views.values()].some((view) => view.stream));
     const wantSweep = timersArmed && (views.size > 0 || typers.size > 0 || retryAt > 0);
     if (wantPulse && !pulseTimer) pulseTimer = setInterval(() => pulse(), TYPING_PULSE_MS);
     if (!wantPulse && pulseTimer) { clearInterval(pulseTimer); pulseTimer = null; }
@@ -483,6 +714,8 @@ export function createTypingPresence(deps: TypingDeps) {
     for (const id of [...announced]) sendFlag(id, false, who.email, who.name);
     announced.clear();
     views.clear();
+    publishStreams(true);
+    streamAnnounced.clear();
     leaveSocketRooms();
   }
 

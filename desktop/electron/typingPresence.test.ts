@@ -195,3 +195,162 @@ test("typing-join waits for Message-IDs to settle and reuses a live token", asyn
   await clock.advance(TYPING_JOIN_DEBOUNCE_MS);
   assert.equal(registers, 1, "the same view does not request typing-join again");
 });
+
+
+test("live typing: two instances stream only on the pairwise room, cap, clear, and reject group-room text", async () => {
+  const clock = new FakeClock(START);
+  const STREAM = `z8l-stream-v1.${"a".repeat(64)}`;
+  // Deterministic stand-in for typing-join's HMAC: same id, same room, both sides.
+  const channelFor = (id: string) => {
+    let hash = 0;
+    for (const ch of id) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    return hash.toString(16).padStart(8, "0").repeat(4);
+  };
+  type Client = {
+    socket: FakeSocket;
+    typing: ReturnType<typeof createTypingPresence>;
+    cursor: number;
+    replied: Set<string>;
+  };
+  const clients: Client[] = [];
+  function makeClient(mailbox: string): Client {
+    let socket!: FakeSocket;
+    const channel = new RealtimeChannel({
+      url: CONFIG.realtimeUrl,
+      anonKey: CONFIG.anonKey,
+      topic: `gmail:${mailbox.repeat(32)}`,
+      jwt: "mailbox-jwt",
+      clock,
+      createSocket: (url) => {
+        socket = new FakeSocket(url);
+        return socket;
+      },
+      onJoined: () => {},
+      onChanged: () => {},
+      onClosed: () => {},
+    });
+    const typing = createTypingPresence({
+      config: () => CONFIG,
+      accessToken: async () => "token",
+      fetch: async (_url, init) => {
+        const ids = (JSON.parse(String(init?.body)) as { ids: string[] }).ids;
+        return jsonResponse({
+          rooms: ids.map((id) => ({ id, channel: channelFor(id), topic: `type:${channelFor(id)}` })),
+          jwt: "typing-jwt",
+          expiresAt: Math.floor(clock.now() / 1000) + 3600,
+        });
+      },
+      clock,
+      onChange: () => {},
+    });
+    channel.connect();
+    socket.open();
+    replyJoin(socket, `realtime:gmail:${mailbox.repeat(32)}`);
+    typing.bind(channel);
+    const client: Client = { socket, typing, cursor: 0, replied: new Set() };
+    clients.push(client);
+    return client;
+  }
+  /** Answer every pending room join, then route broadcasts to the other client. */
+  async function settle() {
+    for (let round = 0; round < 30; round += 1) {
+      await tick();
+      let moved = false;
+      for (const client of clients) {
+        for (const message of client.socket.sent) {
+          if (message.event !== "phx_join" || !message.ref || client.replied.has(message.ref)) continue;
+          client.replied.add(message.ref);
+          replyJoin(client.socket, message.topic);
+          moved = true;
+        }
+      }
+      for (const [index, client] of clients.entries()) {
+        const other = clients[1 - index]!;
+        while (client.cursor < client.socket.sent.length) {
+          const message = client.socket.sent[client.cursor++]!;
+          if (message.event !== "broadcast") continue;
+          other.socket.serverSends({ topic: message.topic, event: "broadcast", payload: message.payload });
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+  }
+
+  const ryan = makeClient("a");
+  const dean = makeClient("b");
+  const view = (email: string, name: string, to: string, text: string, typing = text.length > 0) => ({
+    ids: [MESSAGE],
+    typing,
+    email,
+    name,
+    stream: { id: STREAM, to, text, ready: true },
+  });
+
+  // Both opted in, thread open, nothing typed: ready announcements cross.
+  ryan.typing.setView(1, view("ryan@spotparking.com", "Ryan", "dean@spotparking.com", ""));
+  dean.typing.setView(1, view("dean@spotparking.com", "Dean", "ryan@spotparking.com", ""));
+  await clock.advance(TYPING_JOIN_DEBOUNCE_MS);
+  await settle();
+  assert.deepEqual(
+    dean.typing.snapshot().streams.map((s) => [s.email, s.to, s.ready, s.text]),
+    [["ryan@spotparking.com", "dean@spotparking.com", true, ""]],
+  );
+  assert.equal(ryan.typing.snapshot().streams[0]?.email, "dean@spotparking.com");
+
+  // Ryan types: Dean sees the text on the stream room and dots on the Message-ID room.
+  ryan.typing.setView(1, view("ryan@spotparking.com", "Ryan", "dean@spotparking.com", "hello Dean"));
+  await settle();
+  assert.equal(dean.typing.snapshot().streams[0]?.text, "hello Dean");
+  assert.deepEqual(dean.typing.snapshot().typers.map((t) => t.email), ["ryan@spotparking.com"]);
+  const messageRoom = `realtime:type:${channelFor(MESSAGE)}`;
+  for (const message of ryan.socket.sent.filter((m) => m.event === "broadcast" && m.topic === messageRoom)) {
+    assert.equal(message.payload.payload.text, undefined, "draft text never rides a Message-ID room");
+  }
+
+  // Over the cap: the receiver keeps 500 characters, tail last.
+  ryan.typing.setView(
+    1,
+    view("ryan@spotparking.com", "Ryan", "dean@spotparking.com", `${"x".repeat(600)}tail`),
+  );
+  await settle();
+  assert.equal(dean.typing.snapshot().streams[0]?.text.length, 500);
+  assert.ok(dean.typing.snapshot().streams[0]?.text.endsWith("tail"));
+
+  // Clear (send/blur/switch all land here): stream and dots retract at once.
+  ryan.typing.setView(1, { ids: [MESSAGE], typing: false, email: "ryan@spotparking.com", name: "Ryan", stream: null });
+  await settle();
+  assert.deepEqual(dean.typing.snapshot().streams, []);
+  assert.deepEqual(dean.typing.snapshot().typers, []);
+
+  // A stream aimed at a Message-ID room (group thread shape) or at oneself is refused in main.
+  const sentBefore = ryan.socket.sent.length;
+  ryan.typing.setView(1, {
+    ids: [MESSAGE],
+    typing: true,
+    email: "ryan@spotparking.com",
+    name: "Ryan",
+    stream: { id: MESSAGE, to: "dean@spotparking.com", text: "secret group text", ready: true },
+  });
+  ryan.typing.setView(1, {
+    ids: [MESSAGE],
+    typing: true,
+    email: "ryan@spotparking.com",
+    name: "Ryan",
+    stream: { id: STREAM, to: "ryan@spotparking.com", text: "secret self text", ready: true },
+  });
+  await settle();
+  const leaked = ryan.socket.sent
+    .slice(sentBefore)
+    .filter((m) => JSON.stringify(m.payload).includes("secret"));
+  assert.deepEqual(leaked, []);
+  assert.deepEqual(dean.typing.snapshot().streams, []);
+
+  // Stale sweep drops a stream whose sender vanished without clearing.
+  ryan.typing.setView(1, view("ryan@spotparking.com", "Ryan", "dean@spotparking.com", "still here"));
+  await settle();
+  assert.equal(dean.typing.snapshot().streams[0]?.text, "still here");
+  await clock.advance(TYPING_STALE_MS + 1);
+  dean.typing.sweep();
+  assert.deepEqual(dean.typing.snapshot().streams, []);
+});

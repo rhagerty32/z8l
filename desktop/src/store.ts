@@ -4362,7 +4362,7 @@ export async function boot() {
         if (open) actions().openConversation(open);
       }
     }
-    // UI preview only: short Dean/Ryan exchange for bubble + typing-demo shots.
+    // UI preview only: short Dean/Ryan exchange for message-thread shots.
     if (bubblesPreview()) {
       const fixtures = await import("./uiPreviewBubbles");
       const snapshot = fixtures.bubblesPreviewSnapshot();

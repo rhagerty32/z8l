@@ -560,8 +560,31 @@ export type TypingPeer = {
   ids: string[];
 };
 
+/**
+ * Live typing (Labs, both sides opt in): a counterpart's unsent reply text
+ * on the pair's stream room. Only rendered for the addressee, from the
+ * expected counterpart. Never persisted or logged.
+ */
+export type TypingStreamPeer = {
+  email: string;
+  name: string;
+  to: string;
+  text: string;
+  ready: boolean;
+  ids: string[];
+};
+
 export type TypingSnapshot = {
   typers: TypingPeer[];
+  streams: TypingStreamPeer[];
+};
+
+/** What the renderer asks main to announce on a pairwise stream room. */
+export type TypingStreamView = {
+  id: string;
+  to: string;
+  text: string;
+  ready: boolean;
 };
 
 export type HubSpotKind = "contact" | "company" | "deal";
@@ -1336,7 +1359,13 @@ export type DesktopAPI = {
   }) => Promise<WebhookPostResult & { id?: string }>;
   /** Typers on threads this window has open. Empty until the relay socket is up. */
   typing?: () => Promise<TypingSnapshot>;
-  setTyping?: (payload: { ids: string[]; typing: boolean; email: string; name: string }) => void;
+  setTyping?: (payload: {
+    ids: string[];
+    typing: boolean;
+    email: string;
+    name: string;
+    stream?: TypingStreamView | null;
+  }) => void;
   onTyping?: (callback: (snapshot: TypingSnapshot) => void) => () => void;
   /** Write attachment bytes to a temp file so a later drag can leave the app. */
   stageAttachmentFile?: (payload: AttachmentFileStage) => Promise<boolean>;

@@ -30513,146 +30513,20 @@ button.pks-disclosure:focus-visible,
 }
 
 /*
- * Message bubbles: short chat-like mail gets a soft surface; long mail stays
- * flat letter text and rich mail keeps its card. Everyone stays in the one
- * left reading column — mine is told apart by a faint accent wash and the
- * accent name, not by jumping to the right edge. All tints are color-mix
- * over the theme tokens, so light, dark, and custom palettes keep contrast:
- * body text is always --text on a wash only a few percent off --bg-thread.
- */
-.bubble.is-chat {
-  width: fit-content;
-  max-width: min(58ch, 100%);
-  padding: 8px 12px 9px;
-  border: 1px solid color-mix(in srgb, var(--text) 7%, transparent);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--text) 5.5%, var(--bg-thread));
-}
-
-.bubble-row.is-out .bubble.is-chat {
-  border-color: color-mix(in srgb, var(--accent) 20%, transparent);
-  background: color-mix(in srgb, var(--accent) 13%, var(--bg-thread));
-}
-
-/* Grouped follow-ups tuck toward the avatar column. Envelope runs keep
-   their one-well corners instead. */
-:root:not([data-thread-run="envelope"]) .bubble-row.is-grouped .bubble.is-chat {
-  border-top-left-radius: 5px;
-}
-
-[data-thread-density="compact"] .bubble.is-chat {
-  padding: 7px 11px 8px;
-}
-
-/* Attachments and quote chips sit inside the surface; give them air. */
-.bubble.is-chat .attach-list {
-  margin-top: 6px;
-}
-
-.bubble.is-chat .bubble-more {
-  margin-top: 4px;
-}
-
-/* Keyboard target on a surface: a quiet accent ring, no layout change. */
-.bubble.is-chat.is-message-target,
-.bubble.is-chat:focus-visible {
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent);
-}
-
-/* Row rhythm: spacing and the avatar/meta carry separation now, so the
-   hairline between every message goes away. Grouped bubbles sit 4px apart;
-   a new sender gets a clear breath. */
-.bubble-row + .bubble-row {
-  border-top-color: transparent;
-}
-
-[data-thread-density="compact"] .bubble-row {
-  padding-top: 9px;
-  padding-bottom: 5px;
-}
-
-[data-thread-density="comfortable"] .bubble-row {
-  padding-top: 13px;
-  padding-bottom: 7px;
-}
-
-[data-thread-density="comfortable"] .bubble-row.is-grouped,
-[data-thread-density="compact"] .bubble-row.is-grouped,
-[data-thread-run="spine"] .bubble-row.is-grouped {
-  padding-top: 2px;
-  padding-bottom: 2px;
-}
-
-/* Meta hierarchy: name, a quiet dot, then the time. The meta sits a touch
-   closer when a bubble follows it. */
-.bubble-meta time {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
-}
-
-.bubble-meta time::before {
-  content: "·";
-  color: var(--text-3);
-}
-
-.bubble-meta .bubble-scheduled-time::before {
-  content: none;
-}
-
-.bubble-col:has(> .bubble.is-chat) .bubble-meta {
-  margin-bottom: 5px;
-}
-
-/* Typing status beside the name, same quiet register as the time. */
-.bubble-typing-status {
-  color: var(--text-3);
-  font-size: var(--type-kicker);
-  font-weight: 500;
-}
-
-.bubble-demo-chip {
-  padding: 2px 7px;
-  border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
-  border-radius: 999px;
-  color: var(--text-3);
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  line-height: 1.2;
-  text-transform: uppercase;
-}
-
-/*
- * Streaming ghost bubble: text that is being written, not sent. The dashed
- * edge and slightly softened ink say "not final" without a second color
- * system. Words fade in as they land; the caret blinks at the tail. Height
- * grows line by line and the thread's stick-to-bottom pin absorbs it, so a
- * reader at the tail never sees a jump and a reader scrolled up is never
- * yanked down.
+ * Live-typing ghost: text that is being written, not sent. Flat like every
+ * other message — no surface — with softened ink and a blinking caret saying
+ * "not final". Words fade in as they land. Height grows line by line and the
+ * thread's stick-to-bottom pin absorbs it, so a reader at the tail never
+ * sees a jump and a reader scrolled up is never yanked down.
  */
 .bubble.is-ghost {
-  width: fit-content;
-  max-width: min(58ch, 100%);
-  margin-top: 2px;
-  padding: 8px 12px 9px;
-  border: 1px dashed color-mix(in srgb, var(--text) 18%, transparent);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--text) 3.5%, var(--bg-thread));
-  animation: ghost-bubble-in 220ms var(--ease-out);
-}
-
-[data-thread-density="compact"] .bubble.is-ghost {
-  padding: 7px 11px 8px;
+  animation: ghost-in 220ms var(--ease-out);
 }
 
 .bubble-ghost-text {
   margin: 0;
-  color: color-mix(in srgb, var(--text) 84%, var(--bg-thread));
-  font-size: var(--type-title);
-  line-height: 1.55;
-  letter-spacing: -0.011em;
+  white-space: pre-wrap;
+  color: color-mix(in srgb, var(--text) 78%, var(--bg-thread));
   overflow-wrap: anywhere;
 }
 
@@ -30671,7 +30545,7 @@ button.pks-disclosure:focus-visible,
   animation: ghost-caret-blink 1.06s steps(1) infinite;
 }
 
-@keyframes ghost-bubble-in {
+@keyframes ghost-in {
   from {
     opacity: 0;
     transform: translateY(4px);
@@ -30714,9 +30588,9 @@ button.pks-disclosure:focus-visible,
   animation: typing-row-in 180ms var(--ease-out);
 }
 
-/* The typing chip shares the chat-bubble surface, a step stronger so the
-   dots read at a glance. Compact density zeroes padding on every plain
-   bubble; this rule sits later and puts the padding back. */
+/* Incoming messages are flat text. This chip is the only filled bubble, so it has to
+   read on its own. Compact density zeroes padding on every plain bubble; this rule
+   sits later and puts the padding back. */
 .bubble.is-typing {
   display: inline-flex;
   align-items: center;
@@ -30725,9 +30599,8 @@ button.pks-disclosure:focus-visible,
   max-width: none;
   margin-top: 2px;
   padding: 12px 14px 8px;
-  border: 1px solid color-mix(in srgb, var(--text) 7%, transparent);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--text) 8%, var(--bg-thread));
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--text) 14%, var(--bg-thread));
 }
 
 [data-thread-density="compact"] .bubble.is-typing {

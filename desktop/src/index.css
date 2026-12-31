@@ -5450,9 +5450,23 @@ button.theme-color-swatch:focus-visible {
 .theme-json-codewrap:focus-within { box-shadow: var(--focus-ring); }
 .theme-json-codewrap.is-invalid { border-color: color-mix(in srgb, var(--danger) 65%, var(--border)); }
 .theme-json-codewrap.has-partial-hex { border-color: color-mix(in srgb, var(--sched) 70%, var(--border)); }
+.theme-json-backdrop {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  margin: 0;
+  padding: 12px 14px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  tab-size: 2;
+  white-space: pre;
+  pointer-events: none;
+}
 .theme-json-input {
   position: relative;
-  z-index: 2;
+  z-index: 3;
   display: block;
   width: 100%;
   min-height: 260px;
@@ -5461,11 +5475,17 @@ button.theme-color-swatch:focus-visible {
   border: 0;
   border-radius: 10px;
   background: transparent;
-  color: var(--text);
+  color: transparent;
+  caret-color: var(--text);
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.5;
   tab-size: 2;
+}
+.theme-json-input::placeholder { color: var(--text-3); }
+.theme-json-input::selection {
+  background: color-mix(in srgb, var(--action) 38%, transparent);
+  color: transparent;
 }
 .theme-json-input:focus-visible { outline: none; }
 .theme-json-line-highlight {
@@ -5480,8 +5500,8 @@ button.theme-color-swatch:focus-visible {
 .theme-json-swatch {
   position: absolute;
   z-index: 3;
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   padding: 0;
   border: 1px solid color-mix(in srgb, var(--text) 28%, transparent);
   border-radius: 50%;
@@ -5505,18 +5525,18 @@ button.theme-color-swatch:focus-visible {
 .theme-json-hex-chip {
   position: absolute;
   z-index: 1;
-  border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--text) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 13%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 7%, var(--bg-elev));
   pointer-events: none;
 }
 .theme-json-hex-chip.is-active {
   border-color: color-mix(in srgb, var(--action) 55%, transparent);
-  background: color-mix(in srgb, var(--action) 14%, transparent);
+  background: color-mix(in srgb, var(--action) 16%, var(--bg-elev));
 }
 .theme-json-hex-chip.is-partial {
   border-color: color-mix(in srgb, var(--sched) 65%, transparent);
-  background: color-mix(in srgb, var(--sched) 10%, transparent);
+  background: color-mix(in srgb, var(--sched) 12%, var(--bg-elev));
 }
 
 /* Hex picker popover: 400px, 18px padding, 12px gaps, 40px controls. */

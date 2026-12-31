@@ -1015,6 +1015,15 @@ function CustomThemeEditorModal({
     return () => observer.disconnect();
   }, []);
 
+  const backdropText = useMemo(() => {
+    if (!tokens.length) return text;
+    const chars = text.split("");
+    for (const token of tokens) {
+      if (chars[token.start - 1] === '"') chars[token.start - 1] = " ";
+      if (chars[token.end] === '"') chars[token.end] = " ";
+    }
+    return chars.join("");
+  }, [text, tokens]);
   const caretLine = text.slice(0, caret).split("\n").length - 1;
   const activeToken = picker
     ? tokens.find((token) => token.start === picker.token.start) ?? picker.token
@@ -1243,6 +1252,13 @@ function CustomThemeEditorModal({
                   }}
                 />
               ) : null}
+              <pre
+                className="theme-json-backdrop"
+                aria-hidden
+                style={{ transform: `translate(${-scroll.left}px, ${-scroll.top}px)` }}
+              >
+                {backdropText}
+              </pre>
               <textarea
                 ref={textareaRef}
                 className="theme-json-input"
@@ -1286,9 +1302,9 @@ function CustomThemeEditorModal({
                   }
                   style={{
                     left: tokenX(token) - 19,
-                    top: lineY(token.line) + 1,
-                    width: token.value.length * metrics.charWidth + 27,
-                    height: metrics.lineHeight - 2,
+                    top: lineY(token.line),
+                    width: token.value.length * metrics.charWidth + 25,
+                    height: metrics.lineHeight,
                   }}
                 />
               ))}

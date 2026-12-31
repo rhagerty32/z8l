@@ -143,6 +143,7 @@ import {
   OPEN_COMPOSE_LOCAL_ID,
   overlayComposeDrafts,
   saveComposeDraft,
+  setComposeDraftAccount,
 } from "./composeDrafts";
 import { looksLikeHtml } from "./emailHtml";
 import { outgoingReplyBodies } from "./replyQuote";
@@ -234,14 +235,22 @@ import {
   type ThreadMultiSelect,
 } from "./threadMultiSelect";
 import {
-  bumpGmailDraftEpoch,
+  clearDraftTombstones,
   forgetGmailDraftLink,
-  pauseGmailDraft,
   peekGmailDraftLink,
   putGmailDraftLink,
   resumeGmailDraft,
+  setDraftLinkAccount,
 } from "./gmailDraftLinks";
-import { clearReplyDraftText, getReplyDraft, setReplyDraft } from "./replyDrafts";
+import { beginDraftSend, destroyDraftIntent, finishDraftSend } from "./destroyDraftIntent";
+import { captureDraftCandidates } from "./draftMerge";
+import {
+  clearReplyDraftText,
+  getReplyDraft,
+  setReplyDraft,
+  setReplyDraftAccount,
+  setReplyDraftIfUnchanged,
+} from "./replyDrafts";
 import { driveReaders } from "./driveDrop";
 import { scheduleDriveShareSync } from "./driveUpload";
 import { createUndoStack, mergeUndoEntries, type UndoEntry } from "./undoStack";
@@ -816,6 +825,7 @@ function restoreDraftFromPayload(payload: SendMailPayload) {
   if (payload.kind === "reply") {
     const conversation = state.conversations.find((item) => item.id === payload.optimisticConversationID);
     if (conversation && !getReplyDraft(payload.optimisticConversationID)) {
+      clearDraftTombstones(payload.optimisticConversationID);
       setReplyDraft(payload.optimisticConversationID, body);
       if (attachments.length) {
         set({
@@ -884,8 +894,7 @@ async function recoverQueuedSends() {
       onFail: () => restoreDraftFromPayload(record.payload),
       onSuccess: () => {
         if (record.payload.kind === "reply") {
-          forgetGmailDraftLink(record.payload.optimisticConversationID);
-          resumeGmailDraft(record.payload.optimisticConversationID);
+          finishDraftSend([record.payload.optimisticConversationID], true);
         } else {
           finishComposeSend(null, true);
         }
@@ -1252,6 +1261,8 @@ function deleteLocalComposeDraft(id: string) {
   });
   if (!stored) return;
   const restore = () => {
+    clearDraftTombstones(`compose:${id}`);
+    clearDraftTombstones("compose:open");
     saveComposeDraft(id, stored.compose, stored.savedAt);
     const record = composeDraftRecord(id, stored.compose, state.account?.email ?? "", stored.savedAt);
     set({
@@ -1280,7 +1291,7 @@ function cancelScheduledInDraftThread(id: string): boolean {
   if (scheduled.length === 0) return false;
   const skip = new Set(scheduled.map((message) => message.id));
   const others = list.filter((message) => message.isDraft && message.gmailMessageID && !skip.has(message.id));
-  for (const message of scheduled) actions().cancelScheduled(message.id);
+  for (const message of scheduled) actions().cancelScheduled(message.id, { discard: true });
   for (const message of others) void desktopAPI()?.deleteMessage?.(id, message.id);
   return true;
 }
@@ -1301,44 +1312,24 @@ function retryDeleteDrafts(id: string) {
 }
 
 function finishComposeSend(parkedKey: string | null, sent: boolean) {
-  if (sent) {
-    forgetGmailDraftLink("compose:open");
-    if (parkedKey) forgetGmailDraftLink(parkedKey);
-  }
-  resumeGmailDraft("compose:open");
-  if (parkedKey) resumeGmailDraft(parkedKey);
+  finishDraftSend(parkedKey ? ["compose:open", parkedKey] : ["compose:open"], sent);
 }
 
 function releaseGmailComposeDraft(id: string, includeOpen: boolean) {
   const key = `compose:${id}`;
-  pauseGmailDraft(key);
-  bumpGmailDraftEpoch(key);
-  const ids = new Set<string>();
-  const parked = peekGmailDraftLink(key)?.draftId;
-  const storedId = composeDraftById(id)?.gmailDraftId;
-  if (parked) ids.add(parked);
-  if (storedId) ids.add(storedId);
-  forgetGmailDraftLink(key);
-  resumeGmailDraft(key);
+  destroyDraftIntent({
+    key,
+    reason: "deleted",
+    draftIds: [composeDraftById(id)?.gmailDraftId],
+    messageIDs: [composeDraftById(id)?.gmailMessageID],
+  });
   if (includeOpen) {
-    pauseGmailDraft("compose:open");
-    bumpGmailDraftEpoch("compose:open");
-    const open = peekGmailDraftLink("compose:open")?.draftId;
-    if (open) ids.add(open);
-    forgetGmailDraftLink("compose:open");
-    resumeGmailDraft("compose:open");
+    destroyDraftIntent({ key: "compose:open", reason: "deleted" });
   }
-  for (const draftId of ids) void desktopAPI()?.deleteGmailDraft?.(draftId);
 }
 
 function releaseOpenComposeLink() {
-  const open = peekGmailDraftLink("compose:open")?.draftId;
-  if (!open) return;
-  pauseGmailDraft("compose:open");
-  bumpGmailDraftEpoch("compose:open");
-  forgetGmailDraftLink("compose:open");
-  resumeGmailDraft("compose:open");
-  void desktopAPI()?.deleteGmailDraft?.(open);
+  destroyDraftIntent({ key: "compose:open", reason: "cleared" });
 }
 
 function releaseOpenComposeDraft() {
@@ -1405,6 +1396,7 @@ function discardEmptyCompose() {
     return;
   }
   releaseOpenComposeLink();
+  forgetComposeDraft(OPEN_COMPOSE_LOCAL_ID);
 }
 
 function openStoredComposeDraft(id: string): boolean {
@@ -1421,6 +1413,7 @@ function openStoredComposeDraft(id: string): boolean {
       draftId,
       gmailMessageID: link?.gmailMessageID || stored.gmailMessageID || "",
       fingerprint: "",
+      baseHash: link?.baseHash ?? "",
     });
   }
   set({
@@ -1846,6 +1839,11 @@ function admitConversationToLabel(id: string, labelId: string) {
 /** Account changed under us: drop per-account renderer state that must not leak. */
 function noteAccountForLocalState(email: string | null | undefined) {
   const previous = localStateAccount();
+  // Draft storage is account-scoped: links, tombstones, reply text, and
+  // parked compose drafts all switch with the account.
+  setDraftLinkAccount(email);
+  setReplyDraftAccount(email);
+  setComposeDraftAccount(email);
   if (!setLocalStateAccount(email)) return;
   if (!previous && email) claimLegacyStorage(OTP_AUTO_ARCHIVE_HANDLED_KEY);
   mailboxUndo.clear();
@@ -4955,9 +4953,15 @@ export function actions() {
         attachments,
         ...(threading.inReplyTo ? { rfcInReplyTo: threading.inReplyTo } : {}),
       };
-      pauseGmailDraft(conversationID);
-      bumpGmailDraftEpoch(conversationID);
-      const gmailDraftId = peekGmailDraftLink(conversationID)?.draftId;
+      // Capture every candidate draft (linked, adopted message-id-only, and
+      // any open draft copy in the thread) before anything is forgotten;
+      // main deletes them all through the durable outbox after the send.
+      const draftCandidates = captureDraftCandidates({
+        links: [peekGmailDraftLink(conversationID)],
+        messages: existingMessages,
+      });
+      beginDraftSend([conversationID], draftCandidates, "sent");
+      const gmailDraftId = draftCandidates.draftIds[0];
       const hubSpot = {
         draftId: conversationID,
         subject: conversation.subject,
@@ -5010,7 +5014,12 @@ export function actions() {
           setHubSpotAssociations(conversationID, hubSpot.associations);
         }
         dropQueuedMessage(conversationID, message.id, false);
-        setReplyDraft(conversationID, html);
+        // CAS: text typed after the send is newer than the sent text and
+        // must not be clobbered by the undo restore.
+        if (!setReplyDraftIfUnchanged(conversationID, "", html) && !getReplyDraft(conversationID)) {
+          setReplyDraft(conversationID, html);
+        }
+        clearDraftTombstones(conversationID);
         set((prev) => ({
           ...prev,
           draftAttachmentsByThread: attachments.length
@@ -5037,6 +5046,8 @@ export function actions() {
         optimisticConversationID: conversationID,
         optimisticMessage: slimOutgoingMessage(message),
         gmailDraftId,
+        gmailDraftIds: draftCandidates.draftIds,
+        gmailDraftMessageIDs: draftCandidates.messageIDs,
         to: toEmails,
         cc: ccEmails,
         bcc: bccEmails,
@@ -5049,8 +5060,7 @@ export function actions() {
         attachments: outgoingAttachments(attachments),
       });
       const onSuccess = () => {
-        forgetGmailDraftLink(conversationID);
-        resumeGmailDraft(conversationID);
+        finishDraftSend([conversationID], true);
         logHubSpotSend(hubSpot);
         logGoHighLevelSend(hubSpot);
         // Sending on a To do thread completes it: removing the label flips
@@ -5062,7 +5072,7 @@ export function actions() {
         }
       };
       const onFail = () => {
-        resumeGmailDraft(conversationID);
+        finishDraftSend([conversationID], false);
         restoreReply();
         noteComposerSendFailure(conversationID);
       };
@@ -5085,7 +5095,7 @@ export function actions() {
       }).then((queued) => {
         endQueueing(`reply:${conversationID}`);
         if (queued) commitSend();
-        else resumeGmailDraft(conversationID);
+        else finishDraftSend([conversationID], false);
       });
     },
 
@@ -5243,7 +5253,12 @@ export function actions() {
     },
 
     clearReplyDraft(threadID: string) {
-      clearReplyDraftText(threadID);
+      destroyDraftIntent({
+        key: threadID,
+        reason: "cleared",
+        messages: state.messages[threadID] ?? [],
+        clearReplyText: true,
+      });
       const draftAttachmentsByThread = { ...state.draftAttachmentsByThread };
       delete draftAttachmentsByThread[threadID];
       const pendingLabelsByThread = { ...state.pendingLabelsByThread };
@@ -5284,15 +5299,27 @@ export function actions() {
       if (!state.account || !to || !editorCanSend(html, state.compose.attachments?.length ?? 0)) return;
       if (attachmentsExceedGmailLimit(state.compose.attachments)) return;
       const parkedComposeKey = openComposeDraftId ? `compose:${openComposeDraftId}` : null;
-      pauseGmailDraft("compose:open");
-      bumpGmailDraftEpoch("compose:open");
-      if (parkedComposeKey) {
-        pauseGmailDraft(parkedComposeKey);
-        bumpGmailDraftEpoch(parkedComposeKey);
+      // Open + parked copies both captured: whichever Gmail draft exists,
+      // it is deleted after the send instead of resurrecting in Drafts.
+      const draftCandidates = captureDraftCandidates({
+        links: [
+          peekGmailDraftLink("compose:open"),
+          parkedComposeKey ? peekGmailDraftLink(parkedComposeKey) : undefined,
+        ],
+        storedDraftIds: [openComposeDraftId ? composeDraftById(openComposeDraftId)?.gmailDraftId : undefined],
+      });
+      const storedMessageID = openComposeDraftId
+        ? composeDraftById(openComposeDraftId)?.gmailMessageID
+        : undefined;
+      if (storedMessageID && !draftCandidates.messageIDs.includes(storedMessageID)) {
+        draftCandidates.messageIDs.push(storedMessageID);
       }
-      const gmailDraftId =
-        peekGmailDraftLink("compose:open")?.draftId ||
-        (parkedComposeKey ? peekGmailDraftLink(parkedComposeKey)?.draftId : undefined);
+      beginDraftSend(
+        parkedComposeKey ? ["compose:open", parkedComposeKey] : ["compose:open"],
+        draftCandidates,
+        "sent",
+      );
+      const gmailDraftId = draftCandidates.draftIds[0];
       const composeSnapshot = {
         ...state.compose,
         attachments: (state.compose.attachments ?? []).map(copyAttachment),
@@ -5387,7 +5414,8 @@ export function actions() {
         set((prev) => ({
           ...prev,
           composing: true,
-          compose: composeSnapshot,
+          // CAS: a new message started after the send wins over the restore.
+          compose: composeHasContent(prev.compose) ? prev.compose : composeSnapshot,
           selectedID: null,
         }));
       };
@@ -5396,6 +5424,8 @@ export function actions() {
         optimisticConversationID: id,
         optimisticMessage: slimOutgoingMessage(message),
         gmailDraftId,
+        gmailDraftIds: draftCandidates.draftIds,
+        gmailDraftMessageIDs: draftCandidates.messageIDs,
         conversation,
         people: Object.values(peoplePatch),
         to: toList,
@@ -5439,10 +5469,7 @@ export function actions() {
       }).then((queued) => {
         endQueueing("new");
         if (queued) commitSend();
-        else {
-          resumeGmailDraft("compose:open");
-          if (parkedComposeKey) resumeGmailDraft(parkedComposeKey);
-        }
+        else finishComposeSend(parkedComposeKey, false);
       });
     },
 
@@ -5526,10 +5553,22 @@ export function actions() {
         undoModifiedSend?.();
         dropQueuedMessage(id, message.id, true);
       };
+      // The forward composer's autosave draft (and any open draft copy in
+      // the parent thread) is captured like any other send, so it cannot
+      // linger in Drafts after the forward goes out.
+      const forwardDraftKeys = input.draftID ? [input.draftID] : [];
+      const draftCandidates = captureDraftCandidates({
+        links: forwardDraftKeys.map((key) => peekGmailDraftLink(key)),
+        messages: input.draftID ? (state.messages[input.draftID] ?? []) : [],
+      });
+      if (forwardDraftKeys.length) beginDraftSend(forwardDraftKeys, draftCandidates, "sent");
       const payload: SendMailPayload = stampSend({
         kind: "new",
         optimisticConversationID: id,
         optimisticMessage: slimOutgoingMessage({ ...message, body: signed, htmlBody: signed }),
+        gmailDraftId: draftCandidates.draftIds[0],
+        gmailDraftIds: draftCandidates.draftIds,
+        gmailDraftMessageIDs: draftCandidates.messageIDs,
         conversation,
         people: Object.values(peoplePatch),
         to: lanes.to,
@@ -5541,6 +5580,7 @@ export function actions() {
         attachments: outgoingAttachments(attachments),
       });
       const onFail = () => {
+        if (forwardDraftKeys.length) finishDraftSend(forwardDraftKeys, false);
         restore();
         noteComposerSendFailure(parent.id);
       };
@@ -5551,14 +5591,25 @@ export function actions() {
         payload,
         restore,
         onFail,
+        onSuccess: () => {
+          if (forwardDraftKeys.length) finishDraftSend(forwardDraftKeys, true);
+        },
         flush: () => {
           if (!showsMail(getState())) return;
-          fireGmailSend(payload, { onFail });
+          fireGmailSend(payload, {
+            onFail,
+            onSuccess: () => {
+              if (forwardDraftKeys.length) finishDraftSend(forwardDraftKeys, true);
+            },
+          });
         },
       }).then(
         (queued) => {
           endQueueing(forwardKey);
-          if (!queued) return;
+          if (!queued) {
+            if (forwardDraftKeys.length) finishDraftSend(forwardDraftKeys, false);
+            return;
+          }
           readingClosed = false;
           const draftAttachmentsByThread = { ...state.draftAttachmentsByThread };
           if (input.draftID) delete draftAttachmentsByThread[input.draftID];
@@ -5675,6 +5726,14 @@ export function actions() {
       const parent = conversation.forkParentID
         ? state.conversations.find((c) => c.id === conversation.forkParentID)
         : undefined;
+      // Schedule joins the send protocol: pause autosave, capture every
+      // candidate draft; main updates the primary into the scheduled draft
+      // and durably deletes the extras. No second draft beside it.
+      const draftCandidates = captureDraftCandidates({
+        links: [peekGmailDraftLink(conversationID)],
+        messages: existingMessages,
+      });
+      beginDraftSend([conversationID], draftCandidates, "scheduled");
       const scheduleFingerprint = `reply:${conversationID}:${sendAt}:${scheduleSnippet(signed)}`;
       const outgoing = quotedReplyBodies(signed, existingMessages);
       beginQueueing(`schedule:${conversationID}`);
@@ -5684,6 +5743,9 @@ export function actions() {
           kind: "reply",
           optimisticConversationID: conversationID,
           optimisticMessage: slimOutgoingMessage(message),
+          gmailDraftId: draftCandidates.draftIds[0],
+          gmailDraftIds: draftCandidates.draftIds,
+          gmailDraftMessageIDs: draftCandidates.messageIDs,
           to: toEmails,
           cc: ccEmails,
           bcc: bccEmails,
@@ -5702,11 +5764,13 @@ export function actions() {
             endQueueing(`schedule:${conversationID}`);
             markScheduling(conversationID, false);
             clearPendingScheduleKey(scheduleFingerprint);
+            finishDraftSend([conversationID], true);
             commitSchedule(result);
           },
           onFail: () => {
             endQueueing(`schedule:${conversationID}`);
             markScheduling(conversationID, false);
+            finishDraftSend([conversationID], false);
             noteComposerSendFailure(conversationID);
           },
         },
@@ -5808,6 +5872,22 @@ export function actions() {
         commitSchedule();
         return;
       }
+      const parkedComposeKey = openComposeDraftId ? `compose:${openComposeDraftId}` : null;
+      const draftCandidates = captureDraftCandidates({
+        links: [
+          peekGmailDraftLink("compose:open"),
+          parkedComposeKey ? peekGmailDraftLink(parkedComposeKey) : undefined,
+        ],
+        storedDraftIds: [openComposeDraftId ? composeDraftById(openComposeDraftId)?.gmailDraftId : undefined],
+      });
+      const storedMessageID = openComposeDraftId
+        ? composeDraftById(openComposeDraftId)?.gmailMessageID
+        : undefined;
+      if (storedMessageID && !draftCandidates.messageIDs.includes(storedMessageID)) {
+        draftCandidates.messageIDs.push(storedMessageID);
+      }
+      const scheduleKeys = parkedComposeKey ? ["compose:open", parkedComposeKey] : ["compose:open"];
+      beginDraftSend(scheduleKeys, draftCandidates, "scheduled");
       const scheduleFingerprint = `new:${toList.join(",")}:${sendAt}:${conversation.subject}:${scheduleSnippet(signed)}`;
       beginQueueing("schedule:new");
       markScheduling("new", true);
@@ -5816,6 +5896,9 @@ export function actions() {
           kind: "new",
           optimisticConversationID: id,
           optimisticMessage: slimOutgoingMessage(message),
+          gmailDraftId: draftCandidates.draftIds[0],
+          gmailDraftIds: draftCandidates.draftIds,
+          gmailDraftMessageIDs: draftCandidates.messageIDs,
           conversation,
           people: Object.values(peoplePatch),
           to: toList,
@@ -5833,11 +5916,13 @@ export function actions() {
             endQueueing("schedule:new");
             markScheduling("new", false);
             clearPendingScheduleKey(scheduleFingerprint);
+            finishDraftSend(scheduleKeys, true);
             commitSchedule(result);
           },
           onFail: () => {
             endQueueing("schedule:new");
             markScheduling("new", false);
+            finishDraftSend(scheduleKeys, false);
             noteComposerSendFailure("compose");
           },
         },
@@ -5935,6 +6020,12 @@ export function actions() {
       if (prevMailbox === "drafts" && showsMail(state) && cancelScheduledInDraftThread(id)) return;
       // Draft discard and delete-forever stay permanent. Move-to-Trash can come back with ⌘Z.
       if (prevMailbox === "drafts" || prevMailbox === "trash") {
+        destroyDraftIntent({
+          key: id,
+          reason: "deleted",
+          messages: state.messages[id] ?? [],
+          clearReplyText: true,
+        });
         if (showsMail(state)) void desktopAPI()?.trash(id);
         else if (prevMailbox === "trash") removeConversation(id);
         return;
@@ -6118,7 +6209,7 @@ export function actions() {
       forgetMailboxUndo(`send:${queuedID}`);
     },
 
-    cancelScheduled(messageID: string) {
+    cancelScheduled(messageID: string, options?: { discard?: boolean }) {
       const record = scheduledSendForMessage(messageID);
       const found = findLocalMessage(messageID);
       if (!found && !record) return;
@@ -6133,8 +6224,39 @@ export function actions() {
       dropQueuedMessage(conversationID, messageID, created);
       forgetMailboxUndo(`schedule:${messageID}`);
       if (!showsMail(state)) return;
+      const discard = options?.discard === true;
+      // Undoing a schedule returns the message to Drafts: the Gmail draft
+      // is kept, tombstones clear, sync resumes, and the text goes back in
+      // the composer (CAS, so newer typing is never clobbered). Explicit
+      // delete/trash passes discard and deletes the draft instead.
+      let restoredReplyHtml = "";
+      let restoredComposeId = "";
+      if (!discard && found) {
+        const html = found.message.htmlBody ?? found.message.body;
+        if (created) {
+          restoredComposeId = `local-draft:${crypto.randomUUID()}`;
+          saveComposeDraft(restoredComposeId, {
+            to: found.message.toEmails?.[0] ?? found.message.recipientEmails[0] ?? "",
+            toEmails: found.message.toEmails ?? found.message.recipientEmails,
+            cc: found.message.ccEmails ?? [],
+            bcc: found.message.bccEmails ?? [],
+            subject: conversation?.subject ?? "",
+            body: html,
+            attachments: found.message.attachments ?? [],
+          });
+          if (draftId) noteComposeGmailDraft(restoredComposeId, draftId, found.message.gmailMessageID ?? "");
+        } else if (html && setReplyDraftIfUnchanged(conversationID, "", html)) {
+          restoredReplyHtml = html;
+        }
+        clearDraftTombstones(conversationID);
+        clearDraftTombstones("compose:open");
+        resumeGmailDraft(conversationID);
+        resumeGmailDraft("compose:open");
+      }
       const restoreCancelled = () => {
         if (record) upsertScheduledSend(record);
+        if (restoredReplyHtml) setReplyDraftIfUnchanged(conversationID, restoredReplyHtml, "");
+        if (restoredComposeId) forgetComposeDraft(restoredComposeId);
         if (found) {
           const current = getState();
           if (created && conversation) {
@@ -6156,13 +6278,13 @@ export function actions() {
       };
       if (scheduleId) {
         void desktopAPI()
-          ?.cancelScheduledMail?.({ scheduleId, draftId })
+          ?.cancelScheduledMail?.({ scheduleId, draftId, keepDraft: !discard })
           .catch(() => {
             restoreCancelled();
           });
         return;
       }
-      if (found?.message.gmailMessageID) {
+      if (discard && found?.message.gmailMessageID) {
         void desktopAPI()?.deleteMessage?.(conversationID, found.message.id);
       }
     },
@@ -6177,7 +6299,13 @@ export function actions() {
         return;
       }
       if (message.scheduledAt || message.isDraft || scheduledSendForMessage(message.id)) {
-        actions().cancelScheduled(message.id);
+        destroyDraftIntent({
+          key: message.conversationID,
+          reason: "deleted",
+          messages: [message],
+          clearReplyText: true,
+        });
+        actions().cancelScheduled(message.id, { discard: true });
         return;
       }
       const threadID = message.conversationID;
@@ -7287,6 +7415,16 @@ function commitReviewedNew() {
     events: [],
     idempotencyKey: reviewIdempotencyKey(sendId, 1),
   };
+  const parkedComposeKey = openComposeDraftId ? `compose:${openComposeDraftId}` : null;
+  const draftCandidates = captureDraftCandidates({
+    links: [
+      peekGmailDraftLink("compose:open"),
+      parkedComposeKey ? peekGmailDraftLink(parkedComposeKey) : undefined,
+    ],
+    storedDraftIds: [openComposeDraftId ? composeDraftById(openComposeDraftId)?.gmailDraftId : undefined],
+  });
+  const reviewKeys = parkedComposeKey ? ["compose:open", parkedComposeKey] : ["compose:open"];
+  beginDraftSend(reviewKeys, draftCandidates, "scheduled");
   releaseOpenComposeDraft();
   const live = getState();
   keepingComposeDraft = true;
@@ -7316,6 +7454,9 @@ function commitReviewedNew() {
     kind: "new",
     optimisticConversationID: id,
     optimisticMessage: slimOutgoingMessage(message),
+    gmailDraftId: draftCandidates.draftIds[0],
+    gmailDraftIds: draftCandidates.draftIds,
+    gmailDraftMessageIDs: draftCandidates.messageIDs,
     conversation,
     to: toList,
     cc,
@@ -7325,7 +7466,7 @@ function commitReviewedNew() {
     html: looksLikeHtml(signed) ? signed : undefined,
     attachments: outgoingAttachments(attachments),
     sendAt: plan.sendAt,
-  });
+  }).finally(() => finishDraftSend(reviewKeys, true));
 }
 
 function commitReviewedReply(conversationID: string) {
@@ -7378,6 +7519,11 @@ function commitReviewedReply(conversationID: string) {
     isDraft: true,
     scheduledAt: plan.sendAt ?? undefined,
   };
+  const draftCandidates = captureDraftCandidates({
+    links: [peekGmailDraftLink(conversationID)],
+    messages: stateNow.messages[conversationID] ?? [],
+  });
+  beginDraftSend([conversationID], draftCandidates, "scheduled");
   clearReplyDraftText(conversationID);
   set({
     messages: { ...stateNow.messages, [conversationID]: [...(stateNow.messages[conversationID] ?? []), message] },
@@ -7419,6 +7565,9 @@ function commitReviewedReply(conversationID: string) {
     kind: "reply",
     optimisticConversationID: conversationID,
     optimisticMessage: slimOutgoingMessage(message),
+    gmailDraftId: draftCandidates.draftIds[0],
+    gmailDraftIds: draftCandidates.draftIds,
+    gmailDraftMessageIDs: draftCandidates.messageIDs,
     to: toEmails,
     cc: ccEmails,
     bcc: bccEmails,
@@ -7430,7 +7579,7 @@ function commitReviewedReply(conversationID: string) {
     references: threading.references,
     attachments: outgoingAttachments(attachments),
     sendAt: plan.sendAt,
-  });
+  }).finally(() => finishDraftSend([conversationID], true));
 }
 
 async function sendReviewerNote(send: ReviewedSend, note: { subject: string; text: string }) {
@@ -7615,9 +7764,18 @@ function startReviewedEdit(id: string) {
     return;
   }
   const send = listReviewedSends().find((item) => item.id === id) ?? original;
-  beginReviewEdit(id);
   if (found.conversation) {
-    actions().setThreadDraft(send.conversationId, found.message.htmlBody ?? found.message.body);
+    // CAS: an unsent reply already in this composer is not clobbered by
+    // opening the reviewed draft for editing.
+    const existing = getReplyDraft(send.conversationId);
+    const reviewedHtml = found.message.htmlBody ?? found.message.body;
+    if (existing && existing !== reviewedHtml) {
+      setReviewNotice("Finish or clear the reply already in this thread before editing the reviewed draft.");
+      actions().selectConversation(send.conversationId);
+      return;
+    }
+    beginReviewEdit(id);
+    actions().setThreadDraft(send.conversationId, reviewedHtml);
     actions().selectConversation(send.conversationId);
   }
 }

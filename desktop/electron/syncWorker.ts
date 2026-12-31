@@ -7,7 +7,8 @@ import { broadcastToWindows } from "./ipcSend.js";
 import { blobStore } from "./blobs.js";
 import { isEmptyDiff, MailMirror } from "./snapshotDiff.js";
 import { restoreRemovedConversation } from "./writeRollback.js";
-import { deleteGmailDrafts, isLocalComposeDraftID, removeDraftMessages } from "./draftDelete.js";
+import { isLocalComposeDraftID, removeDraftMessages } from "./draftDelete.js";
+import { DraftDeleteOutbox, DraftDeleteWaitError, type DraftDeleteIntent } from "./draftDeleteOutbox.js";
 import {
   formatGmailQuotaWait,
   GmailAPIClient,
@@ -557,6 +558,18 @@ class SyncWorker {
       },
     },
   );
+  /** Draft-delete intents, persisted before any link is forgotten, retried
+   *  with backoff until Gmail confirms. See draftDeleteOutbox.ts. */
+  private readonly draftDeleteOutbox = new DraftDeleteOutbox(
+    {
+      load: () => mailStore.loadActionPayloads("draftDelete") as DraftDeleteIntent[],
+      save: (rows) => mailStore.replaceActionPayloads("draftDelete", rows),
+    },
+    {
+      deleteDraft: (intent) => this.runDraftDelete(intent),
+      log: (line) => console.log(line),
+    },
+  );
   private readonly outbox = new LabelOutbox(this.outboxStorage, realClock, notifyIntentEnqueued);
   private readonly outboxRunner = new OutboxRunner(this.outbox, {
     clock: realClock,
@@ -732,7 +745,12 @@ class SyncWorker {
   private clearMailbox(): void {
     this.accountGen += 1;
     this.stopLive();
+    // Draft-delete intents are account-scoped and content-free (ids only):
+    // they survive sign-out/switch and wait for their account, instead of
+    // letting a cleared draft resurrect on the next sign-in.
+    const draftDeletes = this.draftDeleteOutbox.list();
     mailStore.clear();
+    if (draftDeletes.length > 0) mailStore.replaceActionPayloads("draftDelete", draftDeletes);
     this.outbox.clear();
     this.sendOutbox.clear();
     this.pendingState = null;
@@ -1298,7 +1316,7 @@ class SyncWorker {
     gen: number,
   ): Promise<void> {
     const t0 = performance.now();
-    await this.discardSentDraft(payload.gmailDraftId);
+    this.discardSentDraft(payload);
     let refreshed: { conversationID?: string; confirmed: boolean } = { confirmed: false };
     try {
       refreshed = await this.ingestSentThread(email, threadId, sentID);
@@ -1377,7 +1395,7 @@ class SyncWorker {
       )
     ) {
       const existing = input.draftId?.trim();
-      if (existing) await this.deleteGmailDraft(existing);
+      if (existing) this.enqueueDraftDelete({ draftId: existing, reason: "cleared" });
       throw new Error(BLANK_GMAIL_DRAFT_ERROR);
     }
     const text = input.text ? input.text : " ";
@@ -1403,7 +1421,12 @@ class SyncWorker {
       try {
         return await client.updateDraft(existing, rfc822, threadId);
       } catch (error) {
-        if (error instanceof GmailAPIError && error.isNotFound) return client.createDraft(rfc822, threadId);
+        // The draft was deleted elsewhere (phone, Gmail web). Recreating it
+        // here is how deleted drafts resurrect; tell the renderer instead
+        // and let merge rules decide what new typing earns.
+        if (error instanceof GmailAPIError && error.isNotFound) {
+          throw new Error(`GMAIL_DRAFT_GONE: draft ${existing} no longer exists in Gmail.`);
+        }
         throw error;
       }
     });
@@ -1412,15 +1435,37 @@ class SyncWorker {
     return { draftId, gmailMessageID: draft.message?.id?.trim() ?? "" };
   }
 
-  async deleteGmailDraft(draftId: string): Promise<void> {
-    const id = draftId.trim();
-    if (!id || this.uiPreview) return;
-    try {
-      await this.withSendClient((client) => client.deleteDraft(id));
-    } catch (error) {
-      if (error instanceof GmailAPIError && error.isNotFound) return;
-      throw error;
+  /**
+   * Enqueue a durable draft-delete intent. Resolves once persisted in the
+   * main process — before the renderer forgets any link — and the outbox
+   * retries until Gmail confirms. Never fire-and-forget again.
+   */
+  async deleteGmailDraft(
+    intent: string | { draftId?: string; gmailMessageID?: string; reason?: string },
+  ): Promise<void> {
+    if (this.uiPreview) return;
+    const row = typeof intent === "string" ? { draftId: intent } : intent;
+    this.enqueueDraftDelete(row);
+  }
+
+  private enqueueDraftDelete(input: { draftId?: string; gmailMessageID?: string; reason?: string }) {
+    const account = (tokenStore.load()?.email ?? this.cache.account?.email ?? "").toLowerCase();
+    this.draftDeleteOutbox.enqueue({ ...input, account });
+  }
+
+  private async runDraftDelete(intent: DraftDeleteIntent): Promise<void> {
+    const email = (tokenStore.load()?.email ?? "").toLowerCase();
+    if (!email || (intent.account && intent.account !== email)) {
+      throw new DraftDeleteWaitError();
     }
+    await this.withSendClient(async (client) => {
+      let draftId = intent.draftId.trim();
+      if (!draftId && intent.gmailMessageID) {
+        draftId = (await client.draftIdForMessage(intent.gmailMessageID)) ?? "";
+        if (!draftId) return; // Already gone in Gmail: done.
+      }
+      if (draftId) await client.deleteDraft(draftId);
+    });
   }
 
   async lookupGmailDraftId(gmailMessageID: string): Promise<string | null> {
@@ -1429,16 +1474,21 @@ class SyncWorker {
     return this.withSendClient((client) => client.draftIdForMessage(id));
   }
 
-  private async discardSentDraft(draftId: string | undefined): Promise<void> {
-    const id = draftId?.trim();
-    if (!id || this.uiPreview) return;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        await this.withSendClient((client) => client.deleteDraft(id));
-        return;
-      } catch (error) {
-        if (error instanceof GmailAPIError && error.isNotFound) return;
-        if (attempt === 1) console.log("[z8l] gmail draft delete:", messageOf(error));
+  /**
+   * Post-send draft cleanup goes through the durable outbox: every captured
+   * draft id and message id is persisted as a delete intent, retried with
+   * backoff across quit/offline. No more two tries then give up.
+   */
+  private discardSentDraft(payload: SendMailPayload): void {
+    const draftIds = new Set<string>();
+    if (payload.gmailDraftId?.trim()) draftIds.add(payload.gmailDraftId.trim());
+    for (const id of payload.gmailDraftIds ?? []) {
+      if (id?.trim()) draftIds.add(id.trim());
+    }
+    for (const draftId of draftIds) this.enqueueDraftDelete({ draftId, reason: "sent" });
+    for (const gmailMessageID of payload.gmailDraftMessageIDs ?? []) {
+      if (gmailMessageID?.trim()) {
+        this.enqueueDraftDelete({ gmailMessageID: gmailMessageID.trim(), reason: "sent" });
       }
     }
   }
@@ -1524,7 +1574,23 @@ class SyncWorker {
       references: payload.references,
     });
 
-    const draft = await this.withSendClient((client) => client.createDraft(rfc822, payload.threadId));
+    // Schedule joins the send protocol: the autosave draft the renderer
+    // captured is updated into the scheduled draft instead of a second
+    // draft being created beside it. Only a draft Gmail no longer has
+    // (deleted elsewhere) falls back to create — scheduling is explicit
+    // user intent, unlike an autosave resurrecting a deleted draft.
+    const capturedDraftId = payload.gmailDraftId?.trim() || "";
+    const draft = await this.withSendClient(async (client) => {
+      if (!capturedDraftId) return client.createDraft(rfc822, payload.threadId);
+      try {
+        return await client.updateDraft(capturedDraftId, rfc822, payload.threadId);
+      } catch (error) {
+        if (error instanceof GmailAPIError && error.isNotFound) {
+          return client.createDraft(rfc822, payload.threadId);
+        }
+        throw error;
+      }
+    });
     const draftId = draft.id?.trim();
     if (!draftId) {
       throw new Error("Gmail did not return a draft id.");
@@ -1551,7 +1617,7 @@ class SyncWorker {
         // Definitively rejected: no schedule exists, so the draft we just
         // created is an orphan. Delete it rather than leaving a duplicate
         // for the reader's retry to sit beside.
-        await this.withSendClient((client) => client.deleteDraft(draftId)).catch(() => undefined);
+        this.enqueueDraftDelete({ draftId, reason: "deleted" });
       }
       // Ambiguous: keep the draft. The worker may reference it, and the
       // reader's retry replays by idempotency key and cleans up then.
@@ -1560,7 +1626,22 @@ class SyncWorker {
 
     const scheduledDraftId = ingest.replay && ingest.draftId ? ingest.draftId : draftId;
     if (ingest.replay && scheduledDraftId !== draftId) {
-      await this.withSendClient((client) => client.deleteDraft(draftId)).catch(() => undefined);
+      this.enqueueDraftDelete({ draftId, reason: "deleted" });
+    }
+    // Extra captured drafts (open + parked copies, adopted message ids)
+    // are deleted durably now that the schedule owns the primary draft.
+    for (const extra of payload.gmailDraftIds ?? []) {
+      if (extra?.trim() && extra.trim() !== scheduledDraftId) {
+        this.enqueueDraftDelete({ draftId: extra.trim(), reason: "scheduled" });
+      }
+    }
+    const scheduledMessageID = draft.message?.id?.trim() ?? "";
+    for (const gmailMessageID of payload.gmailDraftMessageIDs ?? []) {
+      // The primary draft's own message id is captured too; deleting it
+      // would delete the scheduled draft itself.
+      if (gmailMessageID?.trim() && gmailMessageID.trim() !== scheduledMessageID) {
+        this.enqueueDraftDelete({ gmailMessageID: gmailMessageID.trim(), reason: "scheduled" });
+      }
     }
 
     recordNerdEvent(userDataDir(), "send_scheduled");
@@ -1637,20 +1718,19 @@ class SyncWorker {
     await this.withSendClient((client) => client.updateDraft(payload.draftId, rfc822, payload.threadId));
   }
 
-  async cancelScheduledMail(payload: { scheduleId: string; draftId?: string }): Promise<void> {
+  async cancelScheduledMail(payload: {
+    scheduleId: string;
+    draftId?: string;
+    keepDraft?: boolean;
+  }): Promise<void> {
     const scheduleId = payload.scheduleId.trim();
     if (scheduleId) {
       const result = await deleteScheduleIngest(scheduleId);
       if (!result.ok) throw new Error(result.error || "Could not cancel the scheduled send.");
     }
     const draftId = payload.draftId?.trim();
-    if (!draftId) return;
-    try {
-      await this.withSendClient((client) => client.deleteDraft(draftId));
-    } catch (error) {
-      if (error instanceof GmailAPIError && error.isNotFound) return;
-      throw error;
-    }
+    if (!draftId || payload.keepDraft) return;
+    this.enqueueDraftDelete({ draftId, reason: "deleted" });
   }
 
   /**
@@ -3063,10 +3143,12 @@ class SyncWorker {
   }
 
   /**
-   * Delete Gmail drafts in a conversation (all of them, or only `messageIDs`) with `drafts.delete`.
-   * Non-draft messages are left alone. The cache change shows first; a failed delete puts back only
-   * the drafts that failed. A draft already deleted elsewhere counts as deleted. Permanent, like
-   * Gmail's own Discard drafts, so there is no Undo.
+   * Delete Gmail drafts in a conversation (all of them, or only `messageIDs`).
+   * Non-draft messages are left alone. Durable delete intents are enqueued
+   * before the cache drops the drafts, and the outbox retries until Gmail
+   * confirms — a failed or interrupted delete no longer puts the draft back
+   * on screen or leaves it in Gmail to resurrect. Permanent, like Gmail's
+   * own Discard drafts, so there is no Undo.
    */
   async deleteDrafts(conversationID: string, messageIDs?: string[]): Promise<void> {
     if (isLocalComposeDraftID(conversationID)) return;
@@ -3081,11 +3163,15 @@ class SyncWorker {
       console.warn("[z8l] no Gmail drafts to delete in", conversationID);
       return;
     }
-    const gen = this.accountGen;
+    for (const message of removal.removed) {
+      if (message.gmailMessageID) {
+        this.enqueueDraftDelete({ gmailMessageID: message.gmailMessageID, reason: "deleted" });
+      }
+    }
     this.cache = removal.cache;
     this.admitConversation(conversationID);
     const after = this.cache.conversations.find((c) => c.id === conversationID);
-    const undoCount = this.countChange(
+    this.countChange(
       conversation,
       after
         ? countSnap(after)
@@ -3093,26 +3179,8 @@ class SyncWorker {
     );
     this.persist();
     this.push();
-    if (!this.live) return;
-    await this.labelBatcher.drain();
     const threadID = conversation.gmailThreadID;
     if (threadID) this.echoes.note([threadID], [], ["DRAFT"]);
-    let failed = removal.removed;
-    await this.writeToGmail(
-      "deleteDraft",
-      conversationID,
-      () => {
-        if (gen !== this.accountGen) return;
-        this.cache = removal.restore(failed)(this.cache);
-        this.admitConversation(conversationID);
-        undoCount();
-      },
-      async (client) => {
-        const result = await deleteGmailDrafts(client, removal.removed);
-        failed = result.failed;
-        if (result.failed.length > 0) throw result.error ?? new Error("Couldn’t delete the draft in Gmail.");
-      },
-    );
   }
 
   /**
@@ -4043,6 +4111,8 @@ class SyncWorker {
   }
 
   private startLive(): void {
+    // Draft deletes queued under this account (or waiting for it) retry now.
+    this.draftDeleteOutbox.kick();
     this.stopLive();
     this.gmailPush = createGmailPush(
       (historyId) => void this.nudge(historyId),

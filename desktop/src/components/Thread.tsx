@@ -157,7 +157,7 @@ import { Avatar } from "./Avatar";
 import { ThreadStartHeader } from "./ThreadStartHeader";
 import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
 import { Composer, scheduleHelpFor } from "./Composer";
-import { getReplyDraft, replyDrafts, useReplyDraftExternal, useReplyDraftHasText } from "../replyDrafts";
+import { getReplyDraft, replyDrafts, setReplyDraftIfUnchanged, useReplyDraftExternal, useReplyDraftHasText } from "../replyDrafts";
 import { ConversationActionsMenu } from "./ConversationActionsMenu";
 import { PluginMenuItems } from "./PluginModals";
 import { PluginHeaderButtons } from "./PluginHeaderButtons";
@@ -2093,9 +2093,14 @@ export function Thread({
     setDrafting(true);
     setDraftError(null);
     try {
-      const html = await generateReply(state, conversation, messages, getReplyDraft(conversation.id));
+      const base = getReplyDraft(conversation.id);
+      const html = await generateReply(state, conversation, messages, base);
+      // CAS: edits made while the AI was writing win; never clobber them.
+      if (!setReplyDraftIfUnchanged(conversation.id, base, html)) {
+        setDraftError("You edited while that drafted, so your text was kept.");
+        return;
+      }
       void desktopAPI()?.nerdCounter?.("ai_draft_inserted").catch(() => undefined);
-      actions().setThreadDraft(conversation.id, html);
       setDismissed(true);
     } catch (error) {
       setDraftError(error instanceof Error ? error.message : "Couldn’t draft a reply.");
@@ -2625,8 +2630,9 @@ export function Thread({
         suggestionPending={!noReplyThread && !forwardPanel && showsSuggestion && suggesting}
         onAcceptSuggestion={() => {
           if (!suggestedHTML) return;
+          // CAS against empty: a suggestion never overwrites typed text.
+          if (!setReplyDraftIfUnchanged(conversation.id, "", suggestedHTML)) return;
           void desktopAPI()?.nerdCounter?.("ai_draft_inserted").catch(() => undefined);
-          actions().setThreadDraft(conversation.id, suggestedHTML);
           setDismissed(true);
         }}
         people={peopleList}

@@ -310,6 +310,14 @@ export type SendMailPayload = {
   fromEmail?: string;
   /** Unsent Gmail draft for this composer. Deleted after the message sends. */
   gmailDraftId?: string;
+  /** Every Gmail draft captured for this composer (open + parked + adopted).
+   *  All are deleted through the durable cleanup outbox after the send;
+   *  for a schedule, gmailDraftId is updated into the scheduled draft and
+   *  the rest are deleted once the schedule lands. */
+  gmailDraftIds?: string[];
+  /** Gmail message ids of captured drafts whose draft id is not known yet
+   *  (adopted drafts). Main resolves and deletes them via the outbox. */
+  gmailDraftMessageIDs?: string[];
 };
 
 export type GmailDraftSave = {
@@ -467,6 +475,9 @@ export type PublicSchedule = {
 export type CancelScheduledMailPayload = {
   scheduleId: string;
   draftId?: string;
+  /** Undoing a schedule returns the message to Drafts instead of deleting
+   *  the Gmail draft, so draft sync can adopt it again. */
+  keepDraft?: boolean;
 };
 
 export type DraftStatus = {
@@ -851,10 +862,16 @@ export type DesktopAPI = {
   githubStar?: () => Promise<boolean>;
   /** Opens the repo or the Venmo profile. Other URLs are refused. */
   openSupportLink?: (url: string) => Promise<boolean>;
-  /** Create or replace a Gmail draft. A missing draft id creates one. A missing draft on update creates one. */
+  /** Create or replace a Gmail draft. A missing draft id creates one. Updating
+   *  a draft Gmail no longer has rejects with a GMAIL_DRAFT_GONE error and
+   *  never recreates it. */
   upsertGmailDraft?: (input: GmailDraftSave) => Promise<{ draftId: string; gmailMessageID: string }>;
-  /** Delete a Gmail draft. A draft that is already gone is success. */
-  deleteGmailDraft?: (draftId: string) => Promise<void>;
+  /** Enqueue a durable draft-delete intent in the main process. Resolves once
+   *  the intent is persisted, before any link is forgotten; main retries with
+   *  backoff until Gmail confirms. A draft already gone is success. */
+  deleteGmailDraft?: (
+    intent: string | { draftId?: string; gmailMessageID?: string; reason?: string },
+  ) => Promise<void>;
   /** Gmail draft id for a synced message id. Null when Gmail has no draft for it. */
   lookupGmailDraftId?: (gmailMessageID: string) => Promise<string | null>;
   /** Sends a Gmail-style emoji reaction email in the thread. */

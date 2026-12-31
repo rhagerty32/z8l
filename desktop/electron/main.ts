@@ -1292,7 +1292,7 @@ function registerIpc() {
     );
   });
   ipcMain.handle("z8l:upsert-gmail-draft", (_event, payload: GmailDraftSave) => syncWorker.upsertGmailDraft(payload));
-  ipcMain.handle("z8l:delete-gmail-draft", (_event, draftId: string) => syncWorker.deleteGmailDraft(draftId));
+  ipcMain.handle("z8l:delete-gmail-draft", (_event, intent: string | { draftId?: string; gmailMessageID?: string; reason?: string }) => syncWorker.deleteGmailDraft(intent));
   ipcMain.handle("z8l:lookup-gmail-draft", (_event, gmailMessageID: string) =>
     syncWorker.lookupGmailDraftId(gmailMessageID),
   );
@@ -1300,7 +1300,7 @@ function registerIpc() {
   ipcMain.handle("z8l:schedule-mail", (_event, payload: ScheduleMailPayload) =>
     syncWorker.scheduleMail(payload),
   );
-  ipcMain.handle("z8l:cancel-scheduled-mail", (_event, payload: { scheduleId: string; draftId?: string }) =>
+  ipcMain.handle("z8l:cancel-scheduled-mail", (_event, payload: { scheduleId: string; draftId?: string; keepDraft?: boolean }) =>
     syncWorker.cancelScheduledMail(payload),
   );
   ipcMain.handle("z8l:send-review-preview", (_event, payload) => syncWorker.sendReviewPreview(payload));

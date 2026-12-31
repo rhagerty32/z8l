@@ -484,6 +484,10 @@ export type SendMailPayload = {
   fromEmail?: string;
   /** Unsent Gmail draft for this composer. Deleted after the message sends. */
   gmailDraftId?: string;
+  /** Every captured draft id for this composer; see src/desktopApi.ts. */
+  gmailDraftIds?: string[];
+  /** Captured draft message ids whose draft id is unknown yet. */
+  gmailDraftMessageIDs?: string[];
 };
 
 export type GmailDraftSave = {

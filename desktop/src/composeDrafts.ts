@@ -7,6 +7,8 @@ export const OPEN_COMPOSE_LOCAL_ID = "local-draft:open";
 export type StoredComposeDraft = {
   id: string;
   savedAt: string;
+  /** Owning account. Absent on pre-scoping rows; the first account claims them. */
+  account?: string;
   compose: ComposeDraft;
   /** Set once this draft exists on Gmail. The local row steps aside when that message syncs in. */
   gmailDraftId?: string;
@@ -14,6 +16,21 @@ export type StoredComposeDraft = {
 };
 
 let memory: StoredComposeDraft[] | null = null;
+let account = "";
+/** Ids deleted in this window, so a merge with fresh storage keeps them gone. */
+const deletedIds = new Set<string>();
+
+export function setComposeDraftAccount(email: string | null | undefined) {
+  const next = (email ?? "").trim().toLowerCase();
+  if (next === account) return;
+  account = next;
+  memory = null;
+  deletedIds.clear();
+}
+
+export function composeDraftAccount(): string {
+  return account;
+}
 
 function storage(): Storage | null {
   try {
@@ -37,6 +54,7 @@ function readStored(): StoredComposeDraft[] {
         {
           id: row.id,
           savedAt: typeof row.savedAt === "string" ? row.savedAt : "",
+          account: typeof row.account === "string" ? row.account : undefined,
           compose: row.compose,
           gmailDraftId: typeof row.gmailDraftId === "string" ? row.gmailDraftId : undefined,
           gmailMessageID: typeof row.gmailMessageID === "string" ? row.gmailMessageID : undefined,
@@ -50,7 +68,31 @@ function readStored(): StoredComposeDraft[] {
 
 export function listComposeDrafts(): StoredComposeDraft[] {
   if (!memory) memory = readStored();
-  return memory;
+  if (!account) return memory;
+  // Unscoped rows predate account scoping and belong to whoever signed in
+  // first; rows tagged for another account never surface here.
+  return memory.filter((item) => !item.account || item.account === account);
+}
+
+/**
+ * Merge this window's rows over fresh storage. Rows another window saved
+ * survive; this window's rows win per id; ids deleted here stay deleted.
+ * Rewriting the whole list from stale memory is how pop-outs used to erase
+ * drafts the main window had just parked.
+ */
+export function mergeComposeDraftLists(
+  stored: StoredComposeDraft[],
+  ours: StoredComposeDraft[],
+  deleted: ReadonlySet<string>,
+): StoredComposeDraft[] {
+  const byId = new Map<string, StoredComposeDraft>();
+  for (const row of stored) {
+    if (!deleted.has(row.id)) byId.set(row.id, row);
+  }
+  for (const row of ours) {
+    if (!deleted.has(row.id)) byId.set(row.id, row);
+  }
+  return [...byId.values()].sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 }
 
 export function composeDraftById(id: string): StoredComposeDraft | undefined {
@@ -62,15 +104,26 @@ export function isComposeDraftId(id: string): boolean {
 }
 
 function persist(next: StoredComposeDraft[]) {
-  memory = next;
+  const tagged = next.map((row) =>
+    account && !row.account ? { ...row, account } : row,
+  );
+  const merged = mergeComposeDraftLists(readStored(), tagged, deletedIds);
+  memory = merged;
   try {
-    storage()?.setItem(STORAGE_KEY, JSON.stringify(next));
+    storage()?.setItem(STORAGE_KEY, JSON.stringify(merged));
   } catch {
     // A large attachment can miss the quota. The in-memory copy still lasts this session.
   }
 }
 
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.key === STORAGE_KEY) memory = null;
+  });
+}
+
 export function saveComposeDraft(id: string, compose: ComposeDraft, savedAt = new Date().toISOString()) {
+  deletedIds.delete(id);
   const prev = listComposeDrafts().find((item) => item.id === id);
   const rest = listComposeDrafts().filter((item) => item.id !== id);
   persist([
@@ -93,6 +146,7 @@ export function noteComposeGmailDraft(id: string, gmailDraftId: string, gmailMes
 }
 
 export function forgetComposeDraft(id: string) {
+  deletedIds.add(id);
   persist(listComposeDrafts().filter((item) => item.id !== id));
 }
 

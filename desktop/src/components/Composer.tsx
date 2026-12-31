@@ -733,6 +733,21 @@ function ComposerView({
     setAttachWarn(false);
     setDrivePickerOpen(false);
     driveRolesRef.current = {};
+    // Selection and typing-format state belong to the previous thread's
+    // editor session; carrying them over paints the new draft with the old
+    // caret range and formats.
+    savedSelection.current = null;
+    linkRange.current = null;
+    mentionAnchor.current = null;
+    typingFormats.current = { ...emptyInlineFlags };
+    typingPaint.current = { ...emptyTypingPaint };
+    typingAnchor.current = null;
+    stylePinned.current = false;
+    paintLocked.current = false;
+    const selection = window.getSelection();
+    if (selection?.rangeCount && ref.current?.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+      selection.removeAllRanges();
+    }
     history.current = createComposerHistory();
     // A pending coalesced edit belonged to the previous session's draft.
     pendingEmitRef.current?.cancel();
@@ -923,6 +938,19 @@ function ComposerView({
   }
   const flushPendingEmit = (): string => {
     pendingEmitRef.current?.flush();
+    // Flush reads the DOM, not the last emitted value: structured edits,
+    // dictation, and paste can leave the editor ahead of the coalesced
+    // emit, and send/schedule must ship what is on screen.
+    const el = ref.current;
+    if (el) {
+      const html = normalizeHtml(el.innerHTML);
+      if (html !== (lastValue.current ?? value)) {
+        lastValue.current = html;
+        lastEmittedHasContent.current = editorHasContent(html);
+        onChange(html);
+      }
+      return html;
+    }
     return lastValue.current ?? value;
   };
   const flushPendingEmitRef = useRef(flushPendingEmit);
@@ -1106,12 +1134,16 @@ function ComposerView({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    // Re-attach on session switch: the switch replaces the history object,
+    // and a history that was never attached to the editor records nothing,
+    // so undo silently died after switching threads.
     history.current.attach(el);
+    history.current.reset(el);
     return () => {
       history.current.detach();
       window.cancelAnimationFrame(lineScrollFrame.current);
     };
-  }, []);
+  }, [session]);
 
   useLayoutEffect(() => {
     const el = ref.current;

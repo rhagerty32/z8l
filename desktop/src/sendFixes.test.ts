@@ -143,7 +143,7 @@ test("scheduleReply and scheduleNew keep the draft until Gmail confirms", () => 
 
 test("cancelScheduled restores the scheduled row when the worker cancel fails", () => {
   const store = readFileSync(new URL("./store.ts", import.meta.url), "utf8");
-  const cancel = sliceFn(store, "cancelScheduled(messageID: string)", "deleteMessage(");
+  const cancel = sliceFn(store, "cancelScheduled(messageID: string", "deleteMessage(");
   assert.match(cancel, /cancelScheduledMail/);
   assert.match(cancel, /upsertScheduledSend/);
   assert.doesNotMatch(cancel, /console\.warn\("\[z8l\] cancel schedule failed"/);
@@ -152,7 +152,10 @@ test("cancelScheduled restores the scheduled row when the worker cancel fails", 
 test("sendNew resumes draft sync when durable queueing fails", () => {
   const store = readFileSync(new URL("./store.ts", import.meta.url), "utf8");
   const sendNew = sliceFn(store, "sendNew(followUp?: ModifiedSendFollowUp)", "sendForward(");
-  assert.match(sendNew, /if \(queued\) commitSend\(\);\s*else \{[\s\S]*resumeGmailDraft\("compose:open"\)/);
+  // The send protocol settles as failed: tombstones clear, sync resumes.
+  assert.match(sendNew, /if \(queued\) commitSend\(\);\s*else finishComposeSend\(parkedComposeKey, false\)/);
+  assert.match(sendNew, /beginDraftSend\(/);
+  assert.match(sendNew, /gmailDraftIds: draftCandidates\.draftIds/);
 });
 
 test("review edit and retry keep To and Cc lanes", () => {

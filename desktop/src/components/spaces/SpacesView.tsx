@@ -28,10 +28,11 @@ import {
   Mail,
   MapPin,
   MessageSquare,
+  NotebookPen,
+  NotebookText,
   Pin,
   Plus,
   Search,
-  Sparkles,
   Users,
   Video,
 } from "lucide-react";
@@ -631,7 +632,7 @@ function LoopLabels({ labels }: { labels: ReturnType<typeof userLabelsOn> }) {
   );
 }
 
-const KIND_ICON = { email: Mail, meeting: Video, upcoming: Video, note: Sparkles } as const;
+const KIND_ICON = { email: Mail, meeting: Video, upcoming: Video, note: NotebookText } as const;
 
 function TimelineRow({ item, now, people, clock, owners }: { item: TimelineItem; now: number; people: Record<string, Person>; clock?: boolean; owners?: ReactNode }) {
   const Icon = KIND_ICON[item.kind];
@@ -1244,8 +1245,8 @@ function SpaceTimeline({ data }: { space: Space; data: SpaceData }) {
         <RailSec title="Sources" gap={2}>
           <Prop k="Gmail" icon={<Mail aria-hidden />}>{counts.email} {counts.email === 1 ? "email" : "emails"} · synced</Prop>
           <Prop k="Calendar" icon={<Calendar aria-hidden />} tone={calendar.granted ? undefined : "muted"}>{calendar.granted ? `${meetings} meetings` : "Not connected"}</Prop>
-          <Prop k="Read.ai" icon={<Sparkles aria-hidden />} tone="note">{recaps} {recaps === 1 ? "recap" : "recaps"}</Prop>
-          <Prop k="Gemini" icon={<Sparkles aria-hidden />} tone="note">{gemini} {gemini === 1 ? "note" : "notes"}</Prop>
+          <Prop k="Read.ai" icon={<NotebookText aria-hidden />} tone="note">{recaps} {recaps === 1 ? "recap" : "recaps"}</Prop>
+          <Prop k="Gemini" icon={<NotebookPen aria-hidden />} tone="note">{gemini} {gemini === 1 ? "note" : "notes"}</Prop>
         </RailSec>
         {calendar.granted ? null : (
           <RailSec title="Without Calendar" gap={10}>

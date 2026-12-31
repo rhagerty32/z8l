@@ -8,7 +8,7 @@ import {
   Link2,
   MessageSquareQuote,
   Pencil,
-  Sparkles,
+  ScanLine,
   Tag,
 } from "lucide-react";
 import { createContext, useContext, type ReactNode } from "react";
@@ -123,7 +123,7 @@ function BtnPrimary({
 function ExtractedFoot({ onViewOriginal }: { onViewOriginal?: () => void }) {
   return (
   <div className="sc-extracted">
-      <Sparkles size={12} strokeWidth={1.75} aria-hidden />
+      <ScanLine size={12} strokeWidth={1.75} aria-hidden />
       <button type="button" className="sc-extracted-link" onClick={onViewOriginal}>
         Extracted · View original
       </button>

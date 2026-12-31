@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, HardDrive, Search, Send, Sparkles, Timer } from "lucide-react";
+import { ChevronLeft, ChevronRight, Cpu, HardDrive, Search, Send, Timer } from "lucide-react";
 import type { AdvancedStats, StatPoint } from "../../electron/advancedStatsTypes.ts";
 import { desktopAPI } from "../desktopApi";
 import { InfoTip } from "./InfoTip";
@@ -52,7 +52,7 @@ const PAGES: {
     title: "AI usage",
     detail: "Summaries, drafted replies, and dictation on this Mac.",
     pageDetail: "On-device AI only. Nothing is uploaded.",
-    icon: Sparkles,
+    icon: Cpu,
     status: (s) => `${fmtCount(s.ai.summaries)} summaries`,
   },
   {

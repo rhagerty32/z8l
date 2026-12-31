@@ -1,4 +1,4 @@
-import { Circle, FileCode, Flag, LayoutTemplate, PenLine, Quote, Sparkles } from "lucide-react";
+import { Circle, FileCode, Flag, LayoutTemplate, PanelTop, PenLine, Quote } from "lucide-react";
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   PARSER_FLAG_DESCRIPTION_MAX,
@@ -13,7 +13,7 @@ const CATEGORY_ICONS: Record<ParserFlagCategory, ReactNode> = {
   quote: <Quote size={14} strokeWidth={1.75} />,
   signature: <PenLine size={14} strokeWidth={1.75} />,
   layout: <LayoutTemplate size={14} strokeWidth={1.75} />,
-  smart_card: <Sparkles size={14} strokeWidth={1.75} />,
+  smart_card: <PanelTop size={14} strokeWidth={1.75} />,
   other: <Circle size={14} strokeWidth={1.75} />,
 };
 

@@ -6,8 +6,10 @@ import type { DriveReader } from "./driveFolderAsk";
 import { placeAttachmentOnThread } from "./attachmentFileActions";
 import { attachmentDragFromEvent, endAttachmentDrag, type AttachmentDrag } from "./attachmentDrag";
 import {
+  OS_FILE_DRAG_CANCELLED_EVENT,
   attachmentsFromLocalFiles,
   classifyThreadDrop,
+  isOsFileDragCancelled,
   previewOsDrag,
   readOsDrop,
   shouldClaimOsFileDrag,
@@ -94,6 +96,7 @@ export async function addOsFilesToCompose(files: File[], refusal: "folder" | "pr
 }
 
 function placeUnclaimedOsDrop(data: DataTransfer | null): void {
+  if (isOsFileDragCancelled()) return;
   if (!data || !shouldClaimOsFileDrag(data)) return;
   const dropped = readOsDrop(data);
   const state = getState();
@@ -150,20 +153,51 @@ function useDropTarget(
   const settleTimer = useRef<number | undefined>(undefined);
   const phase = useRef<null | "leave" | "settle">(null);
   useEffect(() => () => window.clearTimeout(settleTimer.current), []);
+  // Esc cancelled the drag: drop the local highlight at once, not on leave.
+  useEffect(() => {
+    const onCancelled = () => {
+      window.clearTimeout(settleTimer.current);
+      phase.current = null;
+      setLeaving(false);
+      setSettling(false);
+      setOver(null);
+    };
+    window.addEventListener(OS_FILE_DRAG_CANCELLED_EVENT, onCancelled);
+    return () => window.removeEventListener(OS_FILE_DRAG_CANCELLED_EVENT, onCancelled);
+  }, []);
   const cancelHold = () => {
     window.clearTimeout(settleTimer.current);
+    if (phase.current === null) return;
     phase.current = null;
     setLeaving(false);
     setSettling(false);
   };
   const take = (event: ReactDragEvent) => {
     const kind = kindFor(event);
-    if (!kind) return null;
+    if (!kind) {
+      // Cancelled (Esc) OS drag: claim it as no-drop so nothing re-lights.
+      if (isOsFileDragCancelled()) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "none";
+      }
+      return null;
+    }
     event.preventDefault();
     return kind;
   };
   const remember = (event: ReactDragEvent, kind: ThreadDrop) => {
-    if (kind === "file" || kind === "invalid") setPreview(previewOsDrag(event.dataTransfer));
+    if (kind !== "file" && kind !== "invalid") return;
+    const next = previewOsDrag(event.dataTransfer);
+    // dragover fires at display rate; a fresh object here re-rendered the
+    // whole row every event even though the preview never changed.
+    setPreview((prev) =>
+      prev.count === next.count &&
+      prev.bytes === next.bytes &&
+      prev.blocked === next.blocked &&
+      prev.maxBytes === next.maxBytes
+        ? prev
+        : next,
+    );
   };
   const onDragEnter = (event: ReactDragEvent) => {
     const kind = take(event);

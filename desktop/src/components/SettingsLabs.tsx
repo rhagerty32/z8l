@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ChevronLeft, ChevronRight, Eye, KeyRound, Search, Sparkles } from "lucide-react";
+import { ChevronLeft, ChevronRight, Cpu, Eye, KeyRound, Search } from "lucide-react";
 import { patchAppPrefs, useAppPrefs } from "../appPrefs";
 import { desktopAPI, type PluginKeySyncStatus } from "../desktopApi";
 import { pluginKeySyncPreview } from "../pluginKeySyncPreview";
@@ -176,13 +176,13 @@ export function SettingsLabs() {
   const keyBadge = pluginKeySyncView(keyStatus, false);
   const rows: {
     id: LabsPage;
-    icon: typeof Sparkles;
+    icon: typeof Search;
     status: string;
     statusOn: boolean;
   }[] = [
     {
       id: "ai",
-      icon: Sparkles,
+      icon: Cpu,
       status: prefs.appleIntelligence.enabled ? "On" : "Off",
       statusOn: prefs.appleIntelligence.enabled,
     },

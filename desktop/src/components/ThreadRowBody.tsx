@@ -136,7 +136,13 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
             {props.more}
           </span>
         );
-      case "labels":
+      case "labels": {
+        const hasLabels =
+          Boolean(props.labelMarks) ||
+          Boolean(invitePill) ||
+          (!previewVisible && Boolean(inviteWhen)) ||
+          (form === "count" ? Boolean(props.labelsCount) : Boolean(props.labels));
+        if (!hasLabels) return null;
         return (
           <span key={key} className="tl-labels-item">
             {props.labelMarks}
@@ -154,7 +160,9 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
             {invitePill}
           </span>
         );
+      }
       case "attachmentCount":
+        if (props.attachCount <= 0) return null;
         return (
           <span key={key} className="tl-count-slot">
             {props.attachCount > 0 ? (
@@ -170,6 +178,7 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
           </span>
         );
       case "replyCount":
+        if (props.messageCount <= 1) return null;
         return (
           <span key={key} className="tl-count-slot">
             {props.messageCount > 1 ? (
@@ -181,18 +190,21 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
           </span>
         );
       case "pinned":
+        if (!props.pinned) return null;
         return (
           <span key={key} className="tl-mark-slot" title={props.pinned ? "Pinned" : undefined} aria-label={props.pinned ? "Pinned" : undefined}>
             {props.pinned ? <Icon name="pin" size={12} /> : null}
           </span>
         );
       case "muted":
+        if (!props.muted) return null;
         return (
           <span key={key} className="tl-mark-slot" title={props.muted ? "Muted" : undefined} aria-label={props.muted ? "Muted" : undefined}>
             {props.muted ? <BellOff size={12} strokeWidth={1.75} aria-hidden="true" /> : null}
           </span>
         );
       case "todoRing":
+        if (!props.todoNode && !props.todoOn) return null;
         return (
           <span key={key} className="tl-mark-slot is-todo" title={props.todoOn ? "To do" : undefined} aria-label={props.todoOn ? "To do" : undefined}>
             {props.todoNode ?? (props.todoOn ? <Icon name="todoCircleCheck" size={14} /> : null)}

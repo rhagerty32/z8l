@@ -1278,7 +1278,7 @@ export const SMART_CARD_GALLERY: SmartCardGalleryEntry[] = [
     ],
     "icons": [
       "label-tag",
-      "lc-sparkles"
+      "lc-scan-line"
     ],
     "w": 620,
     "h": 255
@@ -1294,7 +1294,7 @@ export const SMART_CARD_GALLERY: SmartCardGalleryEntry[] = [
       "Show card"
     ],
     "icons": [
-      "lc-sparkles",
+      "lc-scan-line",
       "sp-x"
     ],
     "w": 620,
@@ -1325,7 +1325,7 @@ export const SMART_CARD_GALLERY: SmartCardGalleryEntry[] = [
     ],
     "icons": [
       "label-tag",
-      "lc-sparkles"
+      "lc-scan-line"
     ],
     "w": 620,
     "h": 255
@@ -1341,7 +1341,7 @@ export const SMART_CARD_GALLERY: SmartCardGalleryEntry[] = [
       "Show card"
     ],
     "icons": [
-      "lc-sparkles",
+      "lc-scan-line",
       "sp-x"
     ],
     "w": 620,
@@ -1370,7 +1370,7 @@ export const SMART_CARD_GALLERY: SmartCardGalleryEntry[] = [
       "Pay $86.40"
     ],
     "icons": [
-      "lc-sparkles",
+      "lc-scan-line",
       "sp-arrow-up-right",
       "sp-calendar",
       "sp-tag"
@@ -1401,7 +1401,7 @@ export const SMART_CARD_GALLERY: SmartCardGalleryEntry[] = [
       "Pay $86.40"
     ],
     "icons": [
-      "lc-sparkles",
+      "lc-scan-line",
       "sp-arrow-up-right",
       "sp-calendar",
       "sp-tag"
@@ -1432,7 +1432,7 @@ export const SMART_CARD_GALLERY: SmartCardGalleryEntry[] = [
       "View receipt"
     ],
     "icons": [
-      "lc-sparkles",
+      "lc-scan-line",
       "sp-calendar",
       "sp-external",
       "sp-tag"
@@ -1451,7 +1451,7 @@ export const SMART_CARD_GALLERY: SmartCardGalleryEntry[] = [
       "Show card"
     ],
     "icons": [
-      "lc-sparkles",
+      "lc-scan-line",
       "sp-x"
     ],
     "w": 620,
@@ -1480,7 +1480,7 @@ export const SMART_CARD_GALLERY: SmartCardGalleryEntry[] = [
       "Pay $86.40"
     ],
     "icons": [
-      "lc-sparkles",
+      "lc-scan-line",
       "sp-arrow-up-right",
       "sp-calendar",
       "sp-tag"
@@ -1511,7 +1511,7 @@ export const SMART_CARD_GALLERY: SmartCardGalleryEntry[] = [
       "Pay $86.40"
     ],
     "icons": [
-      "lc-sparkles",
+      "lc-scan-line",
       "sp-arrow-up-right",
       "sp-calendar",
       "sp-tag"
@@ -1542,7 +1542,7 @@ export const SMART_CARD_GALLERY: SmartCardGalleryEntry[] = [
       "View receipt"
     ],
     "icons": [
-      "lc-sparkles",
+      "lc-scan-line",
       "sp-calendar",
       "sp-external",
       "sp-tag"
@@ -1561,7 +1561,7 @@ export const SMART_CARD_GALLERY: SmartCardGalleryEntry[] = [
       "Show card"
     ],
     "icons": [
-      "lc-sparkles",
+      "lc-scan-line",
       "sp-x"
     ],
     "w": 620,
@@ -1597,7 +1597,7 @@ export const SMART_CARD_GALLERY: SmartCardGalleryEntry[] = [
     ],
     "icons": [
       "ci-map-pin",
-      "lc-sparkles",
+      "lc-scan-line",
       "sp-calendar",
       "sp-info"
     ],
@@ -1615,7 +1615,7 @@ export const SMART_CARD_GALLERY: SmartCardGalleryEntry[] = [
       "Show card"
     ],
     "icons": [
-      "lc-sparkles",
+      "lc-scan-line",
       "sp-x"
     ],
     "w": 620,
@@ -1651,7 +1651,7 @@ export const SMART_CARD_GALLERY: SmartCardGalleryEntry[] = [
     ],
     "icons": [
       "ci-map-pin",
-      "lc-sparkles",
+      "lc-scan-line",
       "sp-calendar",
       "sp-info"
     ],
@@ -1669,7 +1669,7 @@ export const SMART_CARD_GALLERY: SmartCardGalleryEntry[] = [
       "Show card"
     ],
     "icons": [
-      "lc-sparkles",
+      "lc-scan-line",
       "sp-x"
     ],
     "w": 620,

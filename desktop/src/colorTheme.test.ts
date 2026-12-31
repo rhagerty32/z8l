@@ -12,7 +12,11 @@ import {
   parseHex,
   parseThemeExport,
   relativeLuminance,
+  effectiveThemeCardId,
   resolveColors,
+  resolvePalette,
+  DEFAULT_COLORS,
+  type ColorThemeState,
   type ColorScheme,
   type ThemeColors,
 } from "./colorTheme.ts";
@@ -123,4 +127,33 @@ test("paletteFromHue stays light/dark friendly", () => {
     assertReadable("dark", palette.dark, `hue-${hue}`);
     assertReadable("light", palette.light, `hue-${hue}`);
   }
+});
+
+test("adapted T3 built-ins carry full palettes", () => {
+  for (const id of ["graphite-teal", "monochrome-graphite"]) {
+    const preset = COLOR_PRESETS.find((item) => item.id === id);
+    assert.ok(preset?.palettes, id);
+    assert.equal(preset.palettes.dark.navigation, preset.dark.navigation);
+    assert.equal(preset.palettes.light.selected, preset.light.selected);
+  }
+});
+
+test("per-mode theme halves pin light and dark independently", () => {
+  const state: ColorThemeState = {
+    presetId: "z8l",
+    windowGradient: false,
+    custom: { light: { ...DEFAULT_COLORS.light }, dark: { ...DEFAULT_COLORS.dark } },
+    customThemes: [],
+    activeCustomThemeId: null,
+    modeThemes: { light: "preset:graphite-teal", dark: "preset:monochrome-graphite" },
+  };
+  assert.equal(effectiveThemeCardId(state, "light"), "preset:graphite-teal");
+  assert.equal(effectiveThemeCardId(state, "dark"), "preset:monochrome-graphite");
+  assert.equal(resolveColors(state, "light").selected, "#0F766E");
+  assert.equal(resolveColors(state, "dark").selected, "#E8E8E6");
+  assert.equal(resolvePalette(state, "light")?.canvas, "#F3F7F6");
+  assert.equal(resolvePalette(state, "dark")?.canvas, "#17181A");
+  const unpinned: ColorThemeState = { ...state, modeThemes: { light: null, dark: null } };
+  assert.equal(effectiveThemeCardId(unpinned, "dark"), "preset:z8l");
+  assert.equal(resolvePalette(unpinned, "dark"), null);
 });

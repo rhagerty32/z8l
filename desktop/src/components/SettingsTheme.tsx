@@ -1,4 +1,4 @@
-import { Check, Monitor, Moon, Pencil, Share, Sparkles, Sun, Upload } from "lucide-react";
+import { Check, Copy, Download, Library, Link2, Monitor, Moon, Paintbrush, Pencil, Plus, Share, Shuffle, Sun, Trash2, Upload, X } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -36,18 +36,32 @@ import {
   hexToHsl,
   hslToHex,
   parseHex,
+  applyThemeCard,
+  contrastFg,
+  deleteCustomTheme,
+  effectiveThemeCardId,
+  paletteFromCore,
   parseThemeExport,
   resolveColors,
+  resolvePalette,
+  saveCustomTheme,
+  setThemePreview,
   schemeFromMode,
-  setColorPreset,
   setColorToken,
   setWindowGradient,
   subscribeColorTheme,
   surpriseColors,
   type ColorScheme,
   type ColorToken,
-  type ThemeColors,
+  type SavedCustomTheme,
+  type ThemePalette,
 } from "../colorTheme";
+import {
+  formatCustomThemeJson,
+  llmThemePrompt,
+  parseCustomThemeJson,
+  themeShareCode,
+} from "../themeJson";
 import {
   getShowTrafficLights,
   setShowTrafficLights,
@@ -182,7 +196,7 @@ export function SettingsTheme() {
           </div>
         </AppearanceWell>
 
-        <AppearanceWell kicker="Color theme" info="Colors follow Color mode.">
+        <AppearanceWell>
           <ColorThemeStudio onImportingChange={setImporting} onTokenEditing={onTokenEditing} />
         </AppearanceWell>
 
@@ -458,7 +472,7 @@ function AppearanceWell({
   wide,
   children,
 }: {
-  kicker: string;
+  kicker?: string;
   note?: ReactNode;
   /** Tooltip-only explanation, shown behind an ⓘ next to the kicker. */
   info?: string;
@@ -473,8 +487,9 @@ function AppearanceWell({
   return (
     <section
       className={wide ? "appearance-settings-well is-wide" : "appearance-settings-well"}
-      data-settings-find={settingsFindId(kicker)}
+      data-settings-find={kicker ? settingsFindId(kicker) : "themes"}
     >
+      {kicker || extra ? (
       <div
         className={`${extra ? "appearance-settings-section-head is-split" : "appearance-settings-section-head"}${switchExtra ? " settings-switch-row" : ""}`}
         onClick={
@@ -495,6 +510,7 @@ function AppearanceWell({
         </div>
         {extra}
       </div>
+      ) : null}
       {children}
     </section>
   );
@@ -514,6 +530,64 @@ function useResolvedScheme(): ColorScheme {
   return mode === "system" ? (systemLight ? "light" : "dark") : schemeFromMode(mode);
 }
 
+type ThemeCardModel = {
+  cardId: string;
+  name: string;
+  purpose?: string;
+  light: ThemePalette;
+  dark: ThemePalette;
+  custom?: SavedCustomTheme;
+};
+
+function themeOrbStyle(palette: ThemePalette): CSSProperties {
+  return {
+    background: [
+      `radial-gradient(circle at 32% 26%, color-mix(in srgb, ${palette.selected} 78%, transparent) 0%, transparent 64%)`,
+      `radial-gradient(circle at 74% 80%, color-mix(in srgb, ${palette.presence} 72%, transparent) 0%, transparent 58%)`,
+      `linear-gradient(160deg, ${palette.list} 0%, ${palette.navigation} 100%)`,
+    ].join(", "),
+  };
+}
+
+function ThemeCardOrb({
+  palette,
+  mode,
+  active,
+  label,
+  onPick,
+}: {
+  palette: ThemePalette;
+  mode: ColorScheme;
+  active: boolean;
+  label: string;
+  onPick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={active ? "theme-card-orb is-active" : "theme-card-orb"}
+      aria-label={`Use ${label} for ${mode} mode`}
+      aria-pressed={active}
+      title={`Use for ${mode} mode`}
+      data-theme-item=""
+      onClick={(event) => {
+        event.stopPropagation();
+        onPick();
+      }}
+    >
+      <span className="theme-card-orb-fill" aria-hidden style={themeOrbStyle(palette)} />
+      {active ? (
+        <>
+          <span className="theme-card-orb-ring" aria-hidden style={{ boxShadow: `inset 0 0 0 2px ${palette.presence}` }} />
+          <span className="theme-card-orb-badge" aria-hidden>
+            {mode === "light" ? <Sun size={10} strokeWidth={2} /> : <Moon size={10} strokeWidth={2} />}
+          </span>
+        </>
+      ) : null}
+    </button>
+  );
+}
+
 function ColorThemeStudio({
   onImportingChange,
   onTokenEditing,
@@ -524,11 +598,13 @@ function ColorThemeStudio({
   const colorTheme = useSyncExternalStore(subscribeColorTheme, getColorTheme, getColorTheme);
   const scheme = useResolvedScheme();
   const colors = resolveColors(colorTheme, scheme);
-  const [tab, setTab] = useState<"presets" | "custom">(colorTheme.presetId === "custom" ? "custom" : "presets");
   const [shareNote, setShareNote] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importValue, setImportValue] = useState("");
   const [importError, setImportError] = useState<string | null>(null);
+  const [editor, setEditor] = useState<{ title: string; initialText: string; nonce: number } | null>(null);
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const importButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -556,15 +632,19 @@ function ColorThemeStudio({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [importOpen, cancelImport]);
 
+  const flash = (message: string) => {
+    setShareNote(message);
+    window.setTimeout(() => setShareNote(null), 2600);
+  };
+
   const share = async () => {
     const payload = formatThemeExport(colors);
     try {
       await navigator.clipboard.writeText(payload);
-      setShareNote("Copied");
+      flash("Copied");
     } catch {
       setShareNote(payload);
     }
-    window.setTimeout(() => setShareNote(null), 2400);
   };
 
   const applyImport = () => {
@@ -577,189 +657,791 @@ function ColorThemeStudio({
     setImportError(null);
     setImportOpen(false);
     setImportValue("");
-    setTab("custom");
+  };
+
+  const lightOwner = effectiveThemeCardId(colorTheme, "light");
+  const darkOwner = effectiveThemeCardId(colorTheme, "dark");
+
+  // Four defaults; premade catalog themes appear only once added (or while
+  // one is the current selection from before the catalog split).
+  const visiblePresets = COLOR_PRESETS.filter(
+    (preset) =>
+      !preset.catalog ||
+      lightOwner === `preset:${preset.id}` ||
+      darkOwner === `preset:${preset.id}`,
+  );
+  const cards: ThemeCardModel[] = [
+    ...visiblePresets.map((preset) => ({
+      cardId: `preset:${preset.id}`,
+      name: preset.name,
+      purpose: preset.purpose,
+      light: preset.palettes?.light ?? paletteFromCore(preset.light, "light"),
+      dark: preset.palettes?.dark ?? paletteFromCore(preset.dark, "dark"),
+    })),
+    ...colorTheme.customThemes.map((theme) => ({
+      cardId: `custom:${theme.id}`,
+      name: theme.name,
+      purpose: theme.description || undefined,
+      light: theme.light,
+      dark: theme.dark,
+      custom: theme,
+    })),
+  ];
+  if (lightOwner === "custom-colors" || darkOwner === "custom-colors") {
+    cards.push({
+      cardId: "custom-colors",
+      name: "Custom colors",
+      purpose: "Your hand-picked theme colors.",
+      light: paletteFromCore(colorTheme.custom.light, "light"),
+      dark: paletteFromCore(colorTheme.custom.dark, "dark"),
+    });
+  }
+
+  const uniqueThemeId = (base: string) => {
+    let id = base;
+    let n = 2;
+    while (
+      colorTheme.customThemes.some((theme) => theme.id === id) ||
+      COLOR_PRESETS.some((preset) => preset.id === id)
+    ) {
+      id = `${base}-${n++}`;
+    }
+    return id;
+  };
+
+  const openEditor = (title: string, initialText: string) =>
+    setEditor({ title, initialText, nonce: Date.now() });
+
+  const createTheme = () => {
+    // Seed from what is on screen now: each mode's effective palette.
+    const light = resolvePalette(colorTheme, "light") ?? paletteFromCore(resolveColors(colorTheme, "light"), "light");
+    const dark = resolvePalette(colorTheme, "dark") ?? paletteFromCore(resolveColors(colorTheme, "dark"), "dark");
+    openEditor(
+      "Create theme",
+      formatCustomThemeJson({
+        id: uniqueThemeId("custom-theme"),
+        name: "Custom theme",
+        description: "",
+        author: "",
+        light,
+        dark,
+      }),
+    );
+  };
+
+  const duplicateCard = (card: ThemeCardModel) => {
+    openEditor(
+      "Duplicate theme",
+      formatCustomThemeJson({
+        id: uniqueThemeId(`${card.custom?.id ?? card.cardId.replace(/^preset:/, "")}-copy`),
+        name: `${card.name} copy`,
+        description: card.custom?.description ?? "",
+        author: card.custom?.author ?? "",
+        light: card.light,
+        dark: card.dark,
+      }),
+    );
+  };
+
+  const shareCard = async (card: ThemeCardModel) => {
+    if (!card.custom) return;
+    try {
+      await navigator.clipboard.writeText(themeShareCode(card.custom));
+      flash(`Share link for “${card.name}” copied`);
+    } catch {
+      flash("Copy failed — open Edit and copy the JSON instead.");
+    }
   };
 
   return (
     <div className="color-theme-studio">
-      <div className="theme-tabs" role="tablist" aria-label="Theme source" data-theme-group="theme-tabs">
-        <button
-          className={tab === "presets" ? "theme-tab is-active" : "theme-tab"}
-          type="button"
-          role="tab"
-          aria-selected={tab === "presets"}
-          data-theme-item=""
-          onClick={() => setTab("presets")}
-        >
-          z8l themes
-        </button>
-        <button
-          className={tab === "custom" ? "theme-tab is-active" : "theme-tab"}
-          type="button"
-          role="tab"
-          aria-selected={tab === "custom"}
-          data-theme-item=""
-          onClick={() => setTab("custom")}
-        >
-          Custom theme
-        </button>
+      <div className="theme-grid-head">
+        <h4 className="theme-grid-title">Themes</h4>
+        <div className="theme-grid-actions">
+          <button type="button" className="theme-grid-btn" onClick={createTheme}>
+            <Paintbrush size={13} strokeWidth={1.75} aria-hidden /> Create theme
+          </button>
+          <button
+            type="button"
+            className="theme-grid-btn"
+            onClick={() => openEditor("Add theme", "")}
+          >
+            <Plus size={13} strokeWidth={1.75} aria-hidden /> Add theme
+          </button>
+          <button type="button" className="theme-grid-btn" onClick={() => setCatalogOpen(true)}>
+            <Library size={13} strokeWidth={1.75} aria-hidden /> Catalog
+          </button>
+        </div>
+      </div>
+      {shareNote ? <p className="theme-color-note">{shareNote}</p> : null}
+      <div className="theme-card-grid" data-theme-group="themes">
+        {cards.map((card) => {
+          const lightActive = lightOwner === card.cardId;
+          const darkActive = darkOwner === card.cardId;
+          const confirming = card.custom && confirmDeleteId === card.custom.id;
+          return (
+            <div
+              key={card.cardId}
+              className={lightActive || darkActive ? "theme-card is-active" : "theme-card"}
+              title={card.purpose}
+              onClick={() => applyThemeCard(card.cardId)}
+            >
+              <div className="theme-card-orbs">
+                <ThemeCardOrb
+                  palette={card.light}
+                  mode="light"
+                  active={lightActive}
+                  label={card.name}
+                  onPick={() => applyThemeCard(card.cardId, "light")}
+                />
+                <ThemeCardOrb
+                  palette={card.dark}
+                  mode="dark"
+                  active={darkActive}
+                  label={card.name}
+                  onPick={() => applyThemeCard(card.cardId, "dark")}
+                />
+              </div>
+              <div className="theme-card-foot">
+                <button
+                  type="button"
+                  className="theme-card-name"
+                  aria-pressed={lightActive && darkActive}
+                  title={`Use ${card.name} for both light and dark`}
+                  data-theme-item=""
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    applyThemeCard(card.cardId);
+                  }}
+                >
+                  {card.name}
+                </button>
+                <span className="theme-card-actions" onClick={(event) => event.stopPropagation()}>
+                  {confirming ? (
+                    <>
+                      <button
+                        type="button"
+                        className="theme-card-action is-danger-text"
+                        onClick={() => {
+                          deleteCustomTheme(card.custom!.id);
+                          setConfirmDeleteId(null);
+                          flash(`Deleted “${card.name}”`);
+                        }}
+                      >
+                        Delete?
+                      </button>
+                      <button type="button" className="theme-card-action" onClick={() => setConfirmDeleteId(null)}>
+                        Keep
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="theme-card-action"
+                        aria-label={`Duplicate ${card.name}`}
+                        title="Duplicate theme"
+                        onClick={() => duplicateCard(card)}
+                      >
+                        <Copy size={14} strokeWidth={1.75} aria-hidden />
+                      </button>
+                      {card.custom ? (
+                        <>
+                          <button
+                            type="button"
+                            className="theme-card-action"
+                            aria-label={`Edit ${card.name}`}
+                            title="Edit theme"
+                            onClick={() => openEditor("Edit theme", formatCustomThemeJson(card.custom!))}
+                          >
+                            <Pencil size={14} strokeWidth={1.75} aria-hidden />
+                          </button>
+                          <button
+                            type="button"
+                            className="theme-card-action"
+                            aria-label={`Share ${card.name}`}
+                            title="Share theme"
+                            onClick={() => void shareCard(card)}
+                          >
+                            <Upload size={14} strokeWidth={1.75} aria-hidden />
+                          </button>
+                          <button
+                            type="button"
+                            className="theme-card-action is-danger"
+                            aria-label={`Delete ${card.name}`}
+                            title="Delete theme"
+                            onClick={() => setConfirmDeleteId(card.custom!.id)}
+                          >
+                            <Trash2 size={14} strokeWidth={1.75} aria-hidden />
+                          </button>
+                        </>
+                      ) : null}
+                    </>
+                  )}
+                </span>
+              </div>
+            </div>
+          );
+        })}
       </div>
 
-      {tab === "presets" ? (
-        <div className="theme-preset-grid" role="listbox" aria-label="Theme presets" data-theme-group="presets">
-          {COLOR_PRESETS.map((preset) => {
-            const active = colorTheme.presetId === preset.id;
-            const swatches = colorsForPreview(preset, scheme);
-            return (
-              <button
-                key={preset.id}
-                className={active ? "theme-preset is-active" : "theme-preset"}
-                type="button"
-                role="option"
-                aria-selected={active}
-                data-theme-item=""
-                title={preset.purpose}
-                onClick={() => setColorPreset(preset.id)}
-              >
-                <span className="theme-preset-copy">
-                  <strong>{preset.name}</strong>
-                </span>
-                <span className="theme-orb" aria-hidden style={{ boxShadow: themeOrbEdge(scheme) }}>
-                  <span className="theme-orb-fill" style={themeOrbFill(swatches, scheme)} />
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      ) : (
-        <>
-          <div className="appearance-settings-section-head">
-            <h4 className="appearance-settings-kicker is-sub">
-              Theme colors
-              <InfoTip text="Edit light colors in Light mode, dark colors in Dark mode." />
-            </h4>
-          </div>
-          <div className="theme-color-actions">
-            <button className="ghost-chip" type="button" onClick={() => void share()}>
-              <Share size={13} strokeWidth={1.75} aria-hidden />
-              Share
-            </button>
-            <InfoTip text="Copy theme colors to clipboard." />
-            <button
-              ref={importButtonRef}
-              className="ghost-chip"
-              type="button"
-              aria-expanded={importOpen}
-              onClick={() => setImportOpen((open) => !open)}
-            >
-              <Upload size={13} strokeWidth={1.75} aria-hidden />
-              Import
-            </button>
-            <InfoTip text="Paste four hex colors." />
-            <button
-              className="ghost-chip"
-              type="button"
-              onClick={() => {
-                surpriseColors();
-                setTab("custom");
-              }}
-            >
-              <Sparkles size={13} strokeWidth={1.75} aria-hidden />
-              Surprise me
-            </button>
-            <InfoTip text="Random colors." />
-            {shareNote ? <span className="theme-color-note">{shareNote}</span> : null}
-          </div>
-          {importOpen ? (
-            <div className="theme-import-row" data-theme-import="">
-              <input
-                className="settings-text-input"
-                value={importValue}
-                placeholder="#111111,#2A2A2A,#5B9CFF,#A3A3A3"
-                aria-label="Import theme colors"
-                onChange={(event) => setImportValue(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    applyImport();
-                  }
-                }}
-              />
-              <button className="settings-save" type="button" onClick={applyImport}>
-                Apply
-              </button>
-              <InfoTip text="Four comma-separated hex colors." />
-              {importError ? <span className="theme-color-note is-error">{importError}</span> : null}
-            </div>
-          ) : null}
-          <div className="theme-color-grid">
-            {COLOR_TOKENS.map((token) => (
-              <ColorField
-                key={`${scheme}-${token.id}`}
-                token={token.id}
-                label={token.label}
-                detail={token.detail}
-                value={colors[token.id]}
-                scheme={scheme}
-                onEditingChange={onTokenEditing}
-              />
-            ))}
-          </div>
-          <div
-            className="pref-section-head theme-gradient-head settings-switch-row"
-            onClick={(event) => {
-              if ((event.target as HTMLElement).closest("button, input, select, textarea, a")) return;
-              setWindowGradient(!colorTheme.windowGradient);
+      <div className="appearance-settings-section-head">
+        <h4 className="appearance-settings-kicker is-sub">
+          Theme colors
+          <InfoTip text="Edit light colors in Light mode, dark colors in Dark mode." />
+        </h4>
+      </div>
+      <div className="theme-color-actions">
+        <button className="ghost-chip" type="button" onClick={() => void share()}>
+          <Share size={13} strokeWidth={1.75} aria-hidden />
+          Share
+        </button>
+        <InfoTip text="Copy theme colors to clipboard." />
+        <button
+          ref={importButtonRef}
+          className="ghost-chip"
+          type="button"
+          aria-expanded={importOpen}
+          onClick={() => setImportOpen((open) => !open)}
+        >
+          <Upload size={13} strokeWidth={1.75} aria-hidden />
+          Import
+        </button>
+        <InfoTip text="Paste four hex colors." />
+        <button className="ghost-chip" type="button" onClick={() => surpriseColors()}>
+          <Shuffle size={13} strokeWidth={1.75} aria-hidden />
+          Surprise me
+        </button>
+        <InfoTip text="Random colors." />
+      </div>
+      {importOpen ? (
+        <div className="theme-import-row" data-theme-import="">
+          <input
+            className="settings-text-input"
+            value={importValue}
+            placeholder="#111111,#2A2A2A,#5B9CFF,#A3A3A3"
+            aria-label="Import theme colors"
+            onChange={(event) => setImportValue(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                applyImport();
+              }
             }}
-          >
-            <div className="appearance-settings-section-head">
-              <strong className="appearance-gradient-label">
-                Window gradient
-                <i className="theme-gradient-swatch" aria-hidden />
-                <InfoTip text="Blend navigation and selected-item colors in window chrome." />
-              </strong>
-            </div>
-            <PrefSwitch
-              label="Window gradient"
-              on={colorTheme.windowGradient}
-              onChange={setWindowGradient}
-            />
-          </div>
-        </>
-      )}
+          />
+          <button className="settings-save" type="button" onClick={applyImport}>
+            Apply
+          </button>
+          <InfoTip text="Four comma-separated hex colors." />
+          {importError ? <span className="theme-color-note is-error">{importError}</span> : null}
+        </div>
+      ) : null}
+      <div className="theme-color-grid">
+        {COLOR_TOKENS.map((token) => (
+          <ColorField
+            key={`${scheme}-${token.id}`}
+            token={token.id}
+            label={token.label}
+            detail={token.detail}
+            value={colors[token.id]}
+            scheme={scheme}
+            onEditingChange={onTokenEditing}
+          />
+        ))}
+      </div>
+      <div
+        className="pref-section-head theme-gradient-head settings-switch-row"
+        onClick={(event) => {
+          if ((event.target as HTMLElement).closest("button, input, select, textarea, a")) return;
+          setWindowGradient(!colorTheme.windowGradient);
+        }}
+      >
+        <div className="appearance-settings-section-head">
+          <strong className="appearance-gradient-label">
+            Window gradient
+            <i className="theme-gradient-swatch" aria-hidden />
+            <InfoTip text="Blend navigation and selected-item colors in window chrome." />
+          </strong>
+        </div>
+        <PrefSwitch
+          label="Window gradient"
+          on={colorTheme.windowGradient}
+          onChange={setWindowGradient}
+        />
+      </div>
+      {catalogOpen ? (
+        <ThemeCatalogModal
+          colorTheme={colorTheme}
+          onClose={() => setCatalogOpen(false)}
+          onAdded={(name) => flash(`“${name}” added and applied`)}
+        />
+      ) : null}
+      {editor ? (
+        <CustomThemeEditorModal
+          key={editor.nonce}
+          title={editor.title}
+          initialText={editor.initialText}
+          scheme={scheme}
+          onClose={() => setEditor(null)}
+          onSaved={(name) => {
+            setEditor(null);
+            flash(`Saved “${name}”`);
+          }}
+        />
+      ) : null}
     </div>
   );
 }
 
-function colorsForPreview(
-  preset: { light: ThemeColors; dark: ThemeColors },
-  scheme: ColorScheme,
-): ThemeColors {
-  return preset[scheme];
+/** Mini z8l window so a theme reads as the real app: sidebar, thread
+ *  list, reading pane, composer, badges — all from the palette. */
+function ThemeMiniPreview({ palette }: { palette: ThemePalette }) {
+  const navInk = contrastFg(palette.navigation);
+  const selectedInk = contrastFg(palette.selected);
+  const rows = [
+    { initials: "LM", sender: "Lorenzo Vitale", subject: "Signed portal fee schedule", preview: "Ashley Moore and Lorenzo Vitale", time: "9:41 AM", unread: true, selected: true, cc: false },
+    { initials: "V", sender: "Vercel", subject: "Deployment ready: z8l-web", preview: "Preview deployment is live", time: "Dec 24", unread: false, selected: false, cc: true },
+    { initials: "JP", sender: "June Park", subject: "Re: Thursday sync", preview: "Sounds good — see you then", time: "Mon", unread: true, selected: false, cc: false },
+  ];
+  return (
+    <div
+      className="theme-mini"
+      aria-hidden
+      style={{ background: palette.canvas, color: palette.text, borderColor: palette.border }}
+    >
+      <div className="theme-mini-sidebar" style={{ background: palette.navigation, color: navInk }}>
+        <div className="theme-mini-brand">
+          <span className="theme-mini-logo" style={{ background: palette.presence, color: contrastFg(palette.presence) }}>z</span>
+          <strong>z8l</strong>
+        </div>
+        <div className="theme-mini-nav is-selected" style={{ background: palette.selected, color: selectedInk }}>
+          <span>Inbox</span>
+          <span className="theme-mini-count" style={{ background: palette.notifications, color: contrastFg(palette.notifications) }}>2</span>
+        </div>
+        <div className="theme-mini-nav"><span>To do</span><span className="theme-mini-nav-count">5</span></div>
+        <div className="theme-mini-nav"><span>Sent</span></div>
+        <div className="theme-mini-nav"><span>Scheduled</span></div>
+        <div className="theme-mini-labels">
+          <span><i style={{ background: palette.presence }} />Work</span>
+          <span><i style={{ background: palette.notifications }} />Receipts</span>
+        </div>
+      </div>
+      <div className="theme-mini-list" style={{ background: palette.list, borderColor: palette.border }}>
+        <div className="theme-mini-list-head">
+          <strong>Inbox</strong>
+          <span className="theme-mini-search" style={{ background: palette.hover, color: palette.textFaint, borderColor: palette.border }}>Search</span>
+        </div>
+        {rows.map((row) => (
+          <div
+            key={row.subject}
+            className={row.selected ? "theme-mini-row is-selected" : "theme-mini-row"}
+            style={row.selected ? { background: palette.selected, color: selectedInk } : undefined}
+          >
+            <span
+              className="theme-mini-avatar"
+              style={{ background: row.selected ? selectedInk : palette.hover, color: row.selected ? palette.selected : palette.textMuted }}
+            >
+              {row.initials}
+            </span>
+            <span className="theme-mini-row-copy">
+              <span className="theme-mini-row-top">
+                <strong>{row.sender}</strong>
+                {row.cc ? (
+                  <span className="theme-mini-cc" style={{ borderColor: palette.border, color: palette.textMuted }}>Cc</span>
+                ) : null}
+                <em style={{ color: row.selected ? selectedInk : palette.textFaint }}>{row.time}</em>
+              </span>
+              <span className="theme-mini-subject">{row.subject}</span>
+              <span className="theme-mini-preview" style={{ color: row.selected ? selectedInk : palette.textMuted }}>
+                {row.preview}
+              </span>
+            </span>
+            {row.unread ? <i className="theme-mini-unread" style={{ background: palette.presence }} /> : null}
+          </div>
+        ))}
+      </div>
+      <div className="theme-mini-thread" style={{ background: palette.thread, borderColor: palette.border }}>
+        <div className="theme-mini-thread-head">
+          <strong>Signed portal fee schedule</strong>
+          <span className="theme-mini-todo" style={{ background: palette.elevated, borderColor: palette.border, color: palette.text }}>
+            <i style={{ borderColor: palette.presence }} /> To do
+          </span>
+        </div>
+        <div className="theme-mini-sender">
+          <span className="theme-mini-avatar" style={{ background: palette.hover, color: palette.textMuted }}>LM</span>
+          <span>
+            <strong>Lorenzo Vitale</strong>
+            <em style={{ color: palette.textFaint }}>to Ryan · 9:41 AM</em>
+          </span>
+        </div>
+        <p style={{ color: palette.textMuted }}>
+          The updated fee schedule is attached. Rates hold through the end of the quarter, and the
+          portal copy matches what we signed.
+        </p>
+        <div className="theme-mini-composer" style={{ background: palette.elevated, borderColor: palette.border }}>
+          <span style={{ color: palette.textFaint }}>Reply to Lorenzo…</span>
+          <span className="theme-mini-send" style={{ background: palette.selected, color: selectedInk }}>Send</span>
+        </div>
+      </div>
+    </div>
+  );
 }
+
+function CustomThemeEditorModal({
+  title,
+  initialText,
+  scheme,
+  onClose,
+  onSaved,
+}: {
+  title: string;
+  initialText: string;
+  scheme: ColorScheme;
+  onClose: () => void;
+  onSaved: (name: string) => void;
+}) {
+  const colorTheme = useSyncExternalStore(subscribeColorTheme, getColorTheme, getColorTheme);
+  const [text, setText] = useState(initialText);
+  const [errors, setErrors] = useState<string[]>([]);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [note, setNote] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const parsed = text.trim() ? parseCustomThemeJson(text) : { theme: null, errors: [], warnings: [] };
+  const previewPalette = parsed.theme?.[scheme] ?? resolvePalette(colorTheme, scheme);
+
+  // Live preview: valid JSON recolors the whole app behind the modal as
+  // you type; closing it restores the saved theme.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (!text.trim()) {
+        setErrors([]);
+        setWarnings([]);
+        setThemePreview(null);
+        return;
+      }
+      const next = parseCustomThemeJson(text);
+      setErrors(next.errors);
+      setWarnings(next.warnings);
+      setThemePreview(next.theme ? { light: next.theme.light, dark: next.theme.dark } : null);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [text]);
+  useEffect(() => () => setThemePreview(null), []);
+
+  useEffect(() => {
+    textareaRef.current?.focus({ preventScroll: true });
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+
+  const flash = (message: string) => {
+    setNote(message);
+    window.setTimeout(() => setNote(null), 2600);
+  };
+  const copyText = async (value: string, message: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      flash(message);
+    } catch {
+      flash("Copy failed — select the JSON and copy it manually.");
+    }
+  };
+  const save = () => {
+    const next = parseCustomThemeJson(text);
+    setErrors(next.errors);
+    setWarnings(next.warnings);
+    if (!next.theme) return;
+    const saved = saveCustomTheme(next.theme);
+    onSaved(saved.name);
+  };
+  const exportJson = () => {
+    const next = parseCustomThemeJson(text);
+    if (!next.theme) {
+      setErrors(next.errors);
+      return;
+    }
+    const blob = new Blob([formatCustomThemeJson(next.theme)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `${next.theme.id ?? "z8l-theme"}.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    flash("Theme JSON downloaded");
+  };
+
+  return createPortal(
+    <div
+      className="theme-editor-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="theme-editor-modal" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="theme-editor-head">
+          <div>
+            <h3>{title}</h3>
+            <p>Edit the JSON, preview it live, save it to your themes.</p>
+          </div>
+          <button type="button" className="theme-editor-close" aria-label="Close theme editor" onClick={onClose}>
+            <X size={16} strokeWidth={1.75} aria-hidden />
+          </button>
+        </div>
+        <div className="theme-editor-body">
+          <div className="theme-json-editor">
+            {previewPalette ? <ThemeMiniPreview palette={previewPalette} /> : null}
+            <textarea
+              ref={textareaRef}
+              className="theme-json-input"
+              value={text}
+              spellCheck={false}
+              aria-label="Custom theme JSON"
+              aria-invalid={errors.length > 0}
+              rows={16}
+              placeholder="Paste theme JSON from an LLM, a T3 Code theme file, or a z8l share link…"
+              onChange={(event) => setText(event.target.value)}
+            />
+            {errors.length ? (
+              <ul className="theme-json-messages is-error">
+                {errors.map((error) => <li key={error}>{error}</li>)}
+              </ul>
+            ) : null}
+            {warnings.length ? (
+              <ul className="theme-json-messages is-warning">
+                {warnings.slice(0, 6).map((warning) => <li key={warning}>{warning}</li>)}
+                {warnings.length > 6 ? <li>…and {warnings.length - 6} more contrast warnings.</li> : null}
+              </ul>
+            ) : null}
+            <div className="theme-color-actions theme-json-actions">
+              <button className="settings-save theme-json-save" type="button" disabled={!parsed.theme} onClick={save}>
+                Save theme
+              </button>
+              <button
+                className="ghost-chip"
+                type="button"
+                onClick={() => void copyText(llmThemePrompt(parsed.theme ?? undefined), "LLM prompt copied")}
+              >
+                <Copy size={13} strokeWidth={1.75} aria-hidden /> Copy LLM prompt
+              </button>
+              <button className="ghost-chip" type="button" onClick={() => fileRef.current?.click()}>
+                <Upload size={13} strokeWidth={1.75} aria-hidden /> Import file
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".json,application/json,text/plain"
+                hidden
+                aria-label="Import theme JSON file"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (!file) return;
+                  void file.text().then((contents) => {
+                    setText(contents);
+                    flash(`Imported ${file.name} — review, then Save`);
+                  });
+                }}
+              />
+              <button className="ghost-chip" type="button" onClick={exportJson}>
+                <Download size={13} strokeWidth={1.75} aria-hidden /> Export JSON
+              </button>
+              <button
+                className="ghost-chip"
+                type="button"
+                onClick={() => {
+                  if (parsed.theme) void copyText(themeShareCode(parsed.theme), "Share link copied");
+                  else setErrors(parsed.errors);
+                }}
+              >
+                <Link2 size={13} strokeWidth={1.75} aria-hidden /> Copy share link
+              </button>
+              {note ? <span className="theme-color-note">{note}</span> : null}
+            </div>
+            <p className="appearance-settings-note">
+              Paste JSON from an LLM, a T3 Code theme file, or a z8l share link. Valid edits preview live; nothing is saved until you press Save theme.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 
 /** Soft mesh used by the T3 Code theme orbs: a paper base plus two color blooms. */
-function themeOrbFill(colors: ThemeColors, scheme: ColorScheme): CSSProperties {
-  const light = scheme === "light";
-  const base = `color-mix(in oklab, ${colors.navigation} 80%, ${light ? "#ffffff" : "#09090b"})`;
-  const accentAt = light ? "72% 22%" : "28% 78%";
-  const actionAt = light ? "18% 82%" : "82% 18%";
-  const selectedAt = light ? "46% 48%" : "54% 36%";
-  const accentMid = light ? 72 : 62;
-  return {
-    backgroundColor: base,
-    backgroundImage: [
-      `radial-gradient(circle at ${accentAt} in oklab, ${colors.presence} 0%, color-mix(in oklab, ${colors.presence} ${accentMid}%, transparent) 28%, transparent 58%)`,
-      `radial-gradient(circle at ${actionAt} in oklab, color-mix(in oklab, ${colors.notifications} 45%, transparent) 0%, transparent 55%)`,
-      `radial-gradient(circle at ${selectedAt} in oklab, color-mix(in oklab, ${colors.selected} 70%, transparent) 0%, transparent 62%)`,
-    ].join(", "),
-  };
-}
 
-function themeOrbEdge(scheme: ColorScheme): string {
-  return scheme === "dark"
-    ? "inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 1px 2px rgb(0 0 0 / 0.18)"
-    : "inset 0 0 0 1px rgb(0 0 0 / 0.10), 0 1px 2px rgb(0 0 0 / 0.08)";
+
+
+function ThemeCatalogModal({
+  colorTheme,
+  onClose,
+  onAdded,
+}: {
+  colorTheme: ReturnType<typeof getColorTheme>;
+  onClose: () => void;
+  onAdded: (name: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const previewTimer = useRef<number | null>(null);
+  const clearTimer = useRef<number | null>(null);
+  const clearPreview = useCallback(() => {
+    if (previewTimer.current) window.clearTimeout(previewTimer.current);
+    if (clearTimer.current) window.clearTimeout(clearTimer.current);
+    previewTimer.current = null;
+    clearTimer.current = null;
+    setThemePreview(null);
+  }, []);
+  // Hover/focus previews the theme live across the app; leaving reverts to
+  // the selected theme. Debounced both ways so sweeping the grid does not
+  // flicker the whole window through every card.
+  const preview = useCallback(
+    (preset: (typeof COLOR_PRESETS)[number]) => {
+      if (clearTimer.current) window.clearTimeout(clearTimer.current);
+      clearTimer.current = null;
+      if (previewTimer.current) window.clearTimeout(previewTimer.current);
+      previewTimer.current = window.setTimeout(() => {
+        setThemePreview({
+          light: preset.palettes?.light ?? paletteFromCore(preset.light, "light"),
+          dark: preset.palettes?.dark ?? paletteFromCore(preset.dark, "dark"),
+        });
+      }, 90);
+    },
+    [],
+  );
+  const scheduleClear = useCallback(() => {
+    if (previewTimer.current) window.clearTimeout(previewTimer.current);
+    previewTimer.current = null;
+    if (clearTimer.current) window.clearTimeout(clearTimer.current);
+    clearTimer.current = window.setTimeout(() => setThemePreview(null), 140);
+  }, []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      clearPreview();
+    };
+  }, [onClose, clearPreview]);
+
+  const catalog = COLOR_PRESETS.filter(
+    (preset) =>
+      preset.catalog &&
+      (preset.name.toLowerCase().includes(query.trim().toLowerCase()) ||
+        preset.purpose.toLowerCase().includes(query.trim().toLowerCase())),
+  );
+
+  const add = (preset: (typeof COLOR_PRESETS)[number]) => {
+    // Click/Add commits the preview: the theme joins the grid as the
+    // user's editable copy and applies to both modes.
+    clearPreview();
+    if (colorTheme.customThemes.some((theme) => theme.id === preset.id)) {
+      applyThemeCard(`custom:${preset.id}`);
+    } else {
+      saveCustomTheme({
+        id: preset.id,
+        name: preset.name,
+        description: preset.purpose,
+        author: "",
+        light: preset.palettes?.light ?? paletteFromCore(preset.light, "light"),
+        dark: preset.palettes?.dark ?? paletteFromCore(preset.dark, "dark"),
+      });
+    }
+    onAdded(preset.name);
+  };
+
+  return createPortal(
+    <div
+      className="theme-editor-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="theme-editor-modal is-catalog" role="dialog" aria-modal="true" aria-label="Theme catalog">
+        <div className="theme-editor-head">
+          <div>
+            <h3>Theme catalog</h3>
+            <p>Hover to preview live. Click a theme to add and apply it.</p>
+          </div>
+          <button type="button" className="theme-editor-close" aria-label="Close theme catalog" onClick={onClose}>
+            <X size={16} strokeWidth={1.75} aria-hidden />
+          </button>
+        </div>
+        <div className="theme-editor-body">
+          <input
+            className="settings-text-input theme-catalog-search"
+            value={query}
+            placeholder="Search themes"
+            aria-label="Search theme catalog"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <div className="theme-card-grid theme-catalog-grid">
+            {catalog.map((preset) => {
+              const added = colorTheme.customThemes.some((theme) => theme.id === preset.id);
+              const light = preset.palettes?.light ?? paletteFromCore(preset.light, "light");
+              const dark = preset.palettes?.dark ?? paletteFromCore(preset.dark, "dark");
+              return (
+                <div
+                  key={preset.id}
+                  className="theme-card"
+                  title={preset.purpose}
+                  onMouseEnter={() => preview(preset)}
+                  onMouseLeave={scheduleClear}
+                  onClick={() => add(preset)}
+                >
+                  <div className="theme-card-orbs">
+                    <span className="theme-card-orb is-static" aria-hidden>
+                      <span className="theme-card-orb-fill" style={themeOrbStyle(light)} />
+                    </span>
+                    <span className="theme-card-orb is-static" aria-hidden>
+                      <span className="theme-card-orb-fill" style={themeOrbStyle(dark)} />
+                    </span>
+                  </div>
+                  <div className="theme-card-foot">
+                    <span className="theme-card-name">{preset.name}</span>
+                    <button
+                      type="button"
+                      className="theme-grid-btn"
+                      onFocus={() => preview(preset)}
+                      onBlur={scheduleClear}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        add(preset);
+                      }}
+                    >
+                      {added ? (
+                        <>
+                          <Check size={13} strokeWidth={2} aria-hidden /> Added
+                        </>
+                      ) : (
+                        <>
+                          <Plus size={13} strokeWidth={1.75} aria-hidden /> Add
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {catalog.length === 0 ? <p className="appearance-settings-note">No catalog themes match.</p> : null}
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
 }
 
 function ColorField({

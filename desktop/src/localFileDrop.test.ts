@@ -160,7 +160,7 @@ test("a local file becomes a draft attachment", async () => {
 
 test("drag feedback targets: rows and thread pane own their feedback, elsewhere is window", async () => {
   const { osDragTarget } = await import("./localFileDrop.ts");
-  assert.deepEqual(osDragTarget(null), { overThread: false, overRow: false, rowSender: "", rowId: "", rowSubject: "" });
+  assert.deepEqual(osDragTarget(null), { overThread: false, overRow: false, overList: false, overSidebar: false, rowSender: "", rowId: "", rowSubject: "" });
   const { readFileSync } = await import("node:fs");
   const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
   // Message iframes must not swallow a Finder drag.
@@ -172,9 +172,13 @@ test("drag feedback targets: rows and thread pane own their feedback, elsewhere 
   // Window-wide washed overlay for the can-drop / can't-drop family.
   assert.match(css, /\.os-file-drag-overlay \{[^}]*position: fixed/);
   assert.match(css, /\.os-file-drag-overlay \{[^}]*pointer-events: none/);
-  assert.match(css, /\.os-file-drag-overlay \{[^}]*backdrop-filter: blur/);
+  assert.match(css, /\.os-file-drag-scrim \{[^}]*backdrop-filter: blur/);
+  // The thread list is cut out of the wash: faint tint, no blur, so rows
+  // stay readable while aiming for a drop target.
+  assert.match(css, /\.os-file-drag-list-tint \{[^}]*background: color-mix\(in srgb, var\(--bg-elev\) 10%/);
+  assert.doesNotMatch(css, /\.os-file-drag-list-tint \{[^}]*backdrop-filter/);
   assert.match(css, /\.os-file-drag-overlay\.is-blocked \{[^}]*cursor: not-allowed/);
-  assert.match(css, /\.os-file-drag-overlay\.is-leaving \{[^}]*120ms/);
+  assert.match(css, /\.os-file-drag-overlay\.is-leaving \.os-file-drag-scrim/);
   assert.match(css, /\.drop-art-card\.is-doc/);
   assert.match(css, /\.drop-art-badge\.is-ok/);
   assert.match(css, /\.drop-art-badge\.is-no/);
@@ -186,6 +190,15 @@ test("drag feedback targets: rows and thread pane own their feedback, elsewhere 
   assert.match(overlay, /Close Settings to attach this file to a message/);
   assert.match(overlay, /Attach to \$\{sender\}/);
   assert.match(overlay, /Drop to start a new message/);
+  assert.match(overlay, /querySelector<HTMLElement>\("\.list-pane"\)/);
+  assert.match(overlay, /clipPath: scrimClipPath\(\s*listRect,/);
+  // The main sidebar is cut out of the wash while aiming at the list.
+  assert.match(overlay, /data-slot="sidebar-container"/);
+  assert.match(overlay, /shownDrag\.overList \|\| shownDrag\.overSidebar/);
+  // Headline shift rides a variable the entrance animation shares, so it
+  // starts at its final x instead of snapping when the scale-in ends.
+  assert.match(css, /--os-drag-stage-x: min\(14vw, 180px\)/);
+  assert.match(css, /@keyframes drop-stage-in \{[^}]*translateX\(var\(--os-drag-stage-x/);
   const list = readFileSync(new URL("./components/ConversationList.tsx", import.meta.url), "utf8");
   assert.match(list, /attachDrop\.file && osRowHot \? \(attachDrop\.invalid \? "is-file-drop is-invalid" : "is-file-drop"\)/);
   const drop = readFileSync(new URL("./attachmentDrop.ts", import.meta.url), "utf8");

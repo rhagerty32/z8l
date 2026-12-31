@@ -3,7 +3,7 @@ import { useCacheUncached, useLocalSearch } from "../localSearch/useLocalSearch.
 import { sendLocalClick } from "../localSearch/port.ts";
 import { toLocalMail, type LocalMail } from "../localSearch/toPaletteMail.ts";
 import { createPortal } from "react-dom";
-import { AppWindow, Bell, BellOff, Baseline, Bold, Check, Clock, Copy, FileCode, Forward, Italic, Keyboard, Link2, MailMinus, Moon, Monitor, Paperclip, Pencil, Quote, Redo2, RefreshCw, Reply, ReplyAll, Settings, Sparkles, Star, Ban, Printer, FileDown, Sun, Trash2, Type, Underline, Undo2, Users } from "lucide-react";
+import { AppWindow, Bell, BellOff, Baseline, Bold, Check, Clock, Copy, FileCode, Forward, Italic, Keyboard, Link2, MailMinus, Moon, Monitor, Paperclip, Pencil, Quote, Redo2, RefreshCw, Reply, ReplyAll, Settings, MessageSquare, Star, Ban, Printer, FileDown, Sun, Trash2, Type, Underline, Undo2, Users } from "lucide-react";
 import { AppleIntelligenceIcon } from "./AppleIntelligenceIcon";
 import { appleIntelligenceFeatureEnabled } from "../appleIntelligencePrefs";
 import { attachmentPreviewSrc, filesInMessages, uniqueFilesNow } from "./AttachmentViews";
@@ -1872,7 +1872,7 @@ function threadPaletteCommands(state: AppState, multiIds: string[], active: Acti
         id: "ask-grok",
         title: "Ask Grok",
         subtitle: "Open Grok for this thread",
-        icon: <Sparkles size={14} strokeWidth={1.75} />,
+        icon: <MessageSquare size={14} strokeWidth={1.75} />,
         keepFocus: true,
         group: "thread" as const,
         shortcut: "openGrok" as const,
@@ -1884,7 +1884,7 @@ function threadPaletteCommands(state: AppState, multiIds: string[], active: Acti
         id: "ask-muse",
         title: "Ask Muse",
         subtitle: "Open Muse for this thread",
-        icon: <Sparkles size={14} strokeWidth={1.75} />,
+        icon: <MessageSquare size={14} strokeWidth={1.75} />,
         keepFocus: true,
         group: "thread" as const,
         shortcut: "openMuse" as const,

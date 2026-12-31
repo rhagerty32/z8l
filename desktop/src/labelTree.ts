@@ -41,7 +41,7 @@ export function buildLabelTree<T extends { id: string; name: string }>(
   const visible = labels.filter((label) => !isSystemLabelPath(label.name));
   const byName = new Map<string, T>();
   for (const label of visible) {
-    byName.set(label.name, label);
+    byName.set(label.name.toLowerCase(), label);
   }
 
   const childrenByParent = new Map<string, T[]>();
@@ -49,10 +49,11 @@ export function buildLabelTree<T extends { id: string; name: string }>(
 
   for (const label of visible) {
     const parentName = labelParentName(label.name);
-    if (parentName !== null && byName.has(parentName)) {
-      const siblings = childrenByParent.get(parentName);
+    const parent = parentName !== null ? byName.get(parentName.toLowerCase()) : undefined;
+    if (parent) {
+      const siblings = childrenByParent.get(parent.name);
       if (siblings) siblings.push(label);
-      else childrenByParent.set(parentName, [label]);
+      else childrenByParent.set(parent.name, [label]);
     } else {
       roots.push(label);
     }
@@ -94,16 +95,40 @@ export function descendantLabels<T extends { id: string; name: string }>(
   name: string,
   labels: readonly T[],
 ): T[] {
-  const prefix = `${name}/`;
-  return labels.filter((label) => label.name.startsWith(prefix));
+  const prefix = `${name.toLowerCase()}/`;
+  return labels.filter((label) => label.name.toLowerCase().startsWith(prefix));
+}
+
+/**
+ * Rewrite ancestor segments to the display case of labels that already
+ * exist ("clients/New" under an existing "Clients" becomes "Clients/New"),
+ * so nesting matches Gmail's case-insensitive names without forking case.
+ */
+export function canonicalLabelName(
+  name: string,
+  labels: readonly { name: string }[],
+): string {
+  const byLower = new Map(labels.map((label) => [label.name.toLowerCase(), label.name]));
+  const parts = labelPath(name);
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const prefix = joinLabelPath([...out, parts[i]!]);
+    const existing = i < parts.length - 1 ? byLower.get(prefix.toLowerCase()) : undefined;
+    if (existing) {
+      out.splice(0, out.length, ...labelPath(existing));
+    } else {
+      out.push(parts[i]!);
+    }
+  }
+  return joinLabelPath(out);
 }
 
 export function canNestLabel(dragName: string, targetName: string | null): boolean {
   if (isSystemLabelPath(dragName)) return false;
   if (targetName === null) return true;
   if (isSystemLabelPath(targetName)) return false;
-  if (dragName === targetName) return false;
-  if (targetName.startsWith(`${dragName}/`)) return false;
+  if (dragName.toLowerCase() === targetName.toLowerCase()) return false;
+  if (targetName.toLowerCase().startsWith(`${dragName.toLowerCase()}/`)) return false;
   return true;
 }
 
@@ -125,13 +150,13 @@ export function renameCascade(
   newName: string,
   labels: readonly { id: string; name: string }[],
 ): { id: string; name: string }[] {
-  const prefix = `${oldName}/`;
+  const prefix = `${oldName.toLowerCase()}/`;
   const renamed: { id: string; name: string; depth: number }[] = [];
 
   for (const label of labels) {
-    if (label.name === oldName) {
+    if (label.name.toLowerCase() === oldName.toLowerCase()) {
       renamed.push({ id: label.id, name: newName, depth: labelPath(label.name).length });
-    } else if (label.name.startsWith(prefix)) {
+    } else if (label.name.toLowerCase().startsWith(prefix)) {
       renamed.push({
         id: label.id,
         name: `${newName}${label.name.slice(oldName.length)}`,
@@ -149,12 +174,16 @@ export function missingAncestorNames(name: string, existingNames: readonly strin
   const parts = labelPath(name);
   if (parts.length < 2) return [];
 
-  const existing = new Set(existingNames);
+  const existing = new Set(existingNames.map((item) => item.toLowerCase()));
+  const displayByLower = new Map(existingNames.map((item) => [item.toLowerCase(), item]));
   const missing: string[] = [];
   for (let i = 1; i < parts.length; i += 1) {
-    const ancestor = joinLabelPath(parts.slice(0, i));
+    const ancestor = canonicalLabelName(
+      joinLabelPath(parts.slice(0, i)),
+      [...displayByLower.values()].map((item) => ({ name: item })),
+    );
     if (isSystemLabelPath(ancestor)) continue;
-    if (!existing.has(ancestor)) missing.push(ancestor);
+    if (!existing.has(ancestor.toLowerCase())) missing.push(ancestor);
   }
   return missing;
 }

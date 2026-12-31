@@ -34,6 +34,27 @@ export function sidebarUserLabels(labels: readonly GmailLabel[]): GmailLabel[] {
   return labels.filter((label) => !isSystemLabel(label));
 }
 
+/**
+ * Labels the sidebar shows, honoring Gmail's label-list visibility:
+ * labelHide never shows; labelShowIfUnread shows only with unread threads
+ * (unknown counts show the label rather than hiding mail). Hidden labels
+ * stay in pickers/search — this filter is sidebar-only. z8l/* internal
+ * labels keep their existing behavior (never in the sidebar).
+ */
+export function sidebarVisibleLabels(
+  labels: readonly GmailLabel[],
+  counts?: Record<string, { threadsUnread: number; threadsTotal: number }> | null,
+): GmailLabel[] {
+  return sidebarUserLabels(labels).filter((label) => {
+    if (label.labelListVisibility === "labelHide") return false;
+    if (label.labelListVisibility === "labelShowIfUnread") {
+      const unread = counts?.[label.id]?.threadsUnread;
+      return unread === undefined || unread > 0;
+    }
+    return true;
+  });
+}
+
 export function findTodoLabel(labels: readonly GmailLabel[]): GmailLabel | null {
   return labels.find((label) => isTodoBackingLabel(label)) ?? null;
 }
@@ -126,5 +147,6 @@ export function todoOpenCount(conversations: readonly Conversation[], ctx: TodoO
 }
 
 export function labelsForRowChips(labels: readonly GmailLabel[]): GmailLabel[] {
-  return sidebarUserLabels(labels);
+  // Gmail's message-list visibility: "hide" labels stay off message rows.
+  return sidebarUserLabels(labels).filter((label) => label.messageListVisibility !== "hide");
 }

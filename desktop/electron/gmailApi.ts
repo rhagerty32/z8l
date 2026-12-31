@@ -15,7 +15,7 @@ import {
 } from "./gmailQuota.js";
 import { accountUnreadThreads } from "./unreadAccount.js";
 import { fetchTextWithTimeout, gmailTimeoutMs, type FetchedText } from "./fetchTimeout.js";
-import type { GmailLabel } from "./types.js";
+import type { GmailLabel, GmailLabelColor, GmailLabelListVisibility, GmailMessageListVisibility } from "./types.js";
 
 /** A Gmail settings filter. Criteria and action stay open so we can tell ours from the user's. */
 export type GmailSettingsFilter = {
@@ -384,6 +384,157 @@ type RequestSpec = {
   /** Quota units this call costs. */
   cost: number;
 };
+
+
+/** Gmail only accepts this predefined palette for label colors (users.labels Color). */
+export const GMAIL_ALLOWED_LABEL_COLORS: ReadonlySet<string> = new Set(
+  ("#000000 #434343 #666666 #999999 #cccccc #efefef #f3f3f3 #ffffff #fb4c2f #ffad47 #fad165 " +
+    "#16a766 #43d692 #4a86e8 #a479e2 #f691b3 #f6c5be #ffe6c7 #fef1d1 #b9e4d0 #c6f3de #c9daf8 " +
+    "#e4d7f5 #fcdee8 #efa093 #ffd6a2 #fce8b3 #89d3b2 #a0eac9 #a4c2f4 #d0bcf1 #fbc8d9 #e66550 " +
+    "#ffbc6b #fcda83 #44b984 #68dfa9 #6d9eeb #b694e8 #f7a7c0 #cc3a21 #eaa041 #f2c960 #149e60 " +
+    "#3dc789 #3c78d8 #8e63ce #e07798 #ac2b16 #cf8933 #d5ae49 #0b804b #2a9c68 #285bac #653e9b " +
+    "#b65775 #822111 #a46a21 #aa8831 #076239 #1a764d #1c4587 #41236d #83334c #464646 #e7e7e7 " +
+    "#0d3472 #b6cff5 #0d3b44 #98d7e4 #3d188e #e3d7ff #711a36 #fbd3e0 #8a1c0a #f2b2a8 #7a2e0b " +
+    "#ffc8af #7a4706 #ffdeb5 #594c05 #fbe983 #684e07 #fdedc1 #0b4f30 #b3efd3 #04502e #a2dcc1 " +
+    "#c2c2c2 #4986e7 #2da2bb #b99aff #994a64 #f691b2 #ff7537 #ffad46 #662e37 #ebdbde #cca6ac " +
+    "#094228 #42d692 #16a765 #757575 #1e53b8 #007286 #7858c3 #c2185b #d93025 #54240e #633e04 " +
+    "#521d28 #202124 #083018").split(" "),
+);
+
+/** Colors z8l shipped that Gmail never accepted, mapped to the nearest allowed value. */
+const LABEL_COLOR_ALIASES: Record<string, string> = { "#149e5e": "#149e60" };
+
+export function normalizeGmailColorValue(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const lower = value.trim().toLowerCase();
+  const mapped = LABEL_COLOR_ALIASES[lower] ?? lower;
+  return GMAIL_ALLOWED_LABEL_COLORS.has(mapped) ? mapped : null;
+}
+
+/**
+ * A color Gmail will accept, or null. Invalid stored colors (an old palette
+ * typo, a hand-edited cache) must never fail a create/rename — they are
+ * dropped or mapped, not sent.
+ */
+export function normalizeGmailLabelColor(color: unknown): GmailLabelColor | null {
+  if (!color || typeof color !== "object") return null;
+  const pair = color as { backgroundColor?: unknown; textColor?: unknown };
+  const backgroundColor = normalizeGmailColorValue(pair.backgroundColor);
+  if (!backgroundColor) return null;
+  const textColor = normalizeGmailColorValue(pair.textColor) ?? "#ffffff";
+  return { backgroundColor, textColor };
+}
+
+const RESERVED_LABEL_NAMES = new Set([
+  "inbox", "sent", "sent mail", "draft", "drafts", "spam", "trash", "unread", "starred",
+  "important", "chat", "chats", "all mail", "scheduled", "snoozed", "muted",
+]);
+
+/**
+ * Normalize a user label name: trim each "/" segment, reject empty segments
+ * and names Gmail reserves for system labels, with a friendly message.
+ * Display case of surviving segments is preserved.
+ */
+export function normalizeLabelName(name: unknown): string {
+  const raw = typeof name === "string" ? name : "";
+  const segments = raw.split("/").map((segment) => segment.trim());
+  if (segments.length === 0 || segments.every((segment) => !segment)) {
+    throw new GmailAPIError(0, "Enter a label name.");
+  }
+  if (segments.some((segment) => !segment)) {
+    throw new GmailAPIError(0, "Label names can't have an empty part — check for a leading, trailing, or double “/”.");
+  }
+  if (segments.some((segment) => /[\u0000-\u001f\u007f]/.test(segment))) {
+    throw new GmailAPIError(0, "Label names can't contain control characters.");
+  }
+  const first = segments[0]!.toLowerCase();
+  if (first === "[gmail]" || first === "[imap]" || first.startsWith("[gmail]") || first.startsWith("[imap]")) {
+    throw new GmailAPIError(0, "That name is reserved by Gmail. Pick a different label name.");
+  }
+  if (segments.length === 1 && RESERVED_LABEL_NAMES.has(first)) {
+    throw new GmailAPIError(0, `“${segments[0]}” is reserved by Gmail. Pick a different label name.`);
+  }
+  return segments.join("/");
+}
+
+/** Non-throwing twin for renderer-side validation messages. */
+export function labelNameProblem(name: unknown): string | null {
+  try {
+    normalizeLabelName(name);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : "Enter a label name.";
+  }
+}
+
+type GmailLabelWire = {
+  id?: string;
+  name?: string;
+  type?: string;
+  color?: { textColor?: string; backgroundColor?: string } | null;
+  labelListVisibility?: string;
+  messageListVisibility?: string;
+};
+
+export function gmailLabelFromWire(label: GmailLabelWire): GmailLabel | null {
+  if (!label.id || !label.name) return null;
+  const background = label.color?.backgroundColor;
+  const labelListVisibility: GmailLabelListVisibility | undefined =
+    label.labelListVisibility === "labelHide" ||
+    label.labelListVisibility === "labelShowIfUnread" ||
+    label.labelListVisibility === "labelShow"
+      ? label.labelListVisibility
+      : undefined;
+  const messageListVisibility: GmailMessageListVisibility | undefined =
+    label.messageListVisibility === "hide" || label.messageListVisibility === "show"
+      ? label.messageListVisibility
+      : undefined;
+  return {
+    id: label.id,
+    name: label.name,
+    type: label.type ?? "user",
+    // Keep Gmail's own color for display even if it is outside the write
+    // palette (Gmail adds values over time); writes normalize separately.
+    color: background
+      ? { backgroundColor: background, textColor: label.color?.textColor ?? "#ffffff" }
+      : undefined,
+    ...(labelListVisibility ? { labelListVisibility } : {}),
+    ...(messageListVisibility ? { messageListVisibility } : {}),
+  };
+}
+
+/**
+ * Validate a labels.list body. A malformed/empty list (no array, no system
+ * labels) is a broken response, never proof the user deleted every label —
+ * applying it would wipe the catalog, counts, and thread label ids.
+ */
+export function parseGmailLabelsList(page: unknown): GmailLabel[] {
+  const labels = (page as { labels?: unknown } | null)?.labels;
+  if (!Array.isArray(labels) || labels.length === 0) {
+    throw malformedGmailResponse("users/me/labels", "labels list is missing or empty");
+  }
+  const hasSystem = labels.some((label) => {
+    const row = label as GmailLabelWire;
+    return row?.type === "system" || row?.id === "INBOX";
+  });
+  if (!hasSystem) {
+    throw malformedGmailResponse("users/me/labels", "labels list has no system labels");
+  }
+  return labels
+    .flatMap((label) => {
+      const parsed = gmailLabelFromWire(label as GmailLabelWire);
+      return parsed && parsed.type === "user" ? [parsed] : [];
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+}
+
+function assertUserLabelID(id: string): string {
+  const safe = typeof id === "string" ? id.trim() : "";
+  if (!/^Label_[A-Za-z0-9_-]{1,80}$/.test(safe)) {
+    throw new GmailAPIError(0, "Invalid label id");
+  }
+  return safe;
+}
 
 export class GmailAPIClient {
   private readonly limiter: GmailLimiter;
@@ -948,95 +1099,140 @@ export class GmailAPIClient {
   }
 
   async deleteUserLabel(id: string): Promise<void> {
-    const safe = id.trim();
-    if (!/^Label_[A-Za-z0-9_-]{1,80}$/.test(safe)) {
-      throw new GmailAPIError(0, "Invalid label id");
-    }
+    const safe = assertUserLabelID(id);
     await this.del(`users/me/labels/${encodeURIComponent(safe)}`, gmailUnits("labels.delete"));
   }
 
   /**
    * Create a user label and show it in the label list.
    * Gmail returns the new id. A duplicate name comes back as 409 (sometimes 400).
+   * An invalid stored color is dropped/mapped instead of failing the create.
    */
   async createUserLabel(
     name: string,
-    color?: { backgroundColor: string; textColor: string },
+    color?: { backgroundColor: string; textColor: string } | null,
   ): Promise<GmailLabel> {
-    const next = name.trim();
-    if (!next) throw new GmailAPIError(0, "Enter a label name.");
+    const next = normalizeLabelName(name);
+    const safeColor = normalizeGmailLabelColor(color);
     const body: {
       name: string;
       labelListVisibility: "labelShow";
       messageListVisibility: "show";
-      color?: { backgroundColor: string; textColor: string };
+      color?: GmailLabelColor;
     } = {
       name: next,
       labelListVisibility: "labelShow",
       messageListVisibility: "show",
     };
-    if (color?.backgroundColor && color.textColor) {
-      body.color = { backgroundColor: color.backgroundColor, textColor: color.textColor };
-    }
-    const created = await this.post<{
-      id?: string;
-      name?: string;
-      type?: string;
-      color?: { textColor?: string; backgroundColor?: string };
-    }>("users/me/labels", body, gmailUnits("labels.create"));
-    if (!created.id || !created.name) throw new GmailAPIError(0, "Gmail did not return the new label.");
-    const background = created.color?.backgroundColor;
+    if (safeColor) body.color = safeColor;
+    const created = await this.post<GmailLabelWire>("users/me/labels", body, gmailUnits("labels.create"));
+    const parsed = gmailLabelFromWire(created);
+    if (!parsed) throw new GmailAPIError(0, "Gmail did not return the new label.");
     return {
-      id: created.id,
-      name: created.name,
-      type: created.type ?? "user",
-      color: background
-        ? { backgroundColor: background, textColor: created.color?.textColor ?? "#ffffff" }
-        : color,
+      ...parsed,
+      color: parsed.color ?? safeColor ?? undefined,
+      labelListVisibility: parsed.labelListVisibility ?? "labelShow",
+      messageListVisibility: parsed.messageListVisibility ?? "show",
     };
   }
 
-  /** Rename a user label. Other fields (color) stay as Gmail has them. */
-  async updateUserLabel(id: string, name: string): Promise<void> {
-    const safe = id.trim();
-    const next = name.trim();
-    if (!/^Label_[A-Za-z0-9_-]{1,80}$/.test(safe)) {
-      throw new GmailAPIError(0, "Invalid label id");
-    }
-    if (!next) throw new GmailAPIError(0, "Enter a label name.");
-    await this.patch(
+  /** Rename a user label. Other fields (color, visibility) stay as Gmail has them. */
+  async updateUserLabel(id: string, name: string): Promise<GmailLabel | null> {
+    const safe = assertUserLabelID(id);
+    const next = normalizeLabelName(name);
+    const updated = await this.patch<GmailLabelWire>(
       `users/me/labels/${encodeURIComponent(safe)}`,
       { name: next },
       gmailUnits("labels.update"),
     );
+    return updated ? gmailLabelFromWire(updated) : null;
+  }
+
+  /** One user label as Gmail has it, or null when Gmail says it is gone (404). */
+  async getUserLabel(id: string): Promise<GmailLabel | null> {
+    const safe = assertUserLabelID(id);
+    try {
+      const label = await this.get<GmailLabelWire>(
+        `users/me/labels/${encodeURIComponent(safe)}`,
+        undefined,
+        gmailUnits("labels.get"),
+      );
+      return gmailLabelFromWire(label);
+    } catch (error) {
+      if (error instanceof GmailAPIError && error.isNotFound) return null;
+      throw error;
+    }
+  }
+
+  /**
+   * Set or clear a user label's color on Gmail and return the label Gmail
+   * stored. Clearing PATCHes `color: null`; if Gmail keeps the old color in
+   * its response (or rejects the null), fall back to a full PUT without a
+   * color field, preserving name and visibility. If neither clears it, this
+   * throws instead of pretending the clear synced.
+   */
+  async setUserLabelColor(id: string, color: GmailLabelColor | null): Promise<GmailLabel | null> {
+    const safe = assertUserLabelID(id);
+    const safeColor = color ? normalizeGmailLabelColor(color) : null;
+    if (color && !safeColor) {
+      throw new GmailAPIError(0, "That color isn't one Gmail allows for labels.");
+    }
+    if (safeColor) {
+      const updated = await this.patch<GmailLabelWire>(
+        `users/me/labels/${encodeURIComponent(safe)}`,
+        { color: safeColor },
+        gmailUnits("labels.update"),
+      );
+      const parsed = updated ? gmailLabelFromWire(updated) : null;
+      return parsed ? { ...parsed, color: parsed.color ?? safeColor } : null;
+    }
+    let patched: GmailLabel | null = null;
+    try {
+      const updated = await this.patch<GmailLabelWire>(
+        `users/me/labels/${encodeURIComponent(safe)}`,
+        { color: null },
+        gmailUnits("labels.update"),
+      );
+      patched = updated ? gmailLabelFromWire(updated) : null;
+      if (patched && !patched.color) return patched;
+      if (!patched) {
+        // Empty response: verify with a read before claiming the clear worked.
+        const readBack = await this.getUserLabel(safe);
+        if (!readBack || !readBack.color) return readBack;
+        patched = readBack;
+      }
+    } catch (error) {
+      if (error instanceof GmailAPIError && error.isNotFound) throw error;
+      if (!(error instanceof GmailAPIError) || error.status !== 400) throw error;
+      // Gmail rejected color:null; try the full-replace PUT below.
+    }
+    const current = patched ?? (await this.getUserLabel(safe));
+    if (!current) return null;
+    if (!current.color) return current;
+    const replaced = await this.put<GmailLabelWire>(
+      `users/me/labels/${encodeURIComponent(safe)}`,
+      {
+        id: safe,
+        name: current.name,
+        labelListVisibility: current.labelListVisibility ?? "labelShow",
+        messageListVisibility: current.messageListVisibility ?? "show",
+      },
+      gmailUnits("labels.update"),
+    );
+    const parsed = replaced ? gmailLabelFromWire(replaced) : null;
+    if (parsed?.color) {
+      throw new GmailAPIError(0, "Gmail wouldn't clear that label color.");
+    }
+    return parsed ?? { ...current, color: undefined };
   }
 
   async listUserLabels(): Promise<GmailLabel[]> {
-    const page = await this.get<{
-      labels?: {
-        id?: string;
-        name?: string;
-        type?: string;
-        color?: { textColor?: string; backgroundColor?: string };
-      }[];
-    }>("users/me/labels", undefined, gmailUnits("labels.list"));
-    return (page.labels ?? [])
-      .flatMap((label) => {
-        if (!label.id || !label.name) return [];
-        if ((label.type ?? "user") !== "user") return [];
-        const background = label.color?.backgroundColor;
-        return [
-          {
-            id: label.id,
-            name: label.name,
-            type: label.type ?? "user",
-            color: background
-              ? { backgroundColor: background, textColor: label.color?.textColor ?? "#ffffff" }
-              : undefined,
-          },
-        ];
-      })
-      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+    const page = await this.get<{ labels?: GmailLabelWire[] }>(
+      "users/me/labels",
+      undefined,
+      gmailUnits("labels.list"),
+    );
+    return parseGmailLabelsList(page);
   }
 
   async sendMessage(rfc822: Buffer, threadId?: string): Promise<GmailSentMessage> {

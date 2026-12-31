@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { localStateAccount, subscribeLocalStateAccount } from "./localStateAccount.ts";
 
 export type ShortcutSection = "navigation" | "sidebar" | "inspector" | "thread" | "go" | "message" | "composer" | "view" | "settings" | "menus";
 
@@ -1403,7 +1404,10 @@ function defaultBindings(): Record<ShortcutId, ShortcutBinding> {
 export type StoredShortcuts = {
   version: 1;
   bindings: Record<string, ShortcutBinding>;
+  /** Mirror of the current account's label hotkeys (back-compat / menus). */
   labels: Record<string, ShortcutBinding>;
+  /** Label hotkeys per Gmail account; label ids differ by account. */
+  labelsByAccount?: Record<string, Record<string, ShortcutBinding>>;
 };
 
 function cleanBinding(value: unknown): ShortcutBinding | null {
@@ -1421,6 +1425,7 @@ function cleanBinding(value: unknown): ShortcutBinding | null {
 export function serializeShortcuts(
   current: Record<ShortcutId, ShortcutBinding>,
   labels: Record<string, ShortcutBinding> = {},
+  labelsByAccount: Record<string, Record<string, ShortcutBinding>> = {},
 ): StoredShortcuts {
   const bindingsOut: Record<string, ShortcutBinding> = {};
   for (const def of SHORTCUTS) {
@@ -1432,7 +1437,21 @@ export function serializeShortcuts(
     const clean = cleanBinding(binding);
     if (clean?.key) labelsOut[id] = clean;
   }
-  return { version: 1, bindings: bindingsOut, labels: labelsOut };
+  const byAccountOut: Record<string, Record<string, ShortcutBinding>> = {};
+  for (const [account, accountLabels] of Object.entries(labelsByAccount)) {
+    const entry: Record<string, ShortcutBinding> = {};
+    for (const [id, binding] of Object.entries(accountLabels)) {
+      const clean = cleanBinding(binding);
+      if (clean?.key) entry[id] = clean;
+    }
+    if (Object.keys(entry).length) byAccountOut[account] = entry;
+  }
+  return {
+    version: 1,
+    bindings: bindingsOut,
+    labels: labelsOut,
+    ...(Object.keys(byAccountOut).length ? { labelsByAccount: byAccountOut } : {}),
+  };
 }
 
 /** Defaults with the saved overrides on top. Unknown ids and malformed entries are dropped. */
@@ -1503,6 +1522,35 @@ function storedLabels(stored: unknown): Record<string, ShortcutBinding> {
   return out;
 }
 
+function storedLabelsByAccount(
+  stored: unknown,
+): Record<string, Record<string, ShortcutBinding>> {
+  const raw =
+    stored && typeof stored === "object"
+      ? ((stored as Record<string, unknown>).labelsByAccount as unknown)
+      : null;
+  const out: Record<string, Record<string, ShortcutBinding>> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [account, labels] of Object.entries(raw as Record<string, unknown>)) {
+    const entry = storedLabels({ labels });
+    if (Object.keys(entry).length) out[account.trim().toLowerCase()] = entry;
+  }
+  return out;
+}
+
+/** The label hotkeys that belong to the current account, if prefs know them. */
+function labelsForCurrentAccount(
+  stored: unknown,
+): Record<string, ShortcutBinding> | null {
+  const byAccount = storedLabelsByAccount(stored);
+  const account = localStateAccount();
+  if (account && byAccount[account]) return byAccount[account];
+  // Legacy prefs (no per-account map) apply once and get claimed; a
+  // per-account map for other accounts must never leak into this one.
+  if (Object.keys(byAccount).length === 0) return storedLabels(stored);
+  return account ? {} : null;
+}
+
 /** Read the pre-prefs.json full map and fold in the old chord migrations. */
 function migrateLegacyMap(parsed: Partial<Record<ShortcutId, ShortcutBinding>>): Record<ShortcutId, ShortcutBinding> {
   const defaults = defaultBindings();
@@ -1555,13 +1603,24 @@ function loadBindings(): Record<ShortcutId, ShortcutBinding> {
 
 let bindings: Record<ShortcutId, ShortcutBinding> = loadBindings();
 let labelBindings: Record<string, ShortcutBinding> = loadCachedLabels();
+let labelBindingsByAccount: Record<string, Record<string, ShortcutBinding>> =
+  loadCachedLabelsByAccount();
 let recordingShortcut: ShortcutId | null = null;
 let recordingLabelHotkey = false;
 
 function loadCachedLabels(): Record<string, ShortcutBinding> {
   try {
     const cached = localStorage.getItem(CACHE_KEY);
-    return cached ? storedLabels(JSON.parse(cached)) : {};
+    return cached ? (labelsForCurrentAccount(JSON.parse(cached)) ?? {}) : {};
+  } catch {
+    return {};
+  }
+}
+
+function loadCachedLabelsByAccount(): Record<string, Record<string, ShortcutBinding>> {
+  try {
+    const cached = localStorage.getItem(CACHE_KEY);
+    return cached ? storedLabelsByAccount(JSON.parse(cached)) : {};
   } catch {
     return {};
   }
@@ -1582,7 +1641,11 @@ export type LabelHotkeyHost = {
 let prefsBridge: ShortcutPrefsBridge | null = null;
 
 function snapshot(): StoredShortcuts {
-  return serializeShortcuts(bindings, labelBindings);
+  const account = localStateAccount();
+  const byAccount = account
+    ? { ...labelBindingsByAccount, [account]: labelBindings }
+    : labelBindingsByAccount;
+  return serializeShortcuts(bindings, labelBindings, byAccount);
 }
 
 function persist() {
@@ -1624,7 +1687,8 @@ export async function connectShortcutPrefs(
   }
   if (saved) {
     bindings = applyStoredShortcuts(saved);
-    labelBindings = storedLabels(saved);
+    labelBindingsByAccount = storedLabelsByAccount(saved);
+    labelBindings = labelsForCurrentAccount(saved) ?? {};
     try {
       localStorage.setItem(CACHE_KEY, JSON.stringify(snapshot()));
     } catch {
@@ -1645,8 +1709,16 @@ export async function connectShortcutPrefs(
 /** Label hotkeys are owned by the store. It reports them here so they are saved with everything else. */
 export function saveLabelBindings(labels: Record<string, ShortcutBinding>) {
   labelBindings = storedLabels({ labels });
+  const account = localStateAccount();
+  if (account) labelBindingsByAccount = { ...labelBindingsByAccount, [account]: labelBindings };
   persist();
 }
+
+// Account switch: the mirror swaps to that account's hotkeys (or none).
+subscribeLocalStateAccount((account) => {
+  labelBindings = account ? (labelBindingsByAccount[account] ?? {}) : {};
+  emit();
+});
 
 /** Apply the synced shortcut blob and write it through to prefs.json. */
 export function reloadShortcutsFromStorage(): void {
@@ -1655,14 +1727,17 @@ export function reloadShortcutsFromStorage(): void {
     if (!cached) {
       bindings = defaultBindings();
       labelBindings = {};
+      labelBindingsByAccount = {};
     } else {
       const stored = JSON.parse(cached) as unknown;
       bindings = applyStoredShortcuts(stored);
-      labelBindings = storedLabels(stored);
+      labelBindingsByAccount = storedLabelsByAccount(stored);
+      labelBindings = labelsForCurrentAccount(stored) ?? {};
     }
   } catch {
     bindings = defaultBindings();
     labelBindings = {};
+    labelBindingsByAccount = {};
   }
   persist();
   emit();

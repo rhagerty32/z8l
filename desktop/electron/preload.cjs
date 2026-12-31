@@ -211,6 +211,7 @@ contextBridge.exposeInMainWorld("z8l", {
   deleteUserLabel: (id) => ipcRenderer.invoke("z8l:delete-user-label", id),
   renameUserLabel: (id, name) => ipcRenderer.invoke("z8l:rename-user-label", id, name),
   createUserLabel: (input) => ipcRenderer.invoke("z8l:create-user-label", input),
+  setUserLabelColor: (id, color) => ipcRenderer.invoke("z8l:set-user-label-color", id, color),
   setThreadUserLabels: (conversationID, add, remove) =>
     ipcRenderer.invoke("z8l:set-thread-user-labels", conversationID, add, remove),
   persistFork: (payload) => ipcRenderer.invoke("z8l:persist-fork", payload),

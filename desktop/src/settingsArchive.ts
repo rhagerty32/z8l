@@ -25,11 +25,18 @@ export type SettingsStorage = {
   removeItem(key: string): void;
 };
 
+function isSkippedKey(key: string): boolean {
+  if (SKIP_UI_KEYS.has(key)) return true;
+  // Account-scoped variants (key:<email>) of device-local label caches.
+  const colon = key.lastIndexOf(":");
+  return colon > 0 && SKIP_UI_KEYS.has(key.slice(0, colon));
+}
+
 export function collectLocalSettings(storage: SettingsStorage): Record<string, string> {
   const out: Record<string, string> = {};
   for (let i = 0; i < storage.length; i += 1) {
     const key = storage.key(i);
-    if (!key || SKIP_UI_KEYS.has(key) || !SETTING_KEY.test(key)) continue;
+    if (!key || isSkippedKey(key) || !SETTING_KEY.test(key)) continue;
     const value = storage.getItem(key);
     if (typeof value === "string") out[key] = value;
   }
@@ -40,7 +47,7 @@ export function applyLocalSettings(settings: Record<string, string>, storage: Se
   const current = collectLocalSettings(storage);
   for (const key of Object.keys(current)) storage.removeItem(key);
   for (const [key, value] of Object.entries(settings)) {
-    if (!SETTING_KEY.test(key) || SKIP_UI_KEYS.has(key) || typeof value !== "string") continue;
+    if (!SETTING_KEY.test(key) || isSkippedKey(key) || typeof value !== "string") continue;
     storage.setItem(key, value);
   }
 }

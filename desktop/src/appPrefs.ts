@@ -518,8 +518,12 @@ function loadPrefs(): AppPrefs {
       DEFAULTS.threadMiddleClick,
     ),
     sidebarMailboxOrder: sanitizeSidebarMailboxOrder(readJSON(PREF_KEYS.sidebarMailboxOrder, [])),
-    sidebarLabelOrder: sanitizeSidebarIdOrder(readJSON(PREF_KEYS.sidebarLabelOrder, [])),
-    collapsedLabelIds: sanitizeCollapsedLabelIds(readJSON(PREF_KEYS.collapsedLabelIds, [])),
+    sidebarLabelOrder: sanitizeSidebarIdOrder(
+      readJSON(scopedStorageKey(PREF_KEYS.sidebarLabelOrder), []),
+    ),
+    collapsedLabelIds: sanitizeCollapsedLabelIds(
+      readJSON(scopedStorageKey(PREF_KEYS.collapsedLabelIds), []),
+    ),
     sidebarItems: sanitizeSidebarItems(readJSON(PREF_KEYS.sidebarItems, {})),
     rowQuickActions: sanitizeRowQuick(readJSON(PREF_KEYS.rowQuickActions, DEFAULT_ROW_QUICK)),
     layoutMode: readLayoutMode(readStoredString(PREF_KEYS.layoutMode)),
@@ -812,8 +816,12 @@ function commit(next: AppPrefs) {
   persistString(PREF_KEYS.threadDoubleClick, next.threadDoubleClick);
   persistString(PREF_KEYS.threadMiddleClick, next.threadMiddleClick);
   persistJSON(PREF_KEYS.sidebarMailboxOrder, next.sidebarMailboxOrder);
-  persistJSON(PREF_KEYS.sidebarLabelOrder, next.sidebarLabelOrder);
-  persistJSON(PREF_KEYS.collapsedLabelIds, next.collapsedLabelIds);
+  // Label order/collapsed ids are per-account (Gmail label ids differ by
+  // account): never write them to the legacy unscoped keys.
+  if (localStateAccount()) {
+    persistJSON(scopedStorageKey(PREF_KEYS.sidebarLabelOrder), next.sidebarLabelOrder);
+    persistJSON(scopedStorageKey(PREF_KEYS.collapsedLabelIds), next.collapsedLabelIds);
+  }
   persistJSON(PREF_KEYS.sidebarItems, next.sidebarItems);
   persistJSON(PREF_KEYS.rowQuickActions, next.rowQuickActions);
   persistString(PREF_KEYS.layoutMode, searchLayoutReturn ?? next.layoutMode);
@@ -1071,11 +1079,13 @@ export function applyDockBadge(count: number) {
 
 applyListChrome(prefs);
 
-// Account switch / sign-out: swap in that account's mutes (or none).
+// Account switch / sign-out: swap in that account's mutes and label order (or none).
 subscribeLocalStateAccount((account, previous) => {
   if (account && !previous) {
     claimLegacyStorage(PREF_KEYS.mutedThreadIDs);
     claimLegacyStorage(PREF_KEYS.mutedSenders);
+    claimLegacyStorage(PREF_KEYS.sidebarLabelOrder);
+    claimLegacyStorage(PREF_KEYS.collapsedLabelIds);
   }
   const mutedThreadIDs = account ? readJSON<string[]>(scopedStorageKey(PREF_KEYS.mutedThreadIDs), []) : [];
   const mutedSenders = account ? readJSON<string[]>(scopedStorageKey(PREF_KEYS.mutedSenders), []) : [];
@@ -1083,6 +1093,12 @@ subscribeLocalStateAccount((account, previous) => {
     ...prefs,
     mutedThreadIDs: Array.isArray(mutedThreadIDs) ? mutedThreadIDs : [],
     mutedSenders: Array.isArray(mutedSenders) ? mutedSenders : [],
+    sidebarLabelOrder: account
+      ? sanitizeSidebarIdOrder(readJSON(scopedStorageKey(PREF_KEYS.sidebarLabelOrder), []))
+      : [],
+    collapsedLabelIds: account
+      ? sanitizeCollapsedLabelIds(readJSON(scopedStorageKey(PREF_KEYS.collapsedLabelIds), []))
+      : [],
   });
 });
 

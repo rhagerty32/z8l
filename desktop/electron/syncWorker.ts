@@ -17,11 +17,20 @@ import {
   isGmailQuotaWaitMessage,
   isStalePageTokenError,
   limiterFor,
+  normalizeGmailLabelColor,
+  normalizeLabelName,
   MAX_BATCH_MODIFY_IDS,
 } from "./gmailApi.js";
 import { keepHydratedRead, keepLocalMailbox, shouldKeepLocalMailbox } from "./keepHydratedRead.js";
 import { applyPersistFork, applyPersistUnfork, type PersistForkPayload, type PersistUnforkPayload } from "./forks.js";
 import { labelsAfterUntrash } from "./labelsAfterUntrash.js";
+import {
+  externallyDeletedLabelIDs,
+  gmailLabelsEqual,
+  overlayPendingLabels,
+  type PendingCreatedLabel,
+  type PendingLabelEdit,
+} from "./labelPending.js";
 import { decodeBase64Url } from "./pkce.js";
 import {
   accountFromProfile,
@@ -648,10 +657,12 @@ class SyncWorker {
   private labelsFetchedAt = 0;
   /** User labels deleted this session. An in-flight labels.list must not put them back. */
   private readonly deletedLabelIDs = new Set<string>();
-  /** Renames Gmail has not listed yet. A list that started earlier still has the old name. */
-  private readonly pendingRenames = new Map<string, string>();
-  /** Creates a list in flight would miss. Kept until labels.list returns the id. */
-  private pendingCreated: GmailLabel[] = [];
+  /** Renames Gmail has not listed yet. Expire so external renames are never masked forever. */
+  private readonly pendingRenames = new Map<string, PendingLabelEdit<string>>();
+  /** Colors Gmail has not listed yet. Same expiry rule as renames. */
+  private readonly pendingColors = new Map<string, PendingLabelEdit<GmailLabelColor | null>>();
+  /** Creates a list in flight would miss. Kept until listed, deleted, or expired. */
+  private pendingCreated: PendingCreatedLabel[] = [];
   private peekedAt = 0;
   /**
    * Periodic reconciliation state, in-memory only. Null lastReconcileAt =
@@ -773,6 +784,7 @@ class SyncWorker {
     this.sentGapTries.clear();
     this.deletedLabelIDs.clear();
     this.pendingRenames.clear();
+    this.pendingColors.clear();
     this.pendingCreated = [];
     this.labelsFetchedAt = 0;
     this.sendAsFetchedAt = 0;
@@ -3707,6 +3719,12 @@ class SyncWorker {
     return autoReadStatus(await client.listFilters(), this.cache.gmailLabels);
   }
 
+  /** Quota and auth failures from label mutations surface the same way sync failures do. */
+  private noteLabelMutationError(error: unknown): void {
+    if (isGmailQuotaError(error)) this.noteQuota(error);
+    else this.noteAuthError(error);
+  }
+
   /**
    * Delete a user label on Gmail, then drop it from the local catalog and from every thread.
    * A label that only exists in this window (`local-…`) is dropped here. 404 means Gmail already deleted it.
@@ -3714,6 +3732,7 @@ class SyncWorker {
   async deleteUserLabel(id: string): Promise<void> {
     const labelID = typeof id === "string" ? id.trim() : "";
     if (!labelID) return;
+    const gen = this.accountGen;
     const onGmail = labelID.startsWith("Label_");
     if (onGmail && !this.uiPreview) {
       this.deletedLabelIDs.add(labelID);
@@ -3722,43 +3741,72 @@ class SyncWorker {
         await new GmailAPIClient(token, { priority: Priority.interactive }).deleteUserLabel(labelID);
       } catch (error) {
         if (!(error instanceof GmailAPIError && error.isNotFound)) {
-          this.deletedLabelIDs.delete(labelID);
-          if (isGmailQuotaError(error)) this.noteQuota(error);
+          if (gen === this.accountGen) this.deletedLabelIDs.delete(labelID);
+          this.noteLabelMutationError(error);
           throw error;
         }
       }
     }
-    this.pendingCreated = this.pendingCreated.filter((label) => label.id !== labelID);
+    if (gen !== this.accountGen) return;
+    this.pendingCreated = this.pendingCreated.filter((entry) => entry.label.id !== labelID);
+    this.pendingRenames.delete(labelID);
+    this.pendingColors.delete(labelID);
     this.forgetUserLabel(labelID);
   }
 
   /**
    * Create a label on Gmail and remember it here so a stale labels.list cannot drop it.
-   * A name Gmail already has is adopted instead of creating a second label.
+   * A name Gmail already has is adopted (its color patched when it differs)
+   * instead of creating a second label. An ambiguous failure (the create may
+   * have committed) reconciles by listing and adopting before failing.
    */
   async createUserLabel(input: unknown): Promise<GmailLabel> {
     const body = input && typeof input === "object" ? (input as { name?: unknown; color?: unknown }) : {};
-    const name = typeof body.name === "string" ? body.name.trim() : "";
-    if (!name) throw new Error("Enter a label name.");
-    const color = labelColorOf(body.color);
+    const name = normalizeLabelName(body.name);
+    const color = normalizeGmailLabelColor(body.color);
     if (this.uiPreview || !tokenStore.load()) throw new Error("Not signed in to Gmail.");
+    const gen = this.accountGen;
     const token = await validAccessToken();
     const client = new GmailAPIClient(token, { priority: Priority.interactive });
     let created: GmailLabel;
     try {
-      created = await client.createUserLabel(name, color ?? undefined);
+      created = await client.createUserLabel(name, color);
     } catch (error) {
-      if (!isLabelNameConflict(error)) {
-        if (isGmailQuotaError(error)) this.noteQuota(error);
+      const ambiguous =
+        error instanceof GmailAPIError && (error.ambiguous || error.status >= 500 || error.status === 0);
+      if (!isLabelNameConflict(error) && !ambiguous) {
+        this.noteLabelMutationError(error);
         throw error;
       }
-      const listed = await client.listUserLabels();
+      let listed: GmailLabel[];
+      try {
+        listed = await client.listUserLabels();
+      } catch {
+        this.noteLabelMutationError(error);
+        throw error;
+      }
       const found = listed.find((label) => label.name.toLowerCase() === name.toLowerCase());
-      if (!found) throw error;
-      created = color ? { ...found, color } : found;
+      if (!found) {
+        this.noteLabelMutationError(error);
+        throw error;
+      }
+      created = found;
+      if (color && (found.color?.backgroundColor ?? null) !== color.backgroundColor) {
+        // Conflict-adopt must not fake the requested color: patch Gmail, or
+        // surface the failure with Gmail's label already remembered.
+        try {
+          created = (await client.setUserLabelColor(found.id, color)) ?? { ...found, color };
+        } catch (colorError) {
+          if (gen === this.accountGen) this.rememberUserLabel(found);
+          this.noteLabelMutationError(colorError);
+          throw colorError;
+        }
+      }
     }
-    this.pendingCreated = this.pendingCreated.filter((label) => label.id !== created.id);
-    this.pendingCreated.push(created);
+    if (gen !== this.accountGen) return created;
+    this.deletedLabelIDs.delete(created.id);
+    this.pendingCreated = this.pendingCreated.filter((entry) => entry.label.id !== created.id);
+    this.pendingCreated.push({ label: created, at: Date.now() });
     this.rememberUserLabel(created);
     return created;
   }
@@ -3798,20 +3846,82 @@ class SyncWorker {
   /** Rename a user label. Gmail labels are patched there so the next sync keeps the new name. */
   async renameUserLabel(id: string, name: string): Promise<void> {
     const labelID = typeof id === "string" ? id.trim() : "";
-    const next = typeof name === "string" ? name.trim() : "";
-    if (!labelID || !next) return;
+    if (!labelID) return;
+    const next = normalizeLabelName(name);
+    const gen = this.accountGen;
     if (labelID.startsWith("Label_") && !this.uiPreview) {
-      this.pendingRenames.set(labelID, next);
+      this.pendingRenames.set(labelID, { value: next, at: Date.now() });
       try {
         const token = await validAccessToken();
         await new GmailAPIClient(token, { priority: Priority.interactive }).updateUserLabel(labelID, next);
       } catch (error) {
-        this.pendingRenames.delete(labelID);
-        if (isGmailQuotaError(error)) this.noteQuota(error);
+        if (gen === this.accountGen && this.pendingRenames.get(labelID)?.value === next) {
+          this.pendingRenames.delete(labelID);
+        }
+        if (error instanceof GmailAPIError && error.isNotFound) {
+          // Gmail already deleted it: forget it here instead of resurrecting
+          // a renamed ghost. The push removes it from the window too.
+          if (gen === this.accountGen) {
+            this.deletedLabelIDs.add(labelID);
+            this.pendingCreated = this.pendingCreated.filter((entry) => entry.label.id !== labelID);
+            this.pendingColors.delete(labelID);
+            this.forgetUserLabel(labelID);
+          }
+          return;
+        }
+        this.noteLabelMutationError(error);
         throw error;
       }
     }
+    if (gen !== this.accountGen) return;
+    this.pendingCreated = this.pendingCreated.map((entry) =>
+      entry.label.id === labelID ? { ...entry, label: { ...entry.label, name: next } } : entry,
+    );
     this.applyLabelName(labelID, next);
+  }
+
+  /** Set or clear a user label's color on Gmail; returns the label Gmail stored. */
+  async setUserLabelColor(id: string, color: unknown): Promise<GmailLabel | null> {
+    const labelID = typeof id === "string" ? id.trim() : "";
+    if (!labelID || !labelID.startsWith("Label_") || this.uiPreview) return null;
+    const next = color == null ? null : normalizeGmailLabelColor(color);
+    if (color != null && !next) throw new Error("That color isn't one Gmail allows for labels.");
+    const gen = this.accountGen;
+    this.pendingColors.set(labelID, { value: next, at: Date.now() });
+    let updated: GmailLabel | null;
+    try {
+      const token = await validAccessToken();
+      updated = await new GmailAPIClient(token, { priority: Priority.interactive }).setUserLabelColor(
+        labelID,
+        next,
+      );
+    } catch (error) {
+      if (gen === this.accountGen && this.pendingColors.get(labelID)?.value === next) {
+        this.pendingColors.delete(labelID);
+      }
+      if (error instanceof GmailAPIError && error.isNotFound && gen === this.accountGen) {
+        this.deletedLabelIDs.add(labelID);
+        this.pendingCreated = this.pendingCreated.filter((entry) => entry.label.id !== labelID);
+        this.pendingRenames.delete(labelID);
+        this.forgetUserLabel(labelID);
+      }
+      this.noteLabelMutationError(error);
+      throw error;
+    }
+    if (gen !== this.accountGen) return updated;
+    const current = this.cache.gmailLabels.find((label) => label.id === labelID);
+    const adopted: GmailLabel | null = updated
+      ? { ...current, ...updated, color: updated.color }
+      : current
+        ? { ...current, color: next ?? undefined }
+        : null;
+    if (adopted) {
+      this.pendingCreated = this.pendingCreated.map((entry) =>
+        entry.label.id === labelID ? { ...entry, label: adopted } : entry,
+      );
+      this.rememberUserLabel(adopted);
+    }
+    return adopted;
   }
 
   private rememberUserLabel(label: GmailLabel): void {
@@ -3821,8 +3931,14 @@ class SyncWorker {
       ),
       label,
     ].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-    if (gmailLabelsEqual(this.cache.gmailLabels, gmailLabels)) return;
-    this.cache = { ...this.cache, gmailLabels };
+    // Seed a zero count for a brand-new label so its badge is defined
+    // before the next counts refresh; never overwrite a real count.
+    let labelCounts = this.cache.labelCounts;
+    if (labelCounts && !Object.prototype.hasOwnProperty.call(labelCounts, label.id)) {
+      labelCounts = { ...labelCounts, [label.id]: { threadsUnread: 0, threadsTotal: 0 } };
+    }
+    if (gmailLabelsEqual(this.cache.gmailLabels, gmailLabels) && labelCounts === this.cache.labelCounts) return;
+    this.cache = { ...this.cache, gmailLabels, labelCounts };
     this.persist();
     this.push();
   }
@@ -4438,7 +4554,11 @@ class SyncWorker {
       const token = await validAccessToken();
       if (part === "labels") {
         this.showSyncStep("Syncing labels…", 0.2);
-        await this.refreshUserLabels(token, true, Priority.interactive);
+        const changed = await this.refreshUserLabels(token, true, Priority.interactive);
+        if (changed && accountGen === this.accountGen) {
+          this.showSyncStep("Updating label counts…", 0.6);
+          await this.refreshLabelCounts(token, Priority.interactive);
+        }
         return true;
       }
       if (part === "drafts") {
@@ -5702,39 +5822,70 @@ class SyncWorker {
     this.cache = applyPersonPhotos(this.cache, ProfilePhotoSync.hydrate());
   }
 
+  /** Returns true when the catalog changed. */
   private async refreshUserLabels(
     token: string,
     force = false,
     priority: PriorityValue = Priority.background,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const ttlMs = 5 * 60 * 1000;
     if (!force && this.cache.gmailLabels.length > 0 && Date.now() - this.labelsFetchedAt < ttlMs) {
-      return;
+      return false;
     }
+    const gen = this.accountGen;
     try {
       const listed = await new GmailAPIClient(token, { priority }).listUserLabels();
+      if (gen !== this.accountGen) return false;
       this.labelsFetchedAt = Date.now();
-      const listedIDs = new Set(listed.map((label) => label.id));
-      this.pendingCreated = this.pendingCreated.filter((label) => !listedIDs.has(label.id) && !this.deletedLabelIDs.has(label.id));
-      const labels = [
-        ...listed
-          .filter((label) => !this.deletedLabelIDs.has(label.id))
-          .map((label) => {
-            const pending = this.pendingRenames.get(label.id);
-            if (!pending) return label;
-            if (label.name === pending) this.pendingRenames.delete(label.id);
-            return label.name === pending ? label : { ...label, name: pending };
-          }),
-        ...this.pendingCreated.filter((label) => !listedIDs.has(label.id)),
-      ].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-      if (gmailLabelsEqual(this.cache.gmailLabels, labels)) return;
-      this.cache = { ...this.cache, gmailLabels: labels };
+      const merged = overlayPendingLabels(
+        listed,
+        this.pendingCreated,
+        this.pendingRenames,
+        this.pendingColors,
+        this.deletedLabelIDs,
+        Date.now(),
+      );
+      this.pendingCreated = merged.pendingCreated;
+      const labels = merged.labels;
+      if (gmailLabelsEqual(this.cache.gmailLabels, labels)) return false;
+      // External deletes prune counts and thread label ids, not just the catalog.
+      const deletedIDs = externallyDeletedLabelIDs(this.cache.gmailLabels, labels);
+      let labelCounts = this.cache.labelCounts;
+      if (labelCounts && deletedIDs.length) {
+        labelCounts = { ...labelCounts };
+        for (const id of deletedIDs) delete labelCounts[id];
+      }
+      if (labelCounts) {
+        let seeded = labelCounts;
+        for (const label of labels) {
+          if (!Object.prototype.hasOwnProperty.call(seeded, label.id)) {
+            if (seeded === labelCounts) seeded = { ...labelCounts };
+            seeded[label.id] = { threadsUnread: 0, threadsTotal: 0 };
+          }
+        }
+        labelCounts = seeded;
+      }
+      const deletedSet = new Set(deletedIDs);
+      const conversations = deletedSet.size
+        ? this.cache.conversations.map((conversation) =>
+            conversation.userLabelIDs?.some((id) => deletedSet.has(id))
+              ? {
+                  ...conversation,
+                  userLabelIDs: conversation.userLabelIDs.filter((id) => !deletedSet.has(id)),
+                }
+              : conversation,
+          )
+        : this.cache.conversations;
+      this.cache = { ...this.cache, gmailLabels: labels, labelCounts, conversations };
       this.persist();
       this.push();
+      return true;
     } catch (error) {
+      if (gen !== this.accountGen) return false;
       if (isGmailQuotaError(error)) throw error;
       if (this.noteAuthError(error)) throw error;
       console.log("[z8l] labels refresh failed:", messageOf(error));
+      return false;
     }
   }
 
@@ -6249,35 +6400,10 @@ function quotaBackoffMs(error: GmailAPIError, strikes: number): number {
   return Math.min(QUOTA_BACKOFF_MAX_MS, Math.max(QUOTA_BACKOFF_MIN_MS, exp));
 }
 
-function labelColorOf(value: unknown): GmailLabelColor | null {
-  if (!value || typeof value !== "object") return null;
-  const color = value as { backgroundColor?: unknown; textColor?: unknown };
-  if (typeof color.backgroundColor !== "string" || typeof color.textColor !== "string") return null;
-  if (!color.backgroundColor || !color.textColor) return null;
-  return { backgroundColor: color.backgroundColor, textColor: color.textColor };
-}
-
 function isLabelNameConflict(error: unknown): boolean {
   if (!(error instanceof GmailAPIError)) return false;
   if (error.status === 409) return true;
   return error.status === 400 && /exist|conflict/i.test(error.message);
-}
-
-function gmailLabelsEqual(
-  a: MailCache["gmailLabels"],
-  b: MailCache["gmailLabels"],
-): boolean {
-  if (a.length !== b.length) return false;
-  return a.every((label, index) => {
-    const other = b[index];
-    return (
-      Boolean(other) &&
-      label.id === other.id &&
-      label.name === other.name &&
-      (label.color?.backgroundColor ?? "") === (other.color?.backgroundColor ?? "") &&
-      (label.color?.textColor ?? "") === (other.color?.textColor ?? "")
-    );
-  });
 }
 
 function isCanceled(error: unknown): boolean {

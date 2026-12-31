@@ -1,10 +1,18 @@
 import type { ShortcutBinding } from "./shortcuts";
 import { bindingsEqual, saveLabelBindings } from "./shortcuts";
+import { scopedStorageKey } from "./localStateAccount.ts";
 import type { Conversation, GmailLabel, GmailLabelColor } from "./types";
 
 export const LABEL_HOTKEYS_KEY = "z8l.labelHotkeys";
 export const GMAIL_LABELS_KEY = "z8l.gmailLabels";
 export const CONVERSATION_LABELS_KEY = "z8l.conversationLabels";
+
+/** Renderer label state is per Gmail account; legacy keys are claimed by the first account (see localStateAccount). */
+export const ACCOUNT_SCOPED_LABEL_KEYS = [GMAIL_LABELS_KEY, CONVERSATION_LABELS_KEY, LABEL_HOTKEYS_KEY] as const;
+
+function scopedKey(base: string): string {
+  return scopedStorageKey(base);
+}
 
 export const GMAIL_LABEL_PALETTE: GmailLabelColor[] = [
   { backgroundColor: "#000000", textColor: "#ffffff" },
@@ -24,7 +32,7 @@ export const GMAIL_LABEL_PALETTE: GmailLabelColor[] = [
   { backgroundColor: "#cc3a21", textColor: "#ffffff" },
   { backgroundColor: "#eaa041", textColor: "#000000" },
   { backgroundColor: "#f2c960", textColor: "#000000" },
-  { backgroundColor: "#149e5e", textColor: "#ffffff" },
+  { backgroundColor: "#149e60", textColor: "#ffffff" },
   { backgroundColor: "#3c78d8", textColor: "#ffffff" },
   { backgroundColor: "#8e63ce", textColor: "#ffffff" },
   { backgroundColor: "#e07798", textColor: "#ffffff" },
@@ -34,6 +42,95 @@ export const GMAIL_LABEL_PALETTE: GmailLabelColor[] = [
   { backgroundColor: "#653e9b", textColor: "#ffffff" },
   { backgroundColor: "#b65775", textColor: "#ffffff" },
 ];
+
+
+/** Colors z8l shipped that Gmail never accepted, mapped to the nearest allowed value. */
+const LABEL_COLOR_ALIASES: Record<string, string> = { "#149e5e": "#149e60" };
+
+export function normalizeLabelColorValue(value: string): string {
+  const lower = value.trim().toLowerCase();
+  return LABEL_COLOR_ALIASES[lower] ?? lower;
+}
+
+export function normalizeLabelColor(color: GmailLabelColor | null | undefined): GmailLabelColor | null {
+  if (!color?.backgroundColor) return null;
+  return {
+    backgroundColor: normalizeLabelColorValue(color.backgroundColor),
+    textColor: normalizeLabelColorValue(color.textColor || "#ffffff"),
+  };
+}
+
+const RESERVED_LABEL_NAMES = new Set([
+  "inbox", "sent", "sent mail", "draft", "drafts", "spam", "trash", "unread", "starred",
+  "important", "chat", "chats", "all mail", "scheduled", "snoozed", "muted",
+]);
+
+/**
+ * Normalize a user label name: trim each "/" segment, reject empty segments
+ * and Gmail-reserved names with a friendly message. Display case is kept.
+ * Mirrors normalizeLabelName in electron/gmailApi.ts (the write-side guard).
+ */
+export function normalizeLabelName(name: unknown): string {
+  const raw = typeof name === "string" ? name : "";
+  const segments = raw.split("/").map((segment) => segment.trim());
+  if (segments.every((segment) => !segment)) throw new Error("Enter a label name.");
+  if (segments.some((segment) => !segment)) {
+    throw new Error("Label names can't have an empty part — check for a leading, trailing, or double “/”.");
+  }
+  if (segments.some((segment) => /[\u0000-\u001f\u007f]/.test(segment))) {
+    throw new Error("Label names can't contain control characters.");
+  }
+  const first = segments[0]!.toLowerCase();
+  if (first.startsWith("[gmail]") || first.startsWith("[imap]")) {
+    throw new Error("That name is reserved by Gmail. Pick a different label name.");
+  }
+  if (segments.length === 1 && RESERVED_LABEL_NAMES.has(first)) {
+    throw new Error(`“${segments[0]}” is reserved by Gmail. Pick a different label name.`);
+  }
+  return segments.join("/");
+}
+
+export function labelNameProblem(name: unknown): string | null {
+  try {
+    normalizeLabelName(name);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : "Enter a label name.";
+  }
+}
+
+/** How long a local rename/color overlay may mask Gmail's catalog before Gmail wins. */
+export const PENDING_LABEL_EDIT_TTL_MS = 2 * 60 * 1000;
+
+export type PendingLabelEdit<T> = { value: T; at: number };
+
+export function prunePendingLabelEdits<T>(
+  pending: Map<string, PendingLabelEdit<T>>,
+  now: number,
+  ttlMs: number = PENDING_LABEL_EDIT_TTL_MS,
+): void {
+  for (const [id, edit] of pending) {
+    if (now - edit.at > ttlMs) pending.delete(id);
+  }
+}
+
+/** Drop hotkeys/order entries for labels that no longer exist. */
+export function pruneLabelHotkeys(
+  hotkeys: Record<string, ShortcutBinding>,
+  labels: readonly GmailLabel[],
+): Record<string, ShortcutBinding> {
+  const ids = new Set(labels.map((label) => label.id));
+  const next: Record<string, ShortcutBinding> = {};
+  for (const [id, binding] of Object.entries(hotkeys)) {
+    if (ids.has(id)) next[id] = binding;
+  }
+  return next;
+}
+
+export function pruneLabelOrder(order: readonly string[], labels: readonly GmailLabel[]): string[] {
+  const ids = new Set(labels.map((label) => label.id));
+  return order.filter((id) => ids.has(id));
+}
 
 const DUMMY_LABEL_IDS = new Set(["local-invoices", "local-work"]);
 const DUMMY_THREAD_IDS = new Set([
@@ -51,7 +148,7 @@ const DUMMY_THREAD_IDS = new Set([
 
 function readJSON<T>(key: string, fallback: T): T {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = localStorage.getItem(scopedKey(key));
     if (!raw) return fallback;
     return JSON.parse(raw) as T;
   } catch {
@@ -60,35 +157,50 @@ function readJSON<T>(key: string, fallback: T): T {
 }
 
 function writeJSON(key: string, value: unknown) {
-  localStorage.setItem(key, JSON.stringify(value));
+  localStorage.setItem(scopedKey(key), JSON.stringify(value));
 }
 
 function normalizeStoredLabel(raw: unknown): GmailLabel | null {
   if (!raw || typeof raw !== "object") return null;
-  const value = raw as { id?: unknown; name?: unknown; type?: unknown; color?: unknown };
+  const value = raw as {
+    id?: unknown;
+    name?: unknown;
+    type?: unknown;
+    color?: unknown;
+    labelListVisibility?: unknown;
+    messageListVisibility?: unknown;
+  };
   if (typeof value.id !== "string" || typeof value.name !== "string") return null;
   let color: GmailLabelColor | undefined;
   if (value.color && typeof value.color === "object" && "backgroundColor" in value.color) {
     const pair = value.color as GmailLabelColor;
     if (typeof pair.backgroundColor === "string") {
       color = {
-        backgroundColor: pair.backgroundColor,
+        backgroundColor: normalizeLabelColorValue(pair.backgroundColor),
         textColor: typeof pair.textColor === "string" ? pair.textColor : "#ffffff",
       };
     }
   } else if (typeof value.color === "string") {
-    color = { backgroundColor: value.color, textColor: "#ffffff" };
+    color = { backgroundColor: normalizeLabelColorValue(value.color), textColor: "#ffffff" };
   }
   return {
     id: value.id,
     name: value.name,
     type: typeof value.type === "string" ? value.type : "user",
     color,
+    ...(value.labelListVisibility === "labelHide" ||
+    value.labelListVisibility === "labelShowIfUnread" ||
+    value.labelListVisibility === "labelShow"
+      ? { labelListVisibility: value.labelListVisibility }
+      : {}),
+    ...(value.messageListVisibility === "hide" || value.messageListVisibility === "show"
+      ? { messageListVisibility: value.messageListVisibility }
+      : {}),
   };
 }
 
 export function loadGmailLabels(): GmailLabel[] {
-  if (localStorage.getItem(GMAIL_LABELS_KEY) == null) return [];
+  if (localStorage.getItem(scopedKey(GMAIL_LABELS_KEY)) == null) return [];
   const stored = readJSON<unknown[]>(GMAIL_LABELS_KEY, []);
   const labels = stored
     .map(normalizeStoredLabel)
@@ -187,7 +299,12 @@ export function mergeRemoteUserLabels(
     const prior = local.find(
       (item) => item.id === label.id || item.name.toLowerCase() === label.name.toLowerCase(),
     );
-    if (!label.color && prior?.color) return { ...label, color: prior.color };
+    // Gmail's color (including "no color") is the truth for Gmail labels: an
+    // external clear/recolor must not be masked by the cached copy. Only a
+    // device-only label being adopted keeps its local color until it syncs.
+    if (!label.color && prior?.color && prior.id.startsWith("local-")) {
+      return { ...label, color: prior.color };
+    }
     return label;
   });
   return { labels: sortLabels([...merged, ...kept]), renamedIDs };
@@ -218,7 +335,10 @@ export function gmailLabelCatalogsEqual(a: GmailLabel[], b: GmailLabel[]): boole
       Boolean(other) &&
       label.id === other.id &&
       label.name === other.name &&
-      colorsEqual(label.color, other.color)
+      colorsEqual(label.color, other.color) &&
+      (label.color?.textColor ?? "").toLowerCase() === (other.color?.textColor ?? "").toLowerCase() &&
+      (label.labelListVisibility ?? "labelShow") === (other.labelListVisibility ?? "labelShow") &&
+      (label.messageListVisibility ?? "show") === (other.messageListVisibility ?? "show")
     );
   });
 }

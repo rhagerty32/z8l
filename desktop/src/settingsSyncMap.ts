@@ -88,8 +88,40 @@ export const SYNCED_MAC_KEYS = [
 
 const SYNCED = new Set<string>(SYNCED_MAC_KEYS);
 
+/**
+ * Local keys whose values are Gmail label ids: they belong to one account,
+ * sync under that account's scope (like threads.pinned), and are stored
+ * locally under `key:<email>`. Legacy global rows are still read (migration:
+ * the first account to sync adopts them), but new writes are account-scoped.
+ */
+export const ACCOUNT_SCOPED_MAC_KEYS = [
+  "z8l.sidebarLabelOrder",
+  "z8l.collapsedLabelIds",
+  "z8l.labelHotkeys",
+] as const;
+
+const ACCOUNT_SCOPED = new Set<string>(ACCOUNT_SCOPED_MAC_KEYS);
+const ACCOUNT_SCOPED_SETTINGS = new Set(["sidebar.label_order", "mac.collapsed_label_ids", "mac.label_hotkeys"]);
+
+export function isAccountScopedMacKey(key: string): boolean {
+  return ACCOUNT_SCOPED.has(key);
+}
+
 export function isSyncedMacKey(key: string): boolean {
-  return SYNCED.has(key);
+  if (SYNCED.has(key)) return true;
+  const colon = key.lastIndexOf(":");
+  return colon > 0 && ACCOUNT_SCOPED.has(key.slice(0, colon));
+}
+
+/** Local storage key for an account-scoped setting value. */
+export function scopedMacKey(base: string, email: string): string {
+  const account = email.trim().toLowerCase();
+  return account ? `${base}:${account}` : base;
+}
+
+function rowAccountEmail(row: CanonicalRow, ctx: MapContext): string {
+  if (row.scope.startsWith("account:")) return row.scope.slice("account:".length).trim().toLowerCase();
+  return ctx.accountEmail.trim().toLowerCase();
 }
 
 export function accountScope(email: string): string {
@@ -367,7 +399,11 @@ export function macToCanonical(snapshot: LocalSnapshot, ctx: MapContext): Canoni
     { scope: "global", setting_key: "display.preview_length", value: snapshot["z8l.messagePreviewLength"] || "medium" },
     { scope: "global", setting_key: "display.avatar_fill", value: readBool(snapshot, "z8l.avatarMarkFill", true) },
     { scope: "global", setting_key: "display.thread_list", value: threadList },
-    { scope: "global", setting_key: "sidebar.label_order", value: asArray(parseJson(snapshot["z8l.sidebarLabelOrder"])) },
+    {
+      scope: email ? scopeAccount : "global",
+      setting_key: "sidebar.label_order",
+      value: asArray(parseJson(snapshot["z8l.sidebarLabelOrder"])),
+    },
     { scope: "global", setting_key: "sidebar.mailbox_order", value: asArray(parseJson(snapshot["z8l.sidebarMailboxOrder"])) },
     { scope: "global", setting_key: "sidebar.items", value: asObject(parseJson(snapshot["z8l.sidebarItems"])) ?? {} },
     { scope: "global", setting_key: "home.labels_on_home", value: readBool(snapshot, "z8l.foldHiddenCategories", false) },
@@ -391,7 +427,11 @@ export function macToCanonical(snapshot: LocalSnapshot, ctx: MapContext): Canoni
     if (ctx.held && key in ctx.held) rows.push({ scope: "global", setting_key: key, value: ctx.held[key] });
   }
   for (const pref of GENERIC_PREFS) {
-    rows.push({ scope: "global", setting_key: pref.setting, value: genericPrefValue(snapshot, pref) });
+    rows.push({
+      scope: email && ACCOUNT_SCOPED_SETTINGS.has(pref.setting) ? scopeAccount : "global",
+      setting_key: pref.setting,
+      value: genericPrefValue(snapshot, pref),
+    });
   }
   return rows;
 }
@@ -465,7 +505,16 @@ export function canonicalToMac(row: CanonicalRow, snapshot: LocalSnapshot, ctx: 
     const next = asObject(value) ?? {};
     return { writes: [{ key: "z8l.threadList", value: JSON.stringify({ ...current, ...next, avatars: next.avatars ?? current.avatars ?? true }) }] };
   }
-  if (key === "sidebar.label_order") return { writes: [{ key: "z8l.sidebarLabelOrder", value: JSON.stringify(asArray(value)) }] };
+  if (key === "sidebar.label_order") {
+    return {
+      writes: [
+        {
+          key: scopedMacKey("z8l.sidebarLabelOrder", rowAccountEmail(row, ctx)),
+          value: JSON.stringify(asArray(value)),
+        },
+      ],
+    };
+  }
   if (key === "sidebar.mailbox_order") return { writes: [{ key: "z8l.sidebarMailboxOrder", value: JSON.stringify(asArray(value)) }] };
   if (key === "sidebar.items") return { writes: [{ key: "z8l.sidebarItems", value: JSON.stringify(asObject(value) ?? {}) }] };
   if (key === "home.labels_on_home") return { writes: [{ key: "z8l.foldHiddenCategories", value: writeBool(value, false) }] };
@@ -490,7 +539,12 @@ export function canonicalToMac(row: CanonicalRow, snapshot: LocalSnapshot, ctx: 
   if (key === "contacts.locked_names") return { writes: [{ key: "z8l-locked-names", value: JSON.stringify(asObject(value) ?? {}) }] };
   if (key === "drive.folder") return { writes: [{ key: "z8l.driveFolder", value: JSON.stringify(value ?? null) }] };
   const generic = GENERIC_PREF_BY_SETTING.get(key);
-  if (generic) return { writes: [{ key: generic.local, value: genericPrefWrite(generic, value) }] };
+  if (generic) {
+    const local = ACCOUNT_SCOPED_SETTINGS.has(key)
+      ? scopedMacKey(generic.local, rowAccountEmail(row, ctx))
+      : generic.local;
+    return { writes: [{ key: local, value: genericPrefWrite(generic, value) }] };
+  }
   return { writes: [] };
 }
 
@@ -711,6 +765,10 @@ export function keysForMacLocalKey(localKey: string): string[] {
     "z8l.driveFolder": ["drive.folder"],
   };
   if (map[localKey]) return map[localKey];
+  const colon = localKey.lastIndexOf(":");
+  if (colon > 0 && ACCOUNT_SCOPED.has(localKey.slice(0, colon))) {
+    return keysForMacLocalKey(localKey.slice(0, colon));
+  }
   const generic = GENERIC_PREFS.find((row) => row.local === localKey);
   return generic ? [generic.setting] : [];
 }

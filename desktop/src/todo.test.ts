@@ -13,6 +13,7 @@ import {
   labelsForRowChips,
   resolveTodoLabelId,
   sidebarUserLabels,
+  sidebarVisibleLabels,
   todoOpenCount,
   todoRemoteCount,
 } from "./todo";
@@ -123,4 +124,26 @@ test("open count floors at visible to-dos while Gmail total lags a toggle", () =
 test("todo count uses Gmail threadsTotal", () => {
   assert.equal(todoRemoteCount(null, "Label_abc"), null);
   assert.equal(todoRemoteCount({ Label_abc: { threadsTotal: 7, threadsUnread: 2 } }, "Label_abc"), 7);
+});
+test("sidebar honors Gmail label visibility; pickers still see hidden labels", () => {
+  const shown: GmailLabel = { id: "Label_1", name: "Shown", type: "user", labelListVisibility: "labelShow" };
+  const hidden: GmailLabel = { id: "Label_2", name: "Hidden", type: "user", labelListVisibility: "labelHide" };
+  const unreadOnly: GmailLabel = {
+    id: "Label_3",
+    name: "Unread only",
+    type: "user",
+    labelListVisibility: "labelShowIfUnread",
+  };
+  const labels = [todoLabel, shown, hidden, unreadOnly];
+  assert.deepEqual(
+    sidebarVisibleLabels(labels, { Label_3: { threadsUnread: 0, threadsTotal: 4 } }).map((l) => l.id),
+    ["Label_1"],
+  );
+  assert.deepEqual(
+    sidebarVisibleLabels(labels, { Label_3: { threadsUnread: 2, threadsTotal: 4 } }).map((l) => l.id),
+    ["Label_1", "Label_3"],
+  );
+  // Unknown counts show the label rather than hiding mail.
+  assert.deepEqual(sidebarVisibleLabels(labels, null).map((l) => l.id), ["Label_1", "Label_3"]);
+  assert.deepEqual(sidebarUserLabels(labels).map((l) => l.id), ["Label_1", "Label_2", "Label_3"]);
 });

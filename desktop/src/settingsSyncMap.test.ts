@@ -347,3 +347,30 @@ test("schedule merge keeps custom from Mac and default from iOS", () => {
   assert.deepEqual(merged.custom, [{ id: "p1" }]);
   assert.equal(merged.default, "tomorrow8");
 });
+
+test("label order, hotkeys, and collapsed ids sync under the account scope", () => {
+  const snapshot = {
+    "z8l.sidebarLabelOrder": JSON.stringify(["Label_1"]),
+    "z8l.labelHotkeys": JSON.stringify({ Label_1: { key: "c" } }),
+    "z8l.collapsedLabelIds": JSON.stringify(["Label_2"]),
+  };
+  const rows = macToCanonical(snapshot, ctx);
+  for (const key of ["sidebar.label_order", "mac.label_hotkeys", "mac.collapsed_label_ids"]) {
+    assert.equal(rows.find((row) => row.setting_key === key)?.scope, `account:${EMAIL}`, key);
+  }
+  // Writes land in the account-scoped local key, including legacy global rows.
+  const order = canonicalToMac(
+    { scope: "global", setting_key: "sidebar.label_order", value: ["Label_1"] },
+    {},
+    ctx,
+  );
+  assert.equal(order.writes[0]!.key, `z8l.sidebarLabelOrder:${EMAIL}`);
+  const hotkeys = canonicalToMac(
+    { scope: `account:${EMAIL}`, setting_key: "mac.label_hotkeys", value: { Label_1: { key: "c" } } },
+    {},
+    ctx,
+  );
+  assert.equal(hotkeys.writes[0]!.key, `z8l.labelHotkeys:${EMAIL}`);
+  assert.equal(isSyncedMacKey(`z8l.sidebarLabelOrder:${EMAIL}`), true);
+  assert.equal(isSyncedMacKey("z8l.gmailLabels"), false);
+});

@@ -998,6 +998,11 @@ export type DesktopAPI = {
     name: string;
     color?: { backgroundColor: string; textColor: string } | null;
   }) => Promise<GmailLabel>;
+  /** Set or clear a Gmail user label's color. Returns the label Gmail stored. */
+  setUserLabelColor?: (
+    id: string,
+    color: { backgroundColor: string; textColor: string } | null,
+  ) => Promise<GmailLabel | null>;
   /** Add and remove Gmail user labels on one thread. */
   setThreadUserLabels?: (conversationID: string, add: string[], remove: string[]) => Promise<void>;
   persistFork?: (payload: {

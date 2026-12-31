@@ -1392,6 +1392,9 @@ function registerIpc() {
     syncWorker.renameUserLabel(typeof id === "string" ? id : "", typeof name === "string" ? name : ""),
   );
   ipcMain.handle("z8l:create-user-label", (_event, input: unknown) => syncWorker.createUserLabel(input));
+  ipcMain.handle("z8l:set-user-label-color", (_event, id: unknown, color: unknown) =>
+    syncWorker.setUserLabelColor(typeof id === "string" ? id : "", color ?? null),
+  );
   ipcMain.handle("z8l:set-thread-user-labels", (_event, conversationID: unknown, add: unknown, remove: unknown) =>
     syncWorker.setThreadUserLabels(
       typeof conversationID === "string" ? conversationID : "",

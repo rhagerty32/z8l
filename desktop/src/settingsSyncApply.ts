@@ -23,12 +23,14 @@ import { reloadPinnedThreads } from "./pinnedThreads.ts";
 import { reloadReviewWindow } from "./reviewWindow.ts";
 import { reloadSchedulePresets } from "./schedulePresets.ts";
 import {
+  ACCOUNT_SCOPED_MAC_KEYS,
   canonicalPluginToMac,
   canonicalToMac,
   isSyncedMacKey,
   keysForMacLocalKey,
   macPluginsToCanonical,
   macToCanonical,
+  scopedMacKey,
   SYNCED_MAC_KEYS,
   type CanonicalRow,
   type LocalSnapshot,
@@ -48,12 +50,18 @@ export function isApplyingRemote(): boolean {
   return applyingRemote;
 }
 
-export function readLocalSnapshot(): LocalSnapshot {
+export function readLocalSnapshot(accountEmail = ""): LocalSnapshot {
   const out: LocalSnapshot = {};
   if (typeof localStorage === "undefined") return out;
+  const scoped = new Set<string>(ACCOUNT_SCOPED_MAC_KEYS);
   for (const key of SYNCED_MAC_KEYS) {
     try {
-      out[key] = localStorage.getItem(key);
+      // Account-scoped label keys live under key:<email>; fall back to the
+      // legacy unscoped value so the first sync migrates it.
+      out[key] =
+        scoped.has(key) && accountEmail
+          ? (localStorage.getItem(scopedMacKey(key, accountEmail)) ?? localStorage.getItem(key))
+          : localStorage.getItem(key);
     } catch {
       out[key] = null;
     }
@@ -99,7 +107,7 @@ function reloadStores(): void {
 export function applyRemoteSettings(rows: CanonicalRow[], accountEmail: string): void {
   applyingRemote = true;
   try {
-    let snapshot = readLocalSnapshot();
+    let snapshot = readLocalSnapshot(accountEmail);
     for (const row of rows) {
       if (row.setting_key === "team.members" && Array.isArray(row.value)) {
         for (const item of row.value) {
@@ -152,7 +160,7 @@ export function localSyncPayload(
   enabled: Partial<Record<PluginConfigRow["plugin_id"], boolean>> = {},
   reason: "edit" | "snapshot" = "snapshot",
 ) {
-  const snapshot = readLocalSnapshot();
+  const snapshot = readLocalSnapshot(accountEmail);
   return {
     accountEmail,
     settings: macToCanonical(snapshot, { accountEmail, teamNames, snippetNames, held }),

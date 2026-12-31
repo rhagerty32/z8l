@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   buildLabelTree,
   canNestLabel,
+  canonicalLabelName,
   descendantLabels,
   flattenLabelTree,
   isSystemLabelPath,
@@ -238,4 +239,24 @@ test("missingAncestorNames lists absent parents in parent-first order", () => {
 test("missingAncestorNames skips z8l system paths", () => {
   assert.deepEqual(missingAncestorNames("z8l/To do", []), []);
   assert.deepEqual(missingAncestorNames("  Z8L/Snoozed  ", []), []);
+});
+
+test("nesting and cascade are case-insensitive but preserve display case", () => {
+  const labels = [label("1", "Clients"), label("2", "clients/EPGS"), label("3", "CLIENTS/EPGS/Sub")];
+  const tree = buildLabelTree(labels);
+  assert.equal(tree.length, 1);
+  assert.equal(tree[0]!.children[0]!.label.id, "2");
+  assert.equal(tree[0]!.children[0]!.children[0]!.label.id, "3");
+  assert.deepEqual(
+    descendantLabels("clients", labels).map((item) => item.id),
+    ["2", "3"],
+  );
+  assert.deepEqual(renameCascade("CLIENTS", "Customers", labels), [
+    { id: "1", name: "Customers" },
+    { id: "2", name: "Customers/EPGS" },
+    { id: "3", name: "Customers/EPGS/Sub" },
+  ]);
+  assert.equal(canonicalLabelName("clients/New", labels), "Clients/New");
+  assert.deepEqual(missingAncestorNames("clients/New/Deep", ["Clients"]), ["Clients/New"]);
+  assert.equal(canNestLabel("Clients", "clients/EPGS"), false);
 });

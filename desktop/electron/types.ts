@@ -271,11 +271,18 @@ export type GmailLabelColor = {
   backgroundColor: string;
 };
 
+export type GmailLabelListVisibility = "labelShow" | "labelShowIfUnread" | "labelHide";
+export type GmailMessageListVisibility = "show" | "hide";
+
 export type GmailLabel = {
   id: string;
   name: string;
   type: string;
   color?: GmailLabelColor;
+  /** Gmail's label-list visibility. Absent on device-only / older cached labels (treated as show). */
+  labelListVisibility?: GmailLabelListVisibility;
+  /** Gmail's message-list visibility. Absent means show. */
+  messageListVisibility?: GmailMessageListVisibility;
 };
 
 export type GoogleProfile = {

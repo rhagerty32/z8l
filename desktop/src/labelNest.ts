@@ -122,7 +122,10 @@ export function siblingIdsForParent<T extends { id: string; name: string }>(
   parentName: string | null,
 ): string[] {
   return labels
-    .filter((label) => labelParentName(label.name) === parentName)
+    .filter(
+      (label) =>
+        (labelParentName(label.name)?.toLowerCase() ?? null) === (parentName?.toLowerCase() ?? null),
+    )
     .map((label) => label.id);
 }
 
@@ -185,7 +188,7 @@ export function labelsForSettingsTree<T extends { id: string; name: string }>(
 ): T[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [...labels];
-  const byName = new Map(labels.map((label) => [label.name, label]));
+  const byName = new Map(labels.map((label) => [label.name.toLowerCase(), label]));
   const keep = new Set<string>();
   for (const label of labels) {
     const hay = `${label.name} ${label.name.replaceAll("/", " › ")}`.toLowerCase();
@@ -193,7 +196,7 @@ export function labelsForSettingsTree<T extends { id: string; name: string }>(
     keep.add(label.id);
     let parent = labelParentName(label.name);
     while (parent) {
-      const ancestor = byName.get(parent);
+      const ancestor = byName.get(parent.toLowerCase());
       if (ancestor) keep.add(ancestor.id);
       parent = labelParentName(parent);
     }

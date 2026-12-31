@@ -27,7 +27,7 @@ import { clearReplyReminder, setReplyReminder, takeDueReplyReminders } from "./r
 import { desktopAPI, type Bootstrap, type DesktopAPI, type BootstrapFlags, type GoogleProfile, type MailDelta, type ScheduleMailPayload, type SearchMailResult, type QueuedSendRecord, type SendMailPayload, type SendResultEvent, type SyncHealth, type SyncPart, type WriteFailure, type WriteFailureOp } from "./desktopApi";
 import { profileEnabled, profileGmailSwitch, profileNote } from "./profile";
 import { track } from "./analytics";
-import { applyDockBadge, beginSearchResultsLayout, endSearchResultsLayout, getAppPrefs, isThreadMuted, setThreadMuted, subscribeAppPrefs } from "./appPrefs";
+import { applyDockBadge, beginSearchResultsLayout, endSearchResultsLayout, getAppPrefs, isThreadMuted, patchAppPrefs, setThreadMuted, subscribeAppPrefs } from "./appPrefs";
 import { readLayoutMode } from "./verticalLayout";
 import { noteThreadOpened } from "./replyFocus";
 import { OtpAutoArchiveScheduler } from "./otpAutoArchive.ts";
@@ -90,12 +90,20 @@ import type {
   Person,
 } from "./types";
 import {
+  ACCOUNT_SCOPED_LABEL_KEYS,
+  colorsEqual,
   gmailLabelCatalogsEqual,
   loadConversationLabels,
   loadGmailLabels,
   loadLabelHotkeys,
   mergeRemoteUserLabels,
   newLocalLabelID,
+  normalizeLabelColor,
+  normalizeLabelName,
+  pruneLabelHotkeys,
+  pruneLabelOrder,
+  prunePendingLabelEdits,
+  type PendingLabelEdit,
   overlayConversationLabels,
   remapLabelIDs,
   remapStoredConversationLabels,
@@ -159,7 +167,7 @@ import {
 } from "./waiting";
 import { defaultInboxNav, resolveNav, z8lBucketFor } from "./inboxSort";
 import { compareImportantInbox, usesImportantInboxSort } from "./inboxImportant";
-import { missingAncestorNames, renameCascade } from "./labelTree";
+import { canonicalLabelName, missingAncestorNames, renameCascade } from "./labelTree";
 import { foldedInboxTabs, inboxHoldsConversation, inboxHoldsTab, inboxPrefixKey, isInboxPrefixKey } from "./hiddenNotice.ts";
 import { listPrefixKey } from "./olderMail";
 import { readClearOnSelect, readClearsOnNav } from "./unreadAdvance";
@@ -1837,6 +1845,9 @@ function admitConversationToLabel(id: string, labelId: string) {
 }
 
 /** Account changed under us: drop per-account renderer state that must not leak. */
+/** Bumped on account switch; label mutations capture it and bail instead of writing into the next account. */
+let labelAccountGen = 0;
+
 function noteAccountForLocalState(email: string | null | undefined) {
   const previous = localStateAccount();
   // Draft storage is account-scoped: links, tombstones, reply text, and
@@ -1845,10 +1856,25 @@ function noteAccountForLocalState(email: string | null | undefined) {
   setReplyDraftAccount(email);
   setComposeDraftAccount(email);
   if (!setLocalStateAccount(email)) return;
-  if (!previous && email) claimLegacyStorage(OTP_AUTO_ARCHIVE_HANDLED_KEY);
+  labelAccountGen += 1;
+  if (!previous && email) {
+    claimLegacyStorage(OTP_AUTO_ARCHIVE_HANDLED_KEY);
+    for (const key of ACCOUNT_SCOPED_LABEL_KEYS) claimLegacyStorage(key);
+  }
   mailboxUndo.clear();
   localAdmittedPrefixes.clear();
   trashOrigin.clear();
+  removedLabelIDs.clear();
+  pendingLabelRenames.clear();
+  pendingLabelColors.clear();
+  heldLocalLabelIDs.clear();
+  labelSyncRetryAt.clear();
+  labelSyncToasted.clear();
+  // Swap in this account's label catalog/hotkeys (or none) so the previous
+  // account's labels never overlay or get pushed under the new account.
+  const labelHotkeys = loadLabelHotkeys();
+  set({ gmailLabels: loadGmailLabels(), labelHotkeys });
+  saveLabelHotkeys(labelHotkeys);
 }
 
 function conversationSortTime(c: Conversation, messages?: Message[]): number {
@@ -3675,8 +3701,8 @@ function applyDelta(delta: MailDelta) {
   }
   let renamedLabelIDs: Record<string, string> = {};
   if (delta.gmailLabels) {
-    const remote = overlayPendingRenames(delta.gmailLabels);
-    if (remote?.length) renamedLabelIDs = mergeRemoteUserLabels(state.gmailLabels, remote, removedLabelIDs).renamedIDs;
+    const remote = overlayPendingLabelEdits(delta.gmailLabels);
+    if (remote?.length) renamedLabelIDs = mergeRemoteUserLabels(state.gmailLabels, remote, new Set(removedLabelIDs.keys())).renamedIDs;
   }
   if (deltaNeedsFullApply(delta, renamedLabelIDs)) {
     applySnapshot({
@@ -3859,10 +3885,21 @@ function showWriteFailure(failure: WriteFailure) {
   pushActionToast(writeFailureToast(failure, retryWrite));
 }
 
-/** Label ids deleted in this window. A sync that started earlier must not put them back. */
-const removedLabelIDs = new Set<string>();
-/** New names Gmail has not listed yet. A sync that started earlier still has the old name. */
-const pendingLabelRenames = new Map<string, string>();
+/**
+ * Label ids deleted in this window, with when. A sync that started earlier
+ * must not put them back; entries expire so a later catalog is trusted.
+ */
+const removedLabelIDs = new Map<string, number>();
+/** New names Gmail has not listed yet. Expire so external renames win eventually. */
+const pendingLabelRenames = new Map<string, PendingLabelEdit<string>>();
+/** New colors Gmail has not listed yet. Same expiry rule. */
+const pendingLabelColors = new Map<string, PendingLabelEdit<GmailLabelColor | null>>();
+
+function pruneRemovedLabelIDs(now: number) {
+  for (const [id, at] of removedLabelIDs) {
+    if (now - at > 2 * 60 * 1000) removedLabelIDs.delete(id);
+  }
+}
 /** Local labels still being named. Publishing would swap the id under the inline field. */
 const heldLocalLabelIDs = new Set<string>();
 const publishJobs = new Map<string, Promise<GmailLabel | null>>();
@@ -3877,16 +3914,26 @@ export function dropHeldLocalLabel(id: string) {
   heldLocalLabelIDs.delete(id);
 }
 
-function overlayPendingRenames(remote?: GmailLabel[]): GmailLabel[] | undefined {
-  if (!remote || pendingLabelRenames.size === 0) return remote;
+function overlayPendingLabelEdits(remote?: GmailLabel[]): GmailLabel[] | undefined {
+  if (!remote) return remote;
+  const now = Date.now();
+  prunePendingLabelEdits(pendingLabelRenames, now);
+  prunePendingLabelEdits(pendingLabelColors, now);
+  pruneRemovedLabelIDs(now);
+  if (pendingLabelRenames.size === 0 && pendingLabelColors.size === 0) return remote;
   return remote.map((label) => {
-    const pending = pendingLabelRenames.get(label.id);
-    if (!pending) return label;
-    if (label.name === pending) {
-      pendingLabelRenames.delete(label.id);
-      return label;
+    let next = label;
+    const rename = pendingLabelRenames.get(label.id);
+    if (rename) {
+      if (label.name === rename.value) pendingLabelRenames.delete(label.id);
+      else next = { ...next, name: rename.value };
     }
-    return { ...label, name: pending };
+    const color = pendingLabelColors.get(label.id);
+    if (color) {
+      if (colorsEqual(label.color, color.value)) pendingLabelColors.delete(label.id);
+      else next = { ...next, color: color.value ?? undefined };
+    }
+    return next;
   });
 }
 
@@ -3894,8 +3941,10 @@ function applyRemoteGmailLabels(remote?: GmailLabel[]): {
   labels: GmailLabel[];
   renamedIDs: Record<string, string>;
 } {
-  remote = overlayPendingRenames(remote);
+  remote = overlayPendingLabelEdits(remote);
   if (!remote?.length) {
+    // An empty catalog from main is not proof every label was deleted
+    // (main validates labels.list); only local deletes are applied here.
     if (removedLabelIDs.size === 0) return { labels: state.gmailLabels, renamedIDs: {} };
     const labels = state.gmailLabels.filter((label) => !removedLabelIDs.has(label.id));
     if (gmailLabelCatalogsEqual(state.gmailLabels, labels)) {
@@ -3904,9 +3953,50 @@ function applyRemoteGmailLabels(remote?: GmailLabel[]): {
     saveGmailLabels(labels);
     return { labels, renamedIDs: {} };
   }
-  const merged = mergeRemoteUserLabels(state.gmailLabels, remote, removedLabelIDs);
+  const merged = mergeRemoteUserLabels(state.gmailLabels, remote, new Set(removedLabelIDs.keys()));
   remapLabelHotkeys(merged.renamedIDs);
   remapOpenLabelNav(merged.renamedIDs);
+  // External deletes: prune every local trace (stored thread labels,
+  // hotkeys, sidebar order, counts, open nav) instead of leaving ghosts.
+  const mergedIDs = new Set(merged.labels.map((label) => label.id));
+  const externallyDeleted = state.gmailLabels
+    .filter((label) => label.id.startsWith("Label_") && !mergedIDs.has(label.id))
+    .map((label) => label.id);
+  if (externallyDeleted.length) {
+    const gone = new Set(externallyDeleted);
+    const map = loadConversationLabels();
+    let mapChanged = false;
+    for (const [conversationID, ids] of Object.entries(map)) {
+      const next = ids.filter((id) => !gone.has(id));
+      if (next.length !== ids.length) {
+        mapChanged = true;
+        if (next.length) map[conversationID] = next;
+        else delete map[conversationID];
+      }
+    }
+    if (mapChanged) saveConversationLabels(map);
+    if (state.labelCounts && externallyDeleted.some((id) => id in state.labelCounts!)) {
+      const labelCounts = { ...state.labelCounts };
+      for (const id of externallyDeleted) delete labelCounts[id];
+      set({ labelCounts });
+    }
+    if (state.nav.kind === "label" && gone.has(state.nav.id)) {
+      set({ nav: defaultInboxNav(getAppPrefs().inboxSortMode) });
+    }
+  }
+  const prunedHotkeys = pruneLabelHotkeys(state.labelHotkeys, merged.labels);
+  if (Object.keys(prunedHotkeys).length !== Object.keys(state.labelHotkeys).length) {
+    saveLabelHotkeys(prunedHotkeys);
+    set({ labelHotkeys: prunedHotkeys });
+  }
+  const order = getAppPrefs().sidebarLabelOrder;
+  const prunedOrder = pruneLabelOrder(order, merged.labels);
+  if (prunedOrder.length !== order.length) patchAppPrefs({ sidebarLabelOrder: prunedOrder });
+  const collapsed = getAppPrefs().collapsedLabelIds;
+  const prunedCollapsed = pruneLabelOrder(collapsed, merged.labels);
+  if (prunedCollapsed.length !== collapsed.length) {
+    patchAppPrefs({ collapsedLabelIds: prunedCollapsed });
+  }
   if (gmailLabelCatalogsEqual(state.gmailLabels, merged.labels)) {
     return { labels: state.gmailLabels, renamedIDs: merged.renamedIDs };
   }
@@ -3987,7 +4077,9 @@ function adoptRemoteLabel(localID: string, remote: GmailLabel) {
     ...remote,
     name,
     type: remote.type || "user",
-    color: current?.color ?? remote.color,
+    // Gmail's color until the patch below lands; never fake a local color
+    // over a conflict-adopted label whose Gmail color differs.
+    color: remote.color,
   };
   const renamedIDs = { [localID]: remote.id };
   const gmailLabels = sortLabels(
@@ -4010,8 +4102,11 @@ function adoptRemoteLabel(localID: string, remote: GmailLabel) {
     ),
   });
   if (name !== remote.name) {
-    pendingLabelRenames.set(remote.id, name);
+    pendingLabelRenames.set(remote.id, { value: name, at: Date.now() });
     void actions().renameUserLabel(remote.id, name).catch(() => {});
+  }
+  if (current?.color && !colorsEqual(current.color, remote.color)) {
+    void actions().setUserLabelColor(remote.id, current.color);
   }
   const api = desktopAPI();
   if (!api?.setThreadUserLabels || !state.google) return;
@@ -4043,6 +4138,7 @@ async function runPublishUserLabel(id: string, opts: { quiet: boolean }): Promis
   if (removedLabelIDs.has(id)) return null;
   const api = desktopAPI();
   if (!api?.createUserLabel || !state.google) return label;
+  const gen = labelAccountGen;
   let created: GmailLabel;
   try {
     created = await api.createUserLabel({ name: label.name, color: label.color ?? null });
@@ -4060,6 +4156,7 @@ async function runPublishUserLabel(id: string, opts: { quiet: boolean }): Promis
   }
   labelSyncRetryAt.delete(id);
   labelSyncToasted.delete(id);
+  if (gen !== labelAccountGen) return created;
   if (removedLabelIDs.has(id)) {
     void api.deleteUserLabel?.(created.id);
     return null;
@@ -6853,14 +6950,15 @@ export function actions() {
     },
 
     async createUserLabel(name: string, options?: { sync?: boolean }) {
-      const trimmed = name.trim();
-      if (!trimmed) throw new Error("Enter a label name.");
+      const gen = labelAccountGen;
+      const trimmed = canonicalLabelName(normalizeLabelName(name), state.gmailLabels);
       for (const ancestor of missingAncestorNames(
         trimmed,
         state.gmailLabels.map((label) => label.name),
       )) {
         if (state.gmailLabels.some((label) => label.name.toLowerCase() === ancestor.toLowerCase())) continue;
         await actions().createUserLabel(ancestor, options);
+        if (gen !== labelAccountGen) throw new Error("Account changed while creating the label.");
       }
       if (state.gmailLabels.some((label) => label.name.toLowerCase() === trimmed.toLowerCase())) {
         throw new Error(`A label named “${trimmed}” already exists.`);
@@ -6869,6 +6967,8 @@ export function actions() {
         id: newLocalLabelID(),
         name: trimmed,
         type: "user",
+        labelListVisibility: "labelShow",
+        messageListVisibility: "show",
       };
       const gmailLabels = sortLabels([...state.gmailLabels, label]);
       saveGmailLabels(gmailLabels);
@@ -6882,7 +6982,7 @@ export function actions() {
         if (!remote || remote.id.startsWith("local-")) throw new Error("Couldn’t create the label on Gmail.");
         return remote;
       } catch (error) {
-        if (state.gmailLabels.some((item) => item.id === label.id)) {
+        if (gen === labelAccountGen && state.gmailLabels.some((item) => item.id === label.id)) {
           await actions().deleteUserLabel(label.id).catch(() => {});
         }
         throw error;
@@ -6895,10 +6995,10 @@ export function actions() {
     },
 
     async renameUserLabel(id: string, name: string) {
-      const trimmed = name.trim();
-      if (!trimmed) throw new Error("Enter a label name.");
+      const gen = labelAccountGen;
       const previous = state.gmailLabels.find((label) => label.id === id);
       if (!previous) return;
+      const trimmed = canonicalLabelName(normalizeLabelName(name), state.gmailLabels);
       const cascade = renameCascade(previous.name, trimmed, state.gmailLabels);
       const cascadeIDs = new Set(cascade.map((item) => item.id));
       for (const change of cascade) {
@@ -6910,7 +7010,7 @@ export function actions() {
           throw new Error(`A label named “${change.name}” already exists.`);
         }
       }
-      const previousLabels = state.gmailLabels;
+      const previousNames = new Map(state.gmailLabels.map((label) => [label.id, label.name]));
       const renamed = new Map(cascade.map((item) => [item.id, item.name]));
       const gmailLabels = sortLabels(
         state.gmailLabels.map((label) => {
@@ -6923,18 +7023,41 @@ export function actions() {
       const syncToGmail = Boolean(desktopAPI()?.renameUserLabel && state.google);
       if (!syncToGmail) return;
       for (const change of cascade) {
-        if (!change.id.startsWith("local-")) pendingLabelRenames.set(change.id, change.name);
+        if (!change.id.startsWith("local-")) {
+          pendingLabelRenames.set(change.id, { value: change.name, at: Date.now() });
+        }
       }
+      const succeeded: string[] = [];
       try {
         for (const change of cascade) {
           if (change.id.startsWith("local-")) continue;
+          if (gen !== labelAccountGen) return;
           await desktopAPI()?.renameUserLabel?.(change.id, change.name);
+          succeeded.push(change.id);
         }
       } catch (error) {
-        for (const change of cascade) pendingLabelRenames.delete(change.id);
-        const restored = sortLabels(previousLabels);
+        if (gen !== labelAccountGen) throw error;
+        // Restore only the failed and not-yet-renamed labels; the ones Gmail
+        // already renamed keep their new names instead of diverging.
+        const keep = new Set(succeeded);
+        for (const change of cascade) {
+          if (!keep.has(change.id)) pendingLabelRenames.delete(change.id);
+        }
+        const restored = sortLabels(
+          state.gmailLabels.map((label) => {
+            if (!renamed.has(label.id) || keep.has(label.id)) return label;
+            const before = previousNames.get(label.id);
+            return before ? { ...label, name: before } : label;
+          }),
+        );
         saveGmailLabels(restored);
         set({ gmailLabels: restored });
+        if (succeeded.length) {
+          const detail = error instanceof Error ? error.message : "Gmail rejected a rename.";
+          throw new Error(
+            `Renamed ${succeeded.length} of ${cascade.filter((c) => !c.id.startsWith("local-")).length} labels. ${detail}`,
+          );
+        }
         throw error;
       }
     },
@@ -6944,21 +7067,58 @@ export function actions() {
     },
 
     async setUserLabelColor(id: string, color: GmailLabelColor | null) {
-      const gmailLabels = state.gmailLabels.map((label) =>
-        label.id === id ? { ...label, color: color ?? undefined } : label,
-      );
-      saveGmailLabels(gmailLabels);
-      set({ gmailLabels });
+      const gen = labelAccountGen;
+      const previous = state.gmailLabels.find((label) => label.id === id);
+      if (!previous) return;
+      const next = normalizeLabelColor(color);
+      const apply = (value: GmailLabelColor | null, extra?: Partial<GmailLabel>) => {
+        const gmailLabels = state.gmailLabels.map((label) =>
+          label.id === id ? { ...label, ...extra, color: value ?? undefined } : label,
+        );
+        saveGmailLabels(gmailLabels);
+        set({ gmailLabels });
+      };
+      apply(next);
+      const api = desktopAPI();
+      if (id.startsWith("local-") || !state.google || !api?.setUserLabelColor) return;
+      pendingLabelColors.set(id, { value: next, at: Date.now() });
+      try {
+        const updated = await api.setUserLabelColor(id, next);
+        if (gen !== labelAccountGen) return;
+        if (updated && state.gmailLabels.some((label) => label.id === id)) {
+          apply(updated.color ?? null, {
+            labelListVisibility: updated.labelListVisibility,
+            messageListVisibility: updated.messageListVisibility,
+          });
+        }
+      } catch (error) {
+        if (gen !== labelAccountGen) return;
+        if (pendingLabelColors.get(id)?.value === next) pendingLabelColors.delete(id);
+        // Roll back only if this edit is still what's shown and the label
+        // still exists (a 404 forget must not resurrect it).
+        const current = state.gmailLabels.find((label) => label.id === id);
+        if (current && colorsEqual(current.color, next)) {
+          apply(previous.color ?? null);
+        }
+        pushActionToast({
+          verb: error instanceof Error ? error.message : "Couldn’t save the label color to Gmail",
+          undoable: false,
+          tone: "error",
+        });
+      }
     },
 
     async deleteUserLabel(id: string) {
+      const gen = labelAccountGen;
       const removed = state.gmailLabels.find((label) => label.id === id);
       if (!removed) return;
       const previousMap = loadConversationLabels();
       const previousHotkeys = state.labelHotkeys;
       const syncToGmail = Boolean(desktopAPI()?.deleteUserLabel && state.google && !id.startsWith("local-"));
       // Hold the id out of later snapshots. A signed-out Gmail label is only hidden here, so sign-in may bring it back.
-      if (syncToGmail || id.startsWith("local-")) removedLabelIDs.add(id);
+      if (syncToGmail || id.startsWith("local-")) removedLabelIDs.set(id, Date.now());
+      pendingLabelRenames.delete(id);
+      pendingLabelColors.delete(id);
       const gmailLabels = state.gmailLabels.filter((label) => label.id !== id);
       saveGmailLabels(gmailLabels);
       const nextMap: Record<string, string[]> = {};
@@ -6969,6 +7129,12 @@ export function actions() {
       saveConversationLabels(nextMap);
       const { [id]: _removedHotkey, ...labelHotkeys } = state.labelHotkeys;
       saveLabelHotkeys(labelHotkeys);
+      const order = getAppPrefs().sidebarLabelOrder;
+      if (order.includes(id)) patchAppPrefs({ sidebarLabelOrder: order.filter((item) => item !== id) });
+      const collapsed = getAppPrefs().collapsedLabelIds;
+      if (collapsed.includes(id)) {
+        patchAppPrefs({ collapsedLabelIds: collapsed.filter((item) => item !== id) });
+      }
       const nav =
         state.nav.kind === "label" && state.nav.id === id ? defaultInboxNav(getAppPrefs().inboxSortMode) : state.nav;
       set({
@@ -6986,6 +7152,7 @@ export function actions() {
       try {
         await desktopAPI()?.deleteUserLabel?.(id);
       } catch (error) {
+        if (gen !== labelAccountGen) throw error;
         removedLabelIDs.delete(id);
         restoreRemovedUserLabel(id, removed, previousMap, previousHotkeys);
         throw error;

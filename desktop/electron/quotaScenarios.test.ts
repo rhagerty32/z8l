@@ -73,7 +73,7 @@ function setup() {
     if (path.startsWith("threads/")) return jsonResponse(mockThread(path.split("/")[1]!));
     if (path === "history") return jsonResponse({ history: historyRecords, historyId: "1001" });
     if (path === "messages/send") return jsonResponse({ id: "sent1", threadId: "sent-thread" });
-    if (path === "labels") return jsonResponse({ labels: [] });
+    if (path === "labels") return jsonResponse({ labels: [{ id: "INBOX", name: "INBOX", type: "system" }] });
     return jsonResponse({});
   }) as typeof fetch;
   return {

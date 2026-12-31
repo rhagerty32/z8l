@@ -13,7 +13,7 @@ import { spaceSource, useSpaces } from "../spaces/spacesStore";
 import { actions, listedConversations, unreadIdsByNav, useAppPick, useDeferredAppPick, useListInputsVersion, waitingCount, type AppState } from "../store";
 import { selectAllVisibleRows } from "../threadBulk";
 import { useThreadMultiSelect } from "../threadMultiSelect";
-import { sidebarUserLabels } from "../todo";
+import { sidebarVisibleLabels } from "../todo";
 import { isMultiLayout } from "../threadLayout";
 import { findPreview, findPreviewFocusKey, syncPreview } from "../uiPreview";
 import { shouldAutoRetryStale, staleRetryKey, syncStaleSegment, visibleStaleSegment } from "../syncStaleness";
@@ -154,7 +154,7 @@ function InboxPulse() {
   const prefs = useAppPrefs();
   const sections = useSyncExternalStore(subscribeSidebarSections, getSidebarSections, getSidebarSections);
   const liveSpaceList = useSpaces((spaces) => spaces.spaces);
-  const labels = sidebarUserLabels(state.gmailLabels);
+  const labels = sidebarVisibleLabels(state.gmailLabels, state.labelCounts);
   const stops = pulseStops({
     sidebarItems: prefs.sidebarItems,
     legacySentMailbox: prefs.legacySentMailbox,

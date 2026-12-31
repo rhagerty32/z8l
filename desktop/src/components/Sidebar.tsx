@@ -15,7 +15,7 @@ import { rememberSurfaceFocus } from "../surfaceFocus";
 import { FOLDERS, TABS, actions, dropHeldLocalLabel, draftCount, holdLocalLabel, scheduledCount, todoCount, unreadConversationIds, unreadCount, useDeferredAppPick, useListInputsVersion } from "../store";
 import { foldedInboxTabs } from "../hiddenNotice";
 import { markReadSweeps } from "../markReadQuery";
-import { resolveTodoLabelId, sidebarUserLabels } from "../todo";
+import { resolveTodoLabelId, sidebarUserLabels, sidebarVisibleLabels } from "../todo";
 import {
   applyNestedLabelName,
   insertDraggedSibling,
@@ -1408,7 +1408,7 @@ export const Sidebar = memo(function Sidebar() {
       action: { label: "Undo", run: () => set(true) },
     });
   };
-  const userLabels = sidebarUserLabels(state.gmailLabels);
+  const userLabels = sidebarVisibleLabels(state.gmailLabels, state.labelCounts);
   const collapsedLabelIds = new Set(prefs.collapsedLabelIds);
   const labelTree = orderLabelTree(buildLabelTree(userLabels), prefs.sidebarLabelOrder);
   const labelRows = flattenLabelTree(labelTree, collapsedLabelIds);

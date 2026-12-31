@@ -7,6 +7,9 @@ import {
   gmailRetryBackoffMs,
   isGmailQuotaStatus,
   isGmailQuotaWaitMessage,
+  normalizeGmailLabelColor,
+  normalizeLabelName,
+  parseGmailLabelsList,
   queryNeedsSpamTrash,
   shouldRetryGmailRequest,
 } from "./gmailApi.js";
@@ -592,4 +595,140 @@ test("stale page token detection covers page_token and pageToken forms", async (
   assert.equal(isStalePageTokenError(new GmailAPIError(400, "Invalid label")), false);
   assert.equal(isStalePageTokenError(new GmailAPIError(403, "Invalid page token")), false);
   assert.equal(maxHistoryId("100", undefined, "99", "1000", "x"), "1000");
+});
+
+test("label colors normalize to Gmail's allowed palette", () => {
+  assert.deepEqual(normalizeGmailLabelColor({ backgroundColor: "#149e5e", textColor: "#FFFFFF" }), {
+    backgroundColor: "#149e60",
+    textColor: "#ffffff",
+  });
+  assert.equal(normalizeGmailLabelColor({ backgroundColor: "#123456", textColor: "#ffffff" }), null);
+  assert.equal(normalizeGmailLabelColor(null), null);
+});
+
+test("createUserLabel drops an invalid stored color instead of failing", async () => {
+  const seen: { body?: string }[] = [];
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async (_input, init) => {
+      seen.push({ body: typeof init?.body === "string" ? init.body : undefined });
+      return new Response(JSON.stringify({ id: "Label_91", name: "Clients / EPGS", type: "user" }), { status: 200 });
+    },
+  });
+  const created = await client.createUserLabel(" Clients / EPGS ", {
+    backgroundColor: "#149e5e",
+    textColor: "#ffffff",
+  });
+  assert.equal(created.name, "Clients / EPGS");
+  assert.deepEqual(JSON.parse(seen[0]!.body!), {
+    name: "Clients/EPGS",
+    labelListVisibility: "labelShow",
+    messageListVisibility: "show",
+    color: { backgroundColor: "#149e60", textColor: "#ffffff" },
+  });
+  assert.equal(created.labelListVisibility, "labelShow");
+});
+
+test("label names trim segments and reject empty or reserved names", () => {
+  assert.equal(normalizeLabelName(" Clients / EPGS "), "Clients/EPGS");
+  assert.throws(() => normalizeLabelName("Clients//EPGS"), /empty part/);
+  assert.throws(() => normalizeLabelName("/Clients"), /empty part/);
+  assert.throws(() => normalizeLabelName("Inbox"), /reserved by Gmail/);
+  assert.throws(() => normalizeLabelName("[Gmail]/All Mail"), /reserved by Gmail/);
+  assert.throws(() => normalizeLabelName("  "), /Enter a label name/);
+});
+
+test("labels.list carries visibility and rejects malformed catalogs", () => {
+  const labels = parseGmailLabelsList({
+    labels: [
+      { id: "INBOX", name: "INBOX", type: "system" },
+      {
+        id: "Label_1",
+        name: "Hidden",
+        type: "user",
+        labelListVisibility: "labelHide",
+        messageListVisibility: "hide",
+        color: { backgroundColor: "#fb4c2f", textColor: "#ffffff" },
+      },
+      { id: "Label_2", name: "Unread only", type: "user", labelListVisibility: "labelShowIfUnread" },
+    ],
+  });
+  assert.equal(labels[0]!.labelListVisibility, "labelHide");
+  assert.equal(labels[0]!.messageListVisibility, "hide");
+  assert.equal(labels[1]!.labelListVisibility, "labelShowIfUnread");
+  assert.throws(() => parseGmailLabelsList({}), /malformed/);
+  assert.throws(() => parseGmailLabelsList({ labels: [] }), /malformed/);
+  assert.throws(
+    () => parseGmailLabelsList({ labels: [{ id: "Label_1", name: "Only user", type: "user" }] }),
+    /no system labels/,
+  );
+});
+
+test("setUserLabelColor patches the color and clears with color:null", async () => {
+  const seen: { method: string; body?: string }[] = [];
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async (_input, init) => {
+      const body = typeof init?.body === "string" ? init.body : undefined;
+      seen.push({ method: init?.method ?? "GET", body });
+      const parsed = body ? (JSON.parse(body) as { color?: unknown }) : {};
+      return new Response(
+        JSON.stringify({
+          id: "Label_22",
+          name: "Notes",
+          type: "user",
+          ...(parsed.color ? { color: parsed.color } : {}),
+        }),
+        { status: 200 },
+      );
+    },
+  });
+  const colored = await client.setUserLabelColor("Label_22", {
+    backgroundColor: "#149e5e",
+    textColor: "#ffffff",
+  });
+  assert.equal(colored?.color?.backgroundColor, "#149e60");
+  const cleared = await client.setUserLabelColor("Label_22", null);
+  assert.equal(cleared?.color, undefined);
+  assert.deepEqual(JSON.parse(seen[0]!.body!), { color: { backgroundColor: "#149e60", textColor: "#ffffff" } });
+  assert.deepEqual(JSON.parse(seen[1]!.body!), { color: null });
+  await assert.rejects(
+    () => client.setUserLabelColor("Label_22", { backgroundColor: "#123456", textColor: "#ffffff" }),
+    /isn't one Gmail allows/,
+  );
+});
+
+test("clearing a color falls back to a full PUT when Gmail keeps it after color:null", async () => {
+  const seen: { method: string; body?: string }[] = [];
+  const client = new GmailAPIClient("token", {
+    fetchImpl: async (_input, init) => {
+      const method = init?.method ?? "GET";
+      const body = typeof init?.body === "string" ? init.body : undefined;
+      seen.push({ method, body });
+      if (method === "PATCH") {
+        return new Response(
+          JSON.stringify({
+            id: "Label_22",
+            name: "Notes",
+            type: "user",
+            labelListVisibility: "labelShowIfUnread",
+            messageListVisibility: "hide",
+            color: { backgroundColor: "#fb4c2f", textColor: "#ffffff" },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({ id: "Label_22", name: "Notes", type: "user" }),
+        { status: 200 },
+      );
+    },
+  });
+  const cleared = await client.setUserLabelColor("Label_22", null);
+  assert.equal(cleared?.color, undefined);
+  assert.equal(seen[1]!.method, "PUT");
+  assert.deepEqual(JSON.parse(seen[1]!.body!), {
+    id: "Label_22",
+    name: "Notes",
+    labelListVisibility: "labelShowIfUnread",
+    messageListVisibility: "hide",
+  });
 });

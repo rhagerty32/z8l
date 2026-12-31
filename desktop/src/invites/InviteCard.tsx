@@ -83,7 +83,7 @@ export function InviteCard({
   now?: number;
 }) {
   const access = useInviteAccess();
-  const sameEvent = face?.uid === invite.uid;
+  const sameEvent = face?.uid === invite.uid && (face?.recurrenceId ?? "") === (invite.recurrenceId ?? "");
   const canceled = invite.method === "cancel" || invite.status === "cancelled" || (sameEvent && face?.state === "canceled");
   const reply = invite.method === "reply";
   const updated = !canceled && !reply && invite.sequence > 0 && Boolean(previous) && previous!.startMs !== invite.startMs;
@@ -182,8 +182,9 @@ export function InviteCard({
     if (access.access !== "events" && !(await grantInviteCalendar())) return;
     setSending(value);
     try {
-      let result = await api.inviteRsvp({ uid: invite.uid, response: value });
-      if (!result.ok && result.needsGrant && (await grantInviteCalendar())) result = await api.inviteRsvp({ uid: invite.uid, response: value });
+      const request = { uid: invite.uid, recurrenceId: invite.recurrenceId ?? "", startMs: invite.startMs, response: value };
+      let result = await api.inviteRsvp(request);
+      if (!result.ok && result.needsGrant && (await grantInviteCalendar())) result = await api.inviteRsvp(request);
       if (result.ok) setAnswer(value);
       else setRsvpError(result.error ?? "Calendar did not take the reply.");
     } catch (error) {

@@ -91,6 +91,8 @@ export function resolveInviteFace(
   rsvp: InviteRsvp | undefined,
 ): ConversationInvite {
   let next = face;
+  let latestRsvp: InviteRsvp | undefined;
+  let latestNeedsAction = false;
   const sameOccurrence = (latest?.recurrenceId ?? "") === (face.recurrenceId ?? "");
   if (latest && latest.uid === face.uid && sameOccurrence && face.state !== "reply") {
     const resolved = inviteFaceOf(latest);
@@ -111,11 +113,20 @@ export function resolveInviteFace(
         provider: resolved.provider,
         state,
       };
+      latestRsvp = resolved.rsvp;
+      latestNeedsAction = latest.selfPartstat === "needsAction";
       if (resolved.allDay) next.allDay = true;
       if (resolved.startMs !== face.startMs && next.state === "updated") next.prevStartMs = face.startMs;
     }
   }
   if (rsvp && next.state !== "reply") next = { ...next, rsvp };
+  else if (next.state !== "reply" && latestRsvp) next = { ...next, rsvp: latestRsvp };
+  else if (next.state !== "reply" && latestNeedsAction && next.rsvp) {
+    // Calendar/the newest copy explicitly says "needs action" and no stored answer overrides it:
+    // a previously folded answer must not linger on the row.
+    const { rsvp: _drop, ...rest } = next;
+    next = rest;
+  }
   return sameInviteFace(face, next) ? face : next;
 }
 

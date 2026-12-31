@@ -92,6 +92,7 @@ function fakeHost(opts: HostOpts = {}) {
   let commits = 0;
   const progress: (InviteProgress | null)[] = [];
   const fetched: string[] = [];
+  const logs: string[] = [];
   const host: InviteHost = {
     live: opts.live ?? (() => true),
     blocked: () => false,
@@ -127,6 +128,7 @@ function fakeHost(opts: HostOpts = {}) {
         return { messages: opts.sweepIds ?? [] };
       },
     },
+    log: (message) => logs.push(message),
     isRetryable: (error) => error instanceof Error && /quota/.test(error.message),
     noteError: () => {},
     fetchImpl: (async () => new Response(JSON.stringify({ items: [] }), { status: 200 })) as unknown as typeof fetch,
@@ -136,7 +138,7 @@ function fakeHost(opts: HostOpts = {}) {
     progress: (p) => progress.push(p),
     yieldNow: async () => {},
   };
-  return { host, store, convs, msgs, commits: () => commits, progress, fetched };
+  return { host, store, convs, msgs, commits: () => commits, progress, fetched, logs };
 }
 
 // ---------- hydrate: synchronous fold-in before any push ----------
@@ -610,7 +612,7 @@ test("rsvp: two quick answers go to Calendar in the order clicked, and the last 
       await new Promise((r) => setTimeout(r, 30));
     }
     patches.push(body.attendees[0]!.responseStatus);
-    return new Response("{}", { status: 200 });
+    return new Response(JSON.stringify({ id: "ev1", attendees: [{ email: ME, self: true, responseStatus: body.attendees[0]!.responseStatus }] }), { status: 200 });
   }) as unknown as typeof fetch;
   const { host, store, convs, msgs } = fakeHost({ scopes: [CALENDAR_EVENTS_SCOPE] });
   host.fetchImpl = fetchImpl;
@@ -635,7 +637,8 @@ test("rsvp: a Calendar refresh that read 'needs action' before the user answered
       if (reads === 1) await readGate;
       return new Response(JSON.stringify({ items: [{ id: "ev1", status: "confirmed", attendees: [{ email: ME, self: true, responseStatus: "needsAction" }] }] }), { status: 200 });
     }
-    return new Response("{}", { status: 200 });
+    const body = JSON.parse(String(init?.body)) as { attendees: { responseStatus: string }[] };
+    return new Response(JSON.stringify({ id: "ev1", attendees: [{ email: ME, self: true, responseStatus: body.attendees[0]!.responseStatus }] }), { status: 200 });
   }) as unknown as typeof fetch;
   const { host, store, convs, msgs } = fakeHost({ scopes: [CALENDAR_EVENTS_SCOPE] });
   host.fetchImpl = fetchImpl;
@@ -650,4 +653,154 @@ test("rsvp: a Calendar refresh that read 'needs action' before the user answered
   await refresh;
   assert.equal(store.rsvps(["uid-1"]).get("uid-1")?.response, "accepted");
   assert.equal(convs[0].invite?.rsvp, "accepted");
+});
+
+
+test("rsvp refresh: a matched copy with no self answer keeps the local answer; explicit needsAction clears it", async () => {
+  let selfStatus: string | undefined = undefined;
+  const fetchImpl = (async () =>
+    new Response(
+      JSON.stringify({
+        items: [
+          {
+            id: "ev1",
+            status: "confirmed",
+            attendees: selfStatus ? [{ email: ME, self: true, responseStatus: selfStatus }] : [{ email: "boss@x.com", responseStatus: "accepted" }],
+          },
+        ],
+      }),
+      { status: 200 },
+    )) as unknown as typeof fetch;
+  const { host, store, convs, msgs, logs } = fakeHost({ scopes: [CALENDAR_EVENTS_SCOPE] });
+  host.fetchImpl = fetchImpl;
+  msgs.c1 = [message("a", { invite: invite() })];
+  convs[0] = withMessageFace(convs[0], msgs.c1);
+  store.put({ gmailMessageID: "g-a", conversationID: "c1", gmailThreadID: "t-c1", invite: invite() }, NOW);
+  store.putRsvp("uid-1", "", "accepted", "z8l", NOW);
+  const sync = new InviteSync(host);
+  await sync.refreshRsvps(true);
+  assert.equal(store.rsvps(["uid-1"]).get("uid-1")?.response, "accepted", "no self entry says nothing about the answer");
+  assert.ok(logs.some((l) => l.includes("kept local answer")));
+  selfStatus = "needsAction";
+  await sync.refreshRsvps(true);
+  assert.equal(store.rsvps(["uid-1"]).size, 0, "explicit needsAction clears");
+  assert.ok(logs.some((l) => l.includes("cleared local answer")));
+});
+
+test("rsvp: an alias invite is answered as the alias attendee, verified, and logged", async () => {
+  const patches: { email: string; responseStatus: string }[] = [];
+  const fetchImpl = (async (_url: string, init?: RequestInit) => {
+    if ((init?.method ?? "GET") === "GET") {
+      return new Response(
+        JSON.stringify({ items: [{ id: "ev1", status: "confirmed", attendees: [{ email: "team@spotparking.com", self: true, responseStatus: "needsAction" }] }] }),
+        { status: 200 },
+      );
+    }
+    const body = JSON.parse(String(init?.body)) as { attendees: { email: string; responseStatus: string }[] };
+    patches.push(body.attendees[0]!);
+    return new Response(
+      JSON.stringify({ id: "ev1", attendees: [{ email: "team@spotparking.com", self: true, responseStatus: body.attendees[0]!.responseStatus }] }),
+      { status: 200 },
+    );
+  }) as unknown as typeof fetch;
+  const { host, store, logs } = fakeHost({ scopes: [CALENDAR_EVENTS_SCOPE] });
+  host.fetchImpl = fetchImpl;
+  const result = await new InviteSync(host).rsvp({ uid: "uid-1", response: "accepted" });
+  assert.deepEqual(result, { ok: true });
+  assert.deepEqual(patches, [{ email: "team@spotparking.com", responseStatus: "accepted" }], "not the account email");
+  assert.equal(store.rsvps(["uid-1"]).get("uid-1")?.response, "accepted");
+  assert.ok(logs.some((l) => l.includes("rsvp accepted saved") && l.includes("alias=yes") && l.includes("verified=yes")));
+});
+
+test("rsvp: a no-op PATCH surfaces an error and stores nothing", async () => {
+  const fetchImpl = (async (_url: string, init?: RequestInit) => {
+    if ((init?.method ?? "GET") === "GET" && String(_url).includes("iCalUID")) {
+      return new Response(JSON.stringify({ items: [{ id: "ev1", status: "confirmed", attendees: [{ email: "boss@x.com" }] }] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ id: "ev1", attendees: [{ email: ME, self: true, responseStatus: "needsAction" }] }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const { host, store, logs } = fakeHost({ scopes: [CALENDAR_EVENTS_SCOPE] });
+  host.fetchImpl = fetchImpl;
+  const result = await new InviteSync(host).rsvp({ uid: "uid-1", response: "accepted" });
+  assert.equal(result.ok, false);
+  assert.match(result.ok === false ? (result.error ?? "") : "", /didn't save/);
+  assert.equal(store.rsvps(["uid-1"]).size, 0, "no Going shown for an answer Google never took");
+  assert.ok(logs.some((l) => l.includes("rsvp accepted failed")));
+});
+
+test("rsvp: answering one occurrence stores and stamps only that occurrence", async () => {
+  const occurrence = invite({ recurrenceId: "20261217T210000Z", startMs: NOW + 7 * 86_400_000, endMs: NOW + 7 * 86_400_000 + 1_800_000 });
+  const patchedIds: string[] = [];
+  const fetchImpl = (async (url: string, init?: RequestInit) => {
+    if ((init?.method ?? "GET") === "GET") {
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: "series_20261217T210000Z",
+              status: "confirmed",
+              recurringEventId: "series",
+              originalStartTime: { dateTime: "2026-12-17T21:00:00Z" },
+              start: { dateTime: new Date(occurrence.startMs).toISOString() },
+              attendees: [{ email: ME, self: true, responseStatus: "needsAction" }],
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }
+    patchedIds.push(new URL(url).pathname);
+    const body = JSON.parse(String(init?.body)) as { attendees: { responseStatus: string }[] };
+    return new Response(
+      JSON.stringify({ id: "series_20261217T210000Z", attendees: [{ email: ME, self: true, responseStatus: body.attendees[0]!.responseStatus }] }),
+      { status: 200 },
+    );
+  }) as unknown as typeof fetch;
+  const { host, store, convs, msgs } = fakeHost({ scopes: [CALENDAR_EVENTS_SCOPE] });
+  host.fetchImpl = fetchImpl;
+  msgs.c1 = [message("a", { invite: occurrence })];
+  convs[0] = withMessageFace(convs[0], msgs.c1);
+  store.put({ gmailMessageID: "g-a", conversationID: "c1", gmailThreadID: "t-c1", invite: occurrence }, NOW);
+  const result = await new InviteSync(host).rsvp({
+    uid: "uid-1",
+    recurrenceId: "20261217T210000Z",
+    startMs: occurrence.startMs,
+    response: "declined",
+  });
+  assert.deepEqual(result, { ok: true });
+  assert.match(patchedIds[0]!, /series_20261217T210000Z$/, "the instance is PATCHed, not the series master");
+  assert.equal(store.rsvp("uid-1", "20261217T210000Z")?.response, "declined");
+  assert.equal(store.rsvp("uid-1", ""), undefined, "the series answer is untouched");
+  assert.equal(store.effectiveRsvp("uid-1", "20261217T210000Z")?.response, "declined");
+  assert.equal(convs[0].invite?.rsvp, "declined");
+  assert.equal(convs[0].invite?.recurrenceId, "20261217T210000Z");
+});
+
+test("rsvp refresh: an occurrence answer from Calendar lands on that occurrence only", async () => {
+  const occurrence = invite({ recurrenceId: "20261217T210000Z", startMs: NOW + 7 * 86_400_000, endMs: NOW + 7 * 86_400_000 + 1_800_000 });
+  const fetchImpl = (async () =>
+    new Response(
+      JSON.stringify({
+        items: [
+          {
+            id: "series_20261217T210000Z",
+            status: "confirmed",
+            recurringEventId: "series",
+            originalStartTime: { dateTime: "2026-12-17T21:00:00Z" },
+            start: { dateTime: new Date(occurrence.startMs).toISOString() },
+            attendees: [{ email: ME, self: true, responseStatus: "tentative" }],
+          },
+        ],
+      }),
+      { status: 200 },
+    )) as unknown as typeof fetch;
+  const { host, store, convs, msgs } = fakeHost({ scopes: [CALENDAR_EVENTS_SCOPE] });
+  host.fetchImpl = fetchImpl;
+  msgs.c1 = [message("a", { invite: occurrence })];
+  convs[0] = withMessageFace(convs[0], msgs.c1);
+  store.put({ gmailMessageID: "g-a", conversationID: "c1", gmailThreadID: "t-c1", invite: occurrence }, NOW);
+  await new InviteSync(host).refreshRsvps(true);
+  assert.equal(store.rsvp("uid-1", "20261217T210000Z")?.response, "tentative");
+  assert.equal(store.rsvp("uid-1", ""), undefined);
+  assert.equal(convs[0].invite?.rsvp, "tentative");
 });

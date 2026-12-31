@@ -6,7 +6,7 @@ import { calendarAccess, calendarUpgradeScopes, CALENDAR_EVENTS_SCOPE, CALENDAR_
 import { googleConfig } from "./config.js";
 import { messageFace, withMessageFace } from "./conversationFace.js";
 import { inviteFields } from "./gmailMap.js";
-import { buildDayView, dayViewWindow, findEventByICalUID, rsvpPatchBody } from "./inviteCalendar.js";
+import { buildDayView, dayViewWindow, findEventByICalUID, rsvpOnCalendar, rsvpPatchBody } from "./inviteCalendar.js";
 import { calendarParts, inviteSweepQuery, isCalendarFile, looksLikeInvite } from "./inviteDetect.js";
 import { conversationInviteFace, inviteFaceOf, newerInvite, resolveInviteFace, sameInviteFace } from "./inviteFace.js";
 import { GOOGLE_MEET_ICS, OUTLOOK_TEAMS_ICS } from "./inviteFixtures.js";
@@ -386,8 +386,9 @@ test("findEventByICalUID reads the user's own answer", async () => {
     return new Response(JSON.stringify({ items: [{ id: "ev1", status: "confirmed", attendees: [{ email: "x@y.com", responseStatus: "accepted" }, { email: ME, self: true, responseStatus: "tentative" }] }] }), { status: 200 });
   }) as unknown as typeof fetch;
   const match = await findEventByICalUID("tok", "uid-1", fetchImpl);
-  assert.deepEqual(match, { id: "ev1", responseStatus: "tentative", status: "confirmed" });
+  assert.deepEqual(match, { id: "ev1", responseStatus: "tentative", status: "confirmed", selfEmail: ME });
   assert.equal(new URL(asked).searchParams.get("iCalUID"), "uid-1");
+  assert.equal(new URL(asked).searchParams.get("showHiddenInvitations"), "true", "hidden invitations are found");
 });
 
 // ---------- sync (fake host) ----------
@@ -473,7 +474,7 @@ test("sync: RSVP finds the event by iCalUID, PATCHes with sendUpdates=all and st
   const fetchImpl = (async (url: string, init?: RequestInit) => {
     calls.push({ url, method: init?.method ?? "GET", body: init?.body as string | undefined });
     if ((init?.method ?? "GET") === "GET") return new Response(JSON.stringify({ items: [{ id: "ev1", status: "confirmed", attendees: [{ email: ME, self: true, responseStatus: "needsAction" }] }] }), { status: 200 });
-    return new Response(JSON.stringify({ id: "ev1" }), { status: 200 });
+    return new Response(JSON.stringify({ id: "ev1", attendees: [{ email: ME, self: true, responseStatus: "accepted" }] }), { status: 200 });
   }) as unknown as typeof fetch;
   const { host, store, convs, msgs } = fakeHost({ scopes: [CALENDAR_EVENTS_SCOPE], fetchImpl });
   msgs.c1 = [message("a", { invite: invite() })];
@@ -531,3 +532,79 @@ test("sync: opening a thread that reads like an invite scans it right away", asy
 });
 
 void (null as unknown as ConversationInvite);
+
+
+test("findEventByICalUID prefers the copy where the user is an attendee, with that copy's email", async () => {
+  const fetchImpl = (async () =>
+    new Response(
+      JSON.stringify({
+        items: [
+          { id: "organizer-copy", status: "confirmed", attendees: [{ email: "boss@x.com", responseStatus: "accepted" }] },
+          { id: "my-copy", status: "confirmed", attendees: [{ email: "alias@spotparking.com", self: true, responseStatus: "needsAction" }] },
+        ],
+      }),
+      { status: 200 },
+    )) as unknown as typeof fetch;
+  const match = await findEventByICalUID("tok", "uid-1", fetchImpl);
+  assert.equal(match?.id, "my-copy");
+  assert.equal(match?.selfEmail, "alias@spotparking.com");
+  assert.equal(match?.responseStatus, "needsAction");
+});
+
+test("findEventByICalUID with a RECURRENCE-ID matches only that occurrence, never the series", async () => {
+  let asked = "";
+  const fetchImpl = (async (url: string) => {
+    asked = url;
+    return new Response(
+      JSON.stringify({
+        items: [
+          {
+            id: "series_20261210T210000Z",
+            status: "confirmed",
+            recurringEventId: "series",
+            originalStartTime: { dateTime: "2026-12-10T21:00:00Z" },
+            start: { dateTime: "2026-12-10T21:00:00Z" },
+            attendees: [{ email: ME, self: true, responseStatus: "accepted" }],
+          },
+          {
+            id: "series_20261217T210000Z",
+            status: "confirmed",
+            recurringEventId: "series",
+            originalStartTime: { dateTime: "2026-12-17T21:00:00Z" },
+            start: { dateTime: "2026-12-17T22:00:00Z" },
+            attendees: [{ email: ME, self: true, responseStatus: "needsAction" }],
+          },
+        ],
+      }),
+      { status: 200 },
+    );
+  }) as unknown as typeof fetch;
+  const match = await findEventByICalUID("tok", "uid-1", fetchImpl, {
+    recurrenceId: "20261217T210000Z",
+    startMs: Date.parse("2026-12-17T22:00:00Z"),
+  });
+  assert.equal(match?.id, "series_20261217T210000Z", "the moved occurrence, by its original start");
+  assert.equal(match?.responseStatus, "needsAction");
+  const params = new URL(asked).searchParams;
+  assert.equal(params.get("singleEvents"), "true");
+  assert.equal(params.get("showHiddenInvitations"), "true");
+  assert.ok(params.get("timeMin") && params.get("timeMax"), "windowed around the occurrence");
+  const none = await findEventByICalUID("tok", "uid-1", fetchImpl, { recurrenceId: "20261224T210000Z" });
+  assert.equal(none, null, "no exact occurrence means no match, not the series");
+});
+
+test("rsvpOnCalendar verifies the answer landed; a 200 no-op is an error", async () => {
+  const calls: string[] = [];
+  const noop = (async (_url: string, init?: RequestInit) => {
+    calls.push(init?.method ?? "GET");
+    // PATCH "succeeds" but the read-back still says needsAction: the email was not an attendee.
+    return new Response(JSON.stringify({ id: "ev1", attendees: [{ email: ME, self: true, responseStatus: "needsAction" }] }), { status: 200 });
+  }) as unknown as typeof fetch;
+  await assert.rejects(rsvpOnCalendar("tok", "ev1", ME, "accepted", noop), /didn't save/);
+  assert.deepEqual(calls, ["PATCH", "GET"], "one read-back before giving up");
+  const applied = (async () =>
+    new Response(JSON.stringify({ id: "ev1", attendees: [{ email: "alias@spotparking.com", self: true, responseStatus: "declined" }] }), {
+      status: 200,
+    })) as unknown as typeof fetch;
+  await rsvpOnCalendar("tok", "ev1", "alias@spotparking.com", "declined", applied);
+});

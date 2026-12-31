@@ -340,11 +340,10 @@ export class InviteSync {
     const byId = new Map(this.host.conversations().map((c) => [c.id, c]));
     const rows = [...new Set(conversationIDs)].map((id) => byId.get(id)).filter((c): c is Conversation => Boolean(c?.invite));
     if (rows.length === 0) return false;
-    const rsvps = store.rsvps(rows.map((c) => c.invite!.uid));
     let changed = false;
     for (const conversation of rows) {
       const face = conversation.invite!;
-      const next = resolveInviteFace(face, store.latest(face.uid, face.recurrenceId ?? ""), rsvps.get(face.uid)?.response);
+      const next = resolveInviteFace(face, store.latest(face.uid, face.recurrenceId ?? ""), store.effectiveRsvp(face.uid, face.recurrenceId ?? "")?.response);
       if (!sameInviteFace(face, next)) {
         this.host.patchInvite(conversation.id, next);
         changed = true;
@@ -647,17 +646,27 @@ export class InviteSync {
       return 0;
     }
     const touched = new Set<string>();
-    for (const { uid } of upcoming) {
+    for (const { uid, recurrenceId, startMs } of upcoming) {
       try {
-        const match = await findEventByICalUID(token, uid, this.host.fetchImpl);
+        const match = await findEventByICalUID(token, uid, this.host.fetchImpl, { recurrenceId, startMs });
         // The user answered from z8l while this read was in flight: theirs is newer than Calendar's.
-        if ((this.localRsvpAt.get(uid) ?? -1) >= startedAt) continue;
+        if ((this.localRsvpAt.get(rsvpKey(uid, recurrenceId)) ?? -1) >= startedAt) continue;
         const answer = match?.responseStatus;
-        if (answer === "accepted" || answer === "declined" || answer === "tentative") store.putRsvp(uid, "", answer, "calendar", now);
-        else if (match) store.clearRsvp(uid);
+        if (answer === "accepted" || answer === "declined" || answer === "tentative") {
+          store.putRsvp(uid, recurrenceId, answer, "calendar", now);
+        } else if (answer === "needsAction") {
+          // Only an explicit "needs action" from the user's own attendee entry clears a saved
+          // answer. A matched copy with no self entry (organizer's copy, hidden guest list,
+          // alias) says nothing about their answer and must leave it alone.
+          store.clearRsvp(uid, recurrenceId);
+          this.host.log?.(`invite rsvp refresh: calendar needsAction, cleared local answer occurrence=${recurrenceId ? "yes" : "no"}`);
+        } else if (match && store.rsvp(uid, recurrenceId)) {
+          this.host.log?.(`invite rsvp refresh: matched copy has no self answer, kept local answer occurrence=${recurrenceId ? "yes" : "no"}`);
+        }
         for (const id of store.conversationsFor(uid)) touched.add(id);
       } catch (error) {
         if (error instanceof CalendarScopeError) break;
+        this.host.log?.(`invite rsvp refresh failed: ${error instanceof Error ? error.message.slice(0, 160) : "unknown error"}`);
       }
     }
     if (touched.size && this.restampClearing(touched)) this.host.commit();
@@ -673,7 +682,7 @@ export class InviteSync {
     for (const id of ids) {
       const conversation = byId.get(id);
       if (!conversation?.invite) continue;
-      const rsvp = store.rsvps([conversation.invite.uid]).get(conversation.invite.uid)?.response;
+      const rsvp = store.effectiveRsvp(conversation.invite.uid, conversation.invite.recurrenceId ?? "")?.response;
       if (!rsvp && conversation.invite.rsvp) {
         const { rsvp: _drop, ...rest } = conversation.invite;
         this.host.patchInvite(id, rest);
@@ -716,32 +725,53 @@ export class InviteSync {
   rsvp(request: unknown): Promise<InviteRsvpResult> {
     const parsed = rsvpRequest(request);
     if (!parsed) return Promise.resolve({ ok: false, error: "Bad request" });
-    const previous = this.rsvpChains.get(parsed.uid) ?? Promise.resolve({ ok: true } as InviteRsvpResult);
+    const key = rsvpKey(parsed.uid, parsed.recurrenceId);
+    const previous = this.rsvpChains.get(key) ?? Promise.resolve({ ok: true } as InviteRsvpResult);
     const next = previous.catch(() => undefined).then(() => this.sendRsvp(parsed));
-    this.rsvpChains.set(parsed.uid, next);
+    this.rsvpChains.set(key, next);
     void next.finally(() => {
-      if (this.rsvpChains.get(parsed.uid) === next) this.rsvpChains.delete(parsed.uid);
+      if (this.rsvpChains.get(key) === next) this.rsvpChains.delete(key);
     });
     return next;
   }
 
-  private async sendRsvp(parsed: { uid: string; response: InviteRsvp }): Promise<InviteRsvpResult> {
+  private async sendRsvp(parsed: { uid: string; recurrenceId: string; startMs?: number; response: InviteRsvp }): Promise<InviteRsvpResult> {
     if (calendarAccess(this.host.scopes()) !== "events") return { ok: false, needsGrant: true };
-    const self = this.host.selfEmails()[0];
+    const account = this.host.selfEmails()[0];
     const store = this.host.store();
-    if (!self || !store) return { ok: false, error: "Not signed in." };
+    if (!account || !store) return { ok: false, error: "Not signed in." };
+    const occurrence = parsed.recurrenceId ? "yes" : "no";
     try {
       const token = await this.host.token();
-      const match = await findEventByICalUID(token, parsed.uid, this.host.fetchImpl);
-      if (!match) return { ok: false, error: "This invite is not on your Google Calendar yet. Try again in a minute." };
+      const match = await findEventByICalUID(token, parsed.uid, this.host.fetchImpl, {
+        recurrenceId: parsed.recurrenceId,
+        startMs: parsed.startMs,
+      });
+      if (!match) {
+        this.host.log?.(`invite rsvp ${parsed.response} failed: no calendar match occurrence=${occurrence}`);
+        return { ok: false, error: "This invite is not on your Google Calendar yet. Try again in a minute." };
+      }
+      if (match.status === "cancelled") {
+        this.host.log?.(`invite rsvp ${parsed.response} failed: event cancelled occurrence=${occurrence}`);
+        return { ok: false, error: "This invite was canceled on your calendar." };
+      }
+      // Answer as the attendee Google has on the event (an alias or group address), not blindly
+      // as the account email — the wrong email PATCHes successfully and changes nothing.
+      const self = match.selfEmail ?? account;
       await rsvpOnCalendar(token, match.id, self, parsed.response, this.host.fetchImpl);
       const at = this.host.now();
-      this.localRsvpAt.set(parsed.uid, at);
-      store.putRsvp(parsed.uid, "", parsed.response, "z8l", at);
+      this.localRsvpAt.set(rsvpKey(parsed.uid, parsed.recurrenceId), at);
+      store.putRsvp(parsed.uid, parsed.recurrenceId, parsed.response, "z8l", at);
       const ids = store.conversationsFor(parsed.uid);
       if (this.restamp(ids)) this.host.commit();
+      this.host.log?.(
+        `invite rsvp ${parsed.response} saved occurrence=${occurrence} matchedSelf=${match.selfEmail ? "yes" : "no"} alias=${match.selfEmail && match.selfEmail !== account.toLowerCase() ? "yes" : "no"} verified=yes`,
+      );
       return { ok: true };
     } catch (error) {
+      this.host.log?.(
+        `invite rsvp ${parsed.response} failed occurrence=${occurrence}: ${error instanceof Error ? error.message.slice(0, 160) : "unknown error"}`,
+      );
       if (error instanceof CalendarScopeError) return { ok: false, needsGrant: true };
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
@@ -756,10 +786,21 @@ function dayRequest(request: unknown): { uid: string; startMs: number; endMs: nu
   return { uid: r.uid.slice(0, 1000), startMs: r.startMs, endMs: r.endMs };
 }
 
-function rsvpRequest(request: unknown): { uid: string; response: InviteRsvp } | null {
+function rsvpKey(uid: string, recurrenceId: string): string {
+  return `${uid}\u0000${recurrenceId}`;
+}
+
+function rsvpRequest(request: unknown): { uid: string; recurrenceId: string; startMs?: number; response: InviteRsvp } | null {
   if (!request || typeof request !== "object") return null;
-  const r = request as { uid?: unknown; response?: unknown };
+  const r = request as { uid?: unknown; recurrenceId?: unknown; startMs?: unknown; response?: unknown };
   if (typeof r.uid !== "string" || !r.uid || r.uid.length > 1000) return null;
+  if (r.recurrenceId !== undefined && (typeof r.recurrenceId !== "string" || r.recurrenceId.length > 100)) return null;
+  if (r.startMs !== undefined && (typeof r.startMs !== "number" || !Number.isFinite(r.startMs))) return null;
   if (r.response !== "accepted" && r.response !== "declined" && r.response !== "tentative") return null;
-  return { uid: r.uid, response: r.response };
+  return {
+    uid: r.uid,
+    recurrenceId: typeof r.recurrenceId === "string" ? r.recurrenceId : "",
+    ...(typeof r.startMs === "number" ? { startMs: r.startMs } : {}),
+    response: r.response,
+  };
 }

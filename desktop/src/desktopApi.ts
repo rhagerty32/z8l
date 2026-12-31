@@ -882,7 +882,7 @@ export type DesktopAPI = {
   /** The user's events two hours either side of an invite, for its card's day view. */
   inviteDay?: (request: { uid: string; startMs: number; endMs: number }) => Promise<InviteDayWire>;
   /** Yes / Maybe / No through Google Calendar. `needsGrant` asks the window to run calendarGrant first. */
-  inviteRsvp?: (request: { uid: string; response: "accepted" | "declined" | "tentative" }) => Promise<{ ok: true } | { ok: false; needsGrant?: boolean; error?: string }>;
+  inviteRsvp?: (request: { uid: string; recurrenceId?: string; startMs?: number; response: "accepted" | "declined" | "tentative" }) => Promise<{ ok: true } | { ok: false; needsGrant?: boolean; error?: string }>;
   /** Spaces sync with Supabase, as the Supabase user linked to the signed-in Google account. */
   /** Header-only copies (sender, recipients, files, short excerpt) of the given threads from the local cache. */
   spacesThreadMeta?: (ids: string[]) => Promise<Record<string, Message[]>>;

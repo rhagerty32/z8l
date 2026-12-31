@@ -162,15 +162,15 @@ export class InviteStore {
   }
 
   /** Events that have not ended, soonest first, for the Calendar RSVP refresh. */
-  upcoming(fromMs: number, limit: number): { uid: string; recurrenceId: string }[] {
+  upcoming(fromMs: number, limit: number): { uid: string; recurrenceId: string; startMs: number }[] {
     return (
       this.db
         .prepare(
-          `SELECT uid, recurrence_id FROM calendar_invites WHERE end_utc >= ? AND method != 'reply'
+          `SELECT uid, recurrence_id, MIN(start_utc) AS start_utc FROM calendar_invites WHERE end_utc >= ? AND method != 'reply'
            GROUP BY uid, recurrence_id ORDER BY MIN(start_utc) LIMIT ?`,
         )
-        .all(fromMs, limit) as { uid: string; recurrence_id: string }[]
-    ).map((r) => ({ uid: r.uid, recurrenceId: r.recurrence_id }));
+        .all(fromMs, limit) as { uid: string; recurrence_id: string; start_utc: number }[]
+    ).map((r) => ({ uid: r.uid, recurrenceId: r.recurrence_id, startMs: r.start_utc }));
   }
 
   scanned(gmailMessageIDs: readonly string[]): Set<string> {
@@ -243,6 +243,19 @@ export class InviteStore {
 
   clearRsvp(uid: string, recurrenceId = ""): void {
     this.db.prepare(`DELETE FROM invite_rsvp WHERE uid = ? AND recurrence_id = ?`).run(uid, recurrenceId);
+  }
+
+  /** The user's stored answer for one event or occurrence, exactly as keyed. */
+  rsvp(uid: string, recurrenceId = ""): { response: InviteRsvp; source: RsvpSource } | undefined {
+    const row = this.db
+      .prepare(`SELECT response, source FROM invite_rsvp WHERE uid = ? AND recurrence_id = ?`)
+      .get(uid, recurrenceId) as { response: string; source: string } | undefined;
+    return row && isRsvp(row.response) ? { response: row.response, source: row.source === "calendar" ? "calendar" : "z8l" } : undefined;
+  }
+
+  /** An occurrence's own answer wins; otherwise the series answer applies to it. */
+  effectiveRsvp(uid: string, recurrenceId = ""): { response: InviteRsvp; source: RsvpSource } | undefined {
+    return (recurrenceId ? this.rsvp(uid, recurrenceId) : undefined) ?? this.rsvp(uid, "");
   }
 
   /** The user's answer per UID (series answer, recurrence id ''). */

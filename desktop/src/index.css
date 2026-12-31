@@ -1115,9 +1115,14 @@ html.electron .signin-card button {
 
 html[data-window-gradient="true"] .shell {
   background-image: linear-gradient(
-    165deg,
+    var(--window-gradient-angle, 165deg),
     var(--theme-nav) 0%,
-    color-mix(in srgb, var(--theme-nav) 38%, var(--theme-selected)) 100%
+    color-mix(
+        in srgb,
+        var(--theme-nav) var(--window-gradient-nav-mix, 38%),
+        var(--theme-selected) var(--window-gradient-mix, 62%)
+      )
+      100%
   );
 }
 
@@ -4928,6 +4933,33 @@ button.theme-color-swatch:focus-visible {
 
 .theme-gradient-head .theme-gradient-swatch {
   margin-left: 6px;
+}
+
+/* Gradient sliders animate in below the toggle; collapse when off. */
+.theme-gradient-sliders {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 280ms var(--ease-out, ease-out), opacity 220ms ease-out;
+}
+.theme-gradient-sliders.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.theme-gradient-sliders-inner {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0 2px;
+}
+.theme-gradient-sliders.is-open .theme-gradient-sliders-inner { padding: 2px 2px 6px; }
+@media (max-width: 640px) {
+  .theme-gradient-sliders-inner { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-gradient-sliders { transition: none; }
 }
 
 

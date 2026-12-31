@@ -51,6 +51,10 @@ export type SavedCustomTheme = {
 export type ColorThemeState = {
   presetId: string;
   windowGradient: boolean;
+  /** End-stop selected-color mix, 0-100. */
+  windowGradientIntensity: number;
+  /** Gradient angle in degrees, 0-360. */
+  windowGradientAngle: number;
   custom: Record<ColorScheme, ThemeColors>;
   customThemes: SavedCustomTheme[];
   activeCustomThemeId: string | null;
@@ -350,6 +354,8 @@ const listeners = new Set<() => void>();
 const DEFAULT_STATE: ColorThemeState = {
   presetId: DEFAULT_PRESET_ID,
   windowGradient: false,
+  windowGradientIntensity: 62,
+  windowGradientAngle: 165,
   custom: {
     light: { ...DEFAULT_COLORS.light },
     dark: { ...DEFAULT_COLORS.dark },
@@ -358,6 +364,11 @@ const DEFAULT_STATE: ColorThemeState = {
   activeCustomThemeId: null,
   modeThemes: { light: null, dark: null },
 };
+
+function clampGradientValue(value: unknown, fallback: number, max: number): number {
+  const n = typeof value === "number" && Number.isFinite(value) ? Math.round(value) : fallback;
+  return Math.min(max, Math.max(0, n));
+}
 
 let state: ColorThemeState = loadState();
 
@@ -702,6 +713,8 @@ function loadState(): ColorThemeState {
     return {
       presetId: storedId && known ? storedId : DEFAULT_PRESET_ID,
       windowGradient: parsed.windowGradient === true,
+      windowGradientIntensity: clampGradientValue(parsed.windowGradientIntensity, 62, 100),
+      windowGradientAngle: clampGradientValue(parsed.windowGradientAngle, 165, 360),
       custom: {
         light: sanitizeColors(parsed.custom?.light, DEFAULT_COLORS.light),
         dark: sanitizeColors(parsed.custom?.dark, DEFAULT_COLORS.dark),
@@ -907,6 +920,15 @@ export function setColorPreset(id: string) {
 
 export function setWindowGradient(on: boolean) {
   commit({ ...state, windowGradient: on });
+}
+
+/** Live-preview + persist gradient intensity/angle from the sliders. */
+export function setWindowGradientSettings(intensity: number, angle: number) {
+  commit({
+    ...state,
+    windowGradientIntensity: clampGradientValue(intensity, state.windowGradientIntensity, 100),
+    windowGradientAngle: clampGradientValue(angle, state.windowGradientAngle, 360),
+  });
 }
 
 /** Editing one mode's core colors must not disturb the other mode or drop
@@ -1198,6 +1220,9 @@ export function applyColorTheme(next: ColorThemeState = state) {
   }
   if (next.windowGradient) root.setAttribute("data-window-gradient", "true");
   else root.removeAttribute("data-window-gradient");
+  root.style.setProperty("--window-gradient-angle", `${next.windowGradientAngle}deg`);
+  root.style.setProperty("--window-gradient-mix", `${next.windowGradientIntensity}%`);
+  root.style.setProperty("--window-gradient-nav-mix", `${100 - next.windowGradientIntensity}%`);
 }
 
 if (typeof window !== "undefined") {

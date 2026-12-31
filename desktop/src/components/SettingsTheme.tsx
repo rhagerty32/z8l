@@ -42,6 +42,7 @@ import {
   setThemePreview,
   schemeFromMode,
   setWindowGradient,
+  setWindowGradientSettings,
   subscribeColorTheme,
   type ColorScheme,
   type SavedCustomTheme,
@@ -879,6 +880,93 @@ function ColorThemeStudio() {
           on={colorTheme.windowGradient}
           onChange={setWindowGradient}
         />
+      </div>
+      <div
+        className={
+          colorTheme.windowGradient
+            ? "theme-gradient-sliders is-open"
+            : "theme-gradient-sliders"
+        }
+        aria-hidden={!colorTheme.windowGradient}
+      >
+        <div className="theme-gradient-sliders-inner">
+          <div className="layout-breakpoint theme-gradient-slider">
+            <span className="layout-breakpoint-head">
+              <span>Intensity</span>
+              <span className="glass-opacity-value">
+                <button
+                  type="button"
+                  className="glass-opacity-reset"
+                  aria-label="Reset intensity to 62 percent"
+                  title="Reset to 62%"
+                  disabled={colorTheme.windowGradientIntensity === 62}
+                  tabIndex={colorTheme.windowGradient ? 0 : -1}
+                  onClick={() => setWindowGradientSettings(62, colorTheme.windowGradientAngle)}
+                >
+                  <Icon name="undo" size={13} />
+                </button>
+                <strong>{colorTheme.windowGradientIntensity}%</strong>
+              </span>
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={colorTheme.windowGradientIntensity}
+              tabIndex={colorTheme.windowGradient ? 0 : -1}
+              style={{ "--breakpoint-fill": `${colorTheme.windowGradientIntensity}%` } as CSSProperties}
+              aria-label="Window gradient intensity"
+              aria-valuetext={`${colorTheme.windowGradientIntensity} percent`}
+              onChange={(event) =>
+                setWindowGradientSettings(Number(event.target.value), colorTheme.windowGradientAngle)
+              }
+            />
+            <span className="layout-breakpoint-scale" aria-hidden>
+              <span>Subtle</span>
+              <span>Bold</span>
+            </span>
+          </div>
+          <div className="layout-breakpoint theme-gradient-slider">
+            <span className="layout-breakpoint-head">
+              <span>Angle</span>
+              <span className="glass-opacity-value">
+                <button
+                  type="button"
+                  className="glass-opacity-reset"
+                  aria-label="Reset angle to 165 degrees"
+                  title="Reset to 165°"
+                  disabled={colorTheme.windowGradientAngle === 165}
+                  tabIndex={colorTheme.windowGradient ? 0 : -1}
+                  onClick={() => setWindowGradientSettings(colorTheme.windowGradientIntensity, 165)}
+                >
+                  <Icon name="undo" size={13} />
+                </button>
+                <strong>{colorTheme.windowGradientAngle}°</strong>
+              </span>
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={360}
+              step={1}
+              value={colorTheme.windowGradientAngle}
+              tabIndex={colorTheme.windowGradient ? 0 : -1}
+              style={
+                { "--breakpoint-fill": `${(colorTheme.windowGradientAngle / 360) * 100}%` } as CSSProperties
+              }
+              aria-label="Window gradient angle"
+              aria-valuetext={`${colorTheme.windowGradientAngle} degrees`}
+              onChange={(event) =>
+                setWindowGradientSettings(colorTheme.windowGradientIntensity, Number(event.target.value))
+              }
+            />
+            <span className="layout-breakpoint-scale" aria-hidden>
+              <span>0°</span>
+              <span>360°</span>
+            </span>
+          </div>
+        </div>
       </div>
       {catalogOpen ? (
         <ThemeCatalogModal

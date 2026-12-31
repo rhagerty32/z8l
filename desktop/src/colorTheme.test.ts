@@ -144,6 +144,8 @@ test("per-mode theme halves pin light and dark independently", () => {
   const state: ColorThemeState = {
     presetId: "z8l",
     windowGradient: false,
+    windowGradientIntensity: 62,
+    windowGradientAngle: 165,
     custom: { light: { ...DEFAULT_COLORS.light }, dark: { ...DEFAULT_COLORS.dark } },
     customThemes: [],
     activeCustomThemeId: null,

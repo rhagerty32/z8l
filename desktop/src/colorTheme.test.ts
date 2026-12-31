@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   COLOR_PRESETS,
@@ -156,4 +157,30 @@ test("per-mode theme halves pin light and dark independently", () => {
   const unpinned: ColorThemeState = { ...state, modeThemes: { light: null, dark: null } };
   assert.equal(effectiveThemeCardId(unpinned, "dark"), "preset:z8l");
   assert.equal(resolvePalette(unpinned, "dark"), null);
+});
+
+test("four locked defaults and an even catalog", () => {
+  assert.deepEqual(
+    COLOR_PRESETS.filter((preset) => !preset.catalog).map((preset) => preset.id),
+    ["z8l", "graphite-teal", "monochrome-graphite", "harbor"],
+  );
+  const catalog = COLOR_PRESETS.filter((preset) => preset.catalog);
+  assert.equal(catalog.length, 18);
+  assert.equal(catalog.length % 2, 0);
+  assert.ok(catalog.some((preset) => preset.id === "copper-canyon"));
+});
+
+test("appearance has no listed theme-color settings and catalog backdrop stays clear", () => {
+  const settings = readFileSync(new URL("./components/SettingsTheme.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(settings, />\s*Theme colors\s*</);
+  assert.doesNotMatch(settings, /Surprise me/);
+  assert.doesNotMatch(settings, /> Add theme/);
+  assert.match(settings, /> Create theme/);
+  assert.match(settings, /> Catalog/);
+  assert.match(settings, /className="theme-editor-backdrop is-catalog"/);
+  const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+  assert.match(
+    css,
+    /\.theme-editor-backdrop\.is-catalog \{[^}]*background: transparent;[^}]*backdrop-filter: none;/s,
+  );
 });

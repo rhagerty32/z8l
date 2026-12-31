@@ -1,17 +1,13 @@
-import { Check, Copy, Download, Library, Link2, Monitor, Moon, Paintbrush, Pencil, Plus, Share, Shuffle, Sun, Trash2, Upload, X } from "lucide-react";
+import { Check, Copy, Download, Library, Link2, Monitor, Moon, Paintbrush, Pencil, Plus, Sun, Trash2, Upload, X } from "lucide-react";
 import {
   useCallback,
   useEffect,
-  useId,
-  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { patchAppPrefs, useAppPrefs } from "../appPrefs";
@@ -29,30 +25,20 @@ import { settingsFindId } from "../settingsKeyboard";
 import { InfoTip } from "./InfoTip";
 import {
   COLOR_PRESETS,
-  COLOR_TOKENS,
-  applyImportedColors,
-  formatThemeExport,
   getColorTheme,
-  hexToHsl,
-  hslToHex,
-  parseHex,
   applyThemeCard,
   contrastFg,
   deleteCustomTheme,
   effectiveThemeCardId,
   paletteFromCore,
-  parseThemeExport,
   resolveColors,
   resolvePalette,
   saveCustomTheme,
   setThemePreview,
   schemeFromMode,
-  setColorToken,
   setWindowGradient,
   subscribeColorTheme,
-  surpriseColors,
   type ColorScheme,
-  type ColorToken,
   type SavedCustomTheme,
   type ThemePalette,
 } from "../colorTheme";
@@ -127,12 +113,6 @@ export function SettingsTheme() {
     getShowTrafficLights,
   );
   const paneRef = useRef<HTMLDivElement>(null);
-  const [importing, setImporting] = useState(false);
-  const [tokenEdits, setTokenEdits] = useState(0);
-  const onTokenEditing = useCallback((on: boolean) => {
-    setTokenEdits((count) => Math.max(0, count + (on ? 1 : -1)));
-  }, []);
-  const editing = importing || tokenEdits > 0;
 
   const onPaneKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -160,7 +140,7 @@ export function SettingsTheme() {
   return (
     <div
       ref={paneRef}
-      className={editing ? "settings-theme is-editing" : "settings-theme"}
+      className="settings-theme"
       onKeyDown={onPaneKeyDown}
     >
       <header className="settings-header">
@@ -197,7 +177,7 @@ export function SettingsTheme() {
         </AppearanceWell>
 
         <AppearanceWell>
-          <ColorThemeStudio onImportingChange={setImporting} onTokenEditing={onTokenEditing} />
+          <ColorThemeStudio />
         </AppearanceWell>
 
         <LayoutWell />
@@ -588,75 +568,17 @@ function ThemeCardOrb({
   );
 }
 
-function ColorThemeStudio({
-  onImportingChange,
-  onTokenEditing,
-}: {
-  onImportingChange: (open: boolean) => void;
-  onTokenEditing: (on: boolean) => void;
-}) {
+function ColorThemeStudio() {
   const colorTheme = useSyncExternalStore(subscribeColorTheme, getColorTheme, getColorTheme);
   const scheme = useResolvedScheme();
-  const colors = resolveColors(colorTheme, scheme);
   const [shareNote, setShareNote] = useState<string | null>(null);
-  const [importOpen, setImportOpen] = useState(false);
-  const [importValue, setImportValue] = useState("");
-  const [importError, setImportError] = useState<string | null>(null);
   const [editor, setEditor] = useState<{ title: string; initialText: string; nonce: number } | null>(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const importButtonRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    onImportingChange(importOpen);
-  }, [importOpen, onImportingChange]);
-
-  const cancelImport = useCallback(() => {
-    setImportOpen(false);
-    setImportValue("");
-    setImportError(null);
-    queueMicrotask(() => importButtonRef.current?.focus({ preventScroll: true }));
-  }, []);
-
-  useEffect(() => {
-    if (!importOpen) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.isComposing || event.key === "Process") return;
-      if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.target instanceof HTMLElement && event.target.closest("input.theme-color-hex")) return;
-      event.preventDefault();
-      event.stopPropagation();
-      cancelImport();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [importOpen, cancelImport]);
 
   const flash = (message: string) => {
     setShareNote(message);
     window.setTimeout(() => setShareNote(null), 2600);
-  };
-
-  const share = async () => {
-    const payload = formatThemeExport(colors);
-    try {
-      await navigator.clipboard.writeText(payload);
-      flash("Copied");
-    } catch {
-      setShareNote(payload);
-    }
-  };
-
-  const applyImport = () => {
-    const parsed = parseThemeExport(importValue);
-    if (!parsed) {
-      setImportError("Use four hex colors, like #111111,#2A2A2A,#5B9CFF,#A3A3A3");
-      return;
-    }
-    applyImportedColors(parsed);
-    setImportError(null);
-    setImportOpen(false);
-    setImportValue("");
   };
 
   const lightOwner = effectiveThemeCardId(colorTheme, "light");
@@ -761,13 +683,6 @@ function ColorThemeStudio({
         <div className="theme-grid-actions">
           <button type="button" className="theme-grid-btn" onClick={createTheme}>
             <Paintbrush size={13} strokeWidth={1.75} aria-hidden /> Create theme
-          </button>
-          <button
-            type="button"
-            className="theme-grid-btn"
-            onClick={() => openEditor("Add theme", "")}
-          >
-            <Plus size={13} strokeWidth={1.75} aria-hidden /> Add theme
           </button>
           <button type="button" className="theme-grid-btn" onClick={() => setCatalogOpen(true)}>
             <Library size={13} strokeWidth={1.75} aria-hidden /> Catalog
@@ -886,70 +801,6 @@ function ColorThemeStudio({
         })}
       </div>
 
-      <div className="appearance-settings-section-head">
-        <h4 className="appearance-settings-kicker is-sub">
-          Theme colors
-          <InfoTip text="Edit light colors in Light mode, dark colors in Dark mode." />
-        </h4>
-      </div>
-      <div className="theme-color-actions">
-        <button className="ghost-chip" type="button" onClick={() => void share()}>
-          <Share size={13} strokeWidth={1.75} aria-hidden />
-          Share
-        </button>
-        <InfoTip text="Copy theme colors to clipboard." />
-        <button
-          ref={importButtonRef}
-          className="ghost-chip"
-          type="button"
-          aria-expanded={importOpen}
-          onClick={() => setImportOpen((open) => !open)}
-        >
-          <Upload size={13} strokeWidth={1.75} aria-hidden />
-          Import
-        </button>
-        <InfoTip text="Paste four hex colors." />
-        <button className="ghost-chip" type="button" onClick={() => surpriseColors()}>
-          <Shuffle size={13} strokeWidth={1.75} aria-hidden />
-          Surprise me
-        </button>
-        <InfoTip text="Random colors." />
-      </div>
-      {importOpen ? (
-        <div className="theme-import-row" data-theme-import="">
-          <input
-            className="settings-text-input"
-            value={importValue}
-            placeholder="#111111,#2A2A2A,#5B9CFF,#A3A3A3"
-            aria-label="Import theme colors"
-            onChange={(event) => setImportValue(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                applyImport();
-              }
-            }}
-          />
-          <button className="settings-save" type="button" onClick={applyImport}>
-            Apply
-          </button>
-          <InfoTip text="Four comma-separated hex colors." />
-          {importError ? <span className="theme-color-note is-error">{importError}</span> : null}
-        </div>
-      ) : null}
-      <div className="theme-color-grid">
-        {COLOR_TOKENS.map((token) => (
-          <ColorField
-            key={`${scheme}-${token.id}`}
-            token={token.id}
-            label={token.label}
-            detail={token.detail}
-            value={colors[token.id]}
-            scheme={scheme}
-            onEditingChange={onTokenEditing}
-          />
-        ))}
-      </div>
       <div
         className="pref-section-head theme-gradient-head settings-switch-row"
         onClick={(event) => {
@@ -1400,7 +1251,7 @@ function ThemeCatalogModal({
 
   return createPortal(
     <div
-      className="theme-editor-backdrop"
+      className="theme-editor-backdrop is-catalog"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -1477,369 +1328,6 @@ function ThemeCatalogModal({
       </div>
     </div>,
     document.body,
-  );
-}
-
-function ColorField({
-  token,
-  label,
-  detail,
-  value,
-  scheme,
-  onEditingChange,
-}: {
-  token: ColorToken;
-  label: string;
-  detail: string;
-  value: string;
-  scheme: ColorScheme;
-  onEditingChange: (on: boolean) => void;
-}) {
-  const swatchRef = useRef<HTMLButtonElement>(null);
-  const hexRef = useRef<HTMLInputElement>(null);
-  const cancelRef = useRef(false);
-  const onEditingChangeRef = useRef(onEditingChange);
-  onEditingChangeRef.current = onEditingChange;
-  const [draft, setDraft] = useState(value);
-  const [editing, setEditing] = useState(false);
-  const [open, setOpen] = useState(false);
-
-  const shown = editing ? draft : value;
-
-  const commit = (raw: string) => {
-    const parsed = parseHex(raw);
-    if (parsed) setColorToken(token, parsed, scheme);
-    else setDraft(value);
-  };
-
-  useEffect(() => {
-    if (!editing && !open) return;
-    onEditingChangeRef.current(true);
-    return () => onEditingChangeRef.current(false);
-  }, [editing, open]);
-
-  useEffect(() => {
-    if (!editing) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.isComposing || event.key === "Process") return;
-      if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
-      const input = hexRef.current;
-      if (!input || event.target !== input) return;
-      event.preventDefault();
-      event.stopPropagation();
-      cancelRef.current = true;
-      setDraft(value);
-      const next = input.closest(".theme-color-field")?.querySelector<HTMLElement>(".theme-color-edit");
-      setEditing(false);
-      (next ?? input).focus({ preventScroll: true });
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [editing, value]);
-
-  return (
-    <div className="theme-color-item">
-      <span className="theme-color-label">
-        {label}
-        {detail ? <InfoTip text={detail} /> : null}
-      </span>
-      <div className="theme-color-field" data-color-dial-anchor="">
-        <button
-          ref={swatchRef}
-          className={open ? "theme-color-swatch is-open" : "theme-color-swatch"}
-          type="button"
-          style={{ background: value, color: value }}
-          aria-label={`${label} color`}
-          aria-expanded={open}
-          onClick={() => setOpen((next) => !next)}
-        />
-        <input
-          ref={hexRef}
-          className="theme-color-hex"
-          value={shown}
-          spellCheck={false}
-          aria-label={`${label} hex`}
-          onFocus={() => {
-            setDraft(value);
-            setEditing(true);
-          }}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={() => {
-            const cancelled = cancelRef.current;
-            cancelRef.current = false;
-            setEditing(false);
-            if (cancelled) {
-              setDraft(value);
-              return;
-            }
-            commit(draft);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              commit(draft);
-              const next = event.currentTarget.closest(".theme-color-field")?.querySelector<HTMLElement>(".theme-color-edit");
-              next?.focus();
-            }
-          }}
-        />
-        <button
-          className="theme-color-edit"
-          type="button"
-          aria-label={`Pick ${label}`}
-          aria-expanded={open}
-          onClick={() => setOpen((next) => !next)}
-        >
-          <Pencil size={14} strokeWidth={1.75} />
-        </button>
-      </div>
-      {open ? (
-        <ColorDial
-          label={label}
-          value={value}
-          anchorRef={swatchRef}
-          onChange={(hex) => setColorToken(token, hex, scheme)}
-          onClose={() => {
-            setOpen(false);
-            swatchRef.current?.focus({ preventScroll: true });
-          }}
-        />
-      ) : null}
-    </div>
-  );
-}
-
-type DialKind = "hue" | "saturation" | "lightness";
-
-const DIALS: { kind: DialKind; label: string; max: number }[] = [
-  { kind: "hue", label: "Hue", max: 360 },
-  { kind: "saturation", label: "Saturation", max: 100 },
-  { kind: "lightness", label: "Lightness", max: 100 },
-];
-
-function ColorDial({
-  label,
-  value,
-  anchorRef,
-  onChange,
-  onClose,
-}: {
-  label: string;
-  value: string;
-  anchorRef: RefObject<HTMLButtonElement | null>;
-  onChange: (hex: string) => void;
-  onClose: () => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const labelId = useId();
-  const [hsl, setHsl] = useState(() => hexToHsl(value) ?? { h: 12, s: 78, l: 54 });
-  const hslRef = useRef(hsl);
-  hslRef.current = hsl;
-  const [coords, setCoords] = useState({ top: 0, left: 0 });
-  const [placed, setPlaced] = useState(false);
-
-  const commit = (next: { h: number; s: number; l: number }) => {
-    setHsl(next);
-    onChange(hslToHex(next.h, next.s, next.l));
-  };
-
-  const setChannel = (kind: DialKind, raw: number) => {
-    const current = hslRef.current;
-    if (kind === "hue") {
-      let h = raw;
-      if (h > 360) h = 360;
-      if (h < 0) h = ((h % 360) + 360) % 360;
-      commit({ ...current, h });
-      return;
-    }
-    const amount = Math.min(100, Math.max(0, raw));
-    commit(kind === "saturation" ? { ...current, s: amount } : { ...current, l: amount });
-  };
-
-  useEffect(() => {
-    const parsed = hexToHsl(value);
-    if (!parsed) return;
-    const current = hslRef.current;
-    if (parseHex(hslToHex(current.h, current.s, current.l)) === parseHex(value)) return;
-    setHsl(parsed);
-  }, [value]);
-
-  useLayoutEffect(() => {
-    const pop = ref.current;
-    const anchor = anchorRef.current;
-    if (!pop || !anchor) return;
-    const place = () => {
-      const a = anchor.getBoundingClientRect();
-      const p = pop.getBoundingClientRect();
-      let top = a.top - 8 - p.height;
-      let left = a.left - 8;
-      if (top < 12) top = a.bottom + 8;
-      if (left + p.width > window.innerWidth - 12) left = window.innerWidth - 12 - p.width;
-      if (left < 12) left = 12;
-      setCoords({ top, left });
-      setPlaced(true);
-    };
-    place();
-    const id = window.requestAnimationFrame(place);
-    window.addEventListener("resize", place);
-    return () => {
-      window.cancelAnimationFrame(id);
-      window.removeEventListener("resize", place);
-    };
-  }, [anchorRef]);
-
-  useLayoutEffect(() => {
-    const first = ref.current?.querySelector<HTMLElement>("[data-dial='hue']");
-    first?.focus({ preventScroll: true });
-  }, []);
-
-  useEffect(() => {
-    const onDown = (event: MouseEvent) => {
-      const target = event.target;
-      if (ref.current?.contains(target as Node)) return;
-      const anchor = anchorRef.current?.closest("[data-color-dial-anchor]");
-      if (target instanceof Node && anchor?.contains(target)) return;
-      onClose();
-    };
-    window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
-  }, [onClose]);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.isComposing || event.key === "Process") return;
-      if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
-
-  return createPortal(
-    <div
-      ref={ref}
-      className="color-dial"
-      role="dialog"
-      aria-label={`${label} color`}
-      style={{ top: coords.top, left: coords.left, visibility: placed ? "visible" : "hidden" }}
-    >
-      {DIALS.map((dial) => (
-        <DialTrack
-          key={dial.kind}
-          kind={dial.kind}
-          label={dial.label}
-          labelId={`${labelId}-${dial.kind}`}
-          max={dial.max}
-          hsl={hsl}
-          onValue={(next) => setChannel(dial.kind, next)}
-        />
-      ))}
-    </div>,
-    document.body,
-  );
-}
-
-function dialValue(kind: DialKind, hsl: { h: number; s: number; l: number }): number {
-  if (kind === "hue") return hsl.h;
-  if (kind === "saturation") return hsl.s;
-  return hsl.l;
-}
-
-function dialTrack(kind: DialKind, hsl: { h: number; s: number; l: number }): string {
-  if (kind === "hue") {
-    const stops = [];
-    for (let degrees = 0; degrees <= 360; degrees += 30) {
-      stops.push(`${hslToHex(degrees, 100, 54)} ${((degrees / 360) * 100).toFixed(2)}%`);
-    }
-    return `linear-gradient(90deg, ${stops.join(", ")})`;
-  }
-  if (kind === "saturation") {
-    return `linear-gradient(90deg, ${hslToHex(hsl.h, 0, hsl.l)}, ${hslToHex(hsl.h, 100, hsl.l)})`;
-  }
-  return `linear-gradient(90deg, ${hslToHex(hsl.h, hsl.s, 0)}, ${hslToHex(hsl.h, hsl.s, 50)}, ${hslToHex(hsl.h, hsl.s, 100)})`;
-}
-
-function DialTrack({
-  kind,
-  label,
-  labelId,
-  max,
-  hsl,
-  onValue,
-}: {
-  kind: DialKind;
-  label: string;
-  labelId: string;
-  max: number;
-  hsl: { h: number; s: number; l: number };
-  onValue: (value: number) => void;
-}) {
-  const value = dialValue(kind, hsl);
-  const fraction = Math.min(1, Math.max(0, value / max));
-  const knob = hslToHex(hsl.h, hsl.s, hsl.l);
-
-  const applyPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    const knobSize = 22;
-    const span = Math.max(1, rect.width - knobSize);
-    const t = Math.min(1, Math.max(0, (event.clientX - rect.left - knobSize / 2) / span));
-    onValue(t * max);
-  };
-
-  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
-    const step = event.key === "ArrowRight" || event.key === "ArrowUp" ? 2 : event.key === "ArrowLeft" || event.key === "ArrowDown" ? -2 : 0;
-    if (event.key === "Home") {
-      event.preventDefault();
-      event.stopPropagation();
-      onValue(0);
-      return;
-    }
-    if (event.key === "End") {
-      event.preventDefault();
-      event.stopPropagation();
-      onValue(max);
-      return;
-    }
-    if (!step) return;
-    event.preventDefault();
-    event.stopPropagation();
-    onValue(value + step);
-  };
-
-  return (
-    <div className="color-dial-row">
-      <span className="color-dial-label" id={labelId}>
-        {label}
-      </span>
-      <div
-        className="color-dial-track"
-        data-dial={kind}
-        role="slider"
-        tabIndex={0}
-        aria-labelledby={labelId}
-        aria-valuemin={0}
-        aria-valuemax={max}
-        aria-valuenow={Math.round(value)}
-        onPointerDown={(event) => {
-          event.currentTarget.setPointerCapture(event.pointerId);
-          applyPointer(event);
-        }}
-        onPointerMove={(event) => {
-          if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
-          applyPointer(event);
-        }}
-        onKeyDown={onKeyDown}
-      >
-        <span className="color-dial-bar" style={{ background: dialTrack(kind, hsl) }} />
-        <span
-          className="color-dial-knob"
-          style={{ background: knob, left: `calc(${fraction} * (100% - 22px))` }}
-        />
-      </div>
-    </div>
   );
 }
 

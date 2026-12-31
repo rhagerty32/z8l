@@ -5098,6 +5098,12 @@ button.theme-color-swatch:focus-visible {
   backdrop-filter: blur(6px) saturate(1.1);
   animation: settings-overlay-in 0.12s var(--ease-out);
 }
+/* Catalog hover previews the app behind it, so its backdrop stays clear. */
+.theme-editor-backdrop.is-catalog {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 .theme-editor-modal {
   display: flex;
   flex-direction: column;

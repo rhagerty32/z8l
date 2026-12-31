@@ -151,6 +151,17 @@ export const COLOR_PRESETS: ColorPreset[] = [
     },
   },
   {
+    id: "harbor",
+    name: "Harbor",
+    purpose: "Deep harbor blue with a clear-sky accent.",
+    dark: { navigation: "#0D1420", selected: "#93C5FD", presence: "#7DD3FC", notifications: "#F5B942" },
+    light: { navigation: "#E7EEF8", selected: "#2563EB", presence: "#0284C7", notifications: "#B45309" },
+    palettes: {
+      dark: { navigation: "#0D1420", selected: "#93C5FD", presence: "#7DD3FC", notifications: "#F5B942", canvas: "#101827", list: "#162033", thread: "#1B2940", elevated: "#1D2B42", text: "#F2F6FC", textMuted: "#B3C0D1", textFaint: "#93A4BA", border: "#2B3D57", hover: "#1D2B42", danger: "#F87171", warning: "#FBBF24", success: "#6EE7B7" },
+      light: { navigation: "#E7EEF8", selected: "#2563EB", presence: "#0284C7", notifications: "#B45309", canvas: "#F2F6FC", list: "#FFFFFF", thread: "#EAF1FB", elevated: "#FFFFFF", text: "#162033", textMuted: "#52647A", textFaint: "#71839A", border: "#D4DEEB", hover: "#EEF4FC", danger: "#B42318", warning: "#B54708", success: "#027A48" },
+    },
+  },
+  {
     id: "monochrome",
     catalog: true,
     name: "Monochrome",
@@ -325,6 +336,11 @@ export const COLOR_PRESETS: ColorPreset[] = [
     id: "ultraviolet", catalog: true, name: "Ultraviolet", purpose: "Electric violet, after dark.",
     dark: { navigation: "#130B24", selected: "#4C1D95", presence: "#A78BFA", notifications: "#22D3EE" },
     light: { navigation: "#F0EAFC", selected: "#C4B5FD", presence: "#6D28D9", notifications: "#0E7490" },
+  },
+  {
+    id: "copper-canyon", catalog: true, name: "Copper Canyon", purpose: "Terracotta walls and late light.",
+    dark: { navigation: "#20120D", selected: "#8A3B22", presence: "#FDBA74", notifications: "#FDE68A" },
+    light: { navigation: "#FAEEE6", selected: "#E8A17C", presence: "#C2410C", notifications: "#A16207" },
   },
 ];
 

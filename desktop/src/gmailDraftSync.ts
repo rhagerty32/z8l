@@ -123,7 +123,11 @@ function releaseLease() {
 }
 
 function ensureAccount() {
-  const email = getState().account?.email ?? null;
+  const state = getState();
+  const email = state.account?.email ?? null;
+  // A transient null account during boot/sign-in must not clear draft
+  // storage; only a settled signed-out state scopes to nobody.
+  if (!email && (state.signingIn || !state.electron)) return;
   setDraftLinkAccount(email);
   setReplyDraftAccount(email);
   setComposeDraftAccount(email);

@@ -23,6 +23,8 @@ import {
   type HubSpotRecord,
 } from "../desktopApi";
 import { useHubSpot } from "../hubspotStore";
+import { groupCrmEmailThreads } from "../hubspotThreads";
+import { CrmThreadList } from "./CrmThreads";
 import { refreshGoHighLevelStatus, useGoHighLevel } from "../gohighlevelStore";
 import { addMutedSender, isSenderMuted, removeMutedSender, useAppPrefs } from "../appPrefs";
 import { selfEmailSet } from "../person";
@@ -32,7 +34,6 @@ import type { Person } from "../types";
 import { AttachmentView } from "./AttachmentViews";
 import { Avatar } from "./Avatar";
 import { ContactEditForm } from "./PersonProfilePopover";
-import { RawHtmlViewer } from "./lazyViews";
 
 const HISTORY_PAGE = 8;
 const FILES_PAGE = 6;
@@ -439,11 +440,9 @@ function CrmHistoryCard({
   gohighlevelOn: boolean;
 }) {
   const [state, setState] = useState<CrmHistoryState>({ status: "idle" });
-  const [openId, setOpenId] = useState<string | null>(null);
 
   useEffect(() => {
     setState({ status: "idle" });
-    setOpenId(null);
   }, [email]);
 
   const load = async () => {
@@ -505,62 +504,7 @@ function CrmHistoryCard({
           {state.emails.length === 0 && state.errors.length === 0 ? (
             <p className="contact-page-empty">No CRM email with this contact.</p>
           ) : (
-            <ul className="contact-page-threads">
-              {state.emails.map((item) => {
-                const key = `${item.source}:${item.id}`;
-                const open = openId === key;
-                return (
-                  <li key={key} className="contact-page-crm-item">
-                    <button
-                      type="button"
-                      className="contact-page-thread"
-                      aria-expanded={open}
-                      onClick={() => setOpenId(open ? null : key)}
-                    >
-                      <span className="contact-page-thread-main">
-                        <span className="contact-page-thread-subject">
-                          {item.subject || "(no subject)"}
-                        </span>
-                        <span className="contact-page-thread-preview">
-                          {item.direction === "inbound"
-                            ? `From ${item.from || email}`
-                            : item.direction === "outbound"
-                              ? `To ${item.to.join(", ") || email}`
-                              : item.from || item.to.join(", ")}
-                          {item.attachmentCount
-                            ? ` · ${item.attachmentCount} attachment${item.attachmentCount === 1 ? "" : "s"}`
-                            : ""}
-                        </span>
-                      </span>
-                      <span className="contact-page-thread-meta">
-                        <span
-                          className={`contact-page-link-badge is-${item.source}`}
-                          aria-label={item.source === "hubspot" ? "HubSpot" : "GoHighLevel"}
-                        >
-                          {item.source === "hubspot" ? "HubSpot" : "GoHighLevel"}
-                        </span>
-                        {item.timestamp ? relativeDayLabel(new Date(item.timestamp).toISOString()) : ""}
-                      </span>
-                    </button>
-                    {open ? (
-                      <div className="contact-page-crm-body">
-                        {item.redacted ? (
-                          <p className="contact-page-empty">
-                            {item.source === "hubspot"
-                              ? "HubSpot withheld this body. Add the sales-email-read scope to the private app to read it here."
-                              : "GoHighLevel returned this email without a readable body."}
-                          </p>
-                        ) : item.html ? (
-                          <RawHtmlViewer html={item.html} variant="inline" />
-                        ) : (
-                          <pre className="contact-page-crm-text">{item.text}</pre>
-                        )}
-                      </div>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
+            <CrmThreadList threads={groupCrmEmailThreads(state.emails)} />
           )}
           <button type="button" className="contact-page-more" onClick={() => void load()}>
             Refresh

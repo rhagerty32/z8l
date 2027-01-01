@@ -33,6 +33,14 @@ export const HUBSPOT_PREVIEW_RECORDS: HubSpotRecord[] = [
   ...HUBSPOT_PREVIEW_SUGGESTIONS,
   { kind: "contact", id: "4", name: "Jordan Lee", subtitle: "jordan@northline.co" },
   { kind: "deal", id: "5", name: "Pilot expansion", subtitle: "$12,000 · Proposal" },
+  { kind: "contact", id: "6", name: "Dana Whitfield", subtitle: "buyer@umn.edu · Minnesota" },
+  { kind: "company", id: "7", name: "University of Minnesota", subtitle: "umn.edu" },
+  {
+    kind: "deal",
+    id: "8",
+    name: "University of Minnesota Twin Cities – PARCS Replacement",
+    subtitle: "$184,000 · Negotiation",
+  },
 ];
 
 export function filterHubSpotPreview(query: string): HubSpotRecord[] {

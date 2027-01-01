@@ -858,7 +858,8 @@ export const Sidebar = memo(function Sidebar() {
     const itemKind = kind === "header" ? kind : "item";
     if (kind === "account") return;
     const nav = itemKind === "item" ? navForSidebarStop(el.dataset.sidebarStop ?? "") : null;
-    if (itemKind === "item" && !nav) return;
+    // External-inbox rows have no Nav; they still get a menu (Hide from sidebar).
+    if (itemKind === "item" && !nav && !hideableStop(el)) return;
     setSideMenu({
       x: x ?? Math.round(rect.right - 8),
       y: y ?? Math.round(rect.top + 6),
@@ -1312,7 +1313,9 @@ export const Sidebar = memo(function Sidebar() {
   const hubspot = useHubSpot();
   // Independent of BCC tracking: the page exists only when CRM history/search
   // is opted in (or in UI preview, for screenshots/fixtures).
-  const showHubSpotEmails = hubspot.historyEnabled || isUiPreviewEnv();
+  const hubSpotAvailable = hubspot.historyEnabled || isUiPreviewEnv();
+  // Settings › Sidebar can hide the row even while CRM history stays on.
+  const showHubSpotEmails = hubSpotAvailable && shown("external:hubspot");
   const addSpace = () => {
     spacesActions.create();
     actions().openSpaces();
@@ -1427,6 +1430,7 @@ export const Sidebar = memo(function Sidebar() {
     set(false);
     const home = navAfterHiding(resolved, stopId, defaultInboxNav(prefs.inboxSortMode));
     if (stopId === "group:spaces") actions().closeSpaces();
+    if (stopId === "external:hubspot") actions().closeHubSpotEmails();
     if (home) actions().selectNav(home);
     pushActionToast({
       verb: `${page.label} hidden from sidebar`,
@@ -1525,11 +1529,19 @@ export const Sidebar = memo(function Sidebar() {
                 </SidebarMenu>
               </section>
               {showHubSpotEmails ? (
-              <section className="sidebar-nav-well" data-sidebar-nav-group="hubspot">
+              <section className="sidebar-nav-well" data-sidebar-nav-group="external">
+                <GroupHeading
+                  id="external"
+                  label="External Inbox"
+                  collapsed={Boolean(collapsed.external)}
+                  interactive={interactive}
+                  onToggle={() => toggleGroup("external")}
+                />
+                {collapsed.external ? null : (
                 <SidebarMenu>
                   <NavRow
-                    stopId="hubspot:emails"
-                    group="hubspot"
+                    stopId="external:hubspot"
+                    group="external"
                     active={state.hubspotOpen}
                     icon="allMail"
                     label="HubSpot Emails"
@@ -1539,6 +1551,7 @@ export const Sidebar = memo(function Sidebar() {
                     mark={<img className="sidebar-hubspot-mark" src={hubspotIcon} alt="" aria-hidden />}
                   />
                 </SidebarMenu>
+                )}
               </section>
               ) : null}
               {shown("group:spaces") ? (
@@ -1956,6 +1969,17 @@ export const Sidebar = memo(function Sidebar() {
               </>
             ) : null}
           </>
+        ) : sideMenu.kind === "item" ? (
+          <MenuItem
+            icon={<EyeOff size={14} strokeWidth={1.75} aria-hidden />}
+            onClick={() => {
+              const stop = sideMenu.returnTo.dataset.sidebarStop ?? "";
+              setSideMenu(null);
+              hideRow(stop);
+            }}
+          >
+            Hide from sidebar
+          </MenuItem>
         ) : sideMenu.groupId ? (
           <>
             <MenuItem

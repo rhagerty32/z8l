@@ -7,6 +7,8 @@ import { actions, type AppState } from "../store";
 import { settingsFindId } from "../settingsKeyboard";
 import { InfoTip } from "./InfoTip";
 import { GeneralSection, PrefSwitch } from "./SettingsGeneral";
+import { useHubSpot } from "../hubspotStore";
+import { isUiPreviewEnv } from "../uiPreview";
 
 const SENT_INFO = "Hidden: sent mail stays in Inbox. Shown: separate Sent folder.";
 
@@ -21,6 +23,12 @@ export function SettingsSidebarPages({ state }: { state: AppState }) {
   const categories = SIDEBAR_PAGES.filter((page) => page.group === "tabs");
   const mailboxes = SIDEBAR_PAGES.filter((page) => page.group === "mailboxes");
   const other = SIDEBAR_PAGES.filter((page) => page.group === "other");
+  const hubspot = useHubSpot();
+  // Only sources that are actually turned on get a visibility switch; a
+  // hidden row here is just the sidebar, the plugin itself stays enabled.
+  const external = SIDEBAR_PAGES.filter(
+    (page) => page.group === "external" && (page.id !== "external:hubspot" || hubspot.historyEnabled || isUiPreviewEnv()),
+  );
 
   const isOn = (page: SidebarPage) => (page.id === "box:sent" ? prefs.legacySentMailbox : sidebarItemOn(prefs.sidebarItems, page.id));
 
@@ -30,6 +38,10 @@ export function SettingsSidebarPages({ state }: { state: AppState }) {
     if (!on) {
       const home = navAfterHiding(resolveNav(state.nav, prefs.inboxSortMode), page.id, defaultInboxNav(prefs.inboxSortMode));
       if (home) actions().selectNav(home);
+      if (page.id === "external:hubspot" && state.hubspotOpen) {
+        actions().closeHubSpotEmails();
+        actions().selectNav(defaultInboxNav(prefs.inboxSortMode));
+      }
     }
   };
 
@@ -119,6 +131,11 @@ Show/hide pages. Drag in the sidebar to reorder. Label colors and hotkeys live o
         <GeneralSection kicker="Mailboxes">
           <ul className="general-list">{mailboxes.map(row)}</ul>
         </GeneralSection>
+        {external.length > 0 ? (
+          <GeneralSection kicker="External Inbox">
+            <ul className="general-list">{external.map(row)}</ul>
+          </GeneralSection>
+        ) : null}
         <GeneralSection kicker="More">
           <ul className="general-list">
             {other.map(row)}

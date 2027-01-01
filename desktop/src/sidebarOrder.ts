@@ -143,7 +143,7 @@ export function sidebarDropEdge(index: number, count: number, toIndex: number): 
 }
 
 /** Every page the sidebar can show. `defaultOn` is what ships today. Locked rows can never be hidden. */
-export type SidebarPageGroup = "inbox" | "tabs" | "mailboxes" | "other";
+export type SidebarPageGroup = "inbox" | "tabs" | "mailboxes" | "external" | "other";
 export type SidebarPage = {
   id: string;
   label: string;
@@ -170,6 +170,10 @@ export const SIDEBAR_PAGES: SidebarPage[] = [
   { id: "box:trash", label: "Trash", icon: "trash", detail: "", group: "mailboxes", defaultOn: true },
   { id: "box:snoozed", label: "Snoozed", icon: "snooze", detail: "", group: "mailboxes", defaultOn: true },
   { id: "box:scheduled", label: "Scheduled", icon: "schedule", detail: "", group: "mailboxes", defaultOn: true },
+  // External inboxes: mail that lives outside Gmail (HubSpot today, more
+  // later). Each source is its own page so Settings › Sidebar can show/hide
+  // it independently; the sidebar groups them under one External Inbox head.
+  { id: "external:hubspot", label: "HubSpot Emails", icon: "imbox", detail: "Mail from your HubSpot CRM.", group: "external", defaultOn: true },
   { id: "group:labels", label: "Labels", icon: "tag", detail: "", group: "other", defaultOn: true },
   { id: "group:spaces", label: "Spaces", icon: "spaces", detail: "Mail grouped by people and domains.", group: "other", defaultOn: true },
 ];

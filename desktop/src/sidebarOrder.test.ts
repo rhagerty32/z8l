@@ -94,6 +94,16 @@ test("defaults match today's sidebar: Sent starts off", () => {
   assert.equal(sidebarItemOn({}, "label:unknown"), true);
 });
 
+test("external inboxes default on and hide like any other page", () => {
+  const hubspot = sidebarPage("external:hubspot");
+  assert.equal(hubspot?.group, "external");
+  assert.equal(hubspot?.defaultOn, true);
+  assert.equal(sidebarItemOn({}, "external:hubspot"), true);
+  assert.deepEqual(setSidebarItem({}, "external:hubspot", false), { "external:hubspot": false });
+  assert.equal(sidebarItemOn({ "external:hubspot": false }, "external:hubspot"), false);
+  assert.deepEqual(sanitizeSidebarItems({ "external:hubspot": false }), { "external:hubspot": false });
+});
+
 test("Inbox can never be turned off", () => {
   assert.equal(sidebarPage("view:primary")?.lock, "Inbox can't be hidden.");
   assert.equal(sidebarItemOn({ "view:primary": false }, "view:primary"), true);

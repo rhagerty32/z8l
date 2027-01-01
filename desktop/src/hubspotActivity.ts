@@ -1,0 +1,296 @@
+/**
+ * Smart classification for HubSpot activity (#140).
+ *
+ * HubSpot hands back notes / calls / meetings / tasks with a title and a
+ * plain-text body, and the interesting facts are buried in that body: a
+ * Teams meeting is a wall of dashed separators, a join URL, a meeting ID
+ * and a passcode; a recurring weekly check-in arrives as six near-identical
+ * rows; a prep note hides its subject after "Prep:". This module reads
+ * those facts back out — provider, join link, meeting ID/passcode, note
+ * flavour, call direction/status — strips the conferencing boilerplate
+ * from the body, and folds recurring meetings and exact duplicates into
+ * one row with occurrences. Pure, so tests can pin it.
+ */
+import type { HubSpotDetailActivity } from "./desktopApi";
+import type { InviteProvider } from "./types";
+
+export type ActivityKind = HubSpotDetailActivity["type"];
+
+export type ClassifiedActivity = {
+  kind: ActivityKind;
+  /** Display title: meeting subject, note subject, call/task subject. */
+  title: string;
+  /** Small label: "Microsoft Teams", "Prep note", "Outbound call", … */
+  badge: string;
+  /** One-line preview for the collapsed row (never boilerplate). */
+  preview: string;
+  /** Body with conferencing boilerplate removed; "" when nothing remains. */
+  cleanBody: string;
+  provider: InviteProvider | null;
+  providerName: string;
+  joinUrl: string | null;
+  meetingId: string | null;
+  passcode: string | null;
+  /** Outcome / status / direction chips, already humanised. */
+  chips: string[];
+  done: boolean;
+};
+
+const PROVIDERS: {
+  provider: InviteProvider;
+  name: string;
+  hosts: RegExp;
+  mention: RegExp;
+}[] = [
+  {
+    provider: "teams",
+    name: "Microsoft Teams",
+    hosts: /^(teams\.microsoft\.(com|us)|teams\.live\.com)$/,
+    mention: /\bmicrosoft teams\b|\bteams meeting\b/i,
+  },
+  {
+    provider: "zoom",
+    name: "Zoom",
+    hosts: /(^|\.)zoom\.us$|(^|\.)zoomgov\.com$/,
+    mention: /\bzoom\b/i,
+  },
+  {
+    provider: "meet",
+    name: "Google Meet",
+    hosts: /^meet\.google\.com$/,
+    mention: /\bgoogle meet\b/i,
+  },
+  {
+    provider: "webex",
+    name: "Webex",
+    hosts: /(^|\.)webex\.com$/,
+    mention: /\bwebex\b/i,
+  },
+  {
+    provider: "other",
+    name: "GoTo Meeting",
+    hosts: /(^|\.)gotomeeting\.com$|(^|\.)goto\.com$/,
+    mention: /\bgotomeeting\b|\bgoto meeting\b/i,
+  },
+  {
+    provider: "other",
+    name: "Amazon Chime",
+    hosts: /(^|\.)chime\.aws$/,
+    mention: /\bamazon chime\b/i,
+  },
+  {
+    provider: "other",
+    name: "RingCentral",
+    hosts: /(^|\.)ringcentral\.com$/,
+    mention: /\bringcentral\b/i,
+  },
+  {
+    provider: "other",
+    name: "Whereby",
+    hosts: /(^|\.)whereby\.com$/,
+    mention: /\bwhereby\b/i,
+  },
+];
+
+const URL_IN_TEXT = /https:\/\/[^\s<>"'()\\]+/gi;
+
+function findJoin(text: string): { url: string; provider: InviteProvider; name: string } | null {
+  for (const hit of text.match(URL_IN_TEXT) ?? []) {
+    const raw = hit.replace(/[.,;>]+$/, "");
+    let url: URL;
+    try {
+      url = new URL(raw);
+    } catch {
+      continue;
+    }
+    if (url.username || url.password) continue;
+    const match = PROVIDERS.find((entry) => entry.hosts.test(url.hostname.toLowerCase()));
+    if (match) return { url: url.toString(), provider: match.provider, name: match.name };
+  }
+  return null;
+}
+
+/** Lines that are pure conferencing boilerplate, per provider dialect. */
+const BOILERPLATE: RegExp[] = [
+  /^[-=_*~]{3,}$/,
+  /^microsoft teams meeting$/i,
+  /^join( the meeting)?( now)?[:.]?$/i,
+  /^join:\s*https?:\/\//i,
+  /^join zoom meeting$/i,
+  /^join with google meet$/i,
+  /^join webex meeting$/i,
+  /^meeting (id|number|url|link)\s*:/i,
+  /^(passcode|password|pin)\s*:/i,
+  /^need help\?/i,
+  /^system reference/i,
+  /^for organizers:/i,
+  /^meeting options$/i,
+  /^one tap mobile$/i,
+  /^dial by your location$/i,
+  /^find your local number:?$/i,
+  /^or dial:?/i,
+  /^join by phone$/i,
+  /^join by video system/i,
+  /^join using (sip|h\.323)/i,
+  /^more phone numbers:?$/i,
+  /^_{3,}$/,
+  /^this (meeting|event) (has|was) (been )?(recorded|transcribed)/i,
+];
+
+function isBoilerplate(line: string, joinUrl: string | null): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) return true;
+  if (joinUrl && trimmed === joinUrl) return true;
+  if (/^https?:\/\/\S+$/.test(trimmed) && findJoin(trimmed)) return true;
+  return BOILERPLATE.some((pattern) => pattern.test(trimmed));
+}
+
+/** Body minus the join-instruction wall; real agenda/notes survive. */
+export function cleanActivityBody(body: string, joinUrl: string | null): string {
+  const kept = body
+    .split("\n")
+    .filter((line) => !isBoilerplate(line, joinUrl))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return kept;
+}
+
+function humanise(raw: string): string {
+  const spaced = raw.replace(/[_-]+/g, " ").trim();
+  if (!spaced) return "";
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1).toLowerCase();
+}
+
+function firstLine(text: string): string {
+  return text.split("\n").map((line) => line.trim()).find(Boolean) ?? "";
+}
+
+export function classifyActivity(activity: HubSpotDetailActivity): ClassifiedActivity {
+  const body = activity.body ?? "";
+  const join = findJoin(`${activity.location ?? ""}\n${body}`);
+  const mention = join
+    ? null
+    : PROVIDERS.find((entry) => entry.mention.test(`${activity.title}\n${body.slice(0, 2000)}`));
+  const provider = join?.provider ?? mention?.provider ?? null;
+  const providerName = join?.name ?? mention?.name ?? "";
+  const cleanBody = cleanActivityBody(body, join?.url ?? null);
+
+  const meetingId =
+    body.match(/meeting (?:id|number)\s*:\s*([\d][\d ]{5,}[\d])/i)?.[1]?.trim() ?? null;
+  const passcode =
+    body.match(/(?:passcode|password|pin)\s*:\s*([A-Za-z0-9]{4,})/i)?.[1] ?? null;
+
+  const chips: string[] = [];
+  let title = activity.title.trim();
+  let badge = "";
+  let done = false;
+
+  if (activity.type === "meeting") {
+    badge = providerName || (activity.location && !/^https?:/i.test(activity.location) ? "In person" : "Meeting");
+    if (activity.outcome) chips.push(humanise(activity.outcome));
+  } else if (activity.type === "note") {
+    const prep = cleanBody.match(/^prep\s*:\s*(.+)$/im);
+    const meetingNote = cleanBody.match(/^meeting\s*:\s*(.+)$/im);
+    if (prep) {
+      badge = "Prep note";
+      title = prep[1].trim();
+    } else if (meetingNote) {
+      badge = "Meeting notes";
+      title = meetingNote[1].trim();
+    } else {
+      badge = "Note";
+      title = firstLine(cleanBody) || "Note";
+    }
+  } else if (activity.type === "call") {
+    const meta = `${activity.meta ?? ""} ${activity.title}`.replace(/_/g, " ");
+    const direction = /outbound/i.test(meta) ? "Outbound" : /inbound/i.test(meta) ? "Inbound" : "";
+    badge = direction ? `${direction} call` : "Call";
+    const status = meta.match(/\b(completed|no answer|busy|left voicemail|left message|connected|ringing|canceled|cancelled)\b/i)?.[1];
+    if (status) chips.push(humanise(status));
+    const duration = meta.match(/\b(\d+)\s*min\b/i)?.[1];
+    if (duration) chips.push(`${duration} min`);
+    if (/^call\b/i.test(title)) title = badge;
+  } else {
+    const meta = `${activity.meta ?? ""} ${activity.title}`.replace(/_/g, " ");
+    badge = /email/i.test(meta) ? "Email task" : /call/i.test(meta) ? "Call task" : "Task";
+    const status = meta.match(/\b(completed|in progress|not started|waiting|deferred)\b/i)?.[1];
+    if (status) {
+      chips.push(humanise(status));
+      done = /completed/i.test(status);
+    }
+    if (/^task\b/i.test(title)) title = firstLine(cleanBody) || badge;
+  }
+
+  const preview =
+    activity.type === "meeting"
+      ? firstLine(cleanBody) ||
+        [providerName, activity.location && !/^https?:/i.test(activity.location) ? activity.location : ""]
+          .filter(Boolean)
+          .join(" · ")
+      : cleanBody
+          .split("\n")
+          .map((line) => line.trim())
+          .find((line) => line && line !== title && !line.endsWith(title)) ?? "";
+
+  return {
+    kind: activity.type,
+    title: title || badge,
+    badge,
+    preview,
+    cleanBody,
+    provider,
+    providerName,
+    joinUrl: join?.url ?? null,
+    meetingId,
+    passcode,
+    chips,
+    done,
+  };
+}
+
+export type ActivityGroup = {
+  key: string;
+  /** Newest occurrence; the row renders from this one. */
+  activity: HubSpotDetailActivity;
+  classified: ClassifiedActivity;
+  /** Every occurrence, newest first (length 1 when not folded). */
+  occurrences: { activity: HubSpotDetailActivity; classified: ClassifiedActivity }[];
+  /** True when folded because the same meeting recurs. */
+  recurring: boolean;
+};
+
+function normalise(text: string): string {
+  return text.toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Fold the timeline: recurring meetings (same title, same provider) become
+ * one row with an occurrence list; exact duplicates of anything else fold
+ * too. Order follows each group's newest occurrence.
+ */
+export function groupActivities(activities: HubSpotDetailActivity[]): ActivityGroup[] {
+  const sorted = [...activities].sort((a, b) => b.timestamp - a.timestamp);
+  const groups = new Map<string, ActivityGroup>();
+  for (const activity of sorted) {
+    const classified = classifyActivity(activity);
+    const key =
+      activity.type === "meeting"
+        ? `meeting:${normalise(classified.title)}:${classified.providerName}`
+        : `${activity.type}:${normalise(classified.title)}:${normalise(classified.cleanBody).slice(0, 240)}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.occurrences.push({ activity, classified });
+      existing.recurring = activity.type === "meeting";
+    } else {
+      groups.set(key, {
+        key,
+        activity,
+        classified,
+        occurrences: [{ activity, classified }],
+        recurring: false,
+      });
+    }
+  }
+  return [...groups.values()].sort((a, b) => b.activity.timestamp - a.activity.timestamp);
+}

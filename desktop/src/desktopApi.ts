@@ -616,6 +616,10 @@ export type HubSpotDetailActivity = {
   timestamp: number;
   title: string;
   body: string;
+  endTimestamp?: number;
+  location?: string;
+  outcome?: string;
+  meta?: string;
 };
 
 /** Read-only HubSpot record detail. Fetched on demand, never stored. */

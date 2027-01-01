@@ -40920,3 +40920,214 @@ button.hubspot-record-row:hover .hubspot-record-row-chevron {
     overflow-wrap: anywhere;
   }
 }
+
+/* HubSpot activity (#140): classified rows — branded meeting cards with the
+   provider's mark/tone and a Join button, distinct note/call/task tiles,
+   recurring meetings folded to one row. Expansion glides via grid-rows. */
+.hubspot-record-columns {
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+}
+.hubspot-record-columns.is-single {
+  grid-template-columns: minmax(0, 640px);
+}
+.hubspot-record-head-note {
+  font-weight: 520;
+  color: var(--text-3);
+}
+.hubspot-activity-rows {
+  gap: 2px;
+}
+.hubspot-activity {
+  border-radius: 10px;
+  transition: background 200ms var(--ease-out);
+}
+.hubspot-activity.is-teams { --hs-act-bg: var(--inv-teams-bg); --hs-act-line: var(--inv-teams-line); --hs-act-ink: var(--inv-teams-ink); --hs-act-btn: var(--inv-teams-btn); --hs-act-btn-ink: #fff; }
+.hubspot-activity.is-zoom { --hs-act-bg: var(--inv-zoom-bg); --hs-act-line: var(--inv-zoom-line); --hs-act-ink: var(--inv-zoom-ink); --hs-act-btn: var(--inv-zoom-btn); --hs-act-btn-ink: #fff; }
+.hubspot-activity.is-meet { --hs-act-bg: var(--inv-meet-bg); --hs-act-line: var(--inv-meet-line); --hs-act-ink: var(--inv-meet-ink); --hs-act-btn: var(--inv-meet-btn); --hs-act-btn-ink: var(--inv-meet-btn-ink); }
+.hubspot-activity.is-webex { --hs-act-bg: var(--inv-webex-bg); --hs-act-line: var(--inv-webex-line); --hs-act-ink: var(--inv-webex-ink); --hs-act-btn: var(--inv-webex-btn); --hs-act-btn-ink: #fff; }
+.hubspot-activity.is-other,
+.hubspot-activity.is-inPerson { --hs-act-bg: var(--inv-plain-bg); --hs-act-line: var(--inv-plain-line); --hs-act-ink: var(--text-2); --hs-act-btn: #3a3b3d; --hs-act-btn-ink: #fff; }
+.hubspot-activity-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hubspot-activity-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 160ms var(--ease-out);
+}
+.hubspot-activity-toggle:hover {
+  background: var(--hover);
+}
+.hubspot-activity.is-open {
+  background: color-mix(in srgb, var(--hover) 55%, transparent);
+}
+.hubspot-activity-tile {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+.hubspot-activity.is-teams .hubspot-activity-tile,
+.hubspot-activity.is-zoom .hubspot-activity-tile,
+.hubspot-activity.is-meet .hubspot-activity-tile,
+.hubspot-activity.is-webex .hubspot-activity-tile,
+.hubspot-activity.is-other .hubspot-activity-tile,
+.hubspot-activity.is-inPerson .hubspot-activity-tile {
+  background: var(--hs-act-bg);
+  border-color: var(--hs-act-line);
+  color: var(--hs-act-ink);
+}
+.hubspot-record-row-title.is-done {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+.hubspot-activity-chevron {
+  flex: none;
+  color: var(--text-3);
+  transition: transform 240ms var(--ease-out);
+}
+.hubspot-activity.is-open .hubspot-activity-chevron {
+  transform: rotate(180deg);
+}
+.hubspot-activity-join {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  margin-right: 6px;
+  border-radius: 8px;
+  background: var(--hs-act-btn, #3a3b3d);
+  color: var(--hs-act-btn-ink, #fff);
+  font-size: var(--type-caption);
+  font-weight: 600;
+  text-decoration: none;
+  transition: filter 160ms var(--ease-out), transform 160ms var(--ease-out);
+}
+.hubspot-activity-join:hover {
+  filter: brightness(1.08);
+}
+.hubspot-activity-join:active {
+  transform: scale(0.97);
+}
+.hubspot-activity-expand {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 280ms var(--ease-out),
+    opacity 220ms var(--ease-out),
+    visibility 0s linear 280ms;
+}
+.hubspot-activity.is-open .hubspot-activity-expand {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 280ms var(--ease-out),
+    opacity 220ms var(--ease-out) 40ms,
+    visibility 0s;
+}
+.hubspot-activity-expand-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+.hubspot-activity-body {
+  padding: 2px 12px 12px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hubspot-activity-body pre {
+  margin: 0;
+  font-size: var(--type-caption);
+  line-height: 1.55;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.hubspot-activity-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.hubspot-activity-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  color: var(--text-2);
+  font-size: var(--type-kicker);
+  font-weight: 560;
+  font-family: inherit;
+}
+button.hubspot-activity-chip.is-copy {
+  cursor: pointer;
+  transition: background 140ms var(--ease-out);
+}
+button.hubspot-activity-chip.is-copy:hover {
+  background: var(--hover);
+}
+.hubspot-activity-location {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  font-size: var(--type-caption);
+  color: var(--text-2);
+}
+.hubspot-activity-occurrences {
+  list-style: none;
+  margin: 0;
+  padding: 8px 0 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: var(--type-caption);
+  color: var(--text-2);
+}
+.hubspot-activity-occurrences li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hubspot-activity-occurrences a {
+  margin-left: auto;
+  color: var(--hs-act-ink, var(--accent));
+  font-weight: 600;
+  text-decoration: none;
+}
+.hubspot-activity-occurrences a:hover {
+  text-decoration: underline;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hubspot-activity-expand,
+  .hubspot-activity.is-open .hubspot-activity-expand,
+  .hubspot-activity-chevron,
+  .hubspot-activity-join {
+    transition: none;
+  }
+}

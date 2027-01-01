@@ -32,6 +32,14 @@ export type HubSpotDetailActivity = {
   timestamp: number;
   title: string;
   body: string;
+  /** Meeting end, when HubSpot has one. */
+  endTimestamp?: number;
+  /** Meeting location: a room, an address, or the join URL. */
+  location?: string;
+  /** Meeting outcome enum ("COMPLETED", "NO_SHOW", …). */
+  outcome?: string;
+  /** Call/task direction, status, duration — for classification chips. */
+  meta?: string;
 };
 
 export type HubSpotRecordDetail = {
@@ -305,19 +313,32 @@ const ACTIVITY_SPECS: {
         timestamp: parseTimestamp(p.hs_timestamp),
         title: p.hs_call_title || (meta ? `Call · ${meta}` : "Call"),
         body: capBody(htmlToText(p.hs_call_body ?? "")),
+        meta,
       };
     },
   },
   {
     type: "meeting",
     plural: "meetings",
-    properties: ["hs_timestamp", "hs_meeting_title", "hs_meeting_body", "hs_meeting_start_time", "hs_meeting_outcome"],
+    properties: [
+      "hs_timestamp",
+      "hs_meeting_title",
+      "hs_meeting_body",
+      "hs_meeting_start_time",
+      "hs_meeting_end_time",
+      "hs_meeting_outcome",
+      "hs_meeting_location",
+      "hs_meeting_external_url",
+    ],
     map: (hit) => {
       const p = hit.properties ?? {};
       return {
         timestamp: parseTimestamp(p.hs_meeting_start_time) || parseTimestamp(p.hs_timestamp),
+        endTimestamp: parseTimestamp(p.hs_meeting_end_time) || undefined,
         title: p.hs_meeting_title || "Meeting",
         body: capBody(htmlToText(p.hs_meeting_body ?? "")),
+        location: p.hs_meeting_external_url || p.hs_meeting_location || undefined,
+        outcome: p.hs_meeting_outcome || undefined,
       };
     },
   },
@@ -332,6 +353,7 @@ const ACTIVITY_SPECS: {
         timestamp: parseTimestamp(p.hs_timestamp),
         title: p.hs_task_subject || (meta ? `Task · ${meta}` : "Task"),
         body: capBody(htmlToText(p.hs_task_body ?? "")),
+        meta,
       };
     },
   },

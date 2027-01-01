@@ -938,7 +938,7 @@ export const Sidebar = memo(function Sidebar() {
     }
   };
 
-  /** Move a whole sidebar section (External Inbox / Spaces / Labels) one slot. */
+  /** Move a whole sidebar section (External / Spaces / Labels) one slot. */
   const moveSection = (id: string, dir: -1 | 1) => {
     const nav = navRef.current;
     if (!nav) return;
@@ -1554,7 +1554,7 @@ export const Sidebar = memo(function Sidebar() {
               <section className={sectionClass("external")} data-sidebar-nav-group="external" data-reorder-group="sections" data-reorder-id="external">
                 <GroupHeading
                   id="external"
-                  label="External Inbox"
+                  label="External"
                   collapsed={Boolean(collapsed.external)}
                   interactive={interactive}
                   onToggle={() => toggleGroup("external")}
@@ -1567,7 +1567,7 @@ export const Sidebar = memo(function Sidebar() {
                     group="external"
                     active={state.hubspotOpen}
                     icon="allMail"
-                    label="HubSpot Emails"
+                    label="HubSpot"
                     count={0}
                     interactive={interactive}
                     onClick={() => actions().openHubSpotEmails()}

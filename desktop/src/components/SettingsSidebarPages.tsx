@@ -134,7 +134,7 @@ Show/hide pages. Drag in the sidebar to reorder rows and sections. Label colors 
           <ul className="general-list">{mailboxes.map(row)}</ul>
         </GeneralSection>
         {external.length > 0 ? (
-          <GeneralSection kicker="External Inbox">
+          <GeneralSection kicker="External">
             <ul className="general-list">{external.map(row)}</ul>
           </GeneralSection>
         ) : null}

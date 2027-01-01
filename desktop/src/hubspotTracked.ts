@@ -4,7 +4,7 @@ import { dedupeCrmEmails, extractAddress, participantsOf } from "./hubspotThread
 
 /**
  * Tracked HubSpot threads: the user pins a record (contact/company/deal) or
- * a single email from the HubSpot Emails page, and the page re-fetches its
+ * a single email from the HubSpot page, and the page re-fetches its
  * associated mail on open/refresh. Only the pin + a row summary (latest
  * subject/sender, participants, a one-line snippet, activity time, counts)
  * persist locally — full email bodies are never stored. The summary fields

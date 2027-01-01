@@ -1229,11 +1229,11 @@ function HubSpotCard({
 
       <HubSpotSettingsSection
         title="CRM history"
-        description="Search contacts, companies, deals, and logged email from the HubSpot Emails page."
+        description="Search contacts, companies, deals, and logged email from the HubSpot page."
       >
         <ToggleRow
           label="CRM email search & history"
-          info="Adds HubSpot Emails to the sidebar and read-only email history to contact pages. Email is fetched on demand and is not added to your inbox."
+          info="Adds HubSpot to the sidebar and read-only email history to contact pages. Email is fetched on demand and is not added to your inbox."
           on={prefs.historyEnabled}
           onChange={setHubSpotHistoryEnabled}
         />

@@ -2617,7 +2617,7 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   bottom: 0;
 }
 
-/* Whole-section reorder: drag a section head (External Inbox / Spaces /
+/* Whole-section reorder: drag a section head (External / Spaces /
    Labels). Same source fade and drop-edge bar as row reorder. */
 .sidebar-nav-well[data-reorder-group="sections"] {
   position: relative;
@@ -40313,7 +40313,7 @@ a.contact-page-link:hover {
 }
 
 
-/* HubSpot Emails page (#140): read-only CRM search + tracked threads. */
+/* HubSpot page (#140): read-only CRM search + tracked threads. */
 .sidebar-hubspot-mark {
   width: 16px;
   height: 16px;

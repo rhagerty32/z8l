@@ -338,7 +338,7 @@ export type AppState = {
   settingsSection: SettingsSection;
   /** A Space is open: it replaces the thread list and reader. The spaces themselves are a sidebar folder. */
   spacesOpen: boolean;
-  /** HubSpot Emails page open: it replaces the thread list and reader, like Spaces. */
+  /** HubSpot page open: it replaces the thread list and reader, like Spaces. */
   hubspotOpen: boolean;
   /** Contact page open for this address: it replaces the thread pane, list stays. Null when closed. */
   contactPageEmail: string | null;
@@ -4895,7 +4895,7 @@ export function actions() {
       set({ spacesOpen: true, hubspotOpen: false, composing: false, settingsOpen: false, contactPageEmail: null });
     },
 
-    /** HubSpot Emails page in place of the thread list and reader. Mail returns on the next nav. */
+    /** HubSpot page in place of the thread list and reader. Mail returns on the next nav. */
     openHubSpotEmails() {
       set({ hubspotOpen: true, spacesOpen: false, composing: false, settingsOpen: false, contactPageEmail: null });
     },

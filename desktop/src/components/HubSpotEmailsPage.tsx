@@ -1052,7 +1052,7 @@ function recordRowLines(detail: HubSpotRecordDetail): { meta: string; detail: st
 }
 
 /**
- * HubSpot Emails page: search contacts/companies/deals/email in HubSpot,
+ * HubSpot page: search contacts/companies/deals/email in HubSpot,
  * open one read-only, and track threads so their latest activity stays one
  * click away. Nothing syncs into the inbox; bodies are fetched on demand
  * and never stored — only tracked pins + summaries persist locally.
@@ -1564,13 +1564,13 @@ export function HubSpotEmailsPage() {
   );
 
   return (
-    <section className="hubspot-page" aria-label="HubSpot Emails">
+    <section className="hubspot-page" aria-label="HubSpot">
       <div className="hubspot-page-rail list-pane">
       <PanelResizeHandle panel="conversationList" edge="end" />
       <header className="hubspot-page-head list-header">
         <img className="hubspot-page-icon" src={hubspotIcon} alt="" aria-hidden />
         <div className="hubspot-page-title">
-          <h1>HubSpot Emails</h1>
+          <h1>HubSpot</h1>
         </div>
         <button
           type="button"

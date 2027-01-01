@@ -11,7 +11,7 @@ import { peelEmail } from "./emailPeel.ts";
  * authoritative grouping when present. The same message is
  * often logged two or three times (BCC logging + mailbox sync + a teammate
  * forwarding it in). Rendering one card per engagement makes a single RFQ
- * chain look like a dozen unrelated emails, so the HubSpot Emails page
+ * chain look like a dozen unrelated emails, so the HubSpot page
  * folds them first:
  *
  * 1. Dedupe exact copies — same Message-ID, or same normalized subject +

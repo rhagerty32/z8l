@@ -940,14 +940,14 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
     id: "sidebarSectionUp",
     section: "sidebar",
     label: "Move section up",
-    description: "Move the focused sidebar section (External Inbox, Spaces, Labels) up one slot. Dragging its header does the same.",
+    description: "Move the focused sidebar section (External, Spaces, Labels) up one slot. Dragging its header does the same.",
     default: { key: "arrowup", alt: true },
   },
   {
     id: "sidebarSectionDown",
     section: "sidebar",
     label: "Move section down",
-    description: "Move the focused sidebar section (External Inbox, Spaces, Labels) down one slot. Dragging its header does the same.",
+    description: "Move the focused sidebar section (External, Spaces, Labels) down one slot. Dragging its header does the same.",
     default: { key: "arrowdown", alt: true },
   },
   {

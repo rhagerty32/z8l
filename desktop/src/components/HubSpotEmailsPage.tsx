@@ -35,6 +35,13 @@ const KIND_LABEL: Record<HubSpotTrackedKind, string> = {
   email: "Email",
 };
 
+const SEARCH_TABS: { kind: HubSpotTrackedKind; label: string }[] = [
+  { kind: "deal", label: "Deals" },
+  { kind: "contact", label: "Contacts" },
+  { kind: "company", label: "Companies" },
+  { kind: "email", label: "Emails" },
+];
+
 /* UI-preview fixtures so the page can be screenshotted without a token.
    One RFQ-style chain (with duplicate engagements HubSpot commonly logs:
    the same Message-ID twice and a BCC/sync copy seconds later) plus a
@@ -46,7 +53,17 @@ const PREVIEW_EMAILS: CrmEmail[] = [
     source: "hubspot",
     id: "pe6",
     subject: `Re: ${PREVIEW_RFQ}`,
-    text: "Thanks for the revised quote. Our evaluation committee meets Thursday — can you hold pricing through the end of the month?",
+    text: [
+      "Thanks for the revised quote. Our evaluation committee meets Thursday — can you hold pricing through the end of the month?",
+      "",
+      "Thanks,",
+      "Dana Whitfield",
+      "Procurement, University of Minnesota",
+      "buyer@umn.edu",
+      "",
+      "On Tue, Dec 30, 2026 at 9:01 AM Ryan Hagerty <ryan@spotparking.com> wrote:",
+      "> Dana — revised quote attached with the contract-system replacement phased over two summers, so no lot is ever fully offline.",
+    ].join("\n"),
     html: "",
     direction: "inbound",
     from: "buyer@umn.edu",
@@ -63,7 +80,14 @@ const PREVIEW_EMAILS: CrmEmail[] = [
     source: "hubspot",
     id: "pe5",
     subject: `Re: ${PREVIEW_RFQ}`,
-    text: "Dana — revised quote attached with the contract-system replacement phased over two summers, so no lot is ever fully offline.",
+    text: [
+      "Dana — revised quote attached with the contract-system replacement phased over two summers, so no lot is ever fully offline.",
+      "",
+      "Best,",
+      "Ryan Hagerty",
+      "Spot Parking",
+      "ryan@spotparking.com",
+    ].join("\n"),
     html: "",
     direction: "outbound",
     from: "ryan@spotparking.com",
@@ -111,7 +135,17 @@ const PREVIEW_EMAILS: CrmEmail[] = [
     source: "hubspot",
     id: "pe3",
     subject: `Re: ${PREVIEW_RFQ}`,
-    text: "Sharing our response to the RFQ — access hardware, contract system, and install timeline are all in the attached packet.",
+    text: [
+      "Sharing our response to the RFQ — access hardware, contract system, and install timeline are all in the attached packet.",
+      "",
+      "Best,",
+      "Trystan Henry",
+      "Spot Parking",
+      "trystan@spotparking.com",
+      "",
+      "On Fri, Dec 25, 2026 at 8:14 AM Eastlane Bay <info@eastlanebay.com> wrote:",
+      "> The University is requesting quotes for parking access and contract system replacement. Full scope and submission details are attached.",
+    ].join("\n"),
     html: "",
     direction: "outbound",
     from: "trystan@spotparking.com",
@@ -270,7 +304,8 @@ export function HubSpotEmailsPage() {
   const previewMode = preview
     ? new URLSearchParams(window.location.search).get("hubspotEmails")
     : null;
-  const [query, setQuery] = useState(previewMode === "search" ? "northline" : "");
+  const [query, setQuery] = useState(previewMode === "search" ? "minnesota" : "");
+  const [searchTab, setSearchTab] = useState<HubSpotTrackedKind>("deal");
   const [records, setRecords] = useState<HubSpotRecord[]>([]);
   const [emailHits, setEmailHits] = useState<CrmEmail[]>([]);
   const [searching, setSearching] = useState(false);
@@ -460,14 +495,25 @@ export function HubSpotEmailsPage() {
     }
   };
 
-  const grouped = useMemo(() => {
-    const groups: { kind: HubSpotTrackedKind; items: HubSpotRecord[] }[] = [
-      { kind: "contact", items: records.filter((r) => r.kind === "contact") },
-      { kind: "company", items: records.filter((r) => r.kind === "company") },
-      { kind: "deal", items: records.filter((r) => r.kind === "deal") },
-    ];
-    return groups.filter((group) => group.items.length);
-  }, [records]);
+  // Email search hits are engagements; the rail lists conversations, so
+  // fold them into threads (HubSpot thread id / headers / subject chain)
+  // exactly like the detail pane does.
+  const emailThreads = useMemo(() => groupCrmEmailThreads(emailHits), [emailHits]);
+
+  const searchCounts = useMemo<Record<HubSpotTrackedKind, number>>(
+    () => ({
+      deal: records.filter((r) => r.kind === "deal").length,
+      contact: records.filter((r) => r.kind === "contact").length,
+      company: records.filter((r) => r.kind === "company").length,
+      email: emailThreads.length,
+    }),
+    [records, emailThreads],
+  );
+  const activeRecords = useMemo(
+    () => (searchTab === "email" ? [] : records.filter((r) => r.kind === searchTab)),
+    [records, searchTab],
+  );
+  const activeCount = searchTab === "email" ? emailThreads.length : activeRecords.length;
 
   const sortedTracked = useMemo(() => sortTrackedThreads(tracked), [tracked]);
   const threads = useMemo(() => groupCrmEmailThreads(emails), [emails]);
@@ -494,6 +540,7 @@ export function HubSpotEmailsPage() {
       </header>
       {needsSetup ? null : (
           <div className="hubspot-page-rail-scroll list-scroll">
+            <div className="hubspot-page-rail-tools">
             <label className="hubspot-page-search">
               <Search size={14} strokeWidth={2} aria-hidden />
               <input
@@ -509,18 +556,62 @@ export function HubSpotEmailsPage() {
                 </button>
               ) : null}
             </label>
+              {query.trim().length >= 2 ? (
+                <div
+                  className="pref-segment hubspot-search-tabs"
+                  role="tablist"
+                  aria-label="HubSpot search type"
+                  onKeyDown={(event) => {
+                    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                    event.preventDefault();
+                    const index = SEARCH_TABS.findIndex((tab) => tab.kind === searchTab);
+                    const next =
+                      SEARCH_TABS[
+                        (index + (event.key === "ArrowRight" ? 1 : SEARCH_TABS.length - 1)) %
+                          SEARCH_TABS.length
+                      ]!;
+                    setSearchTab(next.kind);
+                    event.currentTarget
+                      .querySelector<HTMLElement>(`[data-search-tab="${next.kind}"]`)
+                      ?.focus();
+                  }}
+                >
+                  {SEARCH_TABS.map((tab) => (
+                    <button
+                      key={tab.kind}
+                      type="button"
+                      role="tab"
+                      data-search-tab={tab.kind}
+                      aria-selected={searchTab === tab.kind}
+                      tabIndex={searchTab === tab.kind ? 0 : -1}
+                      className={
+                        searchTab === tab.kind ? "hubspot-search-tab is-active" : "hubspot-search-tab"
+                      }
+                      onClick={() => setSearchTab(tab.kind)}
+                    >
+                      <span className="hubspot-search-tab-label">{tab.label}</span>
+                      {!searching && !searchError ? (
+                        <span className="hubspot-search-tab-count">{searchCounts[tab.kind]}</span>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
 
             {query.trim().length >= 2 ? (
               <div className="hubspot-page-results" aria-live="polite">
                 {searching ? <p className="hubspot-page-empty">Searching HubSpot…</p> : null}
                 {searchError ? <p className="hubspot-page-error">{searchError}</p> : null}
-                {!searching && !searchError && !grouped.length && !emailHits.length ? (
-                  <p className="hubspot-page-empty">No HubSpot matches for “{query.trim()}”.</p>
+                {!searching && !searchError && !activeCount ? (
+                  <p className="hubspot-page-empty">
+                    No {SEARCH_TABS.find((tab) => tab.kind === searchTab)!.label.toLowerCase()}{" "}
+                    match “{query.trim()}”.
+                  </p>
                 ) : null}
-                {grouped.map((group) => (
-                  <div key={group.kind} className="hubspot-page-group">
-                    <span className="person-popover-kicker">{group.kind === "company" ? "Companies" : `${KIND_LABEL[group.kind]}s`}</span>
-                    {group.items.map((record) => (
+                {searchTab !== "email" ? (
+                  <div className="hubspot-page-group">
+                    {activeRecords.map((record) => (
                       <button
                         key={`${record.kind}:${record.id}`}
                         type="button"
@@ -546,44 +637,54 @@ export function HubSpotEmailsPage() {
                       </button>
                     ))}
                   </div>
-                ))}
-                {emailHits.length ? (
+                ) : (
                   <div className="hubspot-page-group">
-                    <span className="person-popover-kicker">Emails</span>
-                    {emailHits.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className={
-                          selectedKey === trackedKey("email", item.id)
-                            ? "hubspot-page-row is-selected"
-                            : "hubspot-page-row"
-                        }
-                        onClick={() =>
-                          void openSelection({
-                            kind: "email",
-                            id: item.id,
-                            title: item.subject || "(no subject)",
-                            subtitle: item.from || item.to.join(", "),
-                          })
-                        }
-                      >
-                        <span className="hubspot-page-row-main">
-                          <span className="hubspot-page-row-title">{item.subject || "(no subject)"}</span>
-                          <span className="hubspot-page-row-sub">
-                            {item.direction === "inbound"
-                              ? `From ${item.from}`
-                              : `To ${item.to.join(", ")}`}
-                            {item.timestamp
-                              ? ` · ${relativeDayLabel(new Date(item.timestamp).toISOString())}`
-                              : ""}
+                    {emailThreads.map((thread) => {
+                      const latest = thread.messages[thread.messages.length - 1]!;
+                      const isSelected =
+                        selection?.kind === "email" &&
+                        thread.messages.some((message) => message.id === selection.id);
+                      return (
+                        <button
+                          key={thread.id}
+                          type="button"
+                          className={isSelected ? "hubspot-page-row is-selected" : "hubspot-page-row"}
+                          onClick={() =>
+                            void openSelection({
+                              kind: "email",
+                              id: latest.id,
+                              title: thread.subject,
+                              subtitle: thread.participants.join(", "),
+                            })
+                          }
+                        >
+                          <span className="hubspot-page-row-main">
+                            <span className="hubspot-page-row-title">{thread.subject}</span>
+                            <span className="hubspot-page-row-sub">
+                              {thread.participants.slice(0, 3).join(", ")}
+                              {thread.participants.length > 3
+                                ? ` +${thread.participants.length - 3}`
+                                : ""}
+                            </span>
+                            <span className="hubspot-page-row-sub">
+                              {thread.messages.length} message
+                              {thread.messages.length === 1 ? "" : "s"}
+                              {thread.duplicateCount
+                                ? ` · ${thread.duplicateCount} duplicate${thread.duplicateCount === 1 ? "" : "s"} folded`
+                                : ""}
+                              {thread.latestAt
+                                ? ` · ${relativeDayLabel(new Date(thread.latestAt).toISOString())}`
+                                : ""}
+                            </span>
                           </span>
-                        </span>
-                        <span className="contact-page-link-badge is-hubspot">Email</span>
-                      </button>
-                    ))}
+                          {thread.messages.length > 1 ? (
+                            <span className="hubspot-search-tab-count">{thread.messages.length}</span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
                   </div>
-                ) : null}
+                )}
               </div>
             ) : null}
 

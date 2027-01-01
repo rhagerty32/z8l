@@ -40176,6 +40176,19 @@ a.contact-page-link:hover {
   padding: 12px 10px 16px;
 }
 
+.hubspot-page-rail-tools {
+  position: sticky;
+  flex: none;
+  top: -12px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: -12px -10px 0;
+  padding: 12px 10px 10px;
+  background: var(--bg-list);
+}
+
 .hubspot-page-search {
   display: flex;
   align-items: center;
@@ -40209,6 +40222,65 @@ a.contact-page-link:hover {
   color: var(--text-3);
   cursor: pointer;
   padding: 2px;
+}
+
+/* Settings' pref-segment, stretched to the rail: tabs flex in proportion
+   to their labels (Companies is longest) and ellipsize before a count can
+   overlap a neighbor. Below ~300px they wrap to a 2x2 segment. */
+.hubspot-page-rail-tools {
+  container-type: inline-size;
+}
+
+.hubspot-search-tabs {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.pref-segment .hubspot-search-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 5px 3px;
+  cursor: pointer;
+}
+
+.hubspot-search-tab:nth-child(1) { flex-grow: 0.85; }
+.hubspot-search-tab:nth-child(3) { flex-grow: 1.3; }
+.hubspot-search-tab:nth-child(4) { flex-grow: 0.95; }
+
+.hubspot-search-tab-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hubspot-search-tab-count {
+  flex: none;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+@container (max-width: 300px) {
+  .hubspot-search-tabs {
+    flex-wrap: wrap;
+  }
+
+  .pref-segment .hubspot-search-tab {
+    flex-basis: calc(50% - 2px);
+  }
 }
 
 .hubspot-page-group,
@@ -40707,113 +40779,44 @@ button.hubspot-record-row:hover .hubspot-record-row-chevron {
   margin-bottom: 0;
 }
 
-.crm-thread-messages {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.crm-thread-message {
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  background: var(--bg-elev);
-  overflow: hidden;
-}
-
-.crm-thread.is-single .crm-thread-message {
-  background: var(--bg);
-}
-
-.crm-thread-message-head {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  width: 100%;
-  padding: 10px 13px;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.crm-thread-message-head:hover {
-  background: color-mix(in srgb, var(--bg-elev) 82%, var(--hover));
-}
-
-.crm-thread.is-single .crm-thread-message-head:hover {
-  background: color-mix(in srgb, var(--bg) 82%, var(--hover));
-}
-
-.crm-thread-message-main {
-  flex: 1;
-  min-width: 0;
-}
-
-.crm-thread-message-from {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  min-width: 0;
-}
-
-.crm-thread-message-name {
-  font-size: var(--type-body);
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-}
-
-.crm-thread-message-address {
-  color: var(--text-3);
-  font-size: var(--type-caption);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.crm-thread-message-to,
-.crm-thread-message-snippet {
-  display: block;
-  margin-top: 1px;
-  color: var(--text-3);
-  font-size: var(--type-caption);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.crm-thread-message-meta {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  color: var(--text-3);
-  font-size: var(--type-caption);
-  white-space: nowrap;
-}
-
 .crm-thread-attachments {
   display: inline-flex;
   align-items: center;
   gap: 3px;
 }
 
-.crm-thread-message-body {
-  padding: 2px 14px 14px 54px;
+/* Synthesized CRM timeline: the rows themselves are the normal thread
+   bubble-row/bubble/meta classes; only the read-only extras live here. */
+.crm-thread-timeline {
+  max-width: 720px;
+}
+
+.crm-thread-body .crm-thread-timeline {
+  max-width: none;
+}
+
+.crm-bubble-recipients {
+  margin-top: 1px;
+  color: var(--text-3);
+  font-size: var(--type-caption);
+  white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 68ch;
+}
+
+.crm-bubble-empty {
+  color: var(--text-3);
+}
+
+.crm-bubble-quoted,
+.crm-bubble-signature {
+  margin-top: 6px;
 }
 
 @media (max-width: 720px) {
-  .crm-thread-message-body {
-    padding-left: 14px;
-  }
-
-  .crm-thread-message-address {
-    display: none;
+  .crm-bubble-recipients {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }

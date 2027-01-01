@@ -70,7 +70,10 @@ import {
   scheduleSnoozeNotification,
   type SnoozeNotificationPayload,
 } from "./scheduledNotifications.js";
-import { draftStatus, generateDraftReply, generateSummary } from "./appleIntelligence.js";
+import { registerAiIpc, generateAiSummary, completeSuggest, completeDraft, aiCompleteDeps } from "./ai/index.js";
+import { aiDraftStatus } from "./ai/status.js";
+import { errorFromUnknown } from "./ai/http.js";
+import { redactAiText } from "./ai/redact.js";
 import {
   bindDictationModelBroadcast,
   cancelDictationModelDownload,
@@ -403,7 +406,17 @@ function ignoreDroppedFileNavigation(win: BrowserWindow) {
   });
 }
 
-function loadRenderer(win: BrowserWindow, search?: Record<string, string>) {
+function previewRendererSearch(): Record<string, string> | undefined {
+  if (process.env.Z8L_UI_PREVIEW !== "1") return undefined;
+  const raw = process.env.Z8L_UI_PREVIEW_SEARCH?.trim();
+  if (!raw) return undefined;
+  const params = new URLSearchParams(raw.startsWith("?") ? raw.slice(1) : raw);
+  const search: Record<string, string> = {};
+  for (const [key, value] of params.entries()) search[key] = value;
+  return Object.keys(search).length ? search : undefined;
+}
+
+function loadRenderer(win: BrowserWindow, search = previewRendererSearch()) {
   if (devUrl) {
     const url = new URL(devUrl);
     if (search) {
@@ -1169,6 +1182,7 @@ function registerIpc() {
   registerSpacesIpc(ipcMain, syncWorker);
   registerSettingsSyncIpc(ipcMain, () => deviceSyncService().status().deviceId);
   registerParserFlagsIpc(ipcMain);
+  registerAiIpc(ipcMain);
   ipcMain.handle("z8l:message-rfc-id", (_event, conversationID: unknown, messageID: unknown) =>
     typeof conversationID === "string" && typeof messageID === "string"
       ? syncWorker.resolveMessageID(conversationID, messageID)
@@ -1430,11 +1444,17 @@ function registerIpc() {
   ipcMain.handle("z8l:contact-history", (_event, email: unknown) =>
     mailStore.contactHistory(typeof email === "string" ? email : ""),
   );
-  ipcMain.handle("z8l:draft-status", () => draftStatus());
-  ipcMain.handle("z8l:draft-reply", async (_event, prompt: string) => {
-    const result = await generateDraftReply(prompt);
-    recordNerdEvent(userDataDir(), "ai_draft_generated");
-    return result;
+  ipcMain.handle("z8l:draft-status", () => aiDraftStatus());
+  ipcMain.handle("z8l:draft-reply", async (_event, prompt: string, mode?: unknown) => {
+    try {
+      const deps = await aiCompleteDeps();
+      const result =
+        mode === "suggest" ? await completeSuggest(prompt, deps) : await completeDraft(prompt, deps);
+      recordNerdEvent(userDataDir(), "ai_draft_generated");
+      return result;
+    } catch (error) {
+      throw new Error(redactAiText(errorFromUnknown(error).message));
+    }
   });
   ipcMain.handle("z8l:dictation-status", () => dictationStatus());
   ipcMain.handle("z8l:dictation-start", async (event, engine: unknown) => {
@@ -1497,7 +1517,7 @@ function registerIpc() {
             selfEmails: new Set(self ? [self] : []),
           };
         },
-        generate: generateSummary,
+        generate: generateAiSummary,
       },
       request,
     );

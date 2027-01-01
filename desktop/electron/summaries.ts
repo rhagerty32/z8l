@@ -255,7 +255,7 @@ async function resolveSummary(
     }
     return {
       status: "error",
-      message: error instanceof Error ? error.message : "Apple Intelligence failed.",
+      message: error instanceof Error ? error.message : "Couldn’t summarize this thread.",
     };
   }
 

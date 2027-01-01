@@ -21,6 +21,8 @@ import {
   Users,
 } from "lucide-react";
 import { AppleIntelligenceIcon } from "./AppleIntelligenceIcon";
+import { AiSetupPrompt } from "./AiSetupPrompt";
+import { aiSetupPreviewStep } from "../aiSetupPreview";
 import { useComposerDictation } from "../composerDictation";
 import { track } from "../analytics";
 import { dictationEnterShouldSend } from "../dictationAudio";
@@ -138,7 +140,7 @@ import {
 import { ComposerImageFrame } from "./ComposerImageFrame";
 import { pushActionToast } from "../actionToast";
 import { attachmentsFromLocalFiles, GMAIL_ATTACHMENT_LIMIT, readFileAsDataURL } from "../localFileDrop";
-import { desktopAPI } from "../desktopApi";
+import { CHATGPT_USAGE_URL, desktopAPI } from "../desktopApi";
 import {
   eventMatchesShortcut,
   getBindings,
@@ -470,6 +472,9 @@ function ComposerView({
   onDraftReply,
   isDraftingReply = false,
   draftReplyEnabled = false,
+  aiNeedsSetup = false,
+  aiNeedsSignIn = false,
+  usingChatGptPlan = false,
   suggestionHtml = null,
   suggestionPending = false,
   onAcceptSuggestion,
@@ -522,6 +527,9 @@ function ComposerView({
   isDraftingReply?: boolean;
   draftReplyEnabled?: boolean;
   draftReplyHelp?: string;
+  aiNeedsSetup?: boolean;
+  aiNeedsSignIn?: boolean;
+  usingChatGptPlan?: boolean;
   suggestionHtml?: string | null;
   suggestionPending?: boolean;
   onAcceptSuggestion?: () => void;
@@ -2590,6 +2598,19 @@ function ComposerView({
           }}
         >
           <div className="composer-editor-stack">
+          <AiSetupPrompt needsSetup={aiNeedsSetup} needsSignIn={aiNeedsSignIn} />
+          {aiSetupPreviewStep() === "using-plan" || (usingChatGptPlan && !aiNeedsSetup && !aiNeedsSignIn) ? (
+            <div className="ai-using-plan" data-ai-step="using-plan">
+              <span>Using ChatGPT plan</span>
+              <button
+                className="settings-cross-link"
+                type="button"
+                onClick={() => void desktopAPI()?.aiOpenUrl?.(CHATGPT_USAGE_URL)}
+              >
+                Manage usage
+              </button>
+            </div>
+          ) : null}
           {attachWarn ? (
             <div
               className="composer-prompt composer-attach-warn"

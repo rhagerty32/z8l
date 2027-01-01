@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { redactAiText } from "./ai/redact.js";
 
 /**
  * Scrubbing for opt-in crash reports. A stack trace or log tail can carry
@@ -27,7 +28,7 @@ export type ScrubOptions = {
 };
 
 export function scrubText(input: string, options: ScrubOptions = {}): string {
-  let out = input;
+  let out = redactAiText(input);
   const home = options.homeDir?.trim();
   if (home) out = out.split(home).join("~");
   // Any user's home, not just this one (shared logs, other machines' paths in errors).

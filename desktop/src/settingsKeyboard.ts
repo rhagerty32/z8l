@@ -118,7 +118,8 @@ export type SettingsFindSection =
   | "threadlist"
   | "reading"
   | "devices"
-  | "labs";
+  | "labs"
+  | "ai";
 
 export type SettingsFind = {
   section: SettingsFindSection;
@@ -139,6 +140,10 @@ export const SETTINGS_FINDS: SettingsFind[] = [
   { section: "general", label: "Updates", keywords: "version build check github release" },
   { section: "compose", label: "Send shortcut", keywords: "modified send shift enter send archive unread todo mute pin done next review" },
   { section: "compose", label: "@ mentions", keywords: "mention cc remove deleted name" },
+  { section: "ai", label: "AI", keywords: "ai setup byok byos openai anthropic gemini api key codex chatgpt claude cursor autocomplete draft summary provider continue with chatgpt" },
+  { section: "ai", label: "API keys", keywords: "openai anthropic gemini api key paste test connection billing" },
+  { section: "ai", label: "ChatGPT plan", keywords: "codex chatgpt cli sign in subscription continue with chatgpt siwc" },
+  { section: "ai", label: "Claude plan", keywords: "claude code cli sign in subscription" },
   { section: "labs", label: "On-device AI", keywords: "ai apple intelligence summaries drafted replies draft on-device auto-fill autofill suggestions ghost tab dictation speech parakeet model download delete engine enhanced" },
   { section: "compose", label: "Signature", keywords: "sign-off signoff template html" },
   { section: "compose", label: "Slash commands", keywords: "slash snippets built-in commands quote" },

@@ -279,7 +279,8 @@ export type SettingsSection =
   | "threadlist"
   | "reading"
   | "devices"
-  | "labs";
+  | "labs"
+  | "ai";
 
 /** Pre-reorganization section ids (deep links, view history) land on their new home. */
 const LEGACY_SETTINGS_SECTIONS: Record<string, SettingsSection> = {
@@ -307,6 +308,7 @@ const SETTINGS_SECTIONS = new Set<string>([
   "reading",
   "devices",
   "labs",
+  "ai",
 ]);
 
 export function resolveSettingsSection(section: string): SettingsSection {
@@ -373,6 +375,9 @@ export type AppState = {
   } | null;
   draftReplyAvailable: boolean;
   draftReplyHelp: string;
+  draftReplyNeedsSetup: boolean;
+  draftReplyNeedsSignIn: boolean;
+  draftReplyUsingChatGptPlan: boolean;
   gmailLabels: GmailLabel[];
   labelHotkeys: Record<string, ShortcutBinding>;
   queuedSendIDs: string[];
@@ -465,7 +470,10 @@ let state: AppState = {
   listPrefixes: {},
   listFill: null,
   draftReplyAvailable: false,
-  draftReplyHelp: "Draft a reply with Apple Intelligence",
+  draftReplyHelp: "Draft a reply with AI",
+  draftReplyNeedsSetup: false,
+  draftReplyNeedsSignIn: false,
+  draftReplyUsingChatGptPlan: false,
   gmailLabels: loadGmailLabels(),
   labelHotkeys: loadLabelHotkeys(),
   queuedSendIDs: [],
@@ -4409,7 +4417,15 @@ export async function boot() {
       if (settingsWasOpen) set({ settingsOpen: true });
     }
     void draftStatusReady?.then((status) => {
-      if (status) set({ draftReplyAvailable: status.available, draftReplyHelp: status.help });
+      if (status) {
+        set({
+          draftReplyAvailable: status.available,
+          draftReplyHelp: status.help,
+          draftReplyNeedsSetup: status.needsSetup === true,
+          draftReplyNeedsSignIn: status.needsSignIn === true,
+          draftReplyUsingChatGptPlan: status.usingChatGptPlan === true,
+        });
+      }
     });
   } catch (error) {
     set({
@@ -6970,6 +6986,19 @@ export function actions() {
 
     closeSettings() {
       set({ settingsOpen: false });
+      void desktopAPI()
+        ?.draftStatus?.()
+        .then((status) => {
+          if (!status) return;
+          set({
+            draftReplyAvailable: status.available,
+            draftReplyHelp: status.help,
+            draftReplyNeedsSetup: status.needsSetup === true,
+            draftReplyNeedsSignIn: status.needsSignIn === true,
+            draftReplyUsingChatGptPlan: status.usingChatGptPlan === true,
+          });
+        })
+        .catch(() => undefined);
     },
 
     async createUserLabel(name: string, options?: { sync?: boolean }) {

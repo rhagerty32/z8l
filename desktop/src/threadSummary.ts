@@ -135,7 +135,7 @@ export function reduceSummary(state: SummaryState, event: SummaryEvent): Summary
             view: {
               phase: "hidden",
               kind: "error",
-              text: "Apple Intelligence could not summarize this thread.",
+              text: "Could not summarize this thread.",
             },
           };
       }

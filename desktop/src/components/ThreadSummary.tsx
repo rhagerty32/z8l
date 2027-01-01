@@ -115,7 +115,7 @@ export function useThreadSummary(
         type: "generate",
         outcome: {
           status: "error",
-          message: error instanceof Error ? error.message : "Apple Intelligence failed.",
+          message: error instanceof Error ? error.message : "Couldn’t summarize this thread.",
         },
       });
     }

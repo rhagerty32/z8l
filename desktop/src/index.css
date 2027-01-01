@@ -29729,6 +29729,223 @@ a.linear-success-id:hover {
   font-size: var(--type-kicker);
 }
 
+/* HubSpot plugin settings: quiet hairline sections, with conditional fields
+   using the same grid-row reveal as HubSpot activity so surrounding settings
+   slide instead of snapping when a toggle or disclosure changes. */
+.settings-reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 280ms var(--ease-out),
+    opacity 220ms var(--ease-out),
+    visibility 0s linear 280ms;
+}
+.settings-reveal.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 280ms var(--ease-out),
+    opacity 220ms var(--ease-out) 40ms,
+    visibility 0s;
+}
+.settings-reveal-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+.hubspot-settings {
+  gap: 0;
+}
+.hubspot-settings-section {
+  padding: 20px 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+}
+.hubspot-settings-section:first-child {
+  padding-top: 4px;
+  border-top: 0;
+}
+.hubspot-settings-section:last-child {
+  padding-bottom: 4px;
+}
+.hubspot-settings-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.hubspot-settings-section-head h3 {
+  margin: 0;
+  font-size: var(--type-body);
+  font-weight: 640;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+.hubspot-settings-section-head p {
+  max-width: 620px;
+  margin: 3px 0 0;
+  font-size: var(--type-caption);
+  line-height: 1.45;
+  color: var(--text-3);
+}
+.hubspot-settings-badge {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  font-size: var(--type-kicker);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.hubspot-settings-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+.hubspot-settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.hubspot-settings-conditional {
+  padding-top: 4px;
+}
+.hubspot-settings-message {
+  margin-top: 2px;
+}
+.hubspot-settings-saved {
+  flex: none;
+  width: 38px;
+  opacity: 0;
+  transform: translateX(-3px);
+  transition:
+    opacity 180ms var(--ease-out),
+    transform 180ms var(--ease-out);
+}
+.hubspot-settings-saved.is-visible {
+  opacity: 1;
+  transform: translateX(0);
+}
+.hubspot-settings-disclosure {
+  border-top: 1px solid color-mix(in srgb, var(--border) 52%, transparent);
+}
+.hubspot-settings-disclosure-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin: 0 -8px;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--type-caption);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--motion-fast, 120ms) var(--ease-out), color var(--motion-fast, 120ms) var(--ease-out);
+}
+.hubspot-settings-disclosure-button:hover {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text);
+}
+.hubspot-settings-disclosure-button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.hubspot-settings-disclosure-button svg {
+  flex: none;
+  transition: transform 240ms var(--ease-out);
+}
+.hubspot-settings-disclosure-button[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.hubspot-scope-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 2px 0 6px;
+}
+.hubspot-scope-list > div {
+  display: grid;
+  grid-template-columns: minmax(130px, 0.42fr) minmax(0, 1fr);
+  gap: 16px;
+  padding: 9px 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 42%, transparent);
+}
+.hubspot-scope-list > div:first-child {
+  border-top: 0;
+}
+.hubspot-scope-list dt {
+  font-size: var(--type-caption);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.hubspot-scope-list dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  margin: 0;
+  font-size: var(--type-caption);
+  line-height: 1.45;
+  color: var(--text-3);
+}
+.hubspot-scope-list code,
+.hubspot-settings-help code {
+  font-family: var(--mono);
+  font-size: var(--type-kicker);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.hubspot-settings-callout {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  font-size: var(--type-caption);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.hubspot-settings-callout strong {
+  color: var(--text);
+}
+.hubspot-settings-link-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 18px;
+}
+.hubspot-settings-help {
+  max-width: 680px;
+  margin: 0;
+  font-size: var(--type-caption);
+  line-height: 1.5;
+  color: var(--text-3);
+}
+@media (max-width: 760px) {
+  .hubspot-settings-link-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hubspot-scope-list > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-reveal,
+  .settings-reveal.is-open,
+  .hubspot-settings-saved,
+  .hubspot-settings-disclosure-button,
+  .hubspot-settings-disclosure-button svg {
+    transition: none;
+  }
+}
+
+
 /* Signed-in row sits on the plugin section. No second clay well. */
 .plugin-identity {
   display: flex;

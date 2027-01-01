@@ -6,7 +6,7 @@ import {
   type MutableRefObject,
   type ReactNode,
 } from "react";
-import { Check, ChevronLeft, Copy } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, Copy } from "lucide-react";
 import gohighlevelIcon from "../assets/gohighlevel.svg";
 import grokBotIcon from "../assets/grokbot.png";
 import hubspotIcon from "../assets/hubspot.webp";
@@ -884,6 +884,52 @@ function StatusChip({ tone, label }: { tone: "connected" | "partial" | "off"; la
   return <span className={`plugin-status-chip is-${tone}`} title={label} aria-label={label} role="img" />;
 }
 
+
+function SettingsReveal({
+  open,
+  children,
+  className = "",
+}: {
+  open: boolean;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={`settings-reveal${open ? " is-open" : ""}${className ? ` ${className}` : ""}`}
+      aria-hidden={!open}
+      inert={!open}
+    >
+      <div className="settings-reveal-inner">{children}</div>
+    </div>
+  );
+}
+
+function HubSpotSettingsSection({
+  title,
+  description,
+  badge,
+  children,
+}: {
+  title: string;
+  description: string;
+  badge?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="hubspot-settings-section">
+      <div className="hubspot-settings-section-head">
+        <div>
+          <h3>{title}</h3>
+          <p>{description}</p>
+        </div>
+        {badge ? <span className="hubspot-settings-badge">{badge}</span> : null}
+      </div>
+      <div className="hubspot-settings-section-body">{children}</div>
+    </section>
+  );
+}
+
 function HubSpotCard({
   onEditingChange,
   revertRef,
@@ -904,6 +950,7 @@ function HubSpotCard({
   const [justSaved, setJustSaved] = useState(false);
   const [linkSaved, setLinkSaved] = useState<"portal" | "domain" | null>(null);
   const [tokenBusy, setTokenBusy] = useState(false);
+  const [showScopes, setShowScopes] = useState(false);
   const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -1025,10 +1072,106 @@ function HubSpotCard({
   };
 
   return (
-    <div className="settings-field plugin-fields">
+    <div className="settings-field plugin-fields hubspot-settings">
+      <HubSpotSettingsSection
+        title="Connection"
+        description="Connect HubSpot with a private app token. It is stored encrypted on this Mac."
+        badge={tokenSaved ? "Connected" : "Not connected"}
+      >
+        <div className="hubspot-settings-field">
+          <div className="settings-field-label">
+            <strong>
+              Private app token
+              <InfoTip text="Paste a token to connect or replace the saved token. Removing it disconnects record search, CRM history, attachments, and API logging." />
+            </strong>
+          </div>
+          <form
+            className="settings-field-row"
+            data-plugin-field="hubspot-token"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void saveToken();
+            }}
+          >
+            <input
+              className="settings-text-input"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={token}
+              aria-label="Private app token"
+              onChange={(e) => {
+                setToken(e.target.value);
+                setTokenError(null);
+              }}
+              placeholder={tokenSaved ? "Token saved — paste to replace" : "pat-na1-…"}
+              aria-invalid={Boolean(tokenError)}
+            />
+            <button
+              className={token.trim() ? "primary-chip" : "settings-save"}
+              type="submit"
+              disabled={tokenBusy || (!token.trim() && !tokenSaved)}
+            >
+              {tokenBusy ? "Saving…" : token.trim() ? "Save" : tokenSaved ? "Remove" : "Save"}
+            </button>
+          </form>
+          <SettingsReveal open={Boolean(tokenError)}>
+            {tokenError ? <p className="settings-error hubspot-settings-message">{tokenError}</p> : null}
+          </SettingsReveal>
+        </div>
+
+        <div className="hubspot-settings-disclosure">
+          <button
+            type="button"
+            className="hubspot-settings-disclosure-button"
+            aria-expanded={showScopes}
+            onClick={() => setShowScopes((shown) => !shown)}
+          >
+            <span>Required private app scopes</span>
+            <ChevronDown size={15} strokeWidth={2} aria-hidden />
+          </button>
+          <SettingsReveal open={showScopes}>
+            <dl className="hubspot-scope-list">
+              <div>
+                <dt>Search records</dt>
+                <dd>
+                  <code>crm.objects.contacts.read</code>
+                  <code>crm.objects.companies.read</code>
+                  <code>crm.objects.deals.read</code>
+                </dd>
+              </div>
+              <div>
+                <dt>Read logged email</dt>
+                <dd>
+                  <code>sales-email-read</code>
+                  <span>Without it, message bodies come back redacted.</span>
+                </dd>
+              </div>
+              <div>
+                <dt>View attachments</dt>
+                <dd>
+                  <code>files.read</code>
+                  <code>files.ui_hidden.read</code>
+                </dd>
+              </div>
+              <div>
+                <dt>Log sent mail</dt>
+                <dd>
+                  <span>Email write access for the private app.</span>
+                </dd>
+              </div>
+            </dl>
+          </SettingsReveal>
+        </div>
+      </HubSpotSettingsSection>
+
+      <HubSpotSettingsSection
+        title="Sent mail"
+        description="Optionally BCC HubSpot when you choose Track with HubSpot while composing."
+      >
         <ToggleRow
           label="BCC tracking on sent mail"
-          info="BCC’d when Track with HubSpot is on. Optional if you only attach records. Independent of CRM search/history below: either can be on without the other."
+          info="Independent of CRM search and history: either feature can be on without the other."
           on={prefs.trackingEnabled}
           onChange={(on) => {
             setHubSpotTracking(on);
@@ -1039,191 +1182,175 @@ function HubSpotCard({
             }
           }}
         />
-        {prefs.trackingEnabled ? (
-          <>
-        <div className="settings-field-label">
-          <strong>
-            BCC address
-          </strong>
-        </div>
-        <form
-          className="settings-field-row"
-          data-plugin-field="hubspot-bcc"
-          onSubmit={(e) => {
-            e.preventDefault();
-            save();
-          }}
-        >
-          <input
-            className="settings-text-input"
-            type="email"
-            autoComplete="off"
-            spellCheck={false}
-            value={draft}
-            aria-label="BCC address"
-            onChange={(e) => {
-              setDraft(e.target.value);
-              setError(null);
-              setJustSaved(false);
-            }}
-            placeholder="xxxxxxxx@bcc.hubspot.com"
-            aria-invalid={Boolean(error)}
-          />
-          <button className={unchanged ? "settings-save" : "primary-chip"} type="submit" disabled={unchanged}>
-            Save
-          </button>
-          {justSaved ? <span className="settings-save-note">Saved</span> : null}
-        </form>
-        {error ? <p className="settings-error">Enter an address that looks like an email.</p> : null}
-          </>
-        ) : null}
+        <SettingsReveal open={prefs.trackingEnabled}>
+          <div className="hubspot-settings-field hubspot-settings-conditional">
+            <div className="settings-field-label">
+              <strong>BCC address</strong>
+            </div>
+            <form
+              className="settings-field-row"
+              data-plugin-field="hubspot-bcc"
+              onSubmit={(e) => {
+                e.preventDefault();
+                save();
+              }}
+            >
+              <input
+                className="settings-text-input"
+                type="email"
+                autoComplete="off"
+                spellCheck={false}
+                value={draft}
+                aria-label="BCC address"
+                onChange={(e) => {
+                  setDraft(e.target.value);
+                  setError(null);
+                  setJustSaved(false);
+                }}
+                placeholder="xxxxxxxx@bcc.hubspot.com"
+                aria-invalid={Boolean(error)}
+              />
+              <button className={unchanged ? "settings-save" : "primary-chip"} type="submit" disabled={unchanged}>
+                Save
+              </button>
+              <span
+                className={`settings-save-note hubspot-settings-saved${justSaved ? " is-visible" : ""}`}
+                aria-live="polite"
+              >
+                {justSaved ? "Saved" : ""}
+              </span>
+            </form>
+            <SettingsReveal open={Boolean(error)}>
+              {error ? <p className="settings-error hubspot-settings-message">{error}</p> : null}
+            </SettingsReveal>
+          </div>
+        </SettingsReveal>
+      </HubSpotSettingsSection>
 
-        <div className="settings-field-label settings-field-label-sub">
-          <strong>
-            Private app token
-            <InfoTip text="Stored encrypted on this Mac. Scopes are listed below the token field." />
-          </strong>
-        </div>
-        <form
-          className="settings-field-row"
-          data-plugin-field="hubspot-token"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void saveToken();
-          }}
-        >
-          <input
-            className="settings-text-input"
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            value={token}
-            aria-label="Private app token"
-            onChange={(e) => {
-              setToken(e.target.value);
-              setTokenError(null);
-            }}
-            placeholder={tokenSaved ? "Token saved — paste to replace" : "pat-na1-…"}
-            aria-invalid={Boolean(tokenError)}
-          />
-          <button
-            className={token.trim() ? "primary-chip" : "settings-save"}
-            type="submit"
-            disabled={tokenBusy || (!token.trim() && !tokenSaved)}
-          >
-            {token.trim() ? "Save" : tokenSaved ? "Remove" : "Save"}
-          </button>
-        </form>
-        {tokenError ? <p className="settings-error">{tokenError}</p> : null}
-        <p className="plugin-note is-plain">
-          Private app scopes z8l uses: <code>crm.objects.contacts.read</code>,{" "}
-          <code>crm.objects.companies.read</code>, and <code>crm.objects.deals.read</code> to
-          search records; <code>sales-email-read</code> to read logged email bodies (without it
-          they come back redacted); <code>files.read</code> + <code>files.ui_hidden.read</code>{" "}
-          to view/download email attachments; and email write to log sent mail. “Open in
-          HubSpot” links resolve your portal through HubSpot’s account-info API — if the token
-          can’t read that, set the portal ID / UI domain below instead.
-        </p>
-
+      <HubSpotSettingsSection
+        title="CRM history"
+        description="Search contacts, companies, deals, and logged email from the HubSpot Emails page."
+      >
         <ToggleRow
           label="CRM email search & history"
-          info="Show the HubSpot Emails page in the sidebar (search contacts, deals, and email) plus read-only history on contact pages, fetched on demand. Needs sales-email-read for bodies (without it they come back redacted) and files.read + files.ui_hidden.read for attachments."
+          info="Adds HubSpot Emails to the sidebar and read-only email history to contact pages. Email is fetched on demand and is not added to your inbox."
           on={prefs.historyEnabled}
           onChange={setHubSpotHistoryEnabled}
         />
-        {prefs.historyEnabled ? (
-          <p className="plugin-note is-plain">
-            Heads up: the private app token is a workspace credential. Anyone with it can read logged
-            email across the portal, including teammates&rsquo; — broader than their own HubSpot login
-            may allow. Only turn this on if that visibility is intended.
+        <SettingsReveal open={prefs.historyEnabled}>
+          <p className="hubspot-settings-callout">
+            <strong>Workspace-wide visibility.</strong> A private app token can read logged email
+            across the portal, including teammates’ mail — broader than an individual HubSpot login
+            may allow. Leave this on only if that visibility is intended.
           </p>
-        ) : null}
+        </SettingsReveal>
+      </HubSpotSettingsSection>
 
-        <div className="settings-field-label settings-field-label-sub">
-          <strong>
-            Open in HubSpot link
-            <InfoTip text="Optional overrides for Open in HubSpot / Copy HubSpot link. Blank means auto: z8l asks HubSpot’s account-info API for your portal ID and UI domain. A value set here wins over that lookup, which helps when the token can’t read account-info." />
-          </strong>
+      <HubSpotSettingsSection
+        title="Open in HubSpot links"
+        description="Leave these blank and z8l will resolve your portal automatically."
+        badge="Optional"
+      >
+        <div className="hubspot-settings-link-fields">
+          <div className="hubspot-settings-field">
+            <div className="settings-field-label">
+              <strong>Portal ID</strong>
+            </div>
+            <form
+              className="settings-field-row"
+              data-plugin-field="hubspot-portal"
+              onSubmit={(e) => {
+                e.preventDefault();
+                savePortal();
+              }}
+            >
+              <input
+                className="settings-text-input"
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                spellCheck={false}
+                value={portalDraft}
+                aria-label="HubSpot portal ID"
+                onChange={(e) => {
+                  setPortalDraft(e.target.value);
+                  setPortalError(null);
+                  setLinkSaved(null);
+                }}
+                placeholder="Blank = auto"
+                aria-invalid={Boolean(portalError)}
+              />
+              <button
+                className={portalUnchanged ? "settings-save" : "primary-chip"}
+                type="submit"
+                disabled={portalUnchanged}
+              >
+                Save
+              </button>
+              <span
+                className={`settings-save-note hubspot-settings-saved${linkSaved === "portal" ? " is-visible" : ""}`}
+                aria-live="polite"
+              >
+                {linkSaved === "portal" ? "Saved" : ""}
+              </span>
+            </form>
+            <SettingsReveal open={Boolean(portalError)}>
+              {portalError ? <p className="settings-error hubspot-settings-message">{portalError}</p> : null}
+            </SettingsReveal>
+          </div>
+
+          <div className="hubspot-settings-field">
+            <div className="settings-field-label">
+              <strong>UI domain</strong>
+            </div>
+            <form
+              className="settings-field-row"
+              data-plugin-field="hubspot-ui-domain"
+              onSubmit={(e) => {
+                e.preventDefault();
+                saveDomain();
+              }}
+            >
+              <input
+                className="settings-text-input"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                value={domainDraft}
+                aria-label="HubSpot UI domain"
+                onChange={(e) => {
+                  setDomainDraft(e.target.value);
+                  setDomainError(null);
+                  setLinkSaved(null);
+                }}
+                placeholder="app.hubspot.com"
+                aria-invalid={Boolean(domainError)}
+              />
+              <button
+                className={domainUnchanged ? "settings-save" : "primary-chip"}
+                type="submit"
+                disabled={domainUnchanged}
+              >
+                Save
+              </button>
+              <span
+                className={`settings-save-note hubspot-settings-saved${linkSaved === "domain" ? " is-visible" : ""}`}
+                aria-live="polite"
+              >
+                {linkSaved === "domain" ? "Saved" : ""}
+              </span>
+            </form>
+            <SettingsReveal open={Boolean(domainError)}>
+              {domainError ? <p className="settings-error hubspot-settings-message">{domainError}</p> : null}
+            </SettingsReveal>
+          </div>
         </div>
-        <p className="plugin-note is-plain">
-          Leave blank to auto-resolve. Find both in your HubSpot URL —{" "}
-          <code>app-eu1.hubspot.com/contacts/1234567/…</code> is domain{" "}
-          <code>app-eu1.hubspot.com</code>, portal ID <code>1234567</code> (EU/NA2 portals use{" "}
-          <code>app-eu1</code> / <code>app-na2</code> instead of <code>app</code>).
+        <p className="hubspot-settings-help">
+          Only set these if automatic lookup fails. In a HubSpot URL such as{" "}
+          <code>app-eu1.hubspot.com/contacts/1234567/…</code>, the domain is{" "}
+          <code>app-eu1.hubspot.com</code> and the portal ID is <code>1234567</code>.
         </p>
-        <div className="settings-field-label">
-          <strong>Portal ID</strong>
-        </div>
-        <form
-          className="settings-field-row"
-          data-plugin-field="hubspot-portal"
-          onSubmit={(e) => {
-            e.preventDefault();
-            savePortal();
-          }}
-        >
-          <input
-            className="settings-text-input"
-            type="text"
-            inputMode="numeric"
-            autoComplete="off"
-            spellCheck={false}
-            value={portalDraft}
-            aria-label="HubSpot portal ID"
-            onChange={(e) => {
-              setPortalDraft(e.target.value);
-              setPortalError(null);
-              setLinkSaved(null);
-            }}
-            placeholder="1234567 — blank = auto"
-            aria-invalid={Boolean(portalError)}
-          />
-          <button
-            className={portalUnchanged ? "settings-save" : "primary-chip"}
-            type="submit"
-            disabled={portalUnchanged}
-          >
-            Save
-          </button>
-          {linkSaved === "portal" ? <span className="settings-save-note">Saved</span> : null}
-        </form>
-        {portalError ? <p className="settings-error">{portalError}</p> : null}
-        <div className="settings-field-label">
-          <strong>UI domain</strong>
-        </div>
-        <form
-          className="settings-field-row"
-          data-plugin-field="hubspot-ui-domain"
-          onSubmit={(e) => {
-            e.preventDefault();
-            saveDomain();
-          }}
-        >
-          <input
-            className="settings-text-input"
-            type="text"
-            autoComplete="off"
-            spellCheck={false}
-            value={domainDraft}
-            aria-label="HubSpot UI domain"
-            onChange={(e) => {
-              setDomainDraft(e.target.value);
-              setDomainError(null);
-              setLinkSaved(null);
-            }}
-            placeholder="app.hubspot.com — blank = auto"
-            aria-invalid={Boolean(domainError)}
-          />
-          <button
-            className={domainUnchanged ? "settings-save" : "primary-chip"}
-            type="submit"
-            disabled={domainUnchanged}
-          >
-            Save
-          </button>
-          {linkSaved === "domain" ? <span className="settings-save-note">Saved</span> : null}
-        </form>
-        {domainError ? <p className="settings-error">{domainError}</p> : null}
+      </HubSpotSettingsSection>
     </div>
   );
 }

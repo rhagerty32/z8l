@@ -47,6 +47,7 @@ import { Avatar } from "./Avatar";
 import { ContextMenu, MenuDivider, MenuItem } from "./ContextMenu";
 import { CrmThreadList, CrmThreadPeople } from "./CrmThreads";
 import { HubSpotRecordDetailSection, HubSpotRecordDetailSkeleton } from "./HubSpotRecordDetail";
+import { PanelResizeHandle } from "./PanelResizeHandle";
 import { ThreadRowBody } from "./ThreadRowBody";
 
 type Selection = {
@@ -1238,6 +1239,14 @@ export function HubSpotEmailsPage() {
   const activeCount = searchTab === "email" ? emailThreads.length : activeRecords.length;
 
   const sortedTracked = useMemo(() => sortTrackedThreads(tracked), [tracked]);
+  const trackedGroups = useMemo(
+    () =>
+      SEARCH_TABS.map((tab) => ({
+        ...tab,
+        threads: sortedTracked.filter((thread) => thread.kind === tab.kind),
+      })).filter((group) => group.threads.length),
+    [sortedTracked],
+  );
   const threads = useMemo(() => groupCrmEmailThreads(emails), [emails]);
   const messageCount = threads.reduce((sum, thread) => sum + thread.messages.length, 0);
   const needsSetup = !preview && (!hubspot.historyEnabled || !hubspot.apiConfigured);
@@ -1288,6 +1297,7 @@ export function HubSpotEmailsPage() {
   return (
     <section className="hubspot-page" aria-label="HubSpot Emails">
       <div className="hubspot-page-rail list-pane">
+      <PanelResizeHandle panel="conversationList" edge="end" />
       <header className="hubspot-page-head list-header">
         <img className="hubspot-page-icon" src={hubspotIcon} alt="" aria-hidden />
         <div className="hubspot-page-title">
@@ -1449,17 +1459,23 @@ export function HubSpotEmailsPage() {
             ) : null}
 
             <div className="hubspot-page-tracked">
-              <span className="person-popover-kicker">Tracked threads</span>
+              <span className="person-popover-kicker">Tracked</span>
               {refreshNote ? <p className="hubspot-page-error">{refreshNote}</p> : null}
               {!sortedTracked.length ? (
                 <p className="hubspot-page-empty">
-                  Nothing tracked yet. Search above, open a contact, deal, or email thread, then
-                  hit Track — its latest activity will stay here and refresh when you open this
-                  page.
+                  Nothing tracked yet. Search above, open a company, deal, contact, or email
+                  thread, then hit Track — its latest activity will stay here, grouped by type,
+                  and refresh when you open this page.
                 </p>
               ) : (
-                <div className="hubspot-tracked-rows">
-                  {sortedTracked.map((thread) => (
+                trackedGroups.map((group) => (
+                  <div key={group.kind} className="hubspot-tracked-group">
+                    <span className="hubspot-tracked-group-head">
+                      {group.label}
+                      <span className="hubspot-search-tab-count">{group.threads.length}</span>
+                    </span>
+                    <div className="hubspot-tracked-rows">
+                      {group.threads.map((thread) => (
                     <HubSpotTrackedThreadRow
                       key={thread.key}
                       thread={thread}
@@ -1490,9 +1506,11 @@ export function HubSpotEmailsPage() {
                           returnTo,
                         })
                       }
-                    />
-                  ))}
-                </div>
+                        />
+                      ))}
+                    </div>
+                  </div>
+                ))
               )}
             </div>
           </div>

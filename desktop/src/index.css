@@ -40059,7 +40059,9 @@ a.contact-page-link:hover {
 .hubspot-page {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: var(--list-width, 360px) minmax(0, 1fr);
+  grid-template-columns:
+    min(var(--list-width, 360px), max(240px, calc(100% - var(--well-gap) - 360px)))
+    minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: var(--well-gap);
   min-height: 0;
@@ -40067,12 +40069,6 @@ a.contact-page-link:hover {
   height: 100%;
   overflow: hidden;
   color: var(--text);
-}
-
-@media (max-width: 900px) {
-  .hubspot-page {
-    grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
-  }
 }
 
 .hubspot-page-head {
@@ -40166,7 +40162,6 @@ a.contact-page-link:hover {
 .hubspot-page-rail {
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
 }
 
 /* .mail-main gives .list-pane a well-gap right margin; the grid gap
@@ -40180,7 +40175,7 @@ a.contact-page-link:hover {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 12px 10px 16px;
+  padding: 12px 12px 16px;
 }
 
 .hubspot-page-rail-tools {
@@ -40191,8 +40186,8 @@ a.contact-page-link:hover {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin: -12px -10px 0;
-  padding: 12px 10px 10px;
+  margin: -12px -12px 0;
+  padding: 12px 12px 10px;
   background: var(--bg-list);
 }
 
@@ -40297,6 +40292,25 @@ a.contact-page-link:hover {
   gap: 6px;
 }
 
+.hubspot-tracked-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.hubspot-tracked-group-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--type-kicker);
+  font-weight: 640;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-3) 86%, transparent);
+  line-height: 1.2;
+}
+
 .hubspot-page-results {
   display: flex;
   flex-direction: column;
@@ -40366,8 +40380,8 @@ button.hubspot-page-row:hover {
 }
 
 .hubspot-page-detail {
-  /* Header padding centers on the same 1024px column the body uses. */
-  --thread-read: 1024px;
+  /* Header padding centers on the same column the body uses. */
+  --thread-read: 1280px;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
@@ -40377,17 +40391,17 @@ button.hubspot-page-row:hover {
 }
 
 .hubspot-page-detail-body {
-  padding: 20px 28px 48px;
+  padding: 4px 20px 48px;
 }
 
 .hubspot-page-detail-body > * {
-  max-width: 1024px;
+  max-width: 1280px;
   margin-left: auto;
   margin-right: auto;
 }
 
 .hubspot-page-setup-pane {
-  padding: 20px 28px 48px;
+  padding: 20px 20px 48px;
 }
 
 /* Sticky like the search rail tools; geometry/typography are the inbox
@@ -40605,7 +40619,7 @@ button.hubspot-record-row:hover .hubspot-record-row-chevron {
 .hubspot-tracked-rows {
   display: flex;
   flex-direction: column;
-  margin: 0 -10px;
+  margin: 0 -12px;
   border-top: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
 }
 

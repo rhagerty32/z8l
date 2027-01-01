@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bookmark, BookmarkCheck, RefreshCw, Search, X } from "lucide-react";
 import hubspotIcon from "../assets/hubspot.webp";
 import { relativeDayLabel } from "../contactPageData";
-import { desktopAPI, type CrmEmail, type HubSpotRecord } from "../desktopApi";
+import { desktopAPI, type CrmEmail, type HubSpotRecord, type HubSpotRecordDetail } from "../desktopApi";
 import { filterHubSpotPreview, refreshHubSpotApi, useHubSpot } from "../hubspotStore";
 import {
   applyTrackedRefresh,
@@ -19,6 +19,7 @@ import { groupCrmEmailThreads } from "../hubspotThreads";
 import { actions } from "../store";
 import { isUiPreviewEnv } from "../uiPreview";
 import { CrmThreadList } from "./CrmThreads";
+import { HubSpotRecordDetailSection } from "./HubSpotRecordDetail";
 
 type Selection = {
   kind: HubSpotTrackedKind;
@@ -170,6 +171,45 @@ const PREVIEW_EMAILS: CrmEmail[] = [
   },
 ];
 
+const PREVIEW_DETAIL: HubSpotRecordDetail = {
+  kind: "deal",
+  id: "3",
+  title: "University of Minnesota",
+  subtitle: "Negotiation · $184,000",
+  properties: [
+    { label: "Amount", value: "$184,000" },
+    { label: "Stage", value: "Negotiation" },
+    { label: "Pipeline", value: "Sales Pipeline" },
+    { label: "Close probability", value: "70%" },
+    { label: "Close date", value: "Jan 30, 2027" },
+    { label: "Owner", value: "Trystan Henry" },
+    { label: "Last contacted", value: "Jan 1, 2027" },
+    { label: "Created", value: "Dec 12, 2026" },
+  ],
+  associations: [
+    { kind: "contact", id: "4", name: "Jordan Lee", subtitle: "Ops Manager · jordan@northline.co" },
+    { kind: "company", id: "5", name: "Northline", subtitle: "northline.co" },
+    { kind: "ticket", id: "6", name: "Pilot lot signage", subtitle: "Waiting on contact" },
+  ],
+  activities: [
+    {
+      id: "a2",
+      type: "call",
+      timestamp: Date.now() - 7_200_000,
+      title: "Call · OUTBOUND · COMPLETED · 24 min",
+      body: "Walked through pilot counts. Jordan wants the updated quote before Friday and a signage timeline.",
+    },
+    {
+      id: "a1",
+      type: "note",
+      timestamp: Date.now() - 172_800_000,
+      title: "Note",
+      body: "Budget approved for two pilot lots. Expansion depends on Q1 utilization.",
+    },
+  ],
+  warnings: [],
+};
+
 function previewTracked(): HubSpotTrackedThread[] {
   const now = Date.now();
   return [
@@ -238,6 +278,10 @@ export function HubSpotEmailsPage() {
   const [emails, setEmails] = useState<CrmEmail[]>(previewMode === "detail" ? PREVIEW_EMAILS : []);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [recordDetail, setRecordDetail] = useState<HubSpotRecordDetail | null>(
+    previewMode === "detail" ? PREVIEW_DETAIL : null,
+  );
+  const [recordDetailError, setRecordDetailError] = useState<string | null>(null);
   const [focusEmailId, setFocusEmailId] = useState<string | null>(null);
   const [tracked, setTracked] = useState<HubSpotTrackedThread[]>(() =>
     preview ? previewTracked() : loadTrackedThreads(),
@@ -354,7 +398,26 @@ export function HubSpotEmailsPage() {
       setFocusEmailId(next.kind === "email" ? next.id : null);
       setLoadingDetail(true);
       setDetailError(null);
+      setRecordDetail(null);
+      setRecordDetailError(null);
       const seq = ++detailSeq.current;
+      if (next.kind !== "email") {
+        const recordKind = next.kind;
+        void (async () => {
+          try {
+            const detail = preview
+              ? PREVIEW_DETAIL
+              : await desktopAPI()?.hubspotRecordDetail?.(recordKind, next.id);
+            if (seq !== detailSeq.current) return;
+            if (detail) setRecordDetail(detail);
+          } catch (err) {
+            if (seq !== detailSeq.current) return;
+            setRecordDetailError(
+              err instanceof Error ? err.message : "Could not load HubSpot record detail.",
+            );
+          }
+        })();
+      }
       try {
         const fresh = await fetchEmailsFor(next.kind, next.id);
         if (seq !== detailSeq.current) return;
@@ -650,6 +713,26 @@ export function HubSpotEmailsPage() {
                     </button>
                   </div>
                 </header>
+                {selection.kind !== "email" && recordDetailError ? (
+                  <p className="hubspot-page-error">{recordDetailError}</p>
+                ) : null}
+                {selection.kind !== "email" && recordDetail ? (
+                  <HubSpotRecordDetailSection
+                    detail={recordDetail}
+                    onOpenAssociation={(association) => {
+                      if (association.kind === "ticket") return;
+                      void openSelection({
+                        kind: association.kind,
+                        id: association.id,
+                        title: association.name,
+                        subtitle: association.subtitle,
+                      });
+                    }}
+                  />
+                ) : null}
+                {selection.kind !== "email" ? (
+                  <span className="person-popover-kicker hubspot-page-email-kicker">Email</span>
+                ) : null}
                 {loadingDetail ? (
                   <p className="hubspot-page-empty">Loading HubSpot email…</p>
                 ) : detailError ? (

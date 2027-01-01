@@ -2,6 +2,7 @@ import { hubspotTokenStore } from "./hubspotToken.js";
 import { timedFetch } from "./fetchTimeout.js";
 import { hubSpotEmailLogProperties } from "./hubspotEmailLog.js";
 import type { CrmEmail } from "./crmHistory.js";
+import { hubspotRecordDetailWithToken, type HubSpotRecordDetail } from "./hubspotRecord.js";
 import {
   hubspotEmailHistoryWithToken,
   hubspotEmailThreadWithToken,
@@ -9,7 +10,7 @@ import {
   hubspotSearchEmailsWithToken,
 } from "./hubspotHistory.js";
 
-export type { CrmEmail };
+export type { CrmEmail, HubSpotRecordDetail };
 
 export type HubSpotKind = "contact" | "company" | "deal";
 
@@ -282,4 +283,9 @@ export async function hubspotSearchEmails(query: string): Promise<CrmEmail[]> {
 /** Read-only thread around one email: mail on its associated records. */
 export async function hubspotEmailThread(emailId: string): Promise<CrmEmail[]> {
   return hubspotEmailThreadWithToken(emailId, historyToken());
+}
+
+/** Read-only record detail: properties, associations, activities. */
+export async function hubspotRecordDetail(kind: HubSpotKind, id: string): Promise<HubSpotRecordDetail> {
+  return hubspotRecordDetailWithToken(kind, id, historyToken());
 }

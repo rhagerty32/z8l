@@ -601,6 +601,35 @@ export type HubSpotRecord = {
   subtitle: string;
 };
 
+export type HubSpotDetailProperty = { label: string; value: string };
+
+export type HubSpotDetailAssociation = {
+  kind: HubSpotKind | "ticket";
+  id: string;
+  name: string;
+  subtitle: string;
+};
+
+export type HubSpotDetailActivity = {
+  id: string;
+  type: "note" | "call" | "meeting" | "task";
+  timestamp: number;
+  title: string;
+  body: string;
+};
+
+/** Read-only HubSpot record detail. Fetched on demand, never stored. */
+export type HubSpotRecordDetail = {
+  kind: HubSpotKind;
+  id: string;
+  title: string;
+  subtitle: string;
+  properties: HubSpotDetailProperty[];
+  associations: HubSpotDetailAssociation[];
+  activities: HubSpotDetailActivity[];
+  warnings: string[];
+};
+
 export type HubSpotLogPayload = {
   subject: string;
   text: string;
@@ -1113,6 +1142,7 @@ export type DesktopAPI = {
   hubspotRecordEmails?: (kind: HubSpotKind, id: string) => Promise<CrmEmail[]>;
   hubspotSearchEmails?: (query: string) => Promise<CrmEmail[]>;
   hubspotEmailThread?: (emailId: string) => Promise<CrmEmail[]>;
+  hubspotRecordDetail?: (kind: HubSpotKind, id: string) => Promise<HubSpotRecordDetail>;
   gohighlevelStatus?: () => Promise<GoHighLevelStatus>;
   gohighlevelSetCredentials?: (token: string, locationId: string) => Promise<GoHighLevelStatus>;
   gohighlevelDisconnect?: () => Promise<GoHighLevelStatus>;

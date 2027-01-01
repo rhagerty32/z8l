@@ -42,3 +42,9 @@ test("an unreadable secret stays unread", () => {
   const { io } = memoryIO(Buffer.from([0, 1, 2, 255]));
   assert.equal(createSecretFile(io).load(), null);
 });
+
+test("ciphertext is never decoded as plaintext when encryption is unavailable", () => {
+  const ciphertext = Buffer.concat([Buffer.from("v10"), Buffer.from([0x9f, 0x02, 0xff, 0x41, 0x80])]);
+  const { io } = memoryIO(ciphertext, false);
+  assert.equal(createSecretFile(io).load(), null);
+});

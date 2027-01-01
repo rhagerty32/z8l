@@ -133,6 +133,13 @@ export function hubspotConfigured(): boolean {
 export async function searchHubSpot(query: string): Promise<HubSpotRecord[]> {
   const q = query.trim();
   if (q.length < 2) return [];
+  // A missing/undecryptable token must read as an error, not "no matches":
+  // the per-object catches below would otherwise swallow it into [].
+  if (!hubspotTokenStore.load()) {
+    throw new HubSpotError(
+      "HubSpot token could not be loaded. Re-save it in Settings → HubSpot (dev builds must launch through LaunchServices for keychain access).",
+    );
+  }
   const body = (properties: string[]) =>
     JSON.stringify({ query: q, limit: 6, properties });
   const [contacts, companies, deals] = await Promise.all([

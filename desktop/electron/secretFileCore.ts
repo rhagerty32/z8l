@@ -8,6 +8,16 @@ export type SecretFileIO = {
   decrypt(raw: Buffer): string;
 };
 
+// Chromium safeStorage ciphertext starts with a version prefix (v10 on
+// macOS). It must never fall through to the plaintext path: when keychain
+// access is unavailable (e.g. the dev app was exec-ed over SSH instead of
+// launched through LaunchServices), decoding ciphertext as UTF-8 yields a
+// garbage "token" full of replacement characters that then blows up in
+// Authorization headers and reads as an empty search.
+function looksLikeCiphertext(raw: Buffer): boolean {
+  return raw.length > 3 && raw[0] === 0x76 && raw[1] >= 0x30 && raw[1] <= 0x39 && raw[2] >= 0x30 && raw[2] <= 0x39;
+}
+
 function looksLikePlaintext(raw: Buffer): boolean {
   if (!raw.length) return false;
   for (const byte of raw) {
@@ -27,6 +37,7 @@ export function createSecretFile(io: SecretFileIO) {
         if (!looksLikePlaintext(raw)) return null;
       }
     }
+    if (looksLikeCiphertext(raw)) return null;
     const text = raw.toString("utf8").trim();
     return text ? { text, plaintext: true } : null;
   }

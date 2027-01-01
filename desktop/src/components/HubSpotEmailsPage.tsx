@@ -309,6 +309,8 @@ const PREVIEW_EMAILS: CrmEmail[] = [
   },
 ];
 
+const PREVIEW_NEXT_MEETING = Date.now() + 5 * 86_400_000;
+
 const PREVIEW_DETAIL: HubSpotRecordDetail = {
   kind: "deal",
   id: "3",
@@ -335,6 +337,33 @@ const PREVIEW_DETAIL: HubSpotRecordDetail = {
     { kind: "ticket", id: "6", name: "Pilot lot signage", subtitle: "Waiting on contact" },
   ],
   activities: [
+    {
+      // Future occurrences of the same series (plus an exact duplicate
+      // engagement) — these must read with their real dates under
+      // Upcoming, never as "Today", and the duplicate folds away.
+      id: "m5",
+      type: "meeting",
+      timestamp: Date.now() + 12 * 86_400_000,
+      endTimestamp: Date.now() + 12 * 86_400_000 + 2_700_000,
+      title: "Spot Parking x RevPass | Weekly Checkin",
+      body: "Bring the LPR counts for the pilot lots.\n________________________________________________________________________________\nMicrosoft Teams meeting\nJoin: https://teams.microsoft.com/meet/272254479570904?p=EzXzgEsyPC3vWKICaC\nMeeting ID: 272 254 479 570 904\nPasscode: xQ9k7pJ3\n________________________________________\nNeed help? | System reference\nFor organizers: Meeting options\n________________________________________________________________________________",
+    },
+    {
+      id: "m4",
+      type: "meeting",
+      timestamp: PREVIEW_NEXT_MEETING,
+      endTimestamp: PREVIEW_NEXT_MEETING + 2_700_000,
+      title: "Spot Parking x RevPass | Weekly Checkin",
+      body: "Bring the LPR counts for the pilot lots.\n________________________________________________________________________________\nMicrosoft Teams meeting\nJoin: https://teams.microsoft.com/meet/272254479570904?p=EzXzgEsyPC3vWKICaC\nMeeting ID: 272 254 479 570 904\nPasscode: xQ9k7pJ3\n________________________________________\nNeed help? | System reference\nFor organizers: Meeting options\n________________________________________________________________________________",
+    },
+    {
+      id: "m4-dupe",
+      type: "meeting",
+      timestamp: PREVIEW_NEXT_MEETING,
+      endTimestamp: PREVIEW_NEXT_MEETING + 2_700_000,
+      title: "Spot Parking x RevPass | Weekly Checkin",
+      body: "Bring the LPR counts for the pilot lots.\n________________________________________________________________________________\nMicrosoft Teams meeting\nJoin: https://teams.microsoft.com/meet/272254479570904?p=EzXzgEsyPC3vWKICaC\nMeeting ID: 272 254 479 570 904\nPasscode: xQ9k7pJ3\n________________________________________\nNeed help? | System reference\nFor organizers: Meeting options\n________________________________________________________________________________",
+    },
     {
       id: "m3",
       type: "meeting",

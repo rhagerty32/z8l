@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { classifyActivity, groupActivities } from "./hubspotActivity.ts";
+import { activityDayLabel, classifyActivity, groupActivities } from "./hubspotActivity.ts";
 import type { HubSpotDetailActivity } from "./desktopApi.ts";
 
 const TEAMS_BODY = [
@@ -110,6 +110,50 @@ test("call direction/status/duration chips; task done state", () => {
   });
   assert.equal(task.badge, "Email task");
   assert.equal(task.done, true);
+});
+
+test("future meetings keep their real date, never Today", () => {
+  // Fri Jan 1, 2027, 2:07 PM MT — the RevPass screenshot moment.
+  const now = new Date(2027, 0, 1, 14, 7).getTime();
+  const at = (month: number, day: number) => new Date(2027, month, day, 11, 0).getTime();
+  assert.equal(activityDayLabel(at(0, 1), now), "Today");
+  assert.equal(activityDayLabel(at(0, 2), now), "Tomorrow");
+  assert.equal(activityDayLabel(at(0, 6), now), "Jan 6, 2027");
+  assert.equal(activityDayLabel(at(0, 13), now), "Jan 13, 2027");
+  assert.equal(activityDayLabel(at(0, 27), now), "Jan 27, 2027");
+  assert.equal(activityDayLabel(new Date(2026, 11, 30, 11).getTime(), now), "2d ago");
+  assert.equal(activityDayLabel(new Date(2026, 11, 23, 11).getTime(), now), "Dec 23, 2026");
+});
+
+test("upcoming occurrences lead soonest-first; exact dupes fold; header is next", () => {
+  const now = new Date(2027, 0, 1, 14, 7).getTime();
+  const at = (month: number, day: number, year = 2027) => new Date(year, month, day, 11, 0).getTime();
+  const future = (id: string, ts: number) => ({ ...meeting(id, ts), outcome: undefined });
+  const groups = groupActivities(
+    [
+      future("jan27", at(0, 27)),
+      future("jan6", at(0, 6)),
+      future("jan6-dupe", at(0, 6)),
+      future("jan13", at(0, 13)),
+      future("jan20", at(0, 20)),
+      meeting("dec30", at(11, 30, 2026)),
+      meeting("dec23", at(11, 23, 2026)),
+      { id: "n1", type: "note", timestamp: at(11, 31, 2026), title: "Note", body: "Budget approved" },
+    ],
+    now,
+  );
+  const series = groups[0];
+  assert.equal(series.upcoming, true);
+  // Header occurrence is the next one, not the furthest future.
+  assert.equal(series.activity.id, "jan6");
+  // Duplicate Jan 6 engagement folded; upcoming soonest-first, then past.
+  assert.deepEqual(
+    series.occurrences.map((o) => o.activity.id),
+    ["jan6", "jan13", "jan20", "jan27", "dec30", "dec23"],
+  );
+  // No stale Completed chip on a future occurrence.
+  assert.deepEqual(series.classified.chips, []);
+  assert.equal(groups[1].upcoming, false);
 });
 
 test("recurring meetings fold to one row with occurrences; dupes fold", () => {

@@ -333,7 +333,14 @@ const ACTIVITY_SPECS: {
     map: (hit) => {
       const p = hit.properties ?? {};
       return {
-        timestamp: parseTimestamp(p.hs_meeting_start_time) || parseTimestamp(p.hs_timestamp),
+        // The actual start, never the sync/creation date: hs_timestamp on
+        // a future occurrence is when HubSpot logged it (often today),
+        // which is how upcoming meetings read as happening today. End is
+        // the next-best actual time when start is missing.
+        timestamp:
+          parseTimestamp(p.hs_meeting_start_time) ||
+          parseTimestamp(p.hs_meeting_end_time) ||
+          parseTimestamp(p.hs_timestamp),
         endTimestamp: parseTimestamp(p.hs_meeting_end_time) || undefined,
         title: p.hs_meeting_title || "Meeting",
         body: capBody(htmlToText(p.hs_meeting_body ?? "")),
@@ -372,11 +379,11 @@ async function fetchActivities(
       try {
         const assoc = await hubJson<{ results?: { toObjectId: number | string }[] }>(
           token,
-          `/crm/v4/objects/${PLURAL[kind]}/${encodeURIComponent(id)}/associations/${spec.plural}?limit=50`,
+          `/crm/v4/objects/${PLURAL[kind]}/${encodeURIComponent(id)}/associations/${spec.plural}?limit=100`,
           {},
           fetchImpl,
         );
-        const ids = [...new Set((assoc.results ?? []).map((row) => String(row.toObjectId)))].slice(0, 50);
+        const ids = [...new Set((assoc.results ?? []).map((row) => String(row.toObjectId)))].slice(0, 100);
         if (!ids.length) return;
         const batch = await hubJson<{ results?: ObjectHit[] }>(
           token,
@@ -395,7 +402,32 @@ async function fetchActivities(
       }
     }),
   );
-  return out.sort((a, b) => b.timestamp - a.timestamp).slice(0, 50);
+  return selectActivities(out);
+}
+
+/**
+ * Cap the timeline at 50 without letting a long future series crowd out
+ * recent history (or vice versa): keep the soonest upcoming occurrences
+ * (up to 20) plus the most recent past, filling any leftover room with
+ * more upcoming. Returned newest-first; the renderer re-groups.
+ */
+export function selectActivities(
+  activities: HubSpotDetailActivity[],
+  now = Date.now(),
+  cap = 50,
+): HubSpotDetailActivity[] {
+  if (activities.length <= cap) {
+    return [...activities].sort((a, b) => b.timestamp - a.timestamp);
+  }
+  const upcoming = activities
+    .filter((a) => a.timestamp > now)
+    .sort((a, b) => a.timestamp - b.timestamp);
+  const past = activities
+    .filter((a) => a.timestamp <= now)
+    .sort((a, b) => b.timestamp - a.timestamp);
+  const picked = [...upcoming.slice(0, 20), ...past.slice(0, cap - Math.min(upcoming.length, 20))];
+  if (picked.length < cap) picked.push(...upcoming.slice(20, 20 + (cap - picked.length)));
+  return picked.sort((a, b) => b.timestamp - a.timestamp);
 }
 
 /** Read-only detail for one HubSpot contact/company/deal. */

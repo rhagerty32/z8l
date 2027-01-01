@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import {
   CalendarClock,
   Check,
@@ -11,9 +11,13 @@ import {
   Phone,
   Video,
 } from "lucide-react";
-import { relativeDayLabel } from "../contactPageData";
 import type { HubSpotDetailActivity, HubSpotDetailAssociation, HubSpotRecordDetail } from "../desktopApi";
-import { groupActivities, type ActivityGroup } from "../hubspotActivity";
+import {
+  activityDayLabel,
+  groupActivities,
+  isUpcomingActivity,
+  type ActivityGroup,
+} from "../hubspotActivity";
 import { JOIN_LABEL } from "../invites/inviteFormat";
 import { ProviderMark } from "../invites/ProviderMark";
 
@@ -83,10 +87,10 @@ export function HubSpotRecordDetailSkeleton() {
 }
 
 
-/** "Today · 11:00 AM–11:30 AM", "Dec 23, 2026 · 11:00 AM". */
+/** "Today · 11:00 AM–11:30 AM", "Jan 6, 2027 · 11:00 AM–11:45 AM". */
 function activityWhen(activity: HubSpotDetailActivity): string {
   if (!activity.timestamp) return "";
-  const day = relativeDayLabel(new Date(activity.timestamp).toISOString());
+  const day = activityDayLabel(activity.timestamp);
   const clock = (ms: number) =>
     new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(ms));
   const range =
@@ -132,7 +136,8 @@ function ActivityRow({ group }: { group: ActivityGroup }) {
   const subtitle = [
     classified.badge === classified.title ? "" : classified.badge,
     group.recurring && count > 1 ? `${count} occurrences` : "",
-    activityWhen(activity),
+    // A series with a future leads with its next occurrence, named as such.
+    group.upcoming ? `Next ${activityWhen(activity)}` : activityWhen(activity),
     classified.preview && classified.preview !== classified.badge ? classified.preview : "",
   ]
     .filter(Boolean)
@@ -203,21 +208,39 @@ function ActivityRow({ group }: { group: ActivityGroup }) {
               ) : null}
               {count > 1 ? (
                 <ul className="hubspot-activity-occurrences">
-                  {group.occurrences.map(({ activity: occurrence, classified: occ }) => (
-                    <li key={`${occurrence.type}:${occurrence.id}`}>
-                      <span>{activityWhen(occurrence)}</span>
-                      {occ.chips.map((chip) => (
-                        <span key={chip} className="hubspot-activity-chip">
-                          {chip}
-                        </span>
-                      ))}
-                      {occ.joinUrl ? (
-                        <a href={occ.joinUrl} target="_blank" rel="noreferrer noopener">
-                          Join
-                        </a>
-                      ) : null}
-                    </li>
-                  ))}
+                  {group.occurrences.map(({ activity: occurrence, classified: occ }, index) => {
+                    const upcoming = isUpcomingActivity(occurrence);
+                    const previous = group.occurrences[index - 1];
+                    const showHead =
+                      group.upcoming &&
+                      (index === 0 || (previous && isUpcomingActivity(previous.activity) !== upcoming));
+                    return (
+                      <Fragment key={`${occurrence.type}:${occurrence.id}`}>
+                        {showHead ? (
+                          <li
+                            key={`head-${upcoming ? "upcoming" : "past"}`}
+                            className="hubspot-activity-occ-head"
+                            aria-hidden
+                          >
+                            {upcoming ? "Upcoming" : "Past"}
+                          </li>
+                        ) : null}
+                        <li>
+                          <span>{activityWhen(occurrence)}</span>
+                          {occ.chips.map((chip) => (
+                            <span key={chip} className="hubspot-activity-chip">
+                              {chip}
+                            </span>
+                          ))}
+                          {occ.joinUrl ? (
+                            <a href={occ.joinUrl} target="_blank" rel="noreferrer noopener">
+                              Join
+                            </a>
+                          ) : null}
+                        </li>
+                      </Fragment>
+                    );
+                  })}
                 </ul>
               ) : null}
             </div>
@@ -230,6 +253,19 @@ function ActivityRow({ group }: { group: ActivityGroup }) {
 
 function ActivityList({ activities }: { activities: HubSpotDetailActivity[] }) {
   const groups = useMemo(() => groupActivities(activities), [activities]);
+  const upcoming = groups.filter((group) => group.upcoming);
+  const earlier = groups.filter((group) => !group.upcoming);
+  const section = (label: string, rows: ActivityGroup[]) =>
+    rows.length ? (
+      <>
+        {upcoming.length ? <h4 className="hubspot-activity-section-head">{label}</h4> : null}
+        <ul className="hubspot-record-rows hubspot-activity-rows">
+          {rows.map((group) => (
+            <ActivityRow key={group.key} group={group} />
+          ))}
+        </ul>
+      </>
+    ) : null;
   return (
     <section aria-label="Activity">
       <h3 className="hubspot-record-head">
@@ -238,11 +274,8 @@ function ActivityList({ activities }: { activities: HubSpotDetailActivity[] }) {
           <span className="hubspot-record-head-note">{groups.length} shown</span>
         ) : null}
       </h3>
-      <ul className="hubspot-record-rows hubspot-activity-rows">
-        {groups.map((group) => (
-          <ActivityRow key={group.key} group={group} />
-        ))}
-      </ul>
+      {section("Upcoming", upcoming)}
+      {section("Earlier", earlier)}
     </section>
   );
 }

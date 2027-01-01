@@ -251,14 +251,53 @@ export function classifyActivity(activity: HubSpotDetailActivity): ClassifiedAct
 
 export type ActivityGroup = {
   key: string;
-  /** Newest occurrence; the row renders from this one. */
+  /**
+   * The occurrence the row renders from: the next upcoming one when the
+   * series has a future, otherwise the most recent past one. (Picking the
+   * newest overall put the furthest-out future meeting in the header.)
+   */
   activity: HubSpotDetailActivity;
   classified: ClassifiedActivity;
-  /** Every occurrence, newest first (length 1 when not folded). */
+  /**
+   * Every occurrence: upcoming first, soonest first, then past, newest
+   * first (length 1 when not folded). Exact duplicates are folded away.
+   */
   occurrences: { activity: HubSpotDetailActivity; classified: ClassifiedActivity }[];
   /** True when folded because the same meeting recurs. */
   recurring: boolean;
+  /** True when the representative occurrence is still in the future. */
+  upcoming: boolean;
 };
+
+/** A meeting/task whose actual start is still ahead of us. */
+export function isUpcomingActivity(activity: HubSpotDetailActivity, now = Date.now()): boolean {
+  return activity.timestamp > now;
+}
+
+/**
+ * "Today" / "Tomorrow" / "Yesterday" / "2d ago" / "Jan 6, 2027".
+ * Future dates get their real calendar date — the shared relativeDayLabel
+ * collapses everything ahead of today into "Today", which is how next
+ * month's weekly check-ins all read as happening today.
+ */
+export function activityDayLabel(timestamp: number, now = Date.now()): string {
+  if (!timestamp) return "";
+  const date = new Date(timestamp);
+  const today = new Date(now);
+  const startOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((startOf(date) - startOf(today)) / 86_400_000);
+  if (days === 0) return "Today";
+  if (days === 1) return "Tomorrow";
+  if (days === -1) return "Yesterday";
+  if (days < 0 && days > -7) return `${-days}d ago`;
+  return date.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    // Upcoming dates always carry the year ("Jan 6, 2027", like HubSpot);
+    // past dates only when they are not this year's.
+    ...(days > 0 || date.getFullYear() !== today.getFullYear() ? { year: "numeric" as const } : {}),
+  });
+}
 
 function normalise(text: string): string {
   return text.toLowerCase().replace(/\s+/g, " ").trim();
@@ -267,17 +306,37 @@ function normalise(text: string): string {
 /**
  * Fold the timeline: recurring meetings (same title, same provider) become
  * one row with an occurrence list; exact duplicates of anything else fold
- * too. Order follows each group's newest occurrence.
+ * too. Groups with a future occurrence lead, soonest next occurrence
+ * first; the rest follow, most recent first.
  */
-export function groupActivities(activities: HubSpotDetailActivity[]): ActivityGroup[] {
-  const sorted = [...activities].sort((a, b) => b.timestamp - a.timestamp);
+export function groupActivities(
+  activities: HubSpotDetailActivity[],
+  now = Date.now(),
+): ActivityGroup[] {
   const groups = new Map<string, ActivityGroup>();
-  for (const activity of sorted) {
+  const seenOccurrences = new Set<string>();
+  for (const activity of activities) {
     const classified = classifyActivity(activity);
+    // A future occurrence cannot already be completed / a no-show; that
+    // outcome is stale sync data, so it never renders as a chip.
+    if (isUpcomingActivity(activity, now)) {
+      classified.chips = classified.chips.filter((chip) => !/^(completed|no show)$/i.test(chip));
+    }
     const key =
       activity.type === "meeting"
         ? `meeting:${normalise(classified.title)}:${classified.providerName}`
         : `${activity.type}:${normalise(classified.title)}:${normalise(classified.cleanBody).slice(0, 240)}`;
+    // Exact duplicates (same start/end/title/body under two engagement
+    // ids, e.g. a calendar sync writing the occurrence twice) are one
+    // occurrence, not two identical rows.
+    const occurrenceKey = [
+      key,
+      activity.timestamp,
+      activity.endTimestamp ?? "",
+      normalise(classified.cleanBody).slice(0, 240),
+    ].join(":");
+    if (seenOccurrences.has(occurrenceKey)) continue;
+    seenOccurrences.add(occurrenceKey);
     const existing = groups.get(key);
     if (existing) {
       existing.occurrences.push({ activity, classified });
@@ -289,8 +348,28 @@ export function groupActivities(activities: HubSpotDetailActivity[]): ActivityGr
         classified,
         occurrences: [{ activity, classified }],
         recurring: false,
+        upcoming: false,
       });
     }
   }
-  return [...groups.values()].sort((a, b) => b.activity.timestamp - a.activity.timestamp);
+  for (const group of groups.values()) {
+    const upcoming = group.occurrences
+      .filter((o) => isUpcomingActivity(o.activity, now))
+      .sort((a, b) => a.activity.timestamp - b.activity.timestamp);
+    const past = group.occurrences
+      .filter((o) => !isUpcomingActivity(o.activity, now))
+      .sort((a, b) => b.activity.timestamp - a.activity.timestamp);
+    group.occurrences = [...upcoming, ...past];
+    const representative = upcoming[0] ?? past[0];
+    group.activity = representative.activity;
+    group.classified = representative.classified;
+    group.upcoming = upcoming.length > 0;
+  }
+  return [...groups.values()].sort((a, b) => {
+    if (a.upcoming !== b.upcoming) return a.upcoming ? -1 : 1;
+    // Upcoming groups: soonest next occurrence first. Past: newest first.
+    return a.upcoming
+      ? a.activity.timestamp - b.activity.timestamp
+      : b.activity.timestamp - a.activity.timestamp;
+  });
 }

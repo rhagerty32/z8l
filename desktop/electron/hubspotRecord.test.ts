@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hubspotRecordDetailWithToken } from "./hubspotRecord.js";
+import { hubspotRecordDetailWithToken, selectActivities } from "./hubspotRecord.js";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -86,6 +86,69 @@ test("deal detail: properties, owner/stage labels, associations, activities", as
   assert.match(detail.activities[0].title, /24 min/);
   assert.equal(detail.activities[1].body, "Budget approved");
   assert.deepEqual(detail.warnings, []);
+});
+
+test("meeting timestamp is the actual start, not the sync date", async () => {
+  const fetchImpl = async (input: string | URL) => {
+    const url = String(input);
+    if (url.includes("/crm/v3/objects/deals/42?")) {
+      return json({ id: "42", properties: { dealname: "RevPass" } });
+    }
+    if (url.includes("/associations/meetings")) return json({ results: [{ toObjectId: 31 }, { toObjectId: 32 }] });
+    if (url.includes("/objects/meetings/batch/read")) {
+      return json({
+        results: [
+          {
+            id: "31",
+            properties: {
+              // Logged/synced today, actually happening Jan 6.
+              hs_timestamp: "2027-01-01T19:00:00Z",
+              hs_meeting_title: "Spot Parking x RevPass | Weekly Checkin",
+              hs_meeting_start_time: "2027-01-06T18:00:00Z",
+              hs_meeting_end_time: "2027-01-06T18:45:00Z",
+            },
+          },
+          {
+            id: "32",
+            properties: {
+              // No start on file: the end is still the actual meeting time.
+              hs_timestamp: "2027-01-01T19:00:00Z",
+              hs_meeting_title: "Spot Parking x RevPass | Weekly Checkin",
+              hs_meeting_end_time: "2027-01-13T18:45:00Z",
+            },
+          },
+        ],
+      });
+    }
+    return json({ results: [] });
+  };
+  const detail = await hubspotRecordDetailWithToken("deal", "42", "token", fetchImpl);
+  const byId = Object.fromEntries(detail.activities.map((a) => [a.id, a.timestamp]));
+  assert.equal(byId["31"], Date.parse("2027-01-06T18:00:00Z"));
+  assert.equal(byId["32"], Date.parse("2027-01-13T18:45:00Z"));
+});
+
+test("selectActivities keeps soonest upcoming plus recent past under the cap", () => {
+  const now = Date.parse("2027-01-01T21:00:00Z");
+  const day = 86_400_000;
+  const mk = (id: string, offsetDays: number) => ({
+    id,
+    type: "meeting" as const,
+    timestamp: now + offsetDays * day,
+    title: "Weekly",
+    body: "",
+  });
+  const activities = [
+    ...Array.from({ length: 40 }, (_, i) => mk(`future-${i + 1}`, (i + 1) * 7)),
+    ...Array.from({ length: 40 }, (_, i) => mk(`past-${i + 1}`, -(i + 1) * 7)),
+  ];
+  const picked = selectActivities(activities, now);
+  assert.equal(picked.length, 50);
+  const ids = new Set(picked.map((a) => a.id));
+  assert.ok(ids.has("future-1") && ids.has("future-20"), "soonest upcoming kept");
+  assert.ok(!ids.has("future-21"), "far future does not crowd out history");
+  assert.ok(ids.has("past-1") && ids.has("past-30"), "recent past kept");
+  assert.ok(!ids.has("past-31"));
 });
 
 test("missing scopes degrade per section with warnings, record still loads", async () => {

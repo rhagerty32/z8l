@@ -41123,6 +41123,28 @@ button.hubspot-activity-chip.is-copy:hover {
 .hubspot-activity-occurrences a:hover {
   text-decoration: underline;
 }
+.hubspot-activity-section-head {
+  margin: 10px 0 4px;
+  font-size: var(--type-kicker);
+  font-weight: 620;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.hubspot-activity-section-head:first-of-type {
+  margin-top: 2px;
+}
+.hubspot-activity-occurrences li.hubspot-activity-occ-head {
+  margin-top: 6px;
+  font-size: var(--type-kicker);
+  font-weight: 620;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.hubspot-activity-occurrences li.hubspot-activity-occ-head:first-child {
+  margin-top: 0;
+}
 @media (prefers-reduced-motion: reduce) {
   .hubspot-activity-expand,
   .hubspot-activity.is-open .hubspot-activity-expand,

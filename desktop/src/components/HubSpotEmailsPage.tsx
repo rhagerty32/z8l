@@ -185,6 +185,11 @@ const PREVIEW_DETAIL: HubSpotRecordDetail = {
     { label: "Owner", value: "Trystan Henry" },
     { label: "Last contacted", value: "Jan 1, 2027" },
     { label: "Created", value: "Dec 12, 2026" },
+    {
+      label: "Description",
+      value:
+        "Public RFP for parking access and contract system replacement across ~20,000 spaces and 17,000 access-controlled stalls in 36 facilities; 155 active lanes, 155 LPR cameras, 78 exit kiosks. Incumbent is Hub Technology; the quote came via broker Eastlane Bay, with Spot as their subcontractor.",
+    },
   ],
   associations: [
     { kind: "contact", id: "4", name: "Jordan Lee", subtitle: "Ops Manager · jordan@northline.co" },
@@ -681,7 +686,9 @@ export function HubSpotEmailsPage() {
                       {KIND_LABEL[selection.kind]} · read-only
                     </span>
                     <h2>{selection.title}</h2>
-                    {selection.subtitle ? <p>{selection.subtitle}</p> : null}
+                    {selection.subtitle && !/^\d+$/.test(selection.subtitle) ? (
+                      <p>{selection.subtitle}</p>
+                    ) : null}
                   </div>
                   <div className="hubspot-page-detail-actions">
                     <button
@@ -730,9 +737,6 @@ export function HubSpotEmailsPage() {
                     }}
                   />
                 ) : null}
-                {selection.kind !== "email" ? (
-                  <span className="person-popover-kicker hubspot-page-email-kicker">Email</span>
-                ) : null}
                 {loadingDetail ? (
                   <p className="hubspot-page-empty">Loading HubSpot email…</p>
                 ) : detailError ? (
@@ -742,6 +746,7 @@ export function HubSpotEmailsPage() {
                 ) : (
                   <>
                     <p className="hubspot-page-thread-summary">
+                      {selection.kind !== "email" ? "Email · " : ""}
                       {threads.length} thread{threads.length === 1 ? "" : "s"} · {messageCount}{" "}
                       message{messageCount === 1 ? "" : "s"}
                       {emails.length > messageCount

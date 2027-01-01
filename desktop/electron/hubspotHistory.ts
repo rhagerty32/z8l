@@ -49,6 +49,8 @@ const EMAIL_HISTORY_PROPERTIES = [
   "hs_email_html",
   "hs_email_headers",
   "hs_email_message_id",
+  "hs_email_thread_id",
+  "hs_in_reply_to_engagement_id",
   "hs_email_from_email",
   "hs_email_to_email",
   "hs_email_cc_email",
@@ -173,7 +175,9 @@ export function hubSpotEmailFromProperties(
     direction:
       directionRaw === "INCOMING_EMAIL"
         ? "inbound"
-        : directionRaw === "OUTGOING_EMAIL" || directionRaw === "FORWARDED_EMAIL"
+        : directionRaw === "EMAIL" ||
+            directionRaw === "OUTGOING_EMAIL" ||
+            directionRaw === "FORWARDED_EMAIL"
           ? "outbound"
           : "",
     from: props?.hs_email_from_email || headers.from?.email || "",
@@ -181,6 +185,8 @@ export function hubSpotEmailFromProperties(
     messageId: props?.hs_email_message_id?.trim() || headers.messageId || undefined,
     inReplyTo: headers.inReplyTo || undefined,
     references: headers.references.length ? headers.references : undefined,
+    threadId: props?.hs_email_thread_id?.trim() || undefined,
+    inReplyToEngagementId: props?.hs_in_reply_to_engagement_id?.trim() || undefined,
     to: to.length ? to : headerAddresses(headers.to),
     cc: cc.length ? cc : headerAddresses(headers.cc),
     timestamp: parseTimestamp(props?.hs_timestamp),
@@ -289,10 +295,13 @@ export async function hubspotSearchEmailsWithToken(
 }
 
 /**
- * The "thread" around one email engagement: every email associated with the
- * same contacts/companies/deals, plus the email itself. HubSpot has no
- * thread object, so association is the honest grouping; re-fetching picks up
- * newer logged mail on those records.
+ * The thread around one email engagement. HubSpot stamps every logged
+ * message with hs_email_thread_id (verified live: one RFQ chain of 14
+ * engagements shares a single thread id, while same-subject outreach to
+ * different recipients gets distinct ids), so search that id for the full
+ * conversation. Association expansion is only the fallback for engagements
+ * with no thread id — associations alone miss mail (a deal can have zero
+ * associated emails while its thread lives on contacts).
  */
 export async function hubspotEmailThreadWithToken(
   emailId: string,
@@ -301,6 +310,30 @@ export async function hubspotEmailThreadWithToken(
 ): Promise<CrmEmail[]> {
   const id = emailId.trim();
   if (!id) return [];
+  const seed = await batchReadEmails(token, [id], fetchImpl).catch(() => [] as CrmEmail[]);
+  const threadId = seed[0]?.threadId;
+  if (threadId) {
+    const found = await hubJson<{ results?: SearchHit[] }>(
+      token,
+      "/crm/v3/objects/emails/search",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          filterGroups: [
+            { filters: [{ propertyName: "hs_email_thread_id", operator: "EQ", value: threadId }] },
+          ],
+          limit: 100,
+          properties: EMAIL_HISTORY_PROPERTIES,
+          sorts: [{ propertyName: "hs_timestamp", direction: "ASCENDING" }],
+        }),
+      },
+      fetchImpl,
+    ).catch(() => ({ results: [] as SearchHit[] }));
+    const emails = (found.results ?? []).map((hit) =>
+      hubSpotEmailFromProperties(hit.id, hit.properties),
+    );
+    if (emails.length) return finishCrmHistory([...emails, ...seed]);
+  }
   const ids = new Set<string>([id]);
   for (const plural of ["contacts", "companies", "deals"]) {
     const associations = await hubJson<{ results?: { toObjectId: number | string }[] }>(

@@ -188,3 +188,25 @@ test("hubSpotEmailFromProperties surfaces name and threading ids", () => {
   assert.equal(mapped.messageId, "<m9@mail>");
   assert.equal(mapped.inReplyTo, "<m8@mail>");
 });
+
+test("hubSpotEmailFromProperties maps thread id and EMAIL direction", () => {
+  // Live-verified shapes: hs_email_direction is EMAIL (not OUTGOING_EMAIL)
+  // for CRM/BCC-logged outbound, and hs_email_thread_id carries the
+  // conversation grouping.
+  const outbound = hubSpotEmailFromProperties("e10", {
+    hs_email_subject: "Re: RFQ",
+    hs_email_text: "body",
+    hs_email_direction: "EMAIL",
+    hs_email_thread_id: "33397cabb9301f8493ed9032f1c1dc8c",
+    hs_in_reply_to_engagement_id: "442680790714",
+  });
+  assert.equal(outbound.direction, "outbound");
+  assert.equal(outbound.threadId, "33397cabb9301f8493ed9032f1c1dc8c");
+  assert.equal(outbound.inReplyToEngagementId, "442680790714");
+  const inbound = hubSpotEmailFromProperties("e11", {
+    hs_email_text: "body",
+    hs_email_direction: "INCOMING_EMAIL",
+  });
+  assert.equal(inbound.direction, "inbound");
+  assert.equal(inbound.threadId, undefined);
+});

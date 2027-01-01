@@ -1,9 +1,13 @@
 import type { CrmEmail } from "./desktopApi";
+import { peelEmail } from "./emailPeel.ts";
 
 /**
  * Consolidate flat CRM email engagements into actual threads.
  *
- * HubSpot has no thread object for logged email, and the same message is
+ * HubSpot stamps logged email with hs_email_thread_id — verified live, one
+ * RFQ chain of 14 engagements shares a single thread id while same-subject
+ * outreach to different recipients gets distinct ids — so that id is the
+ * authoritative grouping when present. The same message is
  * often logged two or three times (BCC logging + mailbox sync + a teammate
  * forwarding it in). Rendering one card per engagement makes a single RFQ
  * chain look like a dozen unrelated emails, so the HubSpot Emails page
@@ -92,9 +96,13 @@ export function normalizeMessageId(value: string | undefined): string {
 }
 
 function bodyFingerprint(email: CrmEmail): string {
+  // Fingerprint the peeled visible body: BCC copies often drop the
+  // signature (or quote) the sync copy kept, and that alone must not
+  // stop the two copies folding into one message.
+  const hints = { senderName: email.fromName, senderEmail: extractAddress(email.from) };
   const source = email.text.trim()
-    ? email.text
-    : email.html.replace(/<[^>]+>/g, " ");
+    ? peelEmail(email.text, hints).visibleText
+    : peelEmail(email.html, hints).visibleText;
   const normalized = source.replace(/\s+/g, " ").trim().toLowerCase();
   if (!normalized) return "";
   // FNV-1a over the whole normalized body; length rides along so a hash
@@ -242,6 +250,27 @@ export function groupCrmEmailThreads(input: CrmEmail[]): CrmEmailThread[] {
     if (ra !== rb) parent[rb] = ra;
   };
 
+  // 0. Provider thread id + reply-to-engagement links. HubSpot's
+  // hs_email_thread_id is authoritative: headers on synced mail carry only
+  // from/to/cc/bcc/sender (no In-Reply-To), and subject+participant
+  // heuristics split a real chain when every participant is a "hub".
+  const indexByThreadId = new Map<string, number>();
+  const indexByEngagementId = new Map<string, number>();
+  emails.forEach((email, i) => {
+    if (email.id) indexByEngagementId.set(email.id, i);
+    const threadId = email.threadId?.trim();
+    if (!threadId) return;
+    const first = indexByThreadId.get(threadId);
+    if (first === undefined) indexByThreadId.set(threadId, i);
+    else union(i, first);
+  });
+  emails.forEach((email, i) => {
+    const parentId = email.inReplyToEngagementId?.trim();
+    if (!parentId) return;
+    const target = indexByEngagementId.get(parentId);
+    if (target !== undefined && target !== i) union(i, target);
+  });
+
   // 1. Header links: In-Reply-To / References → Message-ID.
   const indexByMessageId = new Map<string, number>();
   emails.forEach((email, i) => {
@@ -291,6 +320,12 @@ export function groupCrmEmailThreads(input: CrmEmail[]): CrmEmailThread[] {
         const i = ordered[a]!;
         const j = ordered[b]!;
         if (find(i) === find(j)) continue;
+        // Distinct provider thread ids are distinct conversations, even
+        // with identical subjects (same-template outreach). Subject
+        // heuristics never override them.
+        const threadI = emails[i]!.threadId?.trim();
+        const threadJ = emails[j]!.threadId?.trim();
+        if (threadI && threadJ && threadI !== threadJ) continue;
         const gap = Math.abs(emails[i]!.timestamp - emails[j]!.timestamp);
         if (emails[i]!.timestamp && emails[j]!.timestamp && gap > SUBJECT_CHAIN_GAP_MS) continue;
         const shared = participants[i]!.filter((address) => participants[j]!.includes(address));
@@ -299,7 +334,7 @@ export function groupCrmEmailThreads(input: CrmEmail[]): CrmEmailThread[] {
           sharedNonHub.includes(extractAddress(emails[i]!.from)) ||
           sharedNonHub.includes(extractAddress(emails[j]!.from));
         const linked = specific
-          ? sharedNonHub.length >= 1
+          ? sharedNonHub.length >= 1 || shared.length >= 2
           : sharedNonHub.length >= 2 || (sharedNonHub.length >= 1 && senderLinked && shared.length >= 2);
         if (linked) union(i, j);
       }
@@ -330,7 +365,10 @@ export function groupCrmEmailThreads(input: CrmEmail[]): CrmEmailThread[] {
     const subject =
       ordered.map((message) => cleanSubject(message.subject)).find(Boolean) ?? "(no subject)";
     return {
-      id: normalizeMessageId(earliest.messageId) || `${normalizeSubject(subject)}|${earliest.id}`,
+      id:
+        ordered.find((message) => message.threadId?.trim())?.threadId?.trim() ||
+        normalizeMessageId(earliest.messageId) ||
+        `${normalizeSubject(subject)}|${earliest.id}`,
       subject,
       messages: ordered,
       participants: [...counts.entries()]

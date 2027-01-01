@@ -682,6 +682,8 @@ export type CrmEmail = {
   messageId?: string;
   inReplyTo?: string;
   references?: string[];
+  threadId?: string;
+  inReplyToEngagementId?: string;
   to: string[];
   cc: string[];
   timestamp: number;

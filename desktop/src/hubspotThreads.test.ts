@@ -110,6 +110,29 @@ test("duplicate engagements dedupe by Message-ID and by BCC/sync copy", () => {
   assert.equal(threads[0]!.duplicateCount, 2);
 });
 
+test("BCC copy without the signature still dedupes against the sync copy", () => {
+  const body =
+    "Dana \u2014 revised quote attached with the contract-system replacement phased over two summers, so no lot is ever fully offline.";
+  const syncCopy = email({
+    subject: `Re: ${RFQ}`,
+    from: "ryan@spotparking.com",
+    fromName: "Ryan Hagerty",
+    to: ["buyer@umn.edu"],
+    text: [body, "", "Best,", "Ryan Hagerty", "Spot Parking", "ryan@spotparking.com"].join("\n"),
+    timestamp: 20_000,
+  });
+  const bccCopy = email({
+    subject: `Re: ${RFQ}`,
+    from: "ryan@spotparking.com",
+    to: ["buyer@umn.edu"],
+    text: body,
+    timestamp: 20_000 + 40_000,
+  });
+  const { emails, duplicateIds } = dedupeCrmEmails([syncCopy, bccCopy]);
+  assert.equal(emails.length, 1);
+  assert.equal(duplicateIds.size, 1);
+});
+
 test("same subject and sender with different bodies are not duplicates", () => {
   const { emails } = dedupeCrmEmails([
     email({ subject: "Pricing", from: "a@x.com", text: "first", timestamp: 1_000 }),
@@ -191,4 +214,67 @@ test("threads sort newest first with participants and attachment totals", () => 
   assert.equal(threads[0]!.subject, "Newer thread about the south garage rollout");
   assert.equal(threads[1]!.attachmentCount, 2);
   assert.deepEqual(threads[1]!.participants.sort(), ["a@x.com", "ryan@spotparking.com"]);
+});
+
+test("hs_email_thread_id folds a chain where every participant is a hub", () => {
+  // Real RFQ shape: 14 engagements, same three people throughout, headers
+  // carry no In-Reply-To. Subject heuristics alone split this into 8
+  // threads; the provider thread id is authoritative.
+  const people = ["info@eastlanebay.com", "trystan@spotparking.com", "michael@spotparking.com"];
+  const messages = Array.from({ length: 14 }, (_, i) =>
+    email({
+      subject: i === 0 ? RFQ : `Re: ${RFQ}`,
+      from: people[i % 2]!,
+      to: [people[(i + 1) % 2]!],
+      cc: i % 3 === 0 ? [people[2]!] : [],
+      timestamp: (i + 1) * 3_600_000,
+      threadId: "33397cabb9301f8493ed9032f1c1dc8c",
+    }),
+  );
+  const threads = groupCrmEmailThreads(messages);
+  assert.equal(threads.length, 1);
+  assert.equal(threads[0]!.messages.length, 14);
+  assert.equal(threads[0]!.id, "33397cabb9301f8493ed9032f1c1dc8c");
+});
+
+test("distinct thread ids keep same-subject outreach separate", () => {
+  const threads = groupCrmEmailThreads([
+    email({
+      subject: "Parking compliance in Minnesota",
+      from: "ray@spotparking.app",
+      to: ["kelly.christenson@state.mn.us"],
+      timestamp: 1_000,
+      threadId: "thread-kelly",
+    }),
+    email({
+      subject: "Parking compliance in Minnesota",
+      from: "ray@spotparking.app",
+      to: ["elliott.mcfadden@state.mn.us"],
+      timestamp: 2_000,
+      threadId: "thread-elliott",
+    }),
+    email({
+      subject: "Re: Parking compliance in Minnesota",
+      from: "ray@spotparking.app",
+      to: ["kelly.christenson@state.mn.us"],
+      timestamp: 3_000,
+      threadId: "thread-kelly",
+    }),
+  ]);
+  assert.equal(threads.length, 2);
+  assert.equal(threads.find((t) => t.id === "thread-kelly")!.messages.length, 2);
+});
+
+test("in-reply-to engagement id links a reply to its parent", () => {
+  const parent = email({ subject: "Quote", from: "a@x.com", to: ["b@y.com"], timestamp: 1_000 });
+  const reply = email({
+    subject: "Different subject entirely",
+    from: "b@y.com",
+    to: ["a@x.com"],
+    timestamp: 2_000,
+    inReplyToEngagementId: parent.id,
+  });
+  const threads = groupCrmEmailThreads([parent, reply]);
+  assert.equal(threads.length, 1);
+  assert.equal(threads[0]!.messages.length, 2);
 });

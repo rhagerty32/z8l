@@ -23,6 +23,10 @@ export type CrmEmail = {
   messageId?: string;
   inReplyTo?: string;
   references?: string[];
+  /** Provider thread id (HubSpot hs_email_thread_id): authoritative grouping. */
+  threadId?: string;
+  /** Provider engagement id this message replies to (hs_in_reply_to_engagement_id). */
+  inReplyToEngagementId?: string;
   to: string[];
   cc: string[];
   /** Epoch ms; 0 when unknown. */

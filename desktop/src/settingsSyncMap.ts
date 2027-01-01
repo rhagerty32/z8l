@@ -613,6 +613,7 @@ export function macPluginsToCanonical(snapshot: LocalSnapshot, extras: PluginExt
       settings: {
         bccAddress: extras.hubspotBcc ?? asString(hubspot.bccAddress),
         trackingEnabled: extras.hubspotTracking ?? hubspot.trackingEnabled !== false,
+        historyEnabled: hubspot.historyEnabled === true,
         card: true,
         autoLog: false,
       },
@@ -699,11 +700,19 @@ export function canonicalPluginToMac(row: PluginConfigRow, snapshot: LocalSnapsh
     }];
   }
   if (row.plugin_id === "hubspot") {
+    // BCC tracking and CRM history/search are independent toggles. A row from
+    // an older client may not carry historyEnabled; keep the local value then
+    // instead of silently turning the HubSpot Emails page off.
+    const local = asObject(parseJson(snapshot["z8l-hubspot"])) ?? {};
     return [{
       key: "z8l-hubspot",
       value: JSON.stringify({
         bccAddress: asString(settings.bccAddress),
         trackingEnabled: settings.trackingEnabled !== false,
+        historyEnabled:
+          typeof settings.historyEnabled === "boolean"
+            ? settings.historyEnabled
+            : local.historyEnabled === true,
       }),
     }];
   }

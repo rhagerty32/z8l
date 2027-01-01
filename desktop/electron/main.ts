@@ -89,6 +89,9 @@ import { getOrGenerateSummary, type SummaryRequest } from "./summaries.js";
 import {
   hubspotConfigured,
   hubspotEmailHistory,
+  hubspotEmailThread,
+  hubspotRecordEmails,
+  hubspotSearchEmails,
   logHubSpotEmail,
   searchHubSpot,
   suggestHubSpot,
@@ -1522,6 +1525,15 @@ function registerIpc() {
   );
   ipcMain.handle("z8l:hubspot-email-history", (_event, email: string) =>
     hubspotEmailHistory(String(email ?? "")),
+  );
+  ipcMain.handle("z8l:hubspot-record-emails", (_event, kind: string, id: string) =>
+    hubspotRecordEmails(kind === "company" || kind === "deal" ? kind : "contact", String(id ?? "")),
+  );
+  ipcMain.handle("z8l:hubspot-search-emails", (_event, query: string) =>
+    hubspotSearchEmails(String(query ?? "")),
+  );
+  ipcMain.handle("z8l:hubspot-email-thread", (_event, emailId: string) =>
+    hubspotEmailThread(String(emailId ?? "")),
   );
   ipcMain.handle("z8l:hubspot-log-email", (_event, payload: HubSpotLogPayload) => countedPlugin("hubspot", () => logHubSpotEmail(payload)));
   ipcMain.handle("z8l:gohighlevel-status", () => gohighlevelStatus());

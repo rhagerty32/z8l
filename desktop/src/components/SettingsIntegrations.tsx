@@ -23,6 +23,7 @@ import {
   setHubSpotApiConfigured,
   setHubSpotBccAddress,
   setHubSpotHistoryEnabled,
+  setHubSpotTracking,
   useHubSpot,
 } from "../hubspotStore";
 import { copyText } from "../grokBotCopy";
@@ -1001,6 +1002,17 @@ function HubSpotCard({
           {justSaved ? <span className="settings-save-note">Saved</span> : null}
         </form>
         {error ? <p className="settings-error">Enter an address that looks like an email.</p> : null}
+        <label className="ticktick-include">
+          <input
+            type="checkbox"
+            checked={prefs.trackingEnabled}
+            onChange={(event) => setHubSpotTracking(event.target.checked)}
+          />
+          <span>BCC tracking on sent mail</span>
+        </label>
+        <p className="plugin-note is-plain">
+          Independent of CRM search/history below: either can be on without the other.
+        </p>
 
         <div className="settings-field-label settings-field-label-sub">
           <strong>
@@ -1042,8 +1054,8 @@ function HubSpotCard({
 
         <div className="settings-field-label settings-field-label-sub">
           <strong>
-            CRM email history
-            <InfoTip text="Read-only HubSpot email on contact pages, fetched on demand. Needs the sales-email-read scope on the private app; without it, bodies come back redacted." />
+            CRM email search &amp; history
+            <InfoTip text="Read-only HubSpot Emails page in the sidebar (search contacts, deals, and email) plus history on contact pages, fetched on demand. Needs the sales-email-read scope on the private app; without it, bodies come back redacted." />
           </strong>
         </div>
         <label className="ticktick-include">
@@ -1052,7 +1064,7 @@ function HubSpotCard({
             checked={prefs.historyEnabled}
             onChange={(event) => setHubSpotHistoryEnabled(event.target.checked)}
           />
-          <span>Show HubSpot email history on contact pages</span>
+          <span>Show the HubSpot Emails page and CRM history</span>
         </label>
         <p className="plugin-note is-plain">
           Heads up: the private app token is a workspace credential. Anyone with it can read logged

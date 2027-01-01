@@ -109,6 +109,132 @@ export function hubSpotEmailFromProperties(
 
 type SearchHit = { id: string; properties?: Record<string, string | null> };
 
+export type HubSpotRecordKind = "contact" | "company" | "deal";
+const RECORD_PLURAL: Record<HubSpotRecordKind, string> = {
+  contact: "contacts",
+  company: "companies",
+  deal: "deals",
+};
+
+async function associatedEmailIds(
+  token: string,
+  fromPlural: string,
+  id: string,
+  fetchImpl: FetchImpl,
+): Promise<string[]> {
+  const associations = await hubJson<{ results?: { toObjectId: number | string }[] }>(
+    token,
+    `/crm/v4/objects/${fromPlural}/${encodeURIComponent(id)}/associations/emails?limit=100`,
+    {},
+    fetchImpl,
+  );
+  return [...new Set((associations.results ?? []).map((row) => String(row.toObjectId)))];
+}
+
+async function batchReadEmails(
+  token: string,
+  ids: string[],
+  fetchImpl: FetchImpl,
+): Promise<CrmEmail[]> {
+  const unique = [...new Set(ids)];
+  const emails: CrmEmail[] = [];
+  // Batch read caps at 100 inputs.
+  for (let i = 0; i < unique.length; i += 100) {
+    const batch = await hubJson<{ results?: SearchHit[] }>(
+      token,
+      "/crm/v3/objects/emails/batch/read",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          properties: EMAIL_HISTORY_PROPERTIES,
+          inputs: unique.slice(i, i + 100).map((id) => ({ id })),
+        }),
+      },
+      fetchImpl,
+    );
+    for (const hit of batch.results ?? []) {
+      emails.push(hubSpotEmailFromProperties(hit.id, hit.properties));
+    }
+  }
+  return finishCrmHistory(emails);
+}
+
+/** Read-only emails associated with one HubSpot contact/company/deal. */
+export async function hubspotRecordEmailsWithToken(
+  kind: HubSpotRecordKind,
+  id: string,
+  token: string,
+  fetchImpl: FetchImpl = defaultFetch,
+): Promise<CrmEmail[]> {
+  const recordId = id.trim();
+  if (!recordId) return [];
+  const ids = await associatedEmailIds(token, RECORD_PLURAL[kind], recordId, fetchImpl);
+  if (!ids.length) return [];
+  return batchReadEmails(token, ids, fetchImpl);
+}
+
+/**
+ * Read-only full-text search over HubSpot email engagements (subject/body/
+ * addresses as HubSpot indexes them). Needs sales-email-read for bodies;
+ * without it results still list with redacted bodies.
+ */
+export async function hubspotSearchEmailsWithToken(
+  query: string,
+  token: string,
+  fetchImpl: FetchImpl = defaultFetch,
+): Promise<CrmEmail[]> {
+  const q = query.trim();
+  if (q.length < 2) return [];
+  const found = await hubJson<{ results?: SearchHit[] }>(
+    token,
+    "/crm/v3/objects/emails/search",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        query: q,
+        limit: 20,
+        properties: EMAIL_HISTORY_PROPERTIES,
+        sorts: [{ propertyName: "hs_timestamp", direction: "DESCENDING" }],
+      }),
+    },
+    fetchImpl,
+  );
+  return finishCrmHistory(
+    (found.results ?? []).map((hit) => hubSpotEmailFromProperties(hit.id, hit.properties)),
+  );
+}
+
+/**
+ * The "thread" around one email engagement: every email associated with the
+ * same contacts/companies/deals, plus the email itself. HubSpot has no
+ * thread object, so association is the honest grouping; re-fetching picks up
+ * newer logged mail on those records.
+ */
+export async function hubspotEmailThreadWithToken(
+  emailId: string,
+  token: string,
+  fetchImpl: FetchImpl = defaultFetch,
+): Promise<CrmEmail[]> {
+  const id = emailId.trim();
+  if (!id) return [];
+  const ids = new Set<string>([id]);
+  for (const plural of ["contacts", "companies", "deals"]) {
+    const associations = await hubJson<{ results?: { toObjectId: number | string }[] }>(
+      token,
+      `/crm/v4/objects/emails/${encodeURIComponent(id)}/associations/${plural}?limit=20`,
+      {},
+      fetchImpl,
+    ).catch(() => ({ results: [] }));
+    for (const row of associations.results ?? []) {
+      const related = await associatedEmailIds(token, plural, String(row.toObjectId), fetchImpl).catch(
+        () => [] as string[],
+      );
+      for (const relatedId of related) ids.add(relatedId);
+    }
+  }
+  return batchReadEmails(token, [...ids], fetchImpl);
+}
+
 /**
  * Read-only email history for one contact, resolved by exact email.
  * Needs the sales-email-read scope on the private app; without it bodies
@@ -136,32 +262,5 @@ export async function hubspotEmailHistoryWithToken(
   );
   const contactId = found.results?.[0]?.id;
   if (!contactId) return [];
-  const associations = await hubJson<{ results?: { toObjectId: number | string }[] }>(
-    token,
-    `/crm/v4/objects/contacts/${contactId}/associations/emails?limit=100`,
-    {},
-    fetchImpl,
-  );
-  const ids = [...new Set((associations.results ?? []).map((row) => String(row.toObjectId)))];
-  if (!ids.length) return [];
-  const emails: CrmEmail[] = [];
-  // Batch read caps at 100 inputs.
-  for (let i = 0; i < ids.length; i += 100) {
-    const batch = await hubJson<{ results?: SearchHit[] }>(
-      token,
-      "/crm/v3/objects/emails/batch/read",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          properties: EMAIL_HISTORY_PROPERTIES,
-          inputs: ids.slice(i, i + 100).map((id) => ({ id })),
-        }),
-      },
-      fetchImpl,
-    );
-    for (const hit of batch.results ?? []) {
-      emails.push(hubSpotEmailFromProperties(hit.id, hit.properties));
-    }
-  }
-  return finishCrmHistory(emails);
+  return hubspotRecordEmailsWithToken("contact", contactId, token, fetchImpl);
 }

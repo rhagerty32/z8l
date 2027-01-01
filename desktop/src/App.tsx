@@ -70,7 +70,7 @@ import { shouldShowTelemetryConsent } from "./telemetryConsent";
 import { closeRenameDialog, getRenameDialog } from "./renameDialog";
 import { ThreadActionPicker } from "./components/ThreadActionPicker";
 import { ConversationList } from "./components/ConversationList";
-import { SettingsModal, SpacesView } from "./components/lazyViews";
+import { HubSpotEmailsPage, SettingsModal, SpacesView } from "./components/lazyViews";
 import { rememberSettingsReturn } from "./settingsKeyboard";
 import { restoreContextMenuFocus } from "./components/ContextMenu";
 import { rememberFindOpener, restoreFindFocus } from "./components/ThreadFindBar";
@@ -181,7 +181,7 @@ function readingPaneArrow(event: KeyboardEvent): boolean {
   return focusMessageByDelta(event.key === "ArrowDown" ? 1 : -1);
 }
 
-const APP_KEYS = ["account", "uiPreview", "settingsOpen", "spacesOpen", "contactPageEmail", "conversations", "composing", "selectedID", "electron", "google", "accountUnread", "labelCounts", "search"] as const;
+const APP_KEYS = ["account", "uiPreview", "settingsOpen", "spacesOpen", "hubspotOpen", "contactPageEmail", "conversations", "composing", "selectedID", "electron", "google", "accountUnread", "labelCounts", "search"] as const;
 
 export function App() {
   const state = useAppPick(APP_KEYS);
@@ -1208,8 +1208,10 @@ export function App() {
           style={{ "--sidebar-width": `${prefs.sidebarWidth}px` } as CSSProperties}
         >
           <Sidebar />
-          <SidebarInset className={state.spacesOpen ? "mail-main is-spaces" : mailMainClass}>
-            {state.spacesOpen ? (
+          <SidebarInset className={state.spacesOpen || state.hubspotOpen ? "mail-main is-spaces" : mailMainClass}>
+            {state.hubspotOpen ? (
+              <HubSpotEmailsPage />
+            ) : state.spacesOpen ? (
               <SpacesView />
             ) : vertical ? (
               <div className="vertical-top-main">
@@ -1227,9 +1229,9 @@ export function App() {
                 {listOpen ? <ConversationList onSearch={openPalette} /> : null}
               </>
             )}
-            {vertical && !state.spacesOpen ? <VerticalSplit /> : null}
-            {state.spacesOpen || showSinglePaneList ? null : <ErrorBoundary label="The thread view"><ThreadWorkspace /></ErrorBoundary>}
-            {state.spacesOpen ? null : <ThreadInspector open={inspectorOpen && !showSinglePaneList} />}
+            {vertical && !state.spacesOpen && !state.hubspotOpen ? <VerticalSplit /> : null}
+            {state.spacesOpen || state.hubspotOpen || showSinglePaneList ? null : <ErrorBoundary label="The thread view"><ThreadWorkspace /></ErrorBoundary>}
+            {state.spacesOpen || state.hubspotOpen ? null : <ThreadInspector open={inspectorOpen && !showSinglePaneList} />}
           </SidebarInset>
         </SidebarProvider>
       </div>

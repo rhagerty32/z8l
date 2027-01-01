@@ -16,6 +16,7 @@ export const RawHtmlViewer = lazyView(() => import("./RawHtmlViewer"), "RawHtmlV
 export const HtmlPreviewModal = lazyView(() => import("./RawHtmlViewer"), "HtmlPreviewModal");
 export const SpacesView = lazyView(() => import("./spaces/SpacesView"), "SpacesView");
 export const ContactPage = lazyView(() => import("./ContactPage"), "ContactPage");
+export const HubSpotEmailsPage = lazyView(() => import("./HubSpotEmailsPage"), "HubSpotEmailsPage");
 
 /**
  * Settings host: renders nothing until first open (so the chunk stays out of
@@ -49,6 +50,7 @@ export function preloadLazyViews(): void {
     HtmlPreviewModal.preload,
     SpacesView.preload,
     ContactPage.preload,
+    HubSpotEmailsPage.preload,
     preloadSlackSend,
     preloadAttachmentPreview,
     preloadInlineImageViewer,

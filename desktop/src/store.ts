@@ -338,6 +338,8 @@ export type AppState = {
   settingsSection: SettingsSection;
   /** A Space is open: it replaces the thread list and reader. The spaces themselves are a sidebar folder. */
   spacesOpen: boolean;
+  /** HubSpot Emails page open: it replaces the thread list and reader, like Spaces. */
+  hubspotOpen: boolean;
   /** Contact page open for this address: it replaces the thread pane, list stays. Null when closed. */
   contactPageEmail: string | null;
   uiPreview: boolean;
@@ -446,6 +448,7 @@ let state: AppState = {
   settingsOpen: false,
   settingsSection: "general",
   spacesOpen: false,
+  hubspotOpen: false,
   contactPageEmail: null,
   uiPreview: false,
   oauthConfigured: false,
@@ -4667,6 +4670,7 @@ export function actions() {
         nav,
         composing: false,
         spacesOpen: false,
+        hubspotOpen: false,
         contactPageEmail: null,
         todoLingerId: nav.kind === "todo" ? state.todoLingerId : null,
       });
@@ -4888,7 +4892,16 @@ export function actions() {
 
     /** Show Spaces in place of the thread list and reader. The mail view comes back on the next nav. */
     openSpaces() {
-      set({ spacesOpen: true, composing: false, settingsOpen: false, contactPageEmail: null });
+      set({ spacesOpen: true, hubspotOpen: false, composing: false, settingsOpen: false, contactPageEmail: null });
+    },
+
+    /** HubSpot Emails page in place of the thread list and reader. Mail returns on the next nav. */
+    openHubSpotEmails() {
+      set({ hubspotOpen: true, spacesOpen: false, composing: false, settingsOpen: false, contactPageEmail: null });
+    },
+
+    closeHubSpotEmails() {
+      if (state.hubspotOpen) set({ hubspotOpen: false });
     },
 
     closeSpaces() {
@@ -4899,7 +4912,7 @@ export function actions() {
     openContactPage(email: string) {
       const key = email.trim().toLowerCase();
       if (!key) return;
-      set({ contactPageEmail: key, composing: false, settingsOpen: false, spacesOpen: false });
+      set({ contactPageEmail: key, composing: false, settingsOpen: false, spacesOpen: false, hubspotOpen: false });
     },
 
     closeContactPage() {

@@ -2,7 +2,12 @@ import { hubspotTokenStore } from "./hubspotToken.js";
 import { timedFetch } from "./fetchTimeout.js";
 import { hubSpotEmailLogProperties } from "./hubspotEmailLog.js";
 import type { CrmEmail } from "./crmHistory.js";
-import { hubspotEmailHistoryWithToken } from "./hubspotHistory.js";
+import {
+  hubspotEmailHistoryWithToken,
+  hubspotEmailThreadWithToken,
+  hubspotRecordEmailsWithToken,
+  hubspotSearchEmailsWithToken,
+} from "./hubspotHistory.js";
 
 export type { CrmEmail };
 
@@ -246,9 +251,28 @@ export async function logHubSpotEmail(payload: HubSpotLogPayload): Promise<void>
 }
 
 
+function historyToken(): string {
+  const token = hubspotTokenStore.load();
+  if (!token) throw new HubSpotError("Add a HubSpot private app token in Settings \u2192 HubSpot.");
+  return token;
+}
+
 /** Read-only HubSpot email history for a contact (see hubspotHistory.ts). */
 export async function hubspotEmailHistory(email: string): Promise<CrmEmail[]> {
-  const token = hubspotTokenStore.load();
-  if (!token) throw new HubSpotError("Add a HubSpot private app token in Settings → HubSpot.");
-  return hubspotEmailHistoryWithToken(email, token);
+  return hubspotEmailHistoryWithToken(email, historyToken());
+}
+
+/** Read-only emails associated with one contact/company/deal. */
+export async function hubspotRecordEmails(kind: HubSpotKind, id: string): Promise<CrmEmail[]> {
+  return hubspotRecordEmailsWithToken(kind, id, historyToken());
+}
+
+/** Read-only search over HubSpot email engagements. */
+export async function hubspotSearchEmails(query: string): Promise<CrmEmail[]> {
+  return hubspotSearchEmailsWithToken(query, historyToken());
+}
+
+/** Read-only thread around one email: mail on its associated records. */
+export async function hubspotEmailThread(emailId: string): Promise<CrmEmail[]> {
+  return hubspotEmailThreadWithToken(emailId, historyToken());
 }

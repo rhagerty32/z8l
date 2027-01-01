@@ -72,6 +72,9 @@ import { sidebarPreview } from "../uiPreview";
 import { VERTICAL_LAYOUT } from "../verticalLayout";
 import { useVerticalLayout } from "../verticalSession";
 import { Avatar } from "./Avatar";
+import hubspotIcon from "../assets/hubspot.webp";
+import { refreshHubSpotApi, useHubSpot } from "../hubspotStore";
+import { isUiPreviewEnv } from "../uiPreview";
 import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu, restoreContextMenuFocus } from "./ContextMenu";
 import { LabelTagIcon } from "./LabelTag";
 import { LabelColorPicker, LabelDeleteDialog, LabelShortcutDialog } from "./LabelDialogs";
@@ -558,6 +561,7 @@ const SIDEBAR_KEYS = [
   "gmailLabels",
   "settingsOpen",
   "spacesOpen",
+  "hubspotOpen",
   "conversations",
   "messages",
   "accountUnread",
@@ -1299,7 +1303,16 @@ export const Sidebar = memo(function Sidebar() {
   }, [spaces, state.conversations, state.messages, state.gmailLabels, state.account]);
   useEffect(() => {
     void loadSpaces();
+    refreshHubSpotApi();
+    // UI preview screenshots: ?hubspotEmails=home|search|detail opens the page.
+    if (isUiPreviewEnv() && new URLSearchParams(window.location.search).has("hubspotEmails")) {
+      actions().openHubSpotEmails();
+    }
   }, []);
+  const hubspot = useHubSpot();
+  // Independent of BCC tracking: the page exists only when CRM history/search
+  // is opted in (or in UI preview, for screenshots/fixtures).
+  const showHubSpotEmails = hubspot.historyEnabled || isUiPreviewEnv();
   const addSpace = () => {
     spacesActions.create();
     actions().openSpaces();
@@ -1405,7 +1418,7 @@ export const Sidebar = memo(function Sidebar() {
     (item) => item.id,
   )
     .filter((item) => item.id === "box:sent" || sidebarRowShown(shown(item.id)))
-    .map((item) => (state.spacesOpen ? { ...item, active: false } : item));
+    .map((item) => (state.spacesOpen || state.hubspotOpen ? { ...item, active: false } : item));
   /** Hide a row. The toast is the way back, plus Settings › Sidebar. */
   const hideRow = (stopId: string) => {
     const page = sidebarPage(stopId);
@@ -1511,6 +1524,23 @@ export const Sidebar = memo(function Sidebar() {
                   ))}
                 </SidebarMenu>
               </section>
+              {showHubSpotEmails ? (
+              <section className="sidebar-nav-well" data-sidebar-nav-group="hubspot">
+                <SidebarMenu>
+                  <NavRow
+                    stopId="hubspot:emails"
+                    group="hubspot"
+                    active={state.hubspotOpen}
+                    icon="allMail"
+                    label="HubSpot Emails"
+                    count={0}
+                    interactive={interactive}
+                    onClick={() => actions().openHubSpotEmails()}
+                    mark={<img className="sidebar-hubspot-mark" src={hubspotIcon} alt="" aria-hidden />}
+                  />
+                </SidebarMenu>
+              </section>
+              ) : null}
               {shown("group:spaces") ? (
               <section className="sidebar-nav-well" data-sidebar-nav-group="spaces">
                 <GroupHeading
@@ -1593,7 +1623,7 @@ export const Sidebar = memo(function Sidebar() {
                         key={label.id}
                         stopId={`label:${label.id}`}
                         group="labels"
-                        active={!state.spacesOpen && state.nav.kind === "label" && state.nav.id === label.id}
+                        active={!state.spacesOpen && !state.hubspotOpen && state.nav.kind === "label" && state.nav.id === label.id}
                         icon="tag"
                         label={labelLeaf(label.name)}
                         title={labelDisplayPath(label.name)}

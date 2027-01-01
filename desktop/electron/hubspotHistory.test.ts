@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hubSpotEmailFromProperties, hubspotEmailHistoryWithToken } from "./hubspotHistory.js";
+import {
+  hubSpotEmailFromProperties,
+  hubspotEmailHistoryWithToken,
+  hubspotEmailThreadWithToken,
+  hubspotRecordEmailsWithToken,
+  hubspotSearchEmailsWithToken,
+} from "./hubspotHistory.js";
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -64,4 +70,68 @@ test("hubspotEmailHistoryWithToken resolves contact, associations, batch read", 
 test("hubspotEmailHistoryWithToken returns [] when no contact matches", async () => {
   const fetchImpl = (async () => jsonResponse({ results: [] })) as typeof fetch;
   assert.deepEqual(await hubspotEmailHistoryWithToken("nobody@example.com", "pat-test", fetchImpl), []);
+});
+
+test("hubspotRecordEmailsWithToken reads deal-associated email", async () => {
+  const urls: string[] = [];
+  const fetchImpl = (async (input: string | URL) => {
+    const url = String(input);
+    urls.push(url);
+    if (url.includes("/objects/deals/3/associations/emails")) {
+      return jsonResponse({ results: [{ toObjectId: 101 }] });
+    }
+    if (url.includes("/emails/batch/read")) {
+      return jsonResponse({
+        results: [{ id: "101", properties: { hs_email_subject: "Deal mail", hs_email_text: "x", hs_timestamp: "1000" } }],
+      });
+    }
+    return jsonResponse({}, 404);
+  }) as typeof fetch;
+  const emails = await hubspotRecordEmailsWithToken("deal", "3", "pat-test", fetchImpl);
+  assert.deepEqual(emails.map((item) => item.subject), ["Deal mail"]);
+  assert.equal(urls.length, 2);
+});
+
+test("hubspotSearchEmailsWithToken searches engagements newest first", async () => {
+  let body = "";
+  const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
+    body = String(init?.body ?? "");
+    assert.ok(String(input).includes("/objects/emails/search"));
+    return jsonResponse({
+      results: [
+        { id: "1", properties: { hs_email_subject: "Pricing old", hs_email_text: "a", hs_timestamp: "1000" } },
+        { id: "2", properties: { hs_email_subject: "Pricing new", hs_email_text: "b", hs_timestamp: "2000" } },
+      ],
+    });
+  }) as typeof fetch;
+  const emails = await hubspotSearchEmailsWithToken("pricing", "pat-test", fetchImpl);
+  assert.deepEqual(emails.map((item) => item.id), ["2", "1"]);
+  assert.equal(JSON.parse(body).query, "pricing");
+  assert.deepEqual(await hubspotSearchEmailsWithToken("x", "pat-test", fetchImpl), []);
+});
+
+test("hubspotEmailThreadWithToken unions mail on associated records", async () => {
+  const fetchImpl = (async (input: string | URL) => {
+    const url = String(input);
+    if (url.includes("/objects/emails/101/associations/contacts")) {
+      return jsonResponse({ results: [{ toObjectId: 7 }] });
+    }
+    if (url.includes("/objects/emails/101/associations/")) {
+      return jsonResponse({ results: [] });
+    }
+    if (url.includes("/objects/contacts/7/associations/emails")) {
+      return jsonResponse({ results: [{ toObjectId: 101 }, { toObjectId: 102 }] });
+    }
+    if (url.includes("/emails/batch/read")) {
+      return jsonResponse({
+        results: [
+          { id: "101", properties: { hs_email_subject: "First", hs_email_text: "a", hs_timestamp: "1000" } },
+          { id: "102", properties: { hs_email_subject: "Reply", hs_email_text: "b", hs_timestamp: "2000" } },
+        ],
+      });
+    }
+    return jsonResponse({}, 404);
+  }) as typeof fetch;
+  const emails = await hubspotEmailThreadWithToken("101", "pat-test", fetchImpl);
+  assert.deepEqual(emails.map((item) => item.subject), ["Reply", "First"]);
 });

@@ -20,6 +20,7 @@ import {
 } from "../hubspotActivity";
 import { JOIN_LABEL } from "../invites/inviteFormat";
 import { ProviderMark } from "../invites/ProviderMark";
+import { HubSpotActivityBody } from "./HubSpotActivityBody";
 
 const ACTIVITY_ICON = {
   note: NotebookPen,
@@ -204,7 +205,7 @@ function ActivityRow({ group }: { group: ActivityGroup }) {
                 </p>
               ) : null}
               {classified.cleanBody ? (
-                <pre className="contact-page-crm-text">{classified.cleanBody}</pre>
+                <HubSpotActivityBody body={classified.cleanBody} title={classified.title} />
               ) : null}
               {count > 1 ? (
                 <ul className="hubspot-activity-occurrences">

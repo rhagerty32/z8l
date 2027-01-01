@@ -84,7 +84,8 @@ test("deal detail: properties, owner/stage labels, associations, activities", as
   assert.deepEqual(detail.associations.map((a) => `${a.kind}:${a.name}`), ["contact:Jordan Lee", "company:Northline"]);
   assert.deepEqual(detail.activities.map((a) => a.type), ["call", "note"]);
   assert.match(detail.activities[0].title, /24 min/);
-  assert.equal(detail.activities[1].body, "Budget approved");
+  // Rich-text HTML becomes Markdown, formatting intact for the renderer.
+  assert.equal(detail.activities[1].body, "Budget **approved**");
   assert.deepEqual(detail.warnings, []);
 });
 

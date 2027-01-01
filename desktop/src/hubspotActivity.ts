@@ -12,6 +12,7 @@
  * one row with occurrences. Pure, so tests can pin it.
  */
 import type { HubSpotDetailActivity } from "./desktopApi";
+import { markdownPlainText } from "./hubspotMarkdown";
 import type { InviteProvider } from "./types";
 
 export type ActivityKind = HubSpotDetailActivity["type"];
@@ -149,7 +150,9 @@ function isBoilerplate(line: string, joinUrl: string | null): boolean {
 export function cleanActivityBody(body: string, joinUrl: string | null): string {
   const kept = body
     .split("\n")
-    .filter((line) => !isBoilerplate(line, joinUrl))
+    // Blank lines survive: they are paragraph breaks in the Markdown body
+    // the renderer formats. Only boilerplate content lines are dropped.
+    .filter((line) => !line.trim() || !isBoilerplate(line, joinUrl))
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -194,13 +197,13 @@ export function classifyActivity(activity: HubSpotDetailActivity): ClassifiedAct
     const meetingNote = cleanBody.match(/^meeting\s*:\s*(.+)$/im);
     if (prep) {
       badge = "Prep note";
-      title = prep[1].trim();
+      title = markdownPlainText(prep[1]);
     } else if (meetingNote) {
       badge = "Meeting notes";
-      title = meetingNote[1].trim();
+      title = markdownPlainText(meetingNote[1]);
     } else {
       badge = "Note";
-      title = firstLine(cleanBody) || "Note";
+      title = markdownPlainText(firstLine(cleanBody)) || "Note";
     }
   } else if (activity.type === "call") {
     const meta = `${activity.meta ?? ""} ${activity.title}`.replace(/_/g, " ");
@@ -219,10 +222,10 @@ export function classifyActivity(activity: HubSpotDetailActivity): ClassifiedAct
       chips.push(humanise(status));
       done = /completed/i.test(status);
     }
-    if (/^task\b/i.test(title)) title = firstLine(cleanBody) || badge;
+    if (/^task\b/i.test(title)) title = markdownPlainText(firstLine(cleanBody)) || badge;
   }
 
-  const preview =
+  const preview = markdownPlainText(
     activity.type === "meeting"
       ? firstLine(cleanBody) ||
         [providerName, activity.location && !/^https?:/i.test(activity.location) ? activity.location : ""]
@@ -231,7 +234,8 @@ export function classifyActivity(activity: HubSpotDetailActivity): ClassifiedAct
       : cleanBody
           .split("\n")
           .map((line) => line.trim())
-          .find((line) => line && line !== title && !line.endsWith(title)) ?? "";
+          .find((line) => line && markdownPlainText(line) !== title && !line.endsWith(title)) ?? "",
+  );
 
   return {
     kind: activity.type,

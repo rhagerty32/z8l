@@ -1,5 +1,6 @@
 import { timedFetch } from "./fetchTimeout.js";
-import { capBody, htmlToText, parseTimestamp } from "./crmHistory.js";
+import { capBody, parseTimestamp } from "./crmHistory.js";
+import { hubspotActivityBodyToMarkdown } from "./hubspotActivityBody.js";
 import type { HubSpotRecordKind } from "./hubspotHistory.js";
 
 /**
@@ -298,7 +299,7 @@ const ACTIVITY_SPECS: {
     map: (hit) => ({
       timestamp: parseTimestamp(hit.properties?.hs_timestamp),
       title: "Note",
-      body: capBody(htmlToText(hit.properties?.hs_note_body ?? "")),
+      body: capBody(hubspotActivityBodyToMarkdown(hit.properties?.hs_note_body ?? "")),
     }),
   },
   {
@@ -312,7 +313,7 @@ const ACTIVITY_SPECS: {
       return {
         timestamp: parseTimestamp(p.hs_timestamp),
         title: p.hs_call_title || (meta ? `Call · ${meta}` : "Call"),
-        body: capBody(htmlToText(p.hs_call_body ?? "")),
+        body: capBody(hubspotActivityBodyToMarkdown(p.hs_call_body ?? "")),
         meta,
       };
     },
@@ -343,7 +344,7 @@ const ACTIVITY_SPECS: {
           parseTimestamp(p.hs_timestamp),
         endTimestamp: parseTimestamp(p.hs_meeting_end_time) || undefined,
         title: p.hs_meeting_title || "Meeting",
-        body: capBody(htmlToText(p.hs_meeting_body ?? "")),
+        body: capBody(hubspotActivityBodyToMarkdown(p.hs_meeting_body ?? "")),
         location: p.hs_meeting_external_url || p.hs_meeting_location || undefined,
         outcome: p.hs_meeting_outcome || undefined,
       };
@@ -359,7 +360,7 @@ const ACTIVITY_SPECS: {
       return {
         timestamp: parseTimestamp(p.hs_timestamp),
         title: p.hs_task_subject || (meta ? `Task · ${meta}` : "Task"),
-        body: capBody(htmlToText(p.hs_task_body ?? "")),
+        body: capBody(hubspotActivityBodyToMarkdown(p.hs_task_body ?? "")),
         meta,
       };
     },

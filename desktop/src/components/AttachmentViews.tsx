@@ -114,10 +114,23 @@ export function isGmailRemoteAttachment(file: Attachment): boolean {
   return Boolean(file.gmailAttachmentID) && !file.dataURL && !file.fileURL;
 }
 
+/** True when bytes are only on HubSpot (CRM email) and not loaded locally. */
+export function isHubSpotRemoteAttachment(file: Attachment): boolean {
+  return Boolean(file.hubspotFileID) && !file.dataURL && !file.fileURL;
+}
+
+export function isRemoteAttachment(file: Attachment): boolean {
+  return isGmailRemoteAttachment(file) || isHubSpotRemoteAttachment(file);
+}
+
+export function remoteAttachmentSource(file: Attachment): string {
+  return file.hubspotFileID ? "HubSpot" : "Gmail";
+}
+
 export function attachmentPreviewSrc(file: Attachment, message?: Message): string | null {
   if (file.dataURL) return file.dataURL;
   if (file.fileURL) return file.fileURL;
-  if (file.gmailAttachmentID) return null;
+  if (file.gmailAttachmentID || file.hubspotFileID) return null;
   if (file.kind !== "image" || !message) return null;
   return dataUrlFromMessage(message, file.filename);
 }
@@ -166,8 +179,10 @@ export function fetchGmailAttachment(file: Attachment, message?: Message): Promi
   }).then((result) => {
     if (!result || result.error) {
       fetchCache.delete(key);
+      if (result?.error) remoteErrorByFileId.set(file.id, result.error);
       return result;
     }
+    remoteErrorByFileId.delete(file.id);
     if (result.sha256) {
       cacheKeyByHash.set(result.sha256, key);
       mergeAttachmentHashes({ [`${messageID}|${partKeyOf(file)}`]: result.sha256 });
@@ -180,6 +195,59 @@ export function fetchGmailAttachment(file: Attachment, message?: Message): Promi
     if (first && first !== key) fetchCache.delete(first);
   }
   return pending;
+}
+
+/** Last remote-fetch failure per attachment, for download error toasts. */
+const remoteErrorByFileId = new Map<string, string>();
+
+export function remoteAttachmentError(file: Attachment): string | null {
+  return remoteErrorByFileId.get(file.id) ?? file.hubspotAttachmentError ?? null;
+}
+
+/**
+ * HubSpot CRM attachment bytes. Main mints a fresh signed URL per fetch and
+ * returns data-URL bytes; the signed URL never reaches the renderer.
+ */
+export function fetchHubSpotAttachment(file: Attachment): Promise<FetchAttachmentResult | null> {
+  const fileID = file.hubspotFileID;
+  const api = desktopAPI();
+  if (!fileID || !api?.hubspotFetchAttachment) {
+    if (file.hubspotAttachmentError) {
+      return Promise.resolve({
+        dataURL: "",
+        byteCount: file.byteCount,
+        mimeType: file.mimeType ?? "",
+        error: file.hubspotAttachmentError,
+      });
+    }
+    return Promise.resolve(null);
+  }
+  const key = `hubspot:${fileID}`;
+  const cached = fetchCache.get(key);
+  if (cached) return cached;
+  const pending = api.hubspotFetchAttachment(fileID).then((result) => {
+    if (!result || result.error) {
+      fetchCache.delete(key);
+      if (result?.error) remoteErrorByFileId.set(file.id, result.error);
+      return result;
+    }
+    remoteErrorByFileId.delete(file.id);
+    return result;
+  });
+  fetchCache.set(key, pending);
+  if (fetchCache.size > 24) {
+    const first = fetchCache.keys().next().value;
+    if (first && first !== key) fetchCache.delete(first);
+  }
+  return pending;
+}
+
+/** Remote bytes from whichever provider holds the file (Gmail or HubSpot). */
+export function fetchRemoteAttachment(
+  file: Attachment,
+  message?: Message,
+): Promise<FetchAttachmentResult | null> {
+  return file.hubspotFileID ? fetchHubSpotAttachment(file) : fetchGmailAttachment(file, message);
 }
 
 /** Load attachment bytes as a data URL for outbound integrations (e.g. Slack). */
@@ -202,7 +270,7 @@ export async function loadAttachmentDataURL(
       return null;
     }
   }
-  const remote = await fetchGmailAttachment(file, message);
+  const remote = await fetchRemoteAttachment(file, message);
   return remote?.dataURL ?? null;
 }
 
@@ -281,7 +349,7 @@ export function useTilePreview(file: Attachment, message?: Message, enabled = tr
       return;
     }
     setSrc(null);
-    if (!enabled || !wantsThumbDownload(file) || !isGmailRemoteAttachment(file)) {
+    if (!enabled || !wantsThumbDownload(file) || !isRemoteAttachment(file)) {
       setLoading(false);
       return;
     }
@@ -297,14 +365,14 @@ export function useTilePreview(file: Attachment, message?: Message, enabled = tr
     };
     if (settleMs > 0) {
       const timer = window.setTimeout(() => {
-        void fetchGmailAttachment(file, message).then(finish);
+        void fetchRemoteAttachment(file, message).then(finish);
       }, settleMs);
       return () => {
         cancelled = true;
         window.clearTimeout(timer);
       };
     }
-    void fetchGmailAttachment(file, message).then(finish);
+    void fetchRemoteAttachment(file, message).then(finish);
     return () => {
       cancelled = true;
     };

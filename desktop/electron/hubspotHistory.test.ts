@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  enrichHubSpotAttachments,
+  hubSpotAttachmentFromFile,
   hubSpotEmailFromProperties,
+  hubspotAttachmentWithToken,
   parseHubSpotEmailHeaders,
   hubspotEmailHistoryWithToken,
   hubspotEmailThreadWithToken,
@@ -209,4 +212,99 @@ test("hubSpotEmailFromProperties maps thread id and EMAIL direction", () => {
   });
   assert.equal(inbound.direction, "inbound");
   assert.equal(inbound.threadId, undefined);
+});
+
+
+test("hubSpotAttachmentFromFile appends extension and maps mime", () => {
+  const mapped = hubSpotAttachmentFromFile(
+    {
+      id: 456149852900,
+      name: "Spot_Parking_Minnesota_PARCS_Official_Quote",
+      path: "/Spot_Parking_Minnesota_PARCS_Official_Quote.pdf",
+      size: 547136,
+      type: "DOCUMENT",
+      extension: "pdf",
+    },
+    "456149852900",
+  );
+  assert.equal(mapped.filename, "Spot_Parking_Minnesota_PARCS_Official_Quote.pdf");
+  assert.equal(mapped.byteCount, 547136);
+  assert.equal(mapped.mimeType, "application/pdf");
+  const sheet = hubSpotAttachmentFromFile(
+    { id: "7", name: "PARCS Pricing Document.xlsx", size: 233406, type: "DOCUMENT", extension: "xlsx" },
+    "7",
+  );
+  assert.equal(sheet.filename, "PARCS Pricing Document.xlsx");
+  assert.match(sheet.mimeType ?? "", /spreadsheetml/);
+});
+
+test("enrichHubSpotAttachments fills metadata and degrades on missing Files scope", async () => {
+  const email = hubSpotEmailFromProperties("e-att", {
+    hs_email_subject: "RFQ",
+    hs_email_text: "attached",
+    hs_attachment_ids: "810001;810002",
+  });
+  const fetchImpl = (async (input: string | URL) => {
+    const url = String(input);
+    if (url.endsWith("/files/v3/files/810001")) {
+      return jsonResponse({
+        id: "810001",
+        name: "Quote",
+        size: 7244,
+        type: "DOCUMENT",
+        extension: "pdf",
+      });
+    }
+    return jsonResponse({ message: "missing scope" }, 403);
+  }) as typeof fetch;
+  const [enriched] = await enrichHubSpotAttachments([email], "pat-test", fetchImpl);
+  assert.equal(enriched!.attachments?.[0]?.filename, "Quote.pdf");
+  assert.equal(enriched!.attachments?.[1]?.filename, "HubSpot attachment");
+  assert.match(enriched!.attachments?.[1]?.unavailableReason ?? "", /files\.read/);
+  assert.match(enriched!.attachments?.[1]?.unavailableReason ?? "", /files\.ui_hidden\.read/);
+});
+
+test("hubspotAttachmentWithToken downloads through a fresh signed URL", async () => {
+  const seen: string[] = [];
+  const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    seen.push(url);
+    if (url.includes("/signed-url")) {
+      assert.match(String((init?.headers as Headers).get("Authorization")), /^Bearer /);
+      return jsonResponse({
+        url: "https://files.example.test/signed?sig=secret",
+        name: "Quote",
+        extension: "pdf",
+        size: 4,
+        type: "DOCUMENT",
+      });
+    }
+    assert.equal(url, "https://files.example.test/signed?sig=secret");
+    assert.equal(init?.headers, undefined);
+    return new Response(new Uint8Array([37, 80, 68, 70]), { status: 200 });
+  }) as typeof fetch;
+  const result = await hubspotAttachmentWithToken("810003", "pat-test", fetchImpl);
+  assert.equal(result.error, undefined);
+  assert.equal(result.mimeType, "application/pdf");
+  assert.equal(result.byteCount, 4);
+  assert.match(result.dataURL, /^data:application\/pdf;base64,/);
+  assert.ok(result.sha256);
+  assert.equal(seen.length, 2);
+});
+
+test("hubspotAttachmentWithToken names Files scopes on 403 and caps size", async () => {
+  const forbidden = (async () => jsonResponse({ message: "no" }, 403)) as typeof fetch;
+  const denied = await hubspotAttachmentWithToken("810004", "pat-test", forbidden);
+  assert.match(denied.error ?? "", /files\.ui_hidden\.read/);
+  const huge = (async () =>
+    jsonResponse({
+      url: "https://files.example.test/big",
+      name: "Big",
+      extension: "pdf",
+      size: 26_000_000,
+      type: "DOCUMENT",
+    })) as typeof fetch;
+  const capped = await hubspotAttachmentWithToken("810005", "pat-test", huge);
+  assert.match(capped.error ?? "", /25 MB/);
+  assert.match(capped.error ?? "", /HubSpot/);
 });

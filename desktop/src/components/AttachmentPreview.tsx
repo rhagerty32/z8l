@@ -26,8 +26,9 @@ import type { Attachment, Message } from "../types";
 import {
   attachmentMetaLine,
   attachmentTypeLabel,
-  fetchGmailAttachment,
-  isGmailRemoteAttachment,
+  fetchRemoteAttachment,
+  isRemoteAttachment,
+  remoteAttachmentSource,
   mimeFromSrc,
 } from "./AttachmentViews";
 import type { PdfPageImage } from "../pdfPreview";
@@ -1102,7 +1103,7 @@ export function AttachmentPreview({
     let cancelled = false;
     // Snapshot rebuilds churn object identity; only show loading on first load.
     setStatus((prev) => (prev === "ready" ? prev : "loading"));
-    void fetchGmailAttachment(attachment, message).then((result) => {
+    void fetchRemoteAttachment(attachment, message).then((result) => {
       if (cancelled) return;
       if (result?.dataURL) {
         setLoadedSrc(result.dataURL);
@@ -1281,18 +1282,19 @@ export function AttachmentPreview({
 
   const meta = attachmentMetaLine(attachment);
   const pagerInfo = inline ? pagerState(inline.index, inline.count) : null;
+  const remoteSource = remoteAttachmentSource(attachment);
   const missingLabel =
     status === "loading"
-      ? "Loading from Gmail…"
+      ? `Loading from ${remoteSource}…`
       : loadError
         ? loadError
-        : isGmailRemoteAttachment(attachment)
-          ? "Couldn’t load from Gmail"
+        : isRemoteAttachment(attachment)
+          ? `Couldn’t load from ${remoteSource}`
         : "Not available locally";
   const missingTone =
     status === "loading"
       ? "loading"
-      : status === "error" && isGmailRemoteAttachment(attachment)
+      : status === "error" && isRemoteAttachment(attachment)
         ? "error"
         : "default";
 
@@ -1373,7 +1375,9 @@ export function AttachmentPreview({
   } else if (pdf && previewSrc && !pdfFailed) {
     body = <PreviewLoading title="Loading preview" detail="Preparing this page…" />;
   } else if (status === "loading") {
-    body = <PreviewLoading title="Loading preview" detail="Fetching this file from Gmail…" />;
+    body = (
+      <PreviewLoading title="Loading preview" detail={`Fetching this file from ${remoteSource}…`} />
+    );
   } else if (!previewSrc) {
     body = (
       <EmptyState
@@ -1382,8 +1386,10 @@ export function AttachmentPreview({
         tone={missingTone}
         title={missingLabel}
         detail={
-          isGmailRemoteAttachment(attachment)
-            ? "Check the connection and try again."
+          isRemoteAttachment(attachment)
+            ? loadError
+              ? "Add the missing scope or check the connection, then try again."
+              : "Check the connection and try again."
             : "This file isn’t stored on this Mac yet."
         }
       />

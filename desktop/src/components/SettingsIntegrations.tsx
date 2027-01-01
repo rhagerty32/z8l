@@ -1022,7 +1022,7 @@ function HubSpotCard({
         <div className="settings-field-label settings-field-label-sub">
           <strong>
             Private app token
-            <InfoTip text="Private app scopes: contacts, companies, deals (read); emails (write). Add sales-email-read for CRM email history. Stored encrypted on this Mac." />
+            <InfoTip text="Private app scopes: contacts, companies, deals (read); emails (write). Add sales-email-read for CRM email history, plus files.read and files.ui_hidden.read to view/download email attachments. Stored encrypted on this Mac." />
           </strong>
         </div>
         <form
@@ -1059,7 +1059,7 @@ function HubSpotCard({
 
         <ToggleRow
           label="CRM email search & history"
-          info="Show the HubSpot Emails page in the sidebar (search contacts, deals, and email) plus read-only history on contact pages, fetched on demand. Needs the sales-email-read scope on the private app; without it, bodies come back redacted."
+          info="Show the HubSpot Emails page in the sidebar (search contacts, deals, and email) plus read-only history on contact pages, fetched on demand. Needs sales-email-read for bodies (without it they come back redacted) and files.read + files.ui_hidden.read for attachments."
           on={prefs.historyEnabled}
           onChange={setHubSpotHistoryEnabled}
         />

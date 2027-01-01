@@ -110,3 +110,37 @@ test("redacted engagements synthesize to an empty body, not garbage", () => {
   assert.equal(only!.message.body, "");
   assert.equal(only!.message.htmlBody, undefined);
 });
+
+
+test("synthesizes HubSpot attachments as Gmail-shaped tiles, signature images removed", () => {
+  const [thread] = groupCrmEmailThreads([
+    email({
+      id: "att",
+      text: "Quote attached.\n\nBest,\nTrystan Henry\nSpot Parking",
+      attachmentCount: 2,
+      attachments: [
+        {
+          id: "456149852900",
+          filename: "Spot_Parking_Minnesota_PARCS_Official_Quote.pdf",
+          byteCount: 547136,
+          extension: "pdf",
+          mimeType: "application/pdf",
+          fileType: "DOCUMENT",
+        },
+        {
+          id: "456149852901",
+          filename: "spot-logo.png",
+          byteCount: 18432,
+          extension: "png",
+          mimeType: "image/png",
+          fileType: "IMG",
+        },
+      ],
+    }),
+  ]);
+  const [only] = synthesizeCrmThread(thread!);
+  assert.equal(only!.message.attachments.length, 1);
+  assert.equal(only!.message.attachments[0]?.hubspotFileID, "456149852900");
+  assert.equal(only!.message.attachments[0]?.kind, "file");
+  assert.equal(thread!.attachmentCount, 1);
+});

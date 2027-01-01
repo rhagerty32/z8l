@@ -17,8 +17,12 @@ function drivePath(value: string | undefined): string {
 }
 
 async function withBytes(file: Attachment, message?: Message): Promise<Attachment | null> {
-  const { loadAttachmentDataURL } = await import("./components/AttachmentViews");
+  const { loadAttachmentDataURL, remoteAttachmentError } = await import("./components/AttachmentViews");
   const dataURL = await loadAttachmentDataURL(file, message);
+  if (!dataURL && !file.dataURL && !file.fileURL) {
+    const error = remoteAttachmentError(file);
+    if (error) pushActionToast({ verb: error, undoable: false, tone: "error" });
+  }
   if (dataURL) return { ...file, dataURL };
   if (file.dataURL || file.fileURL) return file;
   return null;

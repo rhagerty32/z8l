@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { attachmentOverLimit, attachmentTooLargeMessage } from "./attachmentLimit.js";
 import { timedFetch } from "./fetchTimeout.js";
 import {
   capBody,
@@ -5,6 +7,7 @@ import {
   htmlToText,
   parseTimestamp,
   splitAddresses,
+  type CrmAttachment,
   type CrmEmail,
 } from "./crmHistory.js";
 
@@ -25,7 +28,9 @@ async function hubJson<T>(
   if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   const res = await fetchImpl(`${BASE}${path}`, { ...init, headers });
   if (res.status === 401) {
-    throw new Error("HubSpot token was rejected. Check the private app token.");
+    throw Object.assign(new Error("HubSpot token was rejected. Check the private app token."), {
+      status: res.status,
+    });
   }
   if (!res.ok) {
     const body = await res.text().catch(() => "");
@@ -36,7 +41,7 @@ async function hubJson<T>(
     } catch {
       /* keep raw body */
     }
-    throw new Error(message);
+    throw Object.assign(new Error(message), { status: res.status });
   }
   return (await res.json()) as T;
 }
@@ -163,7 +168,14 @@ export function hubSpotEmailFromProperties(
     .filter(Boolean)
     .join(" ");
   const directionRaw = (props?.hs_email_direction ?? "").toUpperCase();
-  const attachmentIds = (props?.hs_attachment_ids ?? "").split(";").filter(Boolean);
+  const attachmentIds = [
+    ...new Set(
+      (props?.hs_attachment_ids ?? "")
+        .split(";")
+        .map((id) => id.trim())
+        .filter(Boolean),
+    ),
+  ];
   const to = splitAddresses(props?.hs_email_to_email);
   const cc = splitAddresses(props?.hs_email_cc_email);
   return {
@@ -194,6 +206,273 @@ export function hubSpotEmailFromProperties(
     // withheld rather than erroring; surface that instead of a blank email.
     redacted: !text && !html,
     attachmentCount: attachmentIds.length,
+    attachments: attachmentIds.map((id) => ({
+      id,
+      filename: "HubSpot attachment",
+      byteCount: 0,
+    })),
+  };
+}
+
+type HubSpotFileRaw = {
+  id?: string | number;
+  name?: string;
+  path?: string;
+  size?: number;
+  type?: string;
+  extension?: string;
+  width?: number;
+  height?: number;
+};
+
+const MIME_BY_EXTENSION: Record<string, string> = {
+  pdf: "application/pdf",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  bmp: "image/bmp",
+  avif: "image/avif",
+  svg: "image/svg+xml",
+  heic: "image/heic",
+  tif: "image/tiff",
+  tiff: "image/tiff",
+  txt: "text/plain",
+  csv: "text/csv",
+  md: "text/markdown",
+  json: "application/json",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  zip: "application/zip",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  m4a: "audio/mp4",
+  ogg: "audio/ogg",
+  mp4: "video/mp4",
+  mov: "video/quicktime",
+  webm: "video/webm",
+};
+
+export function hubSpotMimeType(extension: string | undefined, fileType?: string): string {
+  const ext = (extension ?? "").trim().toLowerCase().replace(/^\./, "");
+  if (MIME_BY_EXTENSION[ext]) return MIME_BY_EXTENSION[ext]!;
+  if ((fileType ?? "").toUpperCase() === "IMG") return "image/*";
+  if ((fileType ?? "").toUpperCase() === "AUDIO") return "audio/*";
+  if ((fileType ?? "").toUpperCase() === "MOVIE") return "video/*";
+  return "application/octet-stream";
+}
+
+function hubSpotFilename(name: string | undefined, extension: string | undefined, path?: string): string {
+  const ext = (extension ?? "").trim().toLowerCase().replace(/^\./, "");
+  let filename = (name ?? "").trim();
+  if (!filename && path) filename = path.split("/").filter(Boolean).pop() ?? "";
+  if (!filename) filename = "HubSpot attachment";
+  if (ext && !filename.toLowerCase().endsWith(`.${ext}`)) filename = `${filename}.${ext}`;
+  return filename;
+}
+
+/** Map one HubSpot Files API object to attachment metadata. */
+export function hubSpotAttachmentFromFile(raw: HubSpotFileRaw, fallbackId: string): CrmAttachment {
+  const extension = (raw.extension ?? "").trim().toLowerCase().replace(/^\./, "") || undefined;
+  const fileType = (raw.type ?? "").trim().toUpperCase() || undefined;
+  return {
+    id: String(raw.id ?? fallbackId),
+    filename: hubSpotFilename(raw.name, extension, raw.path),
+    byteCount: typeof raw.size === "number" && Number.isFinite(raw.size) ? raw.size : 0,
+    extension,
+    mimeType: hubSpotMimeType(extension, fileType),
+    fileType,
+    width: typeof raw.width === "number" && raw.width > 0 ? raw.width : undefined,
+    height: typeof raw.height === "number" && raw.height > 0 ? raw.height : undefined,
+  };
+}
+
+export const HUBSPOT_FILES_SCOPE_MESSAGE =
+  "Couldn't read this file from HubSpot. Add the files.read and files.ui_hidden.read scopes to the HubSpot private app, then try again. Sensitive or deleted files stay unavailable.";
+
+function hubSpotFileError(error: unknown): string {
+  const status = (error as { status?: unknown } | null)?.status;
+  if (status === 401) return "HubSpot token was rejected. Check the private app token.";
+  if (status === 403 || status === 404) return HUBSPOT_FILES_SCOPE_MESSAGE;
+  return error instanceof Error && error.message
+    ? `Couldn't read this file from HubSpot. ${error.message}`
+    : HUBSPOT_FILES_SCOPE_MESSAGE;
+}
+
+/* Metadata only, keyed by immutable file id. Bytes and signed URLs are never
+   cached. Errors are not cached, so adding a scope takes effect on refresh. */
+const fileMetadataCache = new Map<string, CrmAttachment>();
+
+function tokenCacheKey(token: string): string {
+  return createHash("sha256").update(token).digest("hex").slice(0, 16);
+}
+
+async function hubSpotFileMetadata(
+  token: string,
+  id: string,
+  fetchImpl: FetchImpl,
+): Promise<CrmAttachment> {
+  const cacheKey = `${tokenCacheKey(token)}:${id}`;
+  const cached = fileMetadataCache.get(cacheKey);
+  if (cached) return cached;
+  const raw = await hubJson<HubSpotFileRaw>(
+    token,
+    `/files/v3/files/${encodeURIComponent(id)}`,
+    {},
+    fetchImpl,
+  );
+  const mapped = hubSpotAttachmentFromFile(raw, id);
+  if (fileMetadataCache.size >= 500) fileMetadataCache.clear();
+  fileMetadataCache.set(cacheKey, mapped);
+  return mapped;
+}
+
+/**
+ * Fill in filenames/sizes/types for hs_attachment_ids via the Files API.
+ * Email attachments are usually HIDDEN_PRIVATE, hence files.ui_hidden.read.
+ * A missing scope degrades each file to an unavailable stub; it never sinks
+ * the email history itself.
+ */
+export async function enrichHubSpotAttachments(
+  emails: CrmEmail[],
+  token: string,
+  fetchImpl: FetchImpl = defaultFetch,
+): Promise<CrmEmail[]> {
+  const ids = [
+    ...new Set(emails.flatMap((email) => (email.attachments ?? []).map((file) => file.id))),
+  ];
+  if (!ids.length) return emails;
+  const byId = new Map<string, CrmAttachment>();
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(6, ids.length) }, async () => {
+    while (cursor < ids.length) {
+      const id = ids[cursor++]!;
+      if (!/^\d+$/.test(id)) {
+        byId.set(id, {
+          id,
+          filename: "HubSpot attachment",
+          byteCount: 0,
+          unavailableReason: HUBSPOT_FILES_SCOPE_MESSAGE,
+        });
+        continue;
+      }
+      try {
+        byId.set(id, await hubSpotFileMetadata(token, id, fetchImpl));
+      } catch (error) {
+        byId.set(id, {
+          id,
+          filename: "HubSpot attachment",
+          byteCount: 0,
+          unavailableReason: hubSpotFileError(error),
+        });
+      }
+    }
+  });
+  await Promise.all(workers);
+  return emails.map((email) =>
+    email.attachments?.length
+      ? { ...email, attachments: email.attachments.map((file) => byId.get(file.id) ?? file) }
+      : email,
+  );
+}
+
+export type HubSpotAttachmentResult = {
+  dataURL: string;
+  byteCount: number;
+  mimeType: string;
+  sha256?: string;
+  error?: string;
+};
+
+type HubSpotSignedUrl = HubSpotFileRaw & {
+  url?: string;
+  expiresAt?: string;
+};
+
+/**
+ * Fetch attachment bytes through a fresh signed URL. The signed URL stays in
+ * the main process and is never returned, logged, cached, or opened in a
+ * browser; the renderer receives the same data-URL shape as Gmail fetches.
+ */
+export async function hubspotAttachmentWithToken(
+  fileId: string,
+  token: string,
+  fetchImpl: FetchImpl = defaultFetch,
+): Promise<HubSpotAttachmentResult> {
+  const id = fileId.trim();
+  if (!/^\d+$/.test(id)) {
+    return { dataURL: "", byteCount: 0, mimeType: "", error: HUBSPOT_FILES_SCOPE_MESSAGE };
+  }
+  let signed: HubSpotSignedUrl;
+  try {
+    signed = await hubJson<HubSpotSignedUrl>(
+      token,
+      `/files/v3/files/${encodeURIComponent(id)}/signed-url?expirationSeconds=300`,
+      {},
+      fetchImpl,
+    );
+  } catch (error) {
+    return { dataURL: "", byteCount: 0, mimeType: "", error: hubSpotFileError(error) };
+  }
+  const extension = (signed.extension ?? "").trim().toLowerCase().replace(/^\./, "") || undefined;
+  const filename = hubSpotFilename(signed.name, extension);
+  const mimeType = hubSpotMimeType(extension, signed.type);
+  const declaredSize = typeof signed.size === "number" ? signed.size : 0;
+  if (attachmentOverLimit(declaredSize)) {
+    return {
+      dataURL: "",
+      byteCount: declaredSize,
+      mimeType,
+      error: attachmentTooLargeMessage(filename, declaredSize, "HubSpot"),
+    };
+  }
+  if (!signed.url || !signed.url.startsWith("https://")) {
+    return { dataURL: "", byteCount: declaredSize, mimeType, error: HUBSPOT_FILES_SCOPE_MESSAGE };
+  }
+  let response: Response;
+  try {
+    response = await fetchImpl(signed.url);
+  } catch {
+    return {
+      dataURL: "",
+      byteCount: declaredSize,
+      mimeType,
+      error: "Couldn't download this file from HubSpot. Check the connection and try again.",
+    };
+  }
+  if (!response.ok) {
+    return {
+      dataURL: "",
+      byteCount: declaredSize,
+      mimeType,
+      error:
+        response.status === 403 || response.status === 404
+          ? HUBSPOT_FILES_SCOPE_MESSAGE
+          : `Couldn't download this file from HubSpot (${response.status}).`,
+    };
+  }
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (!bytes.length) {
+    return { dataURL: "", byteCount: 0, mimeType, error: HUBSPOT_FILES_SCOPE_MESSAGE };
+  }
+  if (attachmentOverLimit(bytes.length)) {
+    return {
+      dataURL: "",
+      byteCount: bytes.length,
+      mimeType,
+      error: attachmentTooLargeMessage(filename, bytes.length, "HubSpot"),
+    };
+  }
+  return {
+    dataURL: `data:${mimeType};base64,${bytes.toString("base64")}`,
+    byteCount: bytes.length,
+    mimeType,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
   };
 }
 
@@ -246,7 +525,7 @@ async function batchReadEmails(
       emails.push(hubSpotEmailFromProperties(hit.id, hit.properties));
     }
   }
-  return finishCrmHistory(emails);
+  return enrichHubSpotAttachments(finishCrmHistory(emails), token, fetchImpl);
 }
 
 /** Read-only emails associated with one HubSpot contact/company/deal. */
@@ -289,8 +568,12 @@ export async function hubspotSearchEmailsWithToken(
     },
     fetchImpl,
   );
-  return finishCrmHistory(
-    (found.results ?? []).map((hit) => hubSpotEmailFromProperties(hit.id, hit.properties)),
+  return enrichHubSpotAttachments(
+    finishCrmHistory(
+      (found.results ?? []).map((hit) => hubSpotEmailFromProperties(hit.id, hit.properties)),
+    ),
+    token,
+    fetchImpl,
   );
 }
 
@@ -332,7 +615,9 @@ export async function hubspotEmailThreadWithToken(
     const emails = (found.results ?? []).map((hit) =>
       hubSpotEmailFromProperties(hit.id, hit.properties),
     );
-    if (emails.length) return finishCrmHistory([...emails, ...seed]);
+    if (emails.length) {
+      return enrichHubSpotAttachments(finishCrmHistory([...emails, ...seed]), token, fetchImpl);
+    }
   }
   const ids = new Set<string>([id]);
   for (const plural of ["contacts", "companies", "deals"]) {

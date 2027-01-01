@@ -71,6 +71,10 @@ export type Attachment = {
   kind: AttachmentKind;
   gmailAttachmentID?: string;
   gmailMessageID?: string;
+  /** HubSpot Files API id for CRM email attachments; bytes fetch on demand. */
+  hubspotFileID?: string;
+  /** Why HubSpot metadata could not be read (missing Files scope, deleted). */
+  hubspotAttachmentError?: string;
   /** MIME type from the Gmail part. Used with the byte count to find repeated files. */
   mimeType?: string;
   /** Gmail's part id inside the message. Stable, unlike the attachment id. */

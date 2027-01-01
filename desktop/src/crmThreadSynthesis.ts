@@ -1,3 +1,4 @@
+import { crmAttachmentToAttachment, visibleCrmAttachments } from "./crmAttachments.ts";
 import type { CrmEmail } from "./desktopApi.ts";
 import { peelEmail, type PeeledEmail } from "./emailPeel.ts";
 import { extractAddress, type CrmEmailThread } from "./hubspotThreads.ts";
@@ -98,7 +99,7 @@ export function synthesizeCrmThread(thread: CrmEmailThread): SynthesizedCrmMessa
       recipientEmails: [...toEmails, ...ccEmails],
       toEmails,
       ccEmails,
-      attachments: [],
+      attachments: visibleCrmAttachments(crm, peeled.signature).map(crmAttachmentToAttachment),
       rfcMessageID: crm.messageId,
       rfcInReplyTo: crm.inReplyTo,
     };

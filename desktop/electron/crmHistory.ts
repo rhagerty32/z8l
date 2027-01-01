@@ -5,6 +5,22 @@
  */
 export type CrmEmailSource = "hubspot" | "gohighlevel";
 
+/** One provider-side email attachment. Bytes are fetched only on open/download. */
+export type CrmAttachment = {
+  /** Provider file id (HubSpot Files API id). */
+  id: string;
+  filename: string;
+  byteCount: number;
+  extension?: string;
+  mimeType?: string;
+  /** HubSpot file type: IMG, DOCUMENT, AUDIO, MOVIE, or OTHER. */
+  fileType?: string;
+  width?: number;
+  height?: number;
+  /** Why metadata/bytes could not be read (missing Files scope, deleted, sensitive). */
+  unavailableReason?: string;
+};
+
 export type CrmEmail = {
   source: CrmEmailSource;
   /** Provider-side id (HubSpot engagement id / GHL message id). */
@@ -34,6 +50,8 @@ export type CrmEmail = {
   /** True when the provider returned the record with the body withheld/redacted. */
   redacted: boolean;
   attachmentCount: number;
+  /** Attachment metadata when the provider exposes it (HubSpot Files API). */
+  attachments?: CrmAttachment[];
 };
 
 export const CRM_HISTORY_LIMIT = 50;

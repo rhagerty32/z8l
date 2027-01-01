@@ -4,10 +4,12 @@ import { hubSpotEmailLogProperties } from "./hubspotEmailLog.js";
 import type { CrmEmail } from "./crmHistory.js";
 import { hubspotRecordDetailWithToken, type HubSpotRecordDetail } from "./hubspotRecord.js";
 import {
+  hubspotAttachmentWithToken,
   hubspotEmailHistoryWithToken,
   hubspotEmailThreadWithToken,
   hubspotRecordEmailsWithToken,
   hubspotSearchEmailsWithToken,
+  type HubSpotAttachmentResult,
 } from "./hubspotHistory.js";
 
 export type { CrmEmail, HubSpotRecordDetail };
@@ -288,4 +290,9 @@ export async function hubspotEmailThread(emailId: string): Promise<CrmEmail[]> {
 /** Read-only record detail: properties, associations, activities. */
 export async function hubspotRecordDetail(kind: HubSpotKind, id: string): Promise<HubSpotRecordDetail> {
   return hubspotRecordDetailWithToken(kind, id, historyToken());
+}
+
+/** Attachment bytes via a fresh signed URL (files.read + files.ui_hidden.read). */
+export async function hubspotFetchAttachment(fileId: string): Promise<HubSpotAttachmentResult> {
+  return hubspotAttachmentWithToken(fileId, historyToken());
 }

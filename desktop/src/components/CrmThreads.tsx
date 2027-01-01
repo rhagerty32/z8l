@@ -23,6 +23,7 @@ import {
 } from "../threadDisplay";
 import { namesFromPeople, timelineItems, type BranchRun } from "../timeline";
 import type { Message, Person, PersonColor } from "../types";
+import { AttachmentList } from "./AttachmentViews";
 import { Avatar, AvatarStack } from "./Avatar";
 
 /**
@@ -135,6 +136,8 @@ function CrmBubble({
   );
   const showRail = ctx.runStyle === "spine" && (grouped || runRole === "first");
   const recipients = recipientLine(message);
+  const attachmentCount = crm.attachments ? message.attachments.length : crm.attachmentCount;
+  const unavailableAttachment = message.attachments.find((file) => file.hubspotAttachmentError);
 
   return (
     <div
@@ -171,13 +174,13 @@ function CrmBubble({
               </strong>
             ) : null}
             {!quietTime ? <time dateTime={message.sentAt}>{messageTime(message.sentAt)}</time> : null}
-            {crm.attachmentCount ? (
+            {attachmentCount ? (
               <span
                 className="crm-thread-attachments"
-                title={`${crm.attachmentCount} attachment${crm.attachmentCount === 1 ? "" : "s"} in HubSpot`}
+                title={`${attachmentCount} attachment${attachmentCount === 1 ? "" : "s"} in HubSpot`}
               >
                 <Paperclip size={12} strokeWidth={2} aria-hidden />
-                {crm.attachmentCount}
+                {attachmentCount}
               </span>
             ) : null}
           </div>
@@ -294,6 +297,10 @@ function CrmBubble({
             >
               {bodyOpen ? "Show less" : "Show more"}
             </button>
+          ) : null}
+          <AttachmentList message={message} />
+          {unavailableAttachment?.hubspotAttachmentError ? (
+            <p className="crm-bubble-empty">{unavailableAttachment.hubspotAttachmentError}</p>
           ) : null}
           {quietTime ? (
             <time className="bubble-hover-time" dateTime={message.sentAt}>

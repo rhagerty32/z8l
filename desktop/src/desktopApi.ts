@@ -670,6 +670,18 @@ export type GoHighLevelUpsertInput = {
 export type GoHighLevelStatus = { configured: boolean; locationId: string };
 
 /** Read-only CRM email from HubSpot/GoHighLevel history. Never cached or indexed. */
+export type CrmAttachment = {
+  id: string;
+  filename: string;
+  byteCount: number;
+  extension?: string;
+  mimeType?: string;
+  fileType?: string;
+  width?: number;
+  height?: number;
+  unavailableReason?: string;
+};
+
 export type CrmEmail = {
   source: "hubspot" | "gohighlevel";
   id: string;
@@ -689,6 +701,7 @@ export type CrmEmail = {
   timestamp: number;
   redacted: boolean;
   attachmentCount: number;
+  attachments?: CrmAttachment[];
 };
 
 export type SlackConversation = {
@@ -1145,6 +1158,8 @@ export type DesktopAPI = {
   hubspotSearchEmails?: (query: string) => Promise<CrmEmail[]>;
   hubspotEmailThread?: (emailId: string) => Promise<CrmEmail[]>;
   hubspotRecordDetail?: (kind: HubSpotKind, id: string) => Promise<HubSpotRecordDetail>;
+  /** Attachment bytes via a fresh HubSpot signed URL, fetched in main. */
+  hubspotFetchAttachment?: (fileId: string) => Promise<FetchAttachmentResult | null>;
   gohighlevelStatus?: () => Promise<GoHighLevelStatus>;
   gohighlevelSetCredentials?: (token: string, locationId: string) => Promise<GoHighLevelStatus>;
   gohighlevelDisconnect?: () => Promise<GoHighLevelStatus>;

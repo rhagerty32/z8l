@@ -1,3 +1,4 @@
+import { crmAttachmentCount } from "./crmAttachments.ts";
 import type { CrmEmail } from "./desktopApi";
 import { peelEmail } from "./emailPeel.ts";
 
@@ -120,7 +121,7 @@ function richness(email: CrmEmail): number {
     (email.html ? 4 : 0) +
     (email.text ? 2 : 0) +
     (normalizeMessageId(email.messageId) ? 1 : 0) +
-    Math.min(email.attachmentCount, 3) +
+    Math.min(crmAttachmentCount(email), 3) +
     Math.min(email.text.length, 10_000) / 100_000
   );
 }
@@ -375,7 +376,7 @@ export function groupCrmEmailThreads(input: CrmEmail[]): CrmEmailThread[] {
         .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
         .map(([address]) => address),
       latestAt: latest.timestamp,
-      attachmentCount: ordered.reduce((sum, message) => sum + message.attachmentCount, 0),
+      attachmentCount: ordered.reduce((sum, message) => sum + crmAttachmentCount(message), 0),
       snippet: latest.text.replace(/\s+/g, " ").trim().slice(0, 160),
       duplicateCount: 0,
     };

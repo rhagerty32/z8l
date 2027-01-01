@@ -91,6 +91,7 @@ import {
   hubspotEmailHistory,
   hubspotEmailThread,
   hubspotFetchAttachment,
+  hubspotOpenUrl,
   hubspotRecordDetail,
   hubspotRecordEmails,
   hubspotSearchEmails,
@@ -1542,6 +1543,12 @@ function registerIpc() {
   );
   ipcMain.handle("z8l:hubspot-fetch-attachment", (_event, fileId: string) =>
     hubspotFetchAttachment(String(fileId ?? "")),
+  );
+  ipcMain.handle("z8l:hubspot-open-url", (_event, kind: string, id: string) =>
+    hubspotOpenUrl(
+      kind === "company" || kind === "deal" || kind === "email" ? kind : "contact",
+      String(id ?? ""),
+    ),
   );
   ipcMain.handle("z8l:hubspot-log-email", (_event, payload: HubSpotLogPayload) => countedPlugin("hubspot", () => logHubSpotEmail(payload)));
   ipcMain.handle("z8l:gohighlevel-status", () => gohighlevelStatus());

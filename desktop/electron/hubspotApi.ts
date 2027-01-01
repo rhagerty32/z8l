@@ -11,6 +11,13 @@ import {
   hubspotSearchEmailsWithToken,
   type HubSpotAttachmentResult,
 } from "./hubspotHistory.js";
+import {
+  hubSpotFallbackUrl,
+  hubSpotRecordUrl,
+  parseHubSpotAccount,
+  type HubSpotAccount,
+  type HubSpotLinkKind,
+} from "./hubspotLinks.js";
 
 export type { CrmEmail, HubSpotRecordDetail };
 
@@ -295,4 +302,65 @@ export async function hubspotRecordDetail(kind: HubSpotKind, id: string): Promis
 /** Attachment bytes via a fresh signed URL (files.read + files.ui_hidden.read). */
 export async function hubspotFetchAttachment(fileId: string): Promise<HubSpotAttachmentResult> {
   return hubspotAttachmentWithToken(fileId, historyToken());
+}
+
+/* Portal identity for "Open in HubSpot" links. Fetched once per token from
+   the account-info API (portalId + uiDomain); a token without that scope
+   degrades to the HubSpot root link instead of failing the menu action.
+   Keyed by a token hash so swapping tokens never reuses the old portal. */
+let accountCache: { tokenHash: number; account: Promise<HubSpotAccount | null> } | null = null;
+
+function tokenHash(token: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < token.length; i += 1) {
+    hash ^= token.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
+}
+
+export function hubspotAccount(): Promise<HubSpotAccount | null> {
+  const token = hubspotTokenStore.load();
+  if (!token) return Promise.resolve(null);
+  const hash = tokenHash(token);
+  if (accountCache?.tokenHash !== hash) {
+    accountCache = {
+      tokenHash: hash,
+      account: hubJson<unknown>("/account-info/v3/details")
+        .then(parseHubSpotAccount)
+        .catch(() => null),
+    };
+  }
+  return accountCache.account;
+}
+
+/**
+ * Web URL for one HubSpot record or logged email. Email engagements live
+ * on an associated record's timeline, so an email resolves to its deal
+ * (else contact, else company) with the engagement deep-linked; with no
+ * association it falls back to the email object record, and with no
+ * portal to HubSpot's root.
+ */
+export async function hubspotOpenUrl(kind: HubSpotLinkKind, id: string): Promise<string> {
+  const account = await hubspotAccount().catch(() => null);
+  if (!account) return hubSpotFallbackUrl();
+  if (kind !== "email") {
+    return hubSpotRecordUrl(account, kind, id) ?? hubSpotFallbackUrl(account);
+  }
+  const [deals, contacts, companies] = await Promise.all([
+    associatedIds("emails", id, "deals"),
+    associatedIds("emails", id, "contacts"),
+    associatedIds("emails", id, "companies"),
+  ]);
+  const host: { kind: HubSpotKind; id: string } | null = deals[0]
+    ? { kind: "deal", id: deals[0] }
+    : contacts[0]
+      ? { kind: "contact", id: contacts[0] }
+      : companies[0]
+        ? { kind: "company", id: companies[0] }
+        : null;
+  if (host) {
+    return hubSpotRecordUrl(account, host.kind, host.id, id) ?? hubSpotFallbackUrl(account);
+  }
+  return hubSpotRecordUrl(account, "email", id) ?? hubSpotFallbackUrl(account);
 }

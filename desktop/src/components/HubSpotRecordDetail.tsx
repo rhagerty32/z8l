@@ -23,6 +23,57 @@ const ASSOCIATION_LABEL: Record<HubSpotDetailAssociation["kind"], string> = {
 };
 
 /**
+ * Loading shape for the record detail: the same props grid, long-value
+ * block, and two columns the loaded section uses, so record info landing
+ * (before or after the emails below it) replaces bars in place instead of
+ * pushing the thread around. Heights live in index.css beside the real
+ * section's metrics.
+ */
+export function HubSpotRecordDetailSkeleton() {
+  return (
+    <div className="hubspot-record hubspot-record-skeleton" role="status" aria-label="Loading HubSpot record">
+      <div className="hubspot-record-props" aria-hidden="true">
+        {[62, 48, 74, 56, 68, 44, 58, 52].map((width, index) => (
+          <div key={index} className="hubspot-record-prop">
+            <span className="hubspot-skeleton-bar is-label" style={{ width: `${width - 18}%` }} />
+            <span className="hubspot-skeleton-bar is-value" style={{ width: `${width}%` }} />
+          </div>
+        ))}
+      </div>
+      <div className="hubspot-record-long" aria-hidden="true">
+        <span className="hubspot-skeleton-bar is-label" style={{ width: 72 }} />
+        <span className="hubspot-skeleton-bar is-line" style={{ width: "92%" }} />
+        <span className="hubspot-skeleton-bar is-line" style={{ width: "84%" }} />
+        <span className="hubspot-skeleton-bar is-line" style={{ width: "57%" }} />
+      </div>
+      <div className="hubspot-record-columns" aria-hidden="true">
+        {[3, 2].map((rows, column) => (
+          <div key={column}>
+            <span className="hubspot-skeleton-bar is-head" style={{ width: column ? 64 : 92 }} />
+            <div className="hubspot-record-rows">
+              {Array.from({ length: rows }, (_, row) => (
+                <div key={row} className="hubspot-record-row is-static hubspot-skeleton-row">
+                  <span className="hubspot-record-row-main">
+                    <span
+                      className="hubspot-skeleton-bar is-value"
+                      style={{ width: `${68 - row * 14 - column * 6}%` }}
+                    />
+                    <span
+                      className="hubspot-skeleton-bar is-label"
+                      style={{ width: `${46 - row * 8}%` }}
+                    />
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
  * Read-only CRM record detail (#140): properties as a quiet meta strip
  * (long values like a deal description run full width underneath),
  * associated records and the notes/calls/meetings/tasks timeline as

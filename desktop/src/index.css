@@ -40623,6 +40623,129 @@ button.hubspot-record-row:hover .hubspot-record-row-chevron {
 }
 
 
+/* Email-thread search results are inbox rows (conv-row/tl-row), full-bleed
+   to the rail edges so the hairlines, hover wash, and selected wash read
+   exactly like the thread list. Only the ••• rides the hover pill. */
+.hubspot-email-rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0 -10px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+}
+
+.hubspot-email-rows .hubspot-email-row {
+  flex: none;
+}
+
+/* Detail loading: reserved slots + skeletons in the loaded layout's shape.
+   The slot glides between skeleton and loaded heights, so record info and
+   email landing in either order never shove what is already showing. */
+.hubspot-detail-slot {
+  overflow: hidden;
+  transition: height 240ms var(--ease-out);
+}
+
+.hubspot-detail-slot > div {
+  display: flow-root;
+}
+
+.hubspot-skeleton-bar {
+  display: block;
+  height: 9px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+  animation: list-skeleton-pulse 1.6s ease-in-out infinite;
+}
+
+.hubspot-skeleton-bar.is-label {
+  height: 8px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+.hubspot-skeleton-bar.is-value {
+  height: 10px;
+}
+
+.hubspot-skeleton-bar.is-line {
+  margin-top: 10px;
+}
+
+.hubspot-skeleton-bar.is-head {
+  margin-bottom: 10px;
+}
+
+.hubspot-skeleton-bar.is-subject {
+  height: 14px;
+  border-radius: 5px;
+  margin-bottom: 10px;
+}
+
+.hubspot-record-skeleton .hubspot-record-prop {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  min-height: 39px;
+}
+
+.hubspot-skeleton-row {
+  min-height: 47px;
+  box-sizing: border-box;
+}
+
+.hubspot-skeleton-row .hubspot-record-row-main {
+  gap: 6px;
+}
+
+.hubspot-record-error {
+  min-height: 96px;
+}
+
+.hubspot-page-thread-summary .hubspot-skeleton-bar {
+  margin: 3px 0;
+}
+
+.hubspot-emails-skeleton {
+  display: flex;
+  flex-direction: column;
+}
+
+.hubspot-skeleton-message {
+  display: flex;
+  gap: 10px;
+  padding: 10px 0;
+}
+
+.hubspot-skeleton-avatar {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  animation: list-skeleton-pulse 1.6s ease-in-out infinite;
+}
+
+.hubspot-skeleton-message-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.hubspot-skeleton-message:nth-child(odd) .hubspot-skeleton-bar,
+.hubspot-skeleton-message:nth-child(odd) .hubspot-skeleton-avatar {
+  animation-delay: 0.25s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hubspot-detail-slot {
+    transition: none;
+  }
+
+  .hubspot-skeleton-bar,
+  .hubspot-skeleton-avatar {
+    animation: none;
+  }
+}
+
 /* Consolidated CRM threads (#140): HubSpot engagements folded into actual
    threads — thread rows when a record has several, messages oldest-first
    with the newest expanded, like a normal z8l thread. */

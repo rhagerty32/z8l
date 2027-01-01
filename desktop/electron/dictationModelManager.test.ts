@@ -233,7 +233,7 @@ test("a verified cache stays ready without hashing the files again", async () =>
   const started = Date.now();
   assert.equal((await manager.refresh()).state, "ready");
   assert.ok(Date.now() - started < 200);
-  fs.writeFileSync(path.join(dir, "parakeet_vocab.json"), "other");
+  fs.writeFileSync(path.join(dir, "parakeet_vocab.json"), "other!");
   assert.equal((await manager.refresh()).state, "idle");
 });
 

@@ -271,6 +271,8 @@ export function signatureScore(signature: string, senderName = "", senderEmail =
     if (isInlineCard(line, senderName)) ownName = true;
   }
   const personal = ownName || kinds.has("phone") || kinds.has("email") || kinds.has("team") || closing;
+  // "Thanks!" is a finished line in the letter. "Thanks," still introduces a name.
+  const loneClosing = loneLine && closing && lines.length === 1 && !isFinishedThankYou(signature);
   const pass =
     personal &&
     ((score >= SCORE_MIN && kinds.size >= KIND_MIN) ||
@@ -280,8 +282,14 @@ export function signatureScore(signature: string, senderName = "", senderEmail =
       (ownName && closing && lines.length <= 4 && score >= 1) ||
       (ownName && !closing && kinds.size >= 2 && lines.length <= 4 && score >= 2) ||
       (loneLine && ownName && lines.length === 1) ||
-      (loneLine && closing && lines.length === 1));
+      loneClosing);
   return { score, kinds: kinds.size, pass, closing };
+}
+
+export function isFinishedThankYou(text: string): boolean {
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (lines.length !== 1) return false;
+  return /^(?:thanks|thank you|thanks again|thanks so much|many thanks)[!./]?\s*$/i.test(lines[0]!);
 }
 
 export function parseProfile(signature: string, senderName: string, senderEmail: string): PersonProfile {

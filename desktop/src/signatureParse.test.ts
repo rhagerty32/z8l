@@ -24,6 +24,13 @@ test("a closing and a full name peel", () => {
   assert.equal(signatureScore("Thanks,\nElla Steinhilber", ella.senderName, ella.senderEmail).pass, true);
 });
 
+test("a lone thanks is a sign-off in the letter, not a signature", () => {
+  const peeled = peelPlainSignature("Sounds great. We will order the two gates.\n\nThanks!", ella);
+  assert.equal(peeled.signature, "");
+  assert.match(peeled.body, /Thanks!/);
+  assert.equal(signatureScore("Thanks!", ella.senderName, ella.senderEmail).pass, false);
+});
+
 test("a long signature after an early -- peels when the tail scores", () => {
   const body = ["Here is the note with enough text.", "Second line of the note.", "Third line of the note.", "--"];
   const signature = ["Ella Steinhilber", "Partner", "ellas@volitioncapital.com", "(617) 555-0100", "12 Main St, Boston, MA 02110", "Volition Capital", "Boston", "More office detail", "Even more office detail"];

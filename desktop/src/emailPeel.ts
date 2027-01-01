@@ -1,6 +1,7 @@
 /** Split Gmail/Outlook quoted history, signatures, and legal banners from bubble HTML. */
 
 import {
+  isFinishedThankYou,
   openTagHasParagraphMargin,
   peelHtmlSignature,
   peelPlainSignature,
@@ -78,6 +79,7 @@ function marginedLoneLine(html: string, signature: string, hints: PeelHints): bo
   if (!text) return false;
   if (signatureScore(text, hints.senderName ?? "", hints.senderEmail ?? "", false).pass) return false;
   if (!signatureScore(text, hints.senderName ?? "", hints.senderEmail ?? "").pass) return false;
+  if (isFinishedThankYou(text)) return true;
   const line = text.split("\n").map((item) => item.trim()).filter(Boolean).at(-1) ?? "";
   const start = html.lastIndexOf(line);
   if (start < 0) return false;

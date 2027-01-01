@@ -4,6 +4,7 @@ import { editorPlainText } from "./editorSettings.ts";
 import { isMentionLink, mentionAddress, MENTION_CLASS } from "./mentions.ts";
 import { isRichLayoutEmail, type RichLayoutHints } from "./emailLayout.ts";
 import { htmlToText, peelDisplayChrome, peelEmail, peelPlainSignature, type PeelHints } from "./emailPeel.ts";
+import { signatureScore } from "../electron/signatureParse.ts";
 import type { Message } from "./types.ts";
 
 export { isRichLayoutEmail, type RichLayoutHints };
@@ -271,7 +272,11 @@ function parseHtmlForwarded(html: string): ForwardedNote[] {
   labels.forEach((label, index) => {
     const marker = doc.createElement("span");
     marker.setAttribute("data-z8l-fwd", String(index));
-    label.before(marker);
+    // Outlook often leaves the original letter as a sibling of the wrap. A
+    // split inside `divRplyFwdMsg` emits a stray </div> that drops that letter.
+    const wrap = outlookReplyWrap(label);
+    const anchor = wrap && outlookLetterAfterWrap(wrap) ? wrap : label;
+    anchor.before(marker);
   });
   const parts = doc.body.innerHTML.split(/<span data-z8l-fwd="\d+"><\/span>/i);
   const notes: ForwardedNote[] = [];
@@ -445,9 +450,121 @@ function headerFollows(el: HTMLElement): boolean {
   const subject = text.match(/subject\s*:\s*([^\n\r]{0,300})/i)?.[1]?.trim() ?? "";
   // A Re: header is the quoted reply. It is already a message in the thread.
   // A bare subject is that reply too, unless it sits inside an Fw: letter.
-  if (!subject || isReplySubject(subject)) return false;
+  if (isReplySubject(subject)) return false;
   if (isForwardSubject(subject)) return true;
+  if (outlookForwardOfOriginal(el)) return true;
+  if (!subject) return false;
   return nestedInForward(el);
+}
+
+/**
+ * Outlook forwards the first letter with its original subject (no Fw:). The
+ * wrapper is empty or only a signature, then `divRplyFwdMsg`. A reply has new
+ * body text above that header, so it stays a quote.
+ */
+function outlookForwardOfOriginal(el: HTMLElement): boolean {
+  const wrap = outlookReplyWrap(el);
+  if (!wrap) return false;
+  const preamble = precedingBlocks(wrap);
+  if (!preamble.trim()) return true;
+  if (preambleIsOutlookSignature(wrap)) return true;
+  return signatureScore(preamble).pass;
+}
+
+function outlookReplyWrap(el: HTMLElement): HTMLElement | null {
+  let node: HTMLElement | null = el;
+  while (node) {
+    const id = node.id ?? "";
+    if (id === "divRplyFwdMsg" || id.endsWith("divRplyFwdMsg")) return node;
+    node = node.parentElement;
+  }
+  return null;
+}
+
+function outlookLetterAfterWrap(wrap: HTMLElement): boolean {
+  let node: Node | null = wrap.nextSibling;
+  while (node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if ((node.textContent ?? "").replace(/\s+/g, " ").trim()) return true;
+      node = node.nextSibling;
+      continue;
+    }
+    if (!(node instanceof HTMLElement)) {
+      node = node.nextSibling;
+      continue;
+    }
+    const id = node.id ?? "";
+    if (id === "divRplyFwdMsg" || id.endsWith("divRplyFwdMsg")) {
+      node = node.nextSibling;
+      continue;
+    }
+    if ((node.textContent ?? "").replace(/\s+/g, "").length) return true;
+    if (node.querySelector("img, table, p, div")) return true;
+    node = node.nextSibling;
+  }
+  return false;
+}
+
+function preambleIsOutlookSignature(wrap: HTMLElement): boolean {
+  const parts: HTMLElement[] = [];
+  let node: Node | null = wrap;
+  const body = wrap.ownerDocument?.body ?? null;
+  while (node && node !== body) {
+    let sib = node.previousSibling;
+    while (sib) {
+      if (sib instanceof HTMLElement && (sib.textContent ?? "").replace(/\s+/g, "").length) {
+        parts.unshift(sib);
+      }
+      sib = sib.previousSibling;
+    }
+    node = node.parentNode;
+  }
+  if (!parts.length) return true;
+  return parts.every(isOutlookSignatureChrome);
+}
+
+function isOutlookSignatureChrome(el: HTMLElement): boolean {
+  if (el.tagName === "HR") return true;
+  if (elementLooksLikeSignature(el)) return true;
+  const marked = [...el.querySelectorAll("[id], [class]")].find((node) => node instanceof HTMLElement && elementLooksLikeSignature(node));
+  if (!(marked instanceof HTMLElement)) return false;
+  const outer = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+  const inner = (marked.textContent ?? "").replace(/\s+/g, " ").trim();
+  return Boolean(outer) && outer === inner;
+}
+
+function elementLooksLikeSignature(el: HTMLElement): boolean {
+  if (/signature/i.test(el.id)) return true;
+  return [...el.classList].some((name) => /signature/i.test(name));
+}
+
+function precedingBlocks(wrap: HTMLElement): string {
+  const lines: string[] = [];
+  let node: Node | null = wrap;
+  const body = wrap.ownerDocument?.body ?? null;
+  while (node && node !== body) {
+    let sib = node.previousSibling;
+    while (sib) {
+      const text = blockPlain(sib);
+      if (text) lines.unshift(text);
+      sib = sib.previousSibling;
+    }
+    node = node.parentNode;
+  }
+  return lines.join("\n").trim();
+}
+
+function blockPlain(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) return (node.textContent ?? "").replace(/\s+/g, " ").trim();
+  if (!(node instanceof HTMLElement) || node.tagName === "HR") return "";
+  const leaves = [...node.querySelectorAll("p, div, li, h1, h2, h3, h4, tr")].filter(
+    (el) => !el.querySelector("p, div, li, h1, h2, h3, h4, tr"),
+  );
+  if (!leaves.length) return (node.textContent ?? "").replace(/\s+/g, " ").trim();
+  return leaves
+    .map((el) => (el.textContent ?? "").replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .join("\n");
 }
 
 function nestedInForward(el: HTMLElement): boolean {
@@ -683,7 +800,7 @@ function readForwardHeader(text: string): { name: string; email: string; sent: s
   };
   const from = field("from");
   const sent = field("sent") || field("date");
-  const subject = field("subject");
+  const subject = subjectLine(field("subject"));
   const to = field("to");
   if (!from || !sent || (!subject && !to)) return null;
   const email = from.match(/<([^>]+)>/)?.[1]?.trim() || from.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i)?.[0] || "";
@@ -695,6 +812,12 @@ function readForwardHeader(text: string): { name: string; email: string; sent: s
     .trim();
   if (!name) name = email.split("@")[0] || "Forwarded";
   return { name, email, sent, subject };
+}
+
+function subjectLine(value: string): string {
+  const cut = value.search(/\s+(?:hi|hello|hey|dear)\b/i);
+  const trimmed = (cut > 0 ? value.slice(0, cut) : value).trim();
+  return trimmed.length > 220 ? trimmed.slice(0, 220).trim() : trimmed;
 }
 
 function tailAfterSubject(html: string): string {
@@ -1411,6 +1534,8 @@ function pixelLength(value: string | null): number | null {
 }
 
 function reserveImageElement(img: HTMLImageElement, surface: "bubble" | "document") {
+  const src = img.getAttribute("src") ?? "";
+  if (isSpacerImage(img, src)) return;
   const width = pixelLength(img.getAttribute("width")) ?? pixelLength(styleValue(img, "width"));
   const height = pixelLength(img.getAttribute("height")) ?? pixelLength(styleValue(img, "height"));
   if (width && height) {
@@ -1423,12 +1548,25 @@ function reserveImageElement(img: HTMLImageElement, surface: "bubble" | "documen
   }
   img.classList.add("z8l-img-reserve");
   if (surface !== "document") return;
+  // Designed mail already sizes pictures with tables, % widths, and height=auto.
+  // A 160px gray box is a layout, not a placeholder.
+  if (hasLaidOutSize(img)) {
+    img.style.setProperty("max-width", "100%", "important");
+    return;
+  }
   img.style.setProperty("display", "block", "important");
   img.style.setProperty("width", "100%", "important");
   img.style.setProperty("max-width", "100%", "important");
   img.style.setProperty("height", `${IMAGE_RESERVE_PX}px`, "important");
   img.style.setProperty("object-fit", "contain", "important");
   img.style.setProperty("background", "#f4f5f7", "important");
+}
+
+function hasLaidOutSize(img: HTMLImageElement): boolean {
+  for (const value of [img.getAttribute("width"), img.getAttribute("height"), styleValue(img, "width"), styleValue(img, "height")]) {
+    if (value && value.trim() && value.trim().toLowerCase() !== "auto") return true;
+  }
+  return false;
 }
 
 function reserveDocumentImages(doc: Document) {

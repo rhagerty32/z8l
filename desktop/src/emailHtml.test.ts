@@ -338,6 +338,58 @@ test("a sized picture keeps its box, and a cid picture gets a reserve box", () =
   });
   const openImg = new DOMParser().parseFromString(open, "text/html").querySelector("img");
   assert.equal(openImg?.classList.contains("z8l-img-reserve"), true);
+
+  const rawOpen = emailHtmlForRawDocument(`<p>See this</p><img src="cid:shot" alt="shot">`);
+  const rawOpenImg = new DOMParser().parseFromString(rawOpen, "text/html").querySelector("img");
+  assert.equal(rawOpenImg?.classList.contains("z8l-img-reserve"), true);
+  assert.match(rawOpenImg?.getAttribute("style") ?? "", /#f4f5f7/);
+  assert.match(rawOpenImg?.getAttribute("style") ?? "", /height:\s*160px/);
+});
+
+test("a designed letter does not paint a gray 160px box on a logo or a fluid image", () => {
+  const html = emailHtmlForRawDocument(`
+    <table style="background:#502d3c;width:100%">
+      <tr><td>
+        <img src="https://cdn.example.test/brand-white.png" width="140" height="auto" alt="Brand">
+      </td></tr>
+    </table>
+    <td class="img-icon-td" style="padding:0 45px" width="700">
+      <img src="https://cdn.example.test/celebrate.gif" width="100%" alt="">
+    </td>
+    <img src="https://cdn.example.test/Lines_Spacers/1px.gif" width="100%" height="20" alt="">
+  `);
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const img of doc.querySelectorAll("img")) {
+    const style = img.getAttribute("style") ?? "";
+    assert.doesNotMatch(style, /#f4f5f7/);
+    assert.doesNotMatch(style, /height:\s*160px/);
+  }
+  const logo = doc.querySelector('img[alt="Brand"]');
+  assert.equal(logo?.getAttribute("width"), "140");
+});
+
+test("a trailing thanks stays in the bubble when it is not a contact signature", () => {
+  const html = messageBubbleHtml(
+    {
+      id: "thanks-signoff",
+      from: "alex@northline.test",
+      body: "Sounds great. We will order the two gates.\n\nThanks!",
+      htmlBody:
+        "<div dir=\"ltr\">Sounds great.<br><br>We will order the two gates. We have the other items here in stock.<br><br>Thanks!</div>",
+    },
+    { hideSignature: true, senderName: "Alex Rivera" },
+  );
+  assert.match(html, /Sounds great/);
+  assert.match(html, /two gates/);
+  assert.match(html, /Thanks!/);
+});
+
+test("shift-enter and paragraph gaps in a bubble keep their own breaks", () => {
+  const html = emailHtmlForBubble(
+    "<div>New line testing<br>single break<br><br>paragraph gap</div>",
+  );
+  assert.match(html, /New line testing<br>single break<br><br>paragraph gap/);
+  assert.doesNotMatch(html, /testing<br><br>single/);
 });
 
 test("a generated reply quote and its leading spacer drop out of the bubble", () => {
@@ -412,6 +464,41 @@ test("a forwarded outlook chain becomes separate messages, oldest first, and kee
     assert.doesNotMatch(note.html, /\bTo:/);
     assert.doesNotMatch(note.html, /@twresort\.com/);
   }
+});
+
+test("an outlook forward that only has a signature still shows the original letter", () => {
+  const raw = [
+    '<div id="ms-outlook-mobile-signature">',
+    "<p><b>Alex Rivera</b></p>",
+    "<p>Project Manager</p>",
+    "<p>Harborline Parking</p>",
+    "<p>100 Harbor Blvd, Tampa, FL 33602</p>",
+    "<p>Mobile: (555) 010-1051</p>",
+    "<p>Office: (555) 010-5419</p>",
+    "<p>www.harborline.test</p>",
+    "</div>",
+    '<hr style="display:inline-block;width:98%">',
+    '<div id="divRplyFwdMsg"><font><b>From:</b> Jordan Lee &lt;jordan@fairbrook.test&gt;<br>',
+    "<b>Sent:</b> Thursday, 31 December 2026 12:05:33<br>",
+    "<b>To:</b> Alex Rivera &lt;alex@harborline.test&gt;<br>",
+    "<b>Cc:</b> Sam Ortiz &lt;sam@fairbrook.test&gt;; Riley Chen &lt;riley@fairbrook.test&gt;<br>",
+    "<b>Subject:</b> Lot glitches and payments</font>",
+    "<div>&nbsp;</div></div>",
+    '<div><table class="x_MsoTableGrid" border="1"><tr><td style="background:#FFE599"><b>Notice</b> Billing holds on lot 12.</td></tr></table>',
+    "<div>Hello Alex,</div><div>Were you able to find the cause of the billing errors?</div></div>",
+  ].join("");
+  assert.equal(messageBubbleHtml({ id: "fw-sig-only", from: "alex@harborline.test", body: "", htmlBody: raw }, { hideSignature: true, senderName: "Alex Rivera" }).trim(), "");
+  const notes = parseForwardedThread(raw);
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0]?.name, "Jordan Lee");
+  assert.equal(notes[0]?.email, "jordan@fairbrook.test");
+  assert.match(notes[0]?.html ?? "", /billing errors/);
+  assert.match(notes[0]?.html ?? "", /Hello Alex/);
+  assert.match(notes[0]?.html ?? "", /Billing holds on lot 12/);
+  assert.doesNotMatch(notes[0]?.subject ?? "", /Hello Alex/);
+  assert.doesNotMatch(notes[0]?.html ?? "", /Harborline Parking/);
+  assert.doesNotMatch(notes[0]?.html ?? "", /010-1051/);
+  assert.doesNotMatch(notes[0]?.html ?? "", /Project Manager/);
 });
 
 test("an outlook reply that quotes the first message is not a forward", () => {

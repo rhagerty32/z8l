@@ -70,13 +70,10 @@ import {
   scheduleSnoozeNotification,
   type SnoozeNotificationPayload,
 } from "./scheduledNotifications.js";
-import { registerAiIpc, generateAiSummary, completeSuggest, completeDraft } from "./ai/index.js";
+import { registerAiIpc, generateAiSummary, completeSuggest, completeDraft, aiCompleteDeps } from "./ai/index.js";
 import { aiDraftStatus } from "./ai/status.js";
-import { globalFetch } from "./ai/complete.js";
 import { errorFromUnknown } from "./ai/http.js";
 import { redactAiText } from "./ai/redact.js";
-import { loadAiKeys } from "./ai/credentials.js";
-import { loadAiConfig } from "./ai/config.js";
 import {
   bindDictationModelBroadcast,
   cancelDictationModelDownload,
@@ -1450,7 +1447,7 @@ function registerIpc() {
   ipcMain.handle("z8l:draft-status", () => aiDraftStatus());
   ipcMain.handle("z8l:draft-reply", async (_event, prompt: string, mode?: unknown) => {
     try {
-      const deps = { fetchImpl: globalFetch, keys: loadAiKeys(), config: loadAiConfig() };
+      const deps = await aiCompleteDeps();
       const result =
         mode === "suggest" ? await completeSuggest(prompt, deps) : await completeDraft(prompt, deps);
       recordNerdEvent(userDataDir(), "ai_draft_generated");

@@ -486,7 +486,10 @@ export type DraftStatus = {
   needsSetup?: boolean;
   needsSignIn?: boolean;
   connectedLabel?: string;
+  usingChatGptPlan?: boolean;
 };
+
+export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";
 
 export type AiProviderKind =
   | "none"
@@ -494,6 +497,7 @@ export type AiProviderKind =
   | "anthropic"
   | "gemini"
   | "openai-compat"
+  | "chatgpt"
   | "codex"
   | "claude"
   | "cursor"
@@ -537,6 +541,9 @@ export type AiConnectionStatus = {
   autocompleteModel: string;
   keyLast4: string;
   baseUrl: string;
+  account?: string;
+  usingChatGptPlan?: boolean;
+  showWelcome?: boolean;
 };
 
 export type AiSetupEvent = {
@@ -1147,6 +1154,8 @@ export type DesktopAPI = {
   aiUseCli?: (id: AiCliId) => Promise<AiTestResult>;
   aiInstallCli?: (id: "codex" | "claude") => Promise<AiTestResult & { detection?: AiDetection }>;
   aiLogin?: (id: AiCliId) => Promise<AiTestResult>;
+  aiSignInChatGpt?: (payload?: { forceConsent?: boolean; newAccount?: boolean }) => Promise<AiTestResult>;
+  aiChatGptWelcome?: () => Promise<{ ok: boolean; status?: AiConnectionStatus }>;
   aiCancelLogin?: () => Promise<{ ok: boolean }>;
   aiLogout?: () => Promise<{ ok: boolean; status: AiConnectionStatus }>;
   aiClearKey?: (kind: AiKeyKind) => Promise<{ ok: boolean; status: AiConnectionStatus }>;

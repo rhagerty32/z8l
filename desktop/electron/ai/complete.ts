@@ -5,6 +5,7 @@ import { completeGemini, testGeminiKey } from "./gemini.js";
 import { completeCodex } from "./codexCli.js";
 import { completeClaude } from "./claudeCli.js";
 import { completeCursor } from "./cursorCli.js";
+import { completeChatGpt, listChatGptModels } from "./chatgptResponses.js";
 import { errorFromUnknown, toTestResult, type AiFetch } from "./http.js";
 import { extractJsonObject, asRecord, asString } from "./jsonParse.js";
 import {
@@ -23,6 +24,7 @@ export type CompleteDeps = {
   io?: CliIo;
   config: AiProviderConfig;
   keys?: Partial<Record<AiKeyKind, string>>;
+  accessToken?: string;
 };
 
 const globalFetch: AiFetch = (input, init) => fetch(input, init);
@@ -68,6 +70,17 @@ async function completeRaw(
       return completeAnthropic({ key: keyFor("anthropic", deps), model, prompt, mode, fetchImpl });
     case "gemini":
       return completeGemini({ key: keyFor("gemini", deps), model, prompt, mode, fetchImpl });
+    case "chatgpt": {
+      const accessToken = deps.accessToken?.trim() ?? "";
+      if (!accessToken) {
+        throw new AiProviderError(
+          "session_expired",
+          "Your ChatGPT connection expired.",
+          "Sign in with ChatGPT again.",
+        );
+      }
+      return completeChatGpt({ accessToken, model, prompt, mode, fetchImpl });
+    }
     case "codex":
       return completeCodex({ prompt, model, mode, io });
     case "claude":
@@ -133,6 +146,18 @@ export async function testSavedConnection(deps: CompleteDeps): Promise<AiTestRes
       case "gemini":
         await testGeminiKey(keyFor("gemini", deps), config.model, fetchImpl);
         return { ok: true };
+      case "chatgpt": {
+        const accessToken = deps.accessToken?.trim() ?? "";
+        if (!accessToken) {
+          throw new AiProviderError(
+            "session_expired",
+            "Your ChatGPT connection expired.",
+            "Sign in with ChatGPT again.",
+          );
+        }
+        await listChatGptModels(accessToken, fetchImpl);
+        return { ok: true };
+      }
       case "codex":
       case "claude":
       case "cursor":

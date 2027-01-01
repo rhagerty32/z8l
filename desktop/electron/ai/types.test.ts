@@ -17,6 +17,7 @@ test("withDefaults picks a fast autocomplete model", () => {
 });
 
 test("connected labels stay short and user-facing", () => {
+  assert.equal(connectedLabel({ kind: "chatgpt" }), "Connected: ChatGPT plan");
   assert.equal(connectedLabel({ kind: "codex", plan: "Plus" }), "Connected: Plus plan via Codex");
   assert.equal(connectedLabel({ kind: "codex" }), "Connected: ChatGPT plan via Codex");
   assert.equal(connectedLabel({ kind: "openai", keyLast4: "9f3a" }), "Connected: OpenAI key ···9f3a");

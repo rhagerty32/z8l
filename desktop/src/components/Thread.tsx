@@ -595,6 +595,7 @@ type ThreadPaneState = Pick<
   | "draftReplyHelp"
   | "draftReplyNeedsSetup"
   | "draftReplyNeedsSignIn"
+  | "draftReplyUsingChatGptPlan"
   | "replyToEmailsByThread"
   | "replyCcByThread"
   | "replyBccByThread"
@@ -676,6 +677,7 @@ export function Thread({
       draftReplyHelp: s.draftReplyHelp,
       draftReplyNeedsSetup: s.draftReplyNeedsSetup,
       draftReplyNeedsSignIn: s.draftReplyNeedsSignIn,
+      draftReplyUsingChatGptPlan: s.draftReplyUsingChatGptPlan,
       replyToEmailsByThread: s.replyToEmailsByThread,
       replyCcByThread: s.replyCcByThread,
       replyBccByThread: s.replyBccByThread,
@@ -2999,6 +3001,12 @@ export function Thread({
           draftedRepliesEnabled &&
           !(forwardPanel && !forwardChild) &&
           state.draftReplyNeedsSignIn
+        }
+        usingChatGptPlan={
+          !noReplyThread &&
+          draftedRepliesEnabled &&
+          !(forwardPanel && !forwardChild) &&
+          state.draftReplyUsingChatGptPlan
         }
         suggestionHtml={!noReplyThread && !forwardPanel && showsSuggestion ? suggestedHTML : null}
         suggestionPending={!noReplyThread && !forwardPanel && showsSuggestion && suggesting}

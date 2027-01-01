@@ -48,6 +48,33 @@ test("draft uses the default model", async () => {
   assert.equal(result.body, "Hello");
 });
 
+test("ChatGPT plan suggest uses the fast model on the Responses API", async () => {
+  let model = "";
+  let path = "";
+  const fetchImpl: AiFetch = async (url, init) => {
+    path = String(url);
+    const body = JSON.parse(String(init?.body ?? "{}")) as { model?: string; store?: boolean; stream?: boolean };
+    model = body.model ?? "";
+    assert.equal(body.store, false);
+    assert.equal(body.stream, true);
+    const sse = [
+      'data: {"type":"response.output_text.delta","delta":"{\\"kind\\":\\"thanks\\",\\"body\\":\\"ok\\",\\"signOff\\":\\"\\"}"}',
+      "",
+      'data: {"type":"response.completed","response":{}}',
+      "",
+    ].join("\n");
+    return new Response(sse, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+  };
+  const result = await completeSuggest("synthetic prompt", {
+    fetchImpl,
+    config: { kind: "chatgpt", model: "gpt-5.2", autocompleteModel: "gpt-5.2-mini", baseUrl: "" },
+    accessToken: "access_test",
+  });
+  assert.equal(model, "gpt-5.2-mini");
+  assert.match(path, /\/responses$/);
+  assert.equal(result.body, "ok");
+});
+
 test("a pasted invalid key fails before any complete call", async () => {
   const fetchImpl: AiFetch = async () =>
     new Response(JSON.stringify({ error: { code: "invalid_api_key" } }), {

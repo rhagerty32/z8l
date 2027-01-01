@@ -16,6 +16,7 @@ test("error bodies never keep the raw key", () => {
 });
 
 test("only provider sign-in and key pages can open", () => {
+  assert.equal(allowedAiUrl("https://chatgpt.com/#settings/Usage"), true);
   assert.equal(allowedAiUrl("https://platform.openai.com/api-keys"), true);
   assert.equal(allowedAiUrl("https://console.anthropic.com/settings/keys"), true);
   assert.equal(allowedAiUrl("https://aistudio.google.com/apikey"), true);

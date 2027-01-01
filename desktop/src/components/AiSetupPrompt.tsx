@@ -11,6 +11,7 @@ export function AiSetupPrompt({
 }) {
   const preview = aiPromptPreview();
   const previewSignIn = aiSetupPreviewStep() === "resignin";
+  if (aiSetupPreviewStep() === "using-plan") return null;
   if (!preview && !previewSignIn && !needsSetup && !needsSignIn) return null;
   const signIn = previewSignIn || (needsSignIn && !needsSetup);
   return (

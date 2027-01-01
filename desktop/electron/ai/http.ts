@@ -15,6 +15,20 @@ const MODEL = /model[_ ]not[_ ]found|does not exist|unknown model|not available|
 
 export function mapProviderHttpError(status: number, body: string): AiProviderError {
   const text = redactAiText(body || "");
+  if (/subscription_sharing_user_not_eligible/.test(text)) {
+    return new AiProviderError(
+      "not_eligible",
+      "This ChatGPT account can’t use the plan in z8l.",
+      "Use Codex or paste an API key instead.",
+    );
+  }
+  if (/subscription_sharing_usage_limit_exceeded/.test(text)) {
+    return new AiProviderError(
+      "usage_limit",
+      "Usage limit reached.",
+      "Review this app’s limit in ChatGPT settings, or use Codex or an API key.",
+    );
+  }
   if (status === 401 || INVALID.test(text)) {
     return new AiProviderError(
       "invalid_key",

@@ -377,6 +377,7 @@ export type AppState = {
   draftReplyHelp: string;
   draftReplyNeedsSetup: boolean;
   draftReplyNeedsSignIn: boolean;
+  draftReplyUsingChatGptPlan: boolean;
   gmailLabels: GmailLabel[];
   labelHotkeys: Record<string, ShortcutBinding>;
   queuedSendIDs: string[];
@@ -472,6 +473,7 @@ let state: AppState = {
   draftReplyHelp: "Draft a reply with AI",
   draftReplyNeedsSetup: false,
   draftReplyNeedsSignIn: false,
+  draftReplyUsingChatGptPlan: false,
   gmailLabels: loadGmailLabels(),
   labelHotkeys: loadLabelHotkeys(),
   queuedSendIDs: [],
@@ -4421,6 +4423,7 @@ export async function boot() {
           draftReplyHelp: status.help,
           draftReplyNeedsSetup: status.needsSetup === true,
           draftReplyNeedsSignIn: status.needsSignIn === true,
+          draftReplyUsingChatGptPlan: status.usingChatGptPlan === true,
         });
       }
     });
@@ -6992,6 +6995,7 @@ export function actions() {
             draftReplyHelp: status.help,
             draftReplyNeedsSetup: status.needsSetup === true,
             draftReplyNeedsSignIn: status.needsSignIn === true,
+            draftReplyUsingChatGptPlan: status.usingChatGptPlan === true,
           });
         })
         .catch(() => undefined);

@@ -40143,3 +40143,87 @@ a.contact-page-link:hover {
 .ai-inline-prompt .primary-chip {
   flex: none;
 }
+
+.ai-chatgpt-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  align-self: flex-start;
+  margin: 0;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: #fff;
+  color: #111;
+  font: inherit;
+  font-size: var(--type-body);
+  font-weight: 620;
+  letter-spacing: -0.01em;
+}
+
+.ai-chatgpt-btn:hover:not(:disabled) {
+  background: #f3f3f3;
+}
+
+.ai-chatgpt-btn:disabled {
+  opacity: 0.55;
+}
+
+:root[data-theme="light"] .ai-chatgpt-btn {
+  background: #111;
+  color: #fff;
+}
+
+:root[data-theme="light"] .ai-chatgpt-btn:hover:not(:disabled) {
+  background: #222;
+}
+
+.ai-chatgpt-mark {
+  flex: none;
+}
+
+.ai-setup-note {
+  margin: -8px 0 0;
+  font-size: var(--type-caption);
+  line-height: 1.45;
+  color: var(--text-3);
+}
+
+.ai-welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.ai-welcome strong {
+  font-size: var(--type-body);
+  font-weight: 620;
+}
+
+.ai-welcome p {
+  margin: 0;
+  font-size: var(--type-caption);
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.ai-using-plan {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text-2);
+  font-size: var(--type-caption);
+}
+
+.ai-using-plan span {
+  flex: 1;
+}

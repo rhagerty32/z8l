@@ -9,6 +9,7 @@ export type AiProviderKind =
   | "anthropic"
   | "gemini"
   | "openai-compat"
+  | "chatgpt"
   | "codex"
   | "claude"
   | "cursor"
@@ -25,6 +26,9 @@ export type AiErrorCode =
   | "model_unavailable"
   | "session_expired"
   | "cli_missing"
+  | "plan_declined"
+  | "not_eligible"
+  | "usage_limit"
   | "network"
   | "unknown";
 
@@ -45,6 +49,7 @@ export type AiProviderConfig = {
   autocompleteModel: string;
   /** OpenAI-compatible base URL only. Empty otherwise. */
   baseUrl: string;
+  chatgptWelcomeSeen?: boolean;
 };
 
 export const DEFAULT_AI_CONFIG: AiProviderConfig = {
@@ -54,6 +59,8 @@ export const DEFAULT_AI_CONFIG: AiProviderConfig = {
   baseUrl: "",
 };
 
+export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";
+
 export const DEFAULT_MODELS: Record<
   Exclude<AiProviderKind, "none" | "apple">,
   { model: string; autocompleteModel: string }
@@ -62,6 +69,7 @@ export const DEFAULT_MODELS: Record<
   anthropic: { model: "claude-sonnet-4-5", autocompleteModel: "claude-haiku-4-5" },
   gemini: { model: "gemini-2.0-flash", autocompleteModel: "gemini-2.0-flash-lite" },
   "openai-compat": { model: "gpt-4o-mini", autocompleteModel: "gpt-4o-mini" },
+  chatgpt: { model: "gpt-5.2", autocompleteModel: "gpt-5.2-mini" },
   codex: { model: "gpt-5.1-codex", autocompleteModel: "gpt-5.1-codex-mini" },
   claude: { model: "sonnet", autocompleteModel: "haiku" },
   cursor: { model: "auto", autocompleteModel: "auto" },
@@ -94,7 +102,7 @@ export type AiDetection = {
 
 export type AiConnectionStatus = {
   kind: AiProviderKind;
-  /** Short line for Settings, e.g. "Connected: ChatGPT plan via Codex". */
+  /** Short line for Settings, e.g. "Connected: ChatGPT plan". */
   label: string;
   ready: boolean;
   needsSetup: boolean;
@@ -103,6 +111,9 @@ export type AiConnectionStatus = {
   autocompleteModel: string;
   keyLast4: string;
   baseUrl: string;
+  account?: string;
+  usingChatGptPlan?: boolean;
+  showWelcome?: boolean;
 };
 
 export type AiSetupEvent = {
@@ -158,6 +169,7 @@ const PROVIDER_KINDS: AiProviderKind[] = [
   "anthropic",
   "gemini",
   "openai-compat",
+  "chatgpt",
   "codex",
   "claude",
   "cursor",
@@ -171,12 +183,19 @@ export function sanitizeAiConfig(value: unknown): AiProviderConfig {
   const model = typeof raw.model === "string" ? raw.model : "";
   const autocompleteModel = typeof raw.autocompleteModel === "string" ? raw.autocompleteModel : "";
   const baseUrl = typeof raw.baseUrl === "string" ? raw.baseUrl.trim() : "";
-  return withDefaults(kind, { model, autocompleteModel, baseUrl });
+  const chatgptWelcomeSeen = raw.chatgptWelcomeSeen === true;
+  return withDefaults(kind, { model, autocompleteModel, baseUrl, chatgptWelcomeSeen });
 }
 
 export function withDefaults(kind: AiProviderKind, current?: Partial<AiProviderConfig>): AiProviderConfig {
   if (kind === "none" || kind === "apple") {
-    return { kind, model: "", autocompleteModel: "", baseUrl: current?.baseUrl?.trim() ?? "" };
+    return {
+      kind,
+      model: "",
+      autocompleteModel: "",
+      baseUrl: current?.baseUrl?.trim() ?? "",
+      chatgptWelcomeSeen: current?.chatgptWelcomeSeen === true,
+    };
   }
   const defaults = DEFAULT_MODELS[kind];
   return {
@@ -184,6 +203,7 @@ export function withDefaults(kind: AiProviderKind, current?: Partial<AiProviderC
     model: current?.model?.trim() || defaults.model,
     autocompleteModel: current?.autocompleteModel?.trim() || defaults.autocompleteModel,
     baseUrl: kind === "openai-compat" ? (current?.baseUrl?.trim() ?? "") : "",
+    chatgptWelcomeSeen: current?.chatgptWelcomeSeen === true,
   };
 }
 
@@ -194,6 +214,8 @@ export function connectedLabel(input: {
   keyLast4?: string;
 }): string {
   switch (input.kind) {
+    case "chatgpt":
+      return "Connected: ChatGPT plan";
     case "codex": {
       const plan = input.plan?.trim();
       if (plan) return `Connected: ${plan} plan via Codex`;

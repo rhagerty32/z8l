@@ -9,6 +9,10 @@ let theme: Theme = loadTheme();
 
 function loadTheme(): Theme {
   try {
+    if (import.meta.env.Z8L_UI_PREVIEW === true && typeof window !== "undefined") {
+      const preview = (new URLSearchParams(window.location.search).get("theme") ?? "").trim().toLowerCase();
+      if (preview === "light" || preview === "dark") return preview;
+    }
     const stored = localStorage.getItem(STORAGE_KEY);
     if (stored === "light" || stored === "dark" || stored === "system") return stored;
   } catch {

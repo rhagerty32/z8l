@@ -2,10 +2,13 @@ import { shell, type IpcMain, type WebContents } from "electron";
 import { loadAiConfig, saveAiConfig, clearAiConfig } from "./config.js";
 import { clearAllAiKeys, clearAiKey, loadAiKeys, saveAiKey } from "./credentials.js";
 import { detectAi, readEnvKey } from "./detect.js";
-import { completeSummary, globalFetch, testPastedKey, testSavedConnection } from "./complete.js";
+import { completeSummary, globalFetch, testPastedKey, testSavedConnection, type CompleteDeps } from "./complete.js";
 import { allowedAiUrl, errorFromUnknown } from "./http.js";
 import { validateBaseUrl, validatePastedKey } from "./keyValidate.js";
 import { cancelAiLogin, installVendorCli, loginVendorCli } from "./setup.js";
+import { cancelChatGptSignIn, logoutChatGpt, signInWithChatGpt } from "./chatgptSignIn.js";
+import { chatgptDiskStore, loadChatGptAccessToken } from "./chatgptStore.js";
+import { listChatGptModels, pickDefaultModels } from "./chatgptResponses.js";
 import { aiConnectionStatus } from "./status.js";
 import { logoutCodex } from "./codexCli.js";
 import {
@@ -20,6 +23,12 @@ const CLI_IDS: AiCliId[] = ["codex", "claude", "cursor"];
 
 function emit(sender: WebContents, payload: unknown): void {
   if (!sender.isDestroyed()) sender.send("z8l:ai-setup", payload);
+}
+
+export async function aiCompleteDeps(): Promise<CompleteDeps> {
+  const config = loadAiConfig();
+  const accessToken = config.kind === "chatgpt" ? await loadChatGptAccessToken(globalFetch) : undefined;
+  return { fetchImpl: globalFetch, keys: loadAiKeys(), config, accessToken };
 }
 
 export function registerAiIpc(ipcMain: IpcMain): void {
@@ -157,13 +166,54 @@ export function registerAiIpc(ipcMain: IpcMain): void {
 
   ipcMain.handle("z8l:ai-cancel-login", () => {
     cancelAiLogin();
+    cancelChatGptSignIn();
     return { ok: true };
+  });
+
+  ipcMain.handle("z8l:ai-chatgpt-signin", async (event, payload: unknown) => {
+    const body = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+    try {
+      const record = await signInWithChatGpt({
+        fetchImpl: globalFetch,
+        openUrl: (url) => shell.openExternal(url),
+        store: chatgptDiskStore(),
+        emit: (next) => emit(event.sender, next),
+        forceConsent: body.forceConsent === true,
+        newAccount: body.newAccount === true,
+      });
+      const listed = await listChatGptModels(record.accessToken, globalFetch).catch(() => []);
+      const picked = pickDefaultModels(listed);
+      const current = loadAiConfig();
+      saveAiConfig(
+        withDefaults("chatgpt", {
+          model: picked.model,
+          autocompleteModel: picked.autocompleteModel,
+          chatgptWelcomeSeen: current.chatgptWelcomeSeen,
+        }),
+      );
+      return { ok: true, status: await aiConnectionStatus() };
+    } catch (error) {
+      const mapped = errorFromUnknown(error);
+      emit(event.sender, { phase: "signin", status: "error", message: mapped.message });
+      if (mapped.code === "plan_declined") {
+        const current = loadAiConfig();
+        saveAiConfig(withDefaults("chatgpt", { chatgptWelcomeSeen: current.chatgptWelcomeSeen }));
+      }
+      return { ok: false, code: mapped.code, message: mapped.message, fix: mapped.fix };
+    }
+  });
+
+  ipcMain.handle("z8l:ai-chatgpt-welcome", async () => {
+    const current = loadAiConfig();
+    saveAiConfig({ ...current, chatgptWelcomeSeen: true });
+    return { ok: true, status: await aiConnectionStatus() };
   });
 
   ipcMain.handle("z8l:ai-logout", async () => {
     const config = loadAiConfig();
     try {
       if (config.kind === "codex") await logoutCodex();
+      if (config.kind === "chatgpt") await logoutChatGpt({ fetchImpl: globalFetch, store: chatgptDiskStore() });
     } catch {
       /* still clear local choice */
     }
@@ -192,9 +242,7 @@ export function registerAiIpc(ipcMain: IpcMain): void {
     return next;
   });
 
-  ipcMain.handle("z8l:ai-test", () =>
-    testSavedConnection({ fetchImpl: globalFetch, keys: loadAiKeys(), config: loadAiConfig() }),
-  );
+  ipcMain.handle("z8l:ai-test", async () => testSavedConnection(await aiCompleteDeps()));
 
   ipcMain.handle("z8l:ai-open-url", (_event, url: unknown) => {
     if (typeof url !== "string" || !allowedAiUrl(url)) return { ok: false };
@@ -213,5 +261,5 @@ export function registerAiIpc(ipcMain: IpcMain): void {
 }
 
 export async function generateAiSummary(prompt: string) {
-  return completeSummary(prompt, { fetchImpl: globalFetch, keys: loadAiKeys(), config: loadAiConfig() });
+  return completeSummary(prompt, await aiCompleteDeps());
 }

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { shell } from "electron";
 import { AiProviderError, type AiCliId, type AiSetupEvent } from "./types.js";
+import { cancelChatGptSignIn } from "./chatgptSignIn.js";
 import { cliEnv, installCommand, whichCli, type CliIo, defaultCliIo } from "./cli.js";
 import { findCodex, startCodexLogin } from "./codexCli.js";
 import { findClaude, startClaudeLogin } from "./claudeCli.js";
@@ -12,6 +13,7 @@ let loginCancelled = false;
 
 export function cancelAiLogin(): void {
   loginCancelled = true;
+  cancelChatGptSignIn();
 }
 
 export async function installVendorCli(

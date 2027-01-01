@@ -32,7 +32,7 @@ export async function detectAi(
   const clis: AiCliDetection[] = [
     {
       id: "codex",
-      name: "ChatGPT plan (Codex)",
+      name: "Codex CLI",
       binary: "codex",
       installed: Boolean(codexBin),
       signedIn: Boolean(codexBin && codex.signedIn),
@@ -40,8 +40,8 @@ export async function detectAi(
       plan: codex.plan,
       installCommand: installCommand("codex", io),
       oneClickLabel: codexBin && codex.signedIn
-        ? "Use your ChatGPT plan (Codex is signed in)"
-        : "Use your ChatGPT plan",
+        ? "Use Codex CLI (already signed in)"
+        : "Use Codex CLI",
     },
     {
       id: "claude",

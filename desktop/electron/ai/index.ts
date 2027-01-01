@@ -1,4 +1,4 @@
-export { registerAiIpc, generateAiSummary } from "./ipc.js";
+export { registerAiIpc, generateAiSummary, aiCompleteDeps } from "./ipc.js";
 export { completeDraft, completeSuggest, completeSummary } from "./complete.js";
 export { aiDraftStatus, aiConnectionStatus } from "./status.js";
 export { detectAi } from "./detect.js";

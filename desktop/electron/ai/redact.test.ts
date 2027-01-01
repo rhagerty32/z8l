@@ -12,6 +12,11 @@ test("API keys never survive redaction", () => {
   assert.match(redactAiText(gemini), /AIza\[redacted\]/);
   assert.match(redactAiText("OPENAI_API_KEY=sk-secretvalue123456"), /OPENAI_API_KEY=\[redacted\]/);
   assert.match(redactAiText('Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz'), /Bearer \[redacted\]/);
+  assert.match(redactAiText('{"access_token":"tok","refresh_token":"r"}'), /\[redacted\]/);
+  assert.match(
+    redactAiText("eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0In0.signaturepartthatislongenough"),
+    /\[redacted-jwt\]/,
+  );
 });
 
 test("object keys named secret are stripped", () => {

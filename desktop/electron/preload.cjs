@@ -252,6 +252,8 @@ contextBridge.exposeInMainWorld("z8l", {
   aiUseCli: (id) => ipcRenderer.invoke("z8l:ai-use-cli", { id }),
   aiInstallCli: (id) => ipcRenderer.invoke("z8l:ai-install-cli", id),
   aiLogin: (id) => ipcRenderer.invoke("z8l:ai-login", id),
+  aiSignInChatGpt: (payload) => ipcRenderer.invoke("z8l:ai-chatgpt-signin", payload ?? {}),
+  aiChatGptWelcome: () => ipcRenderer.invoke("z8l:ai-chatgpt-welcome"),
   aiCancelLogin: () => ipcRenderer.invoke("z8l:ai-cancel-login"),
   aiLogout: () => ipcRenderer.invoke("z8l:ai-logout"),
   aiClearKey: (kind) => ipcRenderer.invoke("z8l:ai-clear-key", kind),

@@ -2665,6 +2665,15 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   padding-left: calc(4px + (var(--label-depth, 0) * 12px));
 }
 
+/* Section rows share the Labels indent: label rows reserve a 12px chevron
+   column (4px pad + 12px chevron + 8px gap = icon at 24px), so External
+   Inbox and Spaces rows pad to the same icon/label x instead of sitting
+   16px further left. */
+[data-sidebar="menu-button"].sidebar-nav-btn[data-sidebar-group="external"],
+[data-sidebar="menu-button"].sidebar-nav-btn[data-sidebar-group="spaces"] {
+  padding-left: 24px;
+}
+
 .sidebar-label-chevron {
   display: grid;
   place-items: center;

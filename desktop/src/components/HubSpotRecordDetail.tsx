@@ -20,6 +20,8 @@ import {
 } from "../hubspotActivity";
 import { JOIN_LABEL } from "../invites/inviteFormat";
 import { ProviderMark } from "../invites/ProviderMark";
+import { initialsFrom } from "../person";
+import { Avatar } from "./Avatar";
 import { HubSpotActivityBody } from "./HubSpotActivityBody";
 
 const ACTIVITY_ICON = {
@@ -362,6 +364,20 @@ function AssociationRow({
 }) {
   const body = (
     <>
+      {association.kind === "company" ? (
+        <Avatar
+          person={{
+            name: association.name,
+            email: association.subtitle || association.name,
+            initials: initialsFrom(association.name),
+            color: "gray",
+            // Subtitle is the domain; Avatar fetches its icon like a
+            // sender face, initials when the site has none.
+            website: association.subtitle || undefined,
+          }}
+          size={24}
+        />
+      ) : null}
       <span className="hubspot-record-row-main">
         <span className="hubspot-record-row-title">{association.name}</span>
         {association.subtitle ? (

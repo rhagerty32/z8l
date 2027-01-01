@@ -95,6 +95,28 @@ function displaySubtitle(title: string, subtitle: string): string {
   return clean;
 }
 
+/**
+ * A company's own site, for its domain icon (the same favicon/logo a
+ * sender avatar shows). The subtitle is the domain; meta's first segment
+ * is the fallback for pins saved before subtitles carried it. Anything
+ * that is not a bare domain or URL yields nothing, so the row keeps its
+ * initials instead of fetching a nonsense host.
+ */
+function companyWebsite(
+  kind: HubSpotTrackedKind,
+  subtitle: string,
+  meta?: string,
+): string | undefined {
+  if (kind !== "company") return undefined;
+  const candidates = [subtitle.trim(), (meta ?? "").split(" \u00b7 ")[0]?.trim() ?? ""];
+  for (const candidate of candidates) {
+    if (/^(https?:\/\/)?[a-z0-9-]+(\.[a-z0-9-]+)+([/?#]\S*)?$/i.test(candidate)) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
 const SEARCH_TABS: { kind: HubSpotTrackedKind; label: string }[] = [
   { kind: "deal", label: "Deals" },
   { kind: "contact", label: "Contacts" },
@@ -701,6 +723,7 @@ async function fetchEmailsFor(kind: HubSpotTrackedKind, id: string): Promise<Crm
 function HubSpotThreadRow({
   sender,
   senderEmail,
+  website,
   subject,
   preview,
   timeAt,
@@ -715,6 +738,8 @@ function HubSpotThreadRow({
 }: {
   sender: string;
   senderEmail?: string;
+  /** Company site: the avatar shows its domain icon, initials fallback. */
+  website?: string;
   subject: string;
   preview: string;
   timeAt: number;
@@ -835,6 +860,7 @@ function HubSpotThreadRow({
               email: senderEmail || sender,
               initials: initialsFrom(sender),
               color: "gray",
+              website,
             }}
             size={avatarSize}
           />
@@ -909,6 +935,7 @@ function HubSpotRecordRow({
       senderEmail={
         extractAddress(record.detail ?? "") || extractAddress(record.subtitle) || undefined
       }
+      website={companyWebsite(record.kind, record.subtitle, record.meta)}
       subject={subject}
       preview={record.detail?.trim() ?? ""}
       timeAt={record.lastActivityAt ?? 0}
@@ -977,6 +1004,7 @@ function HubSpotTrackedThreadRow({
     <HubSpotThreadRow
       sender={sender}
       senderEmail={senderEmail || undefined}
+      website={companyWebsite(thread.kind, thread.subtitle, thread.meta)}
       subject={subject}
       preview={preview}
       timeAt={thread.lastActivityAt || thread.trackedAt}
@@ -1787,6 +1815,25 @@ export function HubSpotEmailsPage() {
                     header verbatim, then Settings' pref-segment. */}
                 <div className="hubspot-detail-sticky">
                 <header className="thread-header hubspot-detail-header">
+                  {selection.kind === "company" ? (
+                    <Avatar
+                      person={{
+                        name: selection.title,
+                        email: selection.subtitle || selection.title,
+                        initials: initialsFrom(selection.title),
+                        color: "gray",
+                        website: companyWebsite(
+                          selection.kind,
+                          recordDetail?.subtitle || selection.subtitle,
+                          // Selection subtitle is the domain on company
+                          // rows; keep it as a candidate even after the
+                          // loaded record replaces the subtitle.
+                          `${selection.subtitle} \u00b7 ${selection.meta ?? ""}`,
+                        ),
+                      }}
+                      size={32}
+                    />
+                  ) : null}
                   <div className="thread-heading">
                     <h2>
                       <span className="thread-subject" title={selection.title}>

@@ -20,6 +20,11 @@ export type HubSpotTrackedThread = {
   id: string;
   title: string;
   subtitle: string;
+  /** Record row lines (company domain · industry, contact title · company,
+   *  deal amount · stage / close date) so a record pin reads as itself,
+   *  not as whatever email happened to be latest. */
+  meta?: string;
+  detail?: string;
   trackedAt: number;
   /** Newest associated email time seen at last refresh; 0 when none/unknown. */
   lastActivityAt: number;
@@ -72,6 +77,8 @@ export function parseTrackedThreads(raw: string | null): HubSpotTrackedThread[] 
         id: row.id,
         title: typeof row.title === "string" && row.title ? row.title : row.id,
         subtitle: typeof row.subtitle === "string" ? row.subtitle : "",
+        meta: typeof row.meta === "string" ? row.meta : undefined,
+        detail: typeof row.detail === "string" ? row.detail : undefined,
         trackedAt: num(row.trackedAt),
         lastActivityAt: num(row.lastActivityAt),
         emailCount: num(row.emailCount),
@@ -152,7 +159,14 @@ export function summarizeTracked(
 /** Pin (or re-pin) a thread; newest pin first. Existing summary is kept. */
 export function trackThread(
   threads: HubSpotTrackedThread[],
-  pin: { kind: HubSpotTrackedKind; id: string; title: string; subtitle: string },
+  pin: {
+    kind: HubSpotTrackedKind;
+    id: string;
+    title: string;
+    subtitle: string;
+    meta?: string;
+    detail?: string;
+  },
   emails: CrmEmail[],
   now: number,
 ): HubSpotTrackedThread[] {
@@ -164,13 +178,25 @@ export function trackThread(
     id: pin.id,
     title: pin.title,
     subtitle: pin.subtitle,
+    meta: pin.meta,
+    detail: pin.detail,
     trackedAt: now,
     lastActivityAt: 0,
     emailCount: 0,
     latestSubject: "",
     refreshedAt: 0,
   };
-  const next = summarizeTracked({ ...base, title: pin.title, subtitle: pin.subtitle }, emails, now);
+  const next = summarizeTracked(
+    {
+      ...base,
+      title: pin.title,
+      subtitle: pin.subtitle,
+      meta: pin.meta ?? base.meta,
+      detail: pin.detail ?? base.detail,
+    },
+    emails,
+    now,
+  );
   return [next, ...threads.filter((thread) => thread.key !== key)].slice(0, MAX_TRACKED);
 }
 

@@ -113,3 +113,32 @@ test("pins saved before the row summary existed still parse", () => {
   assert.deepEqual(junk[0].participants, ["a@b.co"]);
   assert.equal(junk[0].snippet, undefined);
 });
+
+test("record pins keep their meta/detail row lines through parse and re-track", () => {
+  const threads = trackThread(
+    [],
+    {
+      kind: "company",
+      id: "7",
+      title: "Evolution Parking & Guest Services",
+      subtitle: "evolutionpgs.com",
+      meta: "evolutionpgs.com · Hospitality",
+      detail: "150 employees · Tampa, FL",
+    },
+    [email("1", "Quick Questions", 1000)],
+    5000,
+  );
+  assert.equal(threads[0].meta, "evolutionpgs.com · Hospitality");
+  assert.equal(threads[0].detail, "150 employees · Tampa, FL");
+  const parsed = parseTrackedThreads(JSON.stringify(threads));
+  assert.equal(parsed[0].meta, "evolutionpgs.com · Hospitality");
+  assert.equal(parsed[0].detail, "150 employees · Tampa, FL");
+  // Re-tracking without lines (e.g. from an association) keeps the stored ones.
+  const retracked = trackThread(
+    threads,
+    { kind: "company", id: "7", title: "Evolution Parking & Guest Services", subtitle: "evolutionpgs.com" },
+    [email("1", "Quick Questions", 1000)],
+    6000,
+  );
+  assert.equal(retracked[0].meta, "evolutionpgs.com · Hospitality");
+});

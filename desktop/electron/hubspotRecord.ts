@@ -95,6 +95,7 @@ const PROPERTY_SPECS: Record<HubSpotRecordKind, PropSpec[]> = {
     { key: "lifecyclestage", label: "Lifecycle stage", format: "enum" },
     { key: "hubspot_owner_id", label: "Owner", format: "owner" },
     { key: "notes_last_contacted", label: "Last contacted", format: "date" },
+    { key: "hs_last_activity_date", label: "Last activity", format: "date" },
     { key: "createdate", label: "Created", format: "date" },
     { key: "lastmodifieddate", label: "Last modified", format: "date" },
     { key: "description", label: "Description" },

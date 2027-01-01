@@ -599,6 +599,13 @@ export type HubSpotRecord = {
   id: string;
   name: string;
   subtitle: string;
+  /** Kind-specific row line: company domain · industry, contact title ·
+   *  company, deal amount · stage. */
+  meta?: string;
+  /** Second row line: employees · location, email, close date. */
+  detail?: string;
+  /** hs_last_activity_date, for the row's time. */
+  lastActivityAt?: number;
 };
 
 export type HubSpotDetailProperty = { label: string; value: string };

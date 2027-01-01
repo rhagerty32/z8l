@@ -32,6 +32,9 @@ export type HubSpotRecord = {
   id: string;
   name: string;
   subtitle: string;
+  meta?: string;
+  detail?: string;
+  lastActivityAt?: number;
 };
 
 export type HubSpotLogPayload = {
@@ -98,31 +101,122 @@ function contactName(props: Record<string, string | null> | undefined, fallback:
   return name || props?.email || fallback;
 }
 
+function joinParts(parts: (string | null | undefined)[]): string {
+  return parts.map((part) => part?.trim()).filter(Boolean).join(" \u00b7 ");
+}
+
+function enumWords(value: string | null | undefined): string {
+  const clean = (value ?? "").trim();
+  if (!clean || /^\d+$/.test(clean)) return "";
+  return clean
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function money(value: string | null | undefined): string {
+  const amount = Number(value);
+  if (!value || !Number.isFinite(amount)) return "";
+  return amount.toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 0,
+  });
+}
+
+function activityAt(props: Record<string, string | null> | undefined): number | undefined {
+  const raw = props?.hs_last_activity_date ?? props?.notes_last_contacted;
+  if (!raw) return undefined;
+  const parsed = /^\d+$/.test(raw.trim()) ? Number(raw) : Date.parse(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function closeLabel(value: string | null | undefined): string {
+  if (!value) return "";
+  const parsed = /^\d+$/.test(value.trim()) ? Number(value) : Date.parse(value);
+  if (!Number.isFinite(parsed)) return "";
+  const date = new Date(parsed).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+  return `Close ${date}`;
+}
+
+const RECORD_PROPERTIES: Record<HubSpotKind, string[]> = {
+  contact: ["email", "firstname", "lastname", "jobtitle", "company", "hs_last_activity_date"],
+  company: [
+    "name",
+    "domain",
+    "industry",
+    "numberofemployees",
+    "city",
+    "state",
+    "hs_last_activity_date",
+  ],
+  deal: ["dealname", "dealstage", "pipeline", "amount", "closedate", "hs_last_activity_date"],
+};
+
 function asContact(hit: SearchHit): HubSpotRecord {
+  const props = hit.properties;
+  const name = contactName(props, hit.id);
   return {
     kind: "contact",
     id: hit.id,
-    name: contactName(hit.properties, hit.id),
-    subtitle: hit.properties?.email ?? "",
+    name,
+    subtitle: joinParts([props?.jobtitle, name === props?.email ? "" : props?.email]),
+    meta: joinParts([props?.jobtitle, props?.company]),
+    detail: name === props?.email ? "" : (props?.email ?? ""),
+    lastActivityAt: activityAt(props),
   };
 }
 
 function asCompany(hit: SearchHit): HubSpotRecord {
+  const props = hit.properties;
+  const employees = Number(props?.numberofemployees);
   return {
     kind: "company",
     id: hit.id,
-    name: hit.properties?.name || hit.id,
-    subtitle: hit.properties?.domain ?? "",
+    name: props?.name || hit.id,
+    subtitle: props?.domain ?? "",
+    meta: joinParts([props?.domain, enumWords(props?.industry)]),
+    detail: joinParts([
+      Number.isFinite(employees) && employees > 0
+        ? `${employees.toLocaleString("en-US")} employees`
+        : "",
+      joinParts([props?.city, props?.state]).replace(" \u00b7 ", ", "),
+    ]),
+    lastActivityAt: activityAt(props),
   };
 }
 
-function asDeal(hit: SearchHit): HubSpotRecord {
+function asDeal(hit: SearchHit, stageLabels?: Map<string, string>): HubSpotRecord {
+  const props = hit.properties;
+  const stage =
+    (props?.dealstage && stageLabels?.get(props.dealstage)) || enumWords(props?.dealstage);
+  const meta = joinParts([money(props?.amount), stage]);
   return {
     kind: "deal",
     id: hit.id,
-    name: hit.properties?.dealname || hit.id,
-    subtitle: hit.properties?.dealstage ?? "",
+    name: props?.dealname || hit.id,
+    subtitle: meta,
+    meta,
+    detail: closeLabel(props?.closedate),
+    lastActivityAt: activityAt(props),
   };
+}
+
+/** Deal stage ids are pipeline-scoped numbers; resolve them to labels so
+ *  rows read "Negotiation", not "4163500784". Best-effort: a missing
+ *  pipelines scope just leaves the humanized id. */
+async function dealStageLabels(): Promise<Map<string, string>> {
+  const data = await hubJson<{
+    results?: { stages?: { id: string; label: string }[] }[];
+  }>("/crm/v3/pipelines/deals").catch(() => null);
+  const labels = new Map<string, string>();
+  for (const pipeline of data?.results ?? []) {
+    for (const stage of pipeline.stages ?? []) labels.set(stage.id, stage.label);
+  }
+  return labels;
 }
 
 export async function verifyHubSpotToken(token: string): Promise<void> {
@@ -159,21 +253,22 @@ export async function searchHubSpot(query: string): Promise<HubSpotRecord[]> {
   const [contacts, companies, deals] = await Promise.all([
     hubJson<{ results?: SearchHit[] }>("/crm/v3/objects/contacts/search", {
       method: "POST",
-      body: body(["email", "firstname", "lastname"]),
+      body: body(RECORD_PROPERTIES.contact),
     }).catch(() => ({ results: [] })),
     hubJson<{ results?: SearchHit[] }>("/crm/v3/objects/companies/search", {
       method: "POST",
-      body: body(["name", "domain"]),
+      body: body(RECORD_PROPERTIES.company),
     }).catch(() => ({ results: [] })),
     hubJson<{ results?: SearchHit[] }>("/crm/v3/objects/deals/search", {
       method: "POST",
-      body: body(["dealname", "dealstage"]),
+      body: body(RECORD_PROPERTIES.deal),
     }).catch(() => ({ results: [] })),
   ]);
+  const stageLabels = deals.results?.length ? await dealStageLabels() : undefined;
   return [
     ...(contacts.results ?? []).map(asContact),
     ...(companies.results ?? []).map(asCompany),
-    ...(deals.results ?? []).map(asDeal),
+    ...(deals.results ?? []).map((hit) => asDeal(hit, stageLabels)),
   ];
 }
 
@@ -187,12 +282,7 @@ async function associatedIds(fromKind: string, id: string, toKind: string): Prom
 async function fetchByIds(kind: HubSpotKind, ids: string[]): Promise<HubSpotRecord[]> {
   const unique = [...new Set(ids)].slice(0, 8);
   if (!unique.length) return [];
-  const properties =
-    kind === "contact"
-      ? ["email", "firstname", "lastname"]
-      : kind === "company"
-        ? ["name", "domain"]
-        : ["dealname", "dealstage"];
+  const properties = RECORD_PROPERTIES[kind];
   const path =
     kind === "contact"
       ? "/crm/v3/objects/contacts/batch/read"
@@ -203,8 +293,11 @@ async function fetchByIds(kind: HubSpotKind, ids: string[]): Promise<HubSpotReco
     method: "POST",
     body: JSON.stringify({ properties, inputs: unique.map((id) => ({ id })) }),
   }).catch(() => ({ results: [] }));
-  const map = kind === "contact" ? asContact : kind === "company" ? asCompany : asDeal;
-  return (payload.results ?? []).map(map);
+  if (kind === "deal") {
+    const stageLabels = payload.results?.length ? await dealStageLabels() : undefined;
+    return (payload.results ?? []).map((hit) => asDeal(hit, stageLabels));
+  }
+  return (payload.results ?? []).map(kind === "contact" ? asContact : asCompany);
 }
 
 export async function suggestHubSpot(emails: string[]): Promise<HubSpotRecord[]> {
@@ -220,7 +313,7 @@ export async function suggestHubSpot(emails: string[]): Promise<HubSpotRecord[]>
         filterGroups: [
           { filters: [{ propertyName: "email", operator: "EQ", value: email }] },
         ],
-        properties: ["email", "firstname", "lastname"],
+        properties: RECORD_PROPERTIES.contact,
         limit: 1,
       }),
     }).catch(() => ({ results: [] }));

@@ -55,6 +55,8 @@ type Selection = {
   id: string;
   title: string;
   subtitle: string;
+  meta?: string;
+  detail?: string;
 };
 
 const KIND_LABEL: Record<HubSpotTrackedKind, string> = {
@@ -598,6 +600,8 @@ function previewTracked(): HubSpotTrackedThread[] {
       id: "3",
       title: "University of Minnesota",
       subtitle: "$184,000 · Negotiation",
+      meta: "$184,000 · Negotiation",
+      detail: "Close Jan 30, 2027",
       trackedAt: now - 604_800_000,
       lastActivityAt: now - 3_600_000,
       emailCount: 6,
@@ -615,7 +619,9 @@ function previewTracked(): HubSpotTrackedThread[] {
       kind: "contact",
       id: "4",
       title: "Jordan Lee",
-      subtitle: "jordan@northline.co",
+      subtitle: "Ops Manager · jordan@northline.co",
+      meta: "Ops Manager · Northline",
+      detail: "jordan@northline.co",
       trackedAt: now - 1_209_600_000,
       lastActivityAt: now - 172_800_000,
       emailCount: 5,
@@ -631,8 +637,10 @@ function previewTracked(): HubSpotTrackedThread[] {
       key: "company:7",
       kind: "company",
       id: "7",
-      title: "University of Minnesota",
-      subtitle: "umn.edu",
+      title: "Evolution Parking & Guest Services",
+      subtitle: "evolutionpgs.com",
+      meta: "evolutionpgs.com · Hospitality",
+      detail: "150 employees · Tampa, FL",
       trackedAt: now - 1_814_400_000,
       lastActivityAt: now - 432_000_000,
       emailCount: 2,
@@ -853,6 +861,48 @@ function HubSpotEmailThreadRow({
 }
 
 /**
+ * A company/contact/deal search result as the same native row, with the
+ * record's own lines: domain · industry / employees · location, title ·
+ * company / email, amount · stage / close date. Time is last activity.
+ */
+function HubSpotRecordRow({
+  record,
+  selected,
+  actionsOpen,
+  onOpen,
+  onMenu,
+}: {
+  record: HubSpotRecord;
+  selected: boolean;
+  actionsOpen: boolean;
+  onOpen: () => void;
+  onMenu: (x: number, y: number, returnTo: HTMLElement) => void;
+}) {
+  const title = displayRecordName(record.name, record.subtitle);
+  const subject =
+    record.meta?.trim() || displaySubtitle(title, record.subtitle) || KIND_LABEL[record.kind];
+  return (
+    <HubSpotThreadRow
+      sender={title}
+      senderEmail={
+        extractAddress(record.detail ?? "") || extractAddress(record.subtitle) || undefined
+      }
+      subject={subject}
+      preview={record.detail?.trim() ?? ""}
+      timeAt={record.lastActivityAt ?? 0}
+      attachCount={0}
+      messageCount={0}
+      ariaLabel={`${KIND_LABEL[record.kind]} ${title}, ${subject}${record.detail ? `, ${record.detail}` : ""}`}
+      title={title}
+      selected={selected}
+      actionsOpen={actionsOpen}
+      onOpen={onOpen}
+      onMenu={onMenu}
+    />
+  );
+}
+
+/**
  * A tracked thread as the same native row. An email pin is exactly an
  * inbox thread (latest sender, subject, snippet, counts, time); a record
  * pin keeps the same chrome with the record as the sender line and its
@@ -875,10 +925,14 @@ function HubSpotTrackedThreadRow({
   const isEmail = thread.kind === "email";
   const recordTitle = displayRecordName(thread.title, thread.subtitle);
   const recordSubtitle = displaySubtitle(recordTitle, thread.subtitle);
-  const subject =
-    cleanSubject(thread.latestSubject) ||
-    (isEmail ? cleanSubject(thread.title) : recordSubtitle) ||
-    (isEmail ? "" : `${KIND_LABEL[thread.kind]} · no email yet`);
+  // A record pin reads as the record: domain/industry, title/company, or
+  // amount/stage on the subject line and employees/location, email, or
+  // close date as the preview — never a random latest-email snippet. Pins
+  // saved before meta/detail existed fall back to subtitle + latest
+  // subject until the record is opened again and the lines refresh.
+  const subject = isEmail
+    ? cleanSubject(thread.latestSubject) || cleanSubject(thread.title)
+    : thread.meta?.trim() || recordSubtitle || KIND_LABEL[thread.kind];
   const sender = isEmail
     ? thread.latestSender?.trim() ||
       thread.participants?.[0] ||
@@ -887,11 +941,13 @@ function HubSpotTrackedThreadRow({
     : recordTitle;
   const senderEmail = isEmail
     ? thread.latestSenderEmail || thread.participants?.[0]
-    : extractAddress(recordSubtitle) || undefined;
-  const preview =
-    thread.snippet?.trim() ||
-    (!isEmail && cleanSubject(thread.latestSubject) ? recordSubtitle : "") ||
-    (isEmail ? thread.subtitle : "");
+    : extractAddress(thread.detail ?? "") || extractAddress(recordSubtitle) || undefined;
+  const preview = isEmail
+    ? thread.snippet?.trim() || thread.subtitle
+    : thread.detail?.trim() ||
+      (cleanSubject(thread.latestSubject)
+        ? `Latest: ${cleanSubject(thread.latestSubject)}`
+        : "");
   const participants = thread.participants?.length
     ? thread.participants.join(", ")
     : thread.subtitle;
@@ -914,6 +970,35 @@ function HubSpotTrackedThreadRow({
       onMenu={onMenu}
     />
   );
+}
+
+/** Record row lines derived from loaded detail properties, so tracking
+ *  from the detail pane (or re-opening an old pin) stores the same
+ *  domain/industry, title/company, amount/stage lines search returns. */
+function recordRowLines(detail: HubSpotRecordDetail): { meta: string; detail: string } {
+  const prop = (label: string) =>
+    detail.properties.find((item) => item.label === label)?.value.trim() ?? "";
+  const join = (parts: string[]) => parts.filter(Boolean).join(" \u00b7 ");
+  if (detail.kind === "company") {
+    const employees = prop("Employees");
+    return {
+      meta: join([prop("Domain") || prop("Website"), prop("Industry")]),
+      detail: join([
+        employees ? `${employees} employees` : "",
+        [prop("City"), prop("State")].filter(Boolean).join(", "),
+      ]),
+    };
+  }
+  if (detail.kind === "contact") {
+    return {
+      meta: join([prop("Job title"), prop("Company")]),
+      detail: detail.title === prop("Email") ? "" : prop("Email"),
+    };
+  }
+  return {
+    meta: join([prop("Amount"), prop("Stage")]),
+    detail: prop("Close date") ? `Close ${prop("Close date")}` : prop("Pipeline"),
+  };
 }
 
 /**
@@ -1116,7 +1201,31 @@ export function HubSpotEmailsPage() {
               ? PREVIEW_DETAIL
               : await desktopAPI()?.hubspotRecordDetail?.(recordKind, next.id);
             if (seq !== detailSeq.current) return;
-            if (detail) setRecordDetail(detail);
+            if (detail) {
+              setRecordDetail(detail);
+              // Refresh the record's row lines on the selection and on any
+              // existing pin, so tracked rows stay current and old pins
+              // (saved before meta/detail) heal on open.
+              const lines = recordRowLines(detail);
+              if (lines.meta || lines.detail) {
+                setSelection((current) =>
+                  current && trackedKey(current.kind, current.id) === trackedKey(next.kind, next.id)
+                    ? { ...current, meta: lines.meta || current.meta, detail: lines.detail || current.detail }
+                    : current,
+                );
+                const key = trackedKey(next.kind, next.id);
+                setTracked((current) => {
+                  if (!current.some((thread) => thread.key === key)) return current;
+                  const updated = current.map((thread) =>
+                    thread.key === key
+                      ? { ...thread, meta: lines.meta || thread.meta, detail: lines.detail || thread.detail }
+                      : thread,
+                  );
+                  if (!preview) saveTrackedThreads(updated);
+                  return updated;
+                });
+              }
+            }
             else if (!opts?.refresh) {
               setRecordDetailError("Could not load HubSpot record detail.");
             }
@@ -1385,47 +1494,42 @@ export function HubSpotEmailsPage() {
                   </p>
                 ) : null}
                 {searchTab !== "email" ? (
-                  <div className="hubspot-page-group">
-                    {activeRecords.map((record) => (
-                      <button
-                        key={`${record.kind}:${record.id}`}
-                        type="button"
-                        className={
-                          selectedKey === trackedKey(record.kind, record.id)
-                            ? "hubspot-page-row is-selected"
-                            : "hubspot-page-row"
-                        }
-                        onClick={() =>
-                          void openSelection({
-                            kind: record.kind,
-                            id: record.id,
-                            title: displayRecordName(record.name, record.subtitle),
-                            subtitle: displaySubtitle(
-                              displayRecordName(record.name, record.subtitle),
-                              record.subtitle,
-                            ),
-                          })
-                        }
-                      >
-                        <span className="hubspot-page-row-main">
-                          <span className="hubspot-page-row-title">
-                            {displayRecordName(record.name, record.subtitle)}
-                          </span>
-                          {displaySubtitle(
-                            displayRecordName(record.name, record.subtitle),
-                            record.subtitle,
-                          ) ? (
-                            <span className="hubspot-page-row-sub">
-                              {displaySubtitle(
-                                displayRecordName(record.name, record.subtitle),
-                                record.subtitle,
-                              )}
-                            </span>
-                          ) : null}
-                        </span>
-                        <span className="contact-page-link-badge is-hubspot">{KIND_LABEL[record.kind]}</span>
-                      </button>
-                    ))}
+                  <div className="hubspot-email-rows">
+                    {activeRecords.map((record) => {
+                      const recordSelection: Selection = {
+                        kind: record.kind,
+                        id: record.id,
+                        title: displayRecordName(record.name, record.subtitle),
+                        subtitle: displaySubtitle(
+                          displayRecordName(record.name, record.subtitle),
+                          record.subtitle,
+                        ),
+                        meta: record.meta,
+                        detail: record.detail,
+                      };
+                      return (
+                        <HubSpotRecordRow
+                          key={`${record.kind}:${record.id}`}
+                          record={record}
+                          selected={selectedKey === trackedKey(record.kind, record.id)}
+                          actionsOpen={
+                            rowMenu?.source === "search" &&
+                            trackedKey(rowMenu.selection.kind, rowMenu.selection.id) ===
+                              trackedKey(record.kind, record.id)
+                          }
+                          onOpen={() => void openSelection(recordSelection)}
+                          onMenu={(x, y, returnTo) =>
+                            setRowMenu({
+                              selection: recordSelection,
+                              source: "search",
+                              x,
+                              y,
+                              returnTo,
+                            })
+                          }
+                        />
+                      );
+                    })}
                   </div>
                 ) : (
                   <div className="hubspot-email-rows">
@@ -1490,6 +1594,8 @@ export function HubSpotEmailsPage() {
                           id: thread.id,
                           title: thread.title,
                           subtitle: thread.subtitle,
+                          meta: thread.meta,
+                          detail: thread.detail,
                         })
                       }
                       onMenu={(x, y, returnTo) =>
@@ -1499,6 +1605,8 @@ export function HubSpotEmailsPage() {
                             id: thread.id,
                             title: thread.title,
                             subtitle: thread.subtitle,
+                            meta: thread.meta,
+                            detail: thread.detail,
                           },
                           source: "tracked",
                           x,
@@ -1737,6 +1845,13 @@ export function HubSpotEmailsPage() {
                 persist(untrackThread(tracked, key));
               } else if (menu.thread) {
                 toggleTrackThread(menu.thread);
+              } else {
+                const target = menu.selection;
+                void fetchEmailsFor(target.kind, target.id)
+                  .catch(() => [] as CrmEmail[])
+                  .then((fresh) =>
+                    persist(trackThread(tracked, target, fresh, Date.now())),
+                  );
               }
             }}
           >

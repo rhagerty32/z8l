@@ -1161,7 +1161,12 @@ export type DesktopAPI = {
   /** Attachment bytes via a fresh HubSpot signed URL, fetched in main. */
   hubspotFetchAttachment?: (fileId: string) => Promise<FetchAttachmentResult | null>;
   /** Web URL for a HubSpot record/logged email, portal resolved in main. */
-  hubspotOpenUrl?: (kind: HubSpotKind | "email", id: string) => Promise<string>;
+  hubspotOpenUrl?: (
+    kind: HubSpotKind | "email",
+    id: string,
+    /** Manual portal/domain from plugin settings; main validates them. */
+    override?: { portalId?: string; uiDomain?: string },
+  ) => Promise<string>;
   gohighlevelStatus?: () => Promise<GoHighLevelStatus>;
   gohighlevelSetCredentials?: (token: string, locationId: string) => Promise<GoHighLevelStatus>;
   gohighlevelDisconnect?: () => Promise<GoHighLevelStatus>;

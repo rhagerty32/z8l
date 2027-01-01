@@ -1,4 +1,8 @@
 import { useSyncExternalStore } from "react";
+import {
+  normalizeHubSpotPortalId,
+  normalizeHubSpotUiDomainInput,
+} from "../electron/hubspotLinks";
 import { desktopAPI, type HubSpotRecord } from "./desktopApi";
 import { isUiPreviewEnv } from "./uiPreview";
 
@@ -7,6 +11,15 @@ export type HubSpotPrefs = {
   trackingEnabled: boolean;
   /** Opt-in: show read-only HubSpot email history on contact pages. Default off. */
   historyEnabled: boolean;
+  /**
+   * Optional manual portal for "Open in HubSpot" links, used when the
+   * account-info API cannot resolve it (missing scope). "" = auto.
+   * Not a secret — it rides in every HubSpot URL — so it syncs with the
+   * other prefs; the token never does.
+   */
+  portalId: string;
+  /** Optional manual UI domain (app-eu1.hubspot.com …). "" = auto. */
+  uiDomain: string;
 };
 
 export type HubSpotState = HubSpotPrefs & { apiConfigured: boolean };
@@ -18,6 +31,8 @@ const DEFAULTS: HubSpotPrefs = {
   bccAddress: "",
   trackingEnabled: true,
   historyEnabled: false,
+  portalId: "",
+  uiDomain: "",
 };
 
 /** UI preview: compose menu without a private app token. */
@@ -59,7 +74,7 @@ function load(): HubSpotPrefs {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      return isUiPreviewEnv() ? { bccAddress: PREVIEW_BCC, trackingEnabled: true, historyEnabled: false } : { ...DEFAULTS };
+      return isUiPreviewEnv() ? { ...DEFAULTS, bccAddress: PREVIEW_BCC } : { ...DEFAULTS };
     }
     const parsed = JSON.parse(raw) as Partial<HubSpotPrefs>;
     const next = {
@@ -67,13 +82,15 @@ function load(): HubSpotPrefs {
       trackingEnabled:
         typeof parsed.trackingEnabled === "boolean" ? parsed.trackingEnabled : DEFAULTS.trackingEnabled,
       historyEnabled: parsed.historyEnabled === true,
+      portalId: normalizeHubSpotPortalId(parsed.portalId)?.toString() ?? "",
+      uiDomain: normalizeHubSpotUiDomainInput(parsed.uiDomain),
     };
     if (isUiPreviewEnv() && !looksLikeEmail(next.bccAddress.trim())) {
       return { ...next, bccAddress: PREVIEW_BCC };
     }
     return next;
   } catch {
-    return isUiPreviewEnv() ? { bccAddress: PREVIEW_BCC, trackingEnabled: true, historyEnabled: false } : { ...DEFAULTS };
+    return isUiPreviewEnv() ? { ...DEFAULTS, bccAddress: PREVIEW_BCC } : { ...DEFAULTS };
   }
 }
 
@@ -122,6 +139,19 @@ export function setHubSpotTracking(trackingEnabled: boolean) {
 
 export function setHubSpotHistoryEnabled(historyEnabled: boolean) {
   setHubSpot((prev) => ({ ...prev, historyEnabled }));
+}
+
+/** Manual portal override; stored normalized, "" clears back to auto. */
+export function setHubSpotPortalId(portalId: string) {
+  setHubSpot((prev) => ({
+    ...prev,
+    portalId: normalizeHubSpotPortalId(portalId)?.toString() ?? "",
+  }));
+}
+
+/** Manual UI-domain override; stored normalized, "" clears back to auto. */
+export function setHubSpotUiDomain(uiDomain: string) {
+  setHubSpot((prev) => ({ ...prev, uiDomain: normalizeHubSpotUiDomainInput(uiDomain) }));
 }
 
 export function hubspotAddressConfigured(address = prefs.bccAddress) {

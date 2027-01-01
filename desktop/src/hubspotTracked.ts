@@ -1,11 +1,15 @@
+import { crmAttachmentCount } from "./crmAttachments";
 import type { CrmEmail, HubSpotKind } from "./desktopApi";
-import { dedupeCrmEmails } from "./hubspotThreads";
+import { dedupeCrmEmails, extractAddress, participantsOf } from "./hubspotThreads";
 
 /**
  * Tracked HubSpot threads: the user pins a record (contact/company/deal) or
  * a single email from the HubSpot Emails page, and the page re-fetches its
- * associated mail on open/refresh. Only the pin + a summary (latest subject,
- * activity time, count) persist locally — email bodies are never stored.
+ * associated mail on open/refresh. Only the pin + a row summary (latest
+ * subject/sender, participants, a one-line snippet, activity time, counts)
+ * persist locally — full email bodies are never stored. The summary fields
+ * are optional so pins saved before they existed still parse; they fill in
+ * on the next refresh.
  */
 export type HubSpotTrackedKind = HubSpotKind | "email";
 
@@ -21,6 +25,14 @@ export type HubSpotTrackedThread = {
   lastActivityAt: number;
   emailCount: number;
   latestSubject: string;
+  /** Distinct participant addresses across the tracked mail, most frequent first. */
+  participants?: string[];
+  /** One-line snippet of the newest message, like an inbox row preview. */
+  snippet?: string;
+  /** Newest message's sender, for the row's sender line + avatar. */
+  latestSender?: string;
+  latestSenderEmail?: string;
+  attachmentCount?: number;
   /** When the summary above was last refreshed from HubSpot. */
   refreshedAt: number;
 };
@@ -64,6 +76,19 @@ export function parseTrackedThreads(raw: string | null): HubSpotTrackedThread[] 
         lastActivityAt: num(row.lastActivityAt),
         emailCount: num(row.emailCount),
         latestSubject: typeof row.latestSubject === "string" ? row.latestSubject : "",
+        participants: Array.isArray(row.participants)
+          ? row.participants
+              .filter((value): value is string => typeof value === "string" && Boolean(value))
+              .slice(0, 12)
+          : undefined,
+        snippet: typeof row.snippet === "string" ? row.snippet.slice(0, 160) : undefined,
+        latestSender: typeof row.latestSender === "string" ? row.latestSender : undefined,
+        latestSenderEmail:
+          typeof row.latestSenderEmail === "string" ? row.latestSenderEmail : undefined,
+        attachmentCount:
+          typeof row.attachmentCount === "number" && Number.isFinite(row.attachmentCount)
+            ? row.attachmentCount
+            : undefined,
         refreshedAt: num(row.refreshedAt),
       });
     }
@@ -99,11 +124,27 @@ export function summarizeTracked(
   // once (BCC + sync), and the tracked row should match the thread view.
   const { emails: deduped } = dedupeCrmEmails(emails);
   const latest = [...deduped].sort((a, b) => b.timestamp - a.timestamp)[0];
+  const counts = new Map<string, number>();
+  for (const email of deduped) {
+    for (const address of participantsOf(email)) {
+      counts.set(address, (counts.get(address) ?? 0) + 1);
+    }
+  }
   return {
     ...thread,
     emailCount: deduped.length,
     lastActivityAt: latest?.timestamp ?? 0,
     latestSubject: latest?.subject ?? "",
+    participants: [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 12)
+      .map(([address]) => address),
+    snippet: latest ? latest.text.replace(/\s+/g, " ").trim().slice(0, 160) : "",
+    latestSender: latest
+      ? latest.fromName?.trim() || extractAddress(latest.from) || latest.from
+      : "",
+    latestSenderEmail: latest ? extractAddress(latest.from) : "",
+    attachmentCount: deduped.reduce((sum, email) => sum + crmAttachmentCount(email), 0),
     refreshedAt: now,
   };
 }

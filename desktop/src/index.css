@@ -40311,29 +40311,13 @@ a.contact-page-link:hover {
   cursor: pointer;
 }
 
-button.hubspot-page-row:hover,
-.hubspot-page-row.has-untrack:hover {
+button.hubspot-page-row:hover {
   background: var(--bg-elev);
 }
 
 .hubspot-page-row.is-selected {
   background: var(--bg-elev);
   border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
-}
-
-.hubspot-page-row-open {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  padding: 0;
 }
 
 .hubspot-page-row-main {
@@ -40358,21 +40342,6 @@ button.hubspot-page-row:hover,
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.hubspot-page-untrack {
-  display: inline-flex;
-  border: 0;
-  background: none;
-  color: var(--text-3);
-  cursor: pointer;
-  padding: 4px;
-  border-radius: 6px;
-}
-
-.hubspot-page-untrack:hover {
-  color: var(--text);
-  background: var(--bg);
 }
 
 .hubspot-page-empty {
@@ -40623,17 +40592,20 @@ button.hubspot-record-row:hover .hubspot-record-row-chevron {
 }
 
 
-/* Email-thread search results are inbox rows (conv-row/tl-row), full-bleed
-   to the rail edges so the hairlines, hover wash, and selected wash read
-   exactly like the thread list. Only the ••• rides the hover pill. */
-.hubspot-email-rows {
+/* Email-thread search results and tracked threads are inbox rows
+   (conv-row/tl-row), full-bleed to the rail edges so the hairlines, hover
+   wash, and selected wash read exactly like the thread list. Only the •••
+   rides the hover pill. */
+.hubspot-email-rows,
+.hubspot-tracked-rows {
   display: flex;
   flex-direction: column;
   margin: 0 -10px;
   border-top: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
 }
 
-.hubspot-email-rows .hubspot-email-row {
+.hubspot-email-rows .hubspot-email-row,
+.hubspot-tracked-rows .hubspot-email-row {
   flex: none;
 }
 

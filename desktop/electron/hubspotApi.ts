@@ -14,8 +14,12 @@ import {
 import {
   hubSpotFallbackUrl,
   hubSpotRecordUrl,
+  normalizeHubSpotPortalId,
+  normalizeHubSpotUiDomainInput,
   parseHubSpotAccount,
+  resolveHubSpotAccount,
   type HubSpotAccount,
+  type HubSpotAccountOverride,
   type HubSpotLinkKind,
 } from "./hubspotLinks.js";
 
@@ -340,10 +344,22 @@ export function hubspotAccount(): Promise<HubSpotAccount | null> {
  * (else contact, else company) with the engagement deep-linked; with no
  * association it falls back to the email object record, and with no
  * portal to HubSpot's root.
+ *
+ * A manual portal/domain from plugin settings wins over account-info
+ * field-by-field (the escape hatch when the token cannot read
+ * account-info); with both set, account-info is not consulted at all.
  */
-export async function hubspotOpenUrl(kind: HubSpotLinkKind, id: string): Promise<string> {
-  const account = await hubspotAccount().catch(() => null);
-  if (!account) return hubSpotFallbackUrl();
+export async function hubspotOpenUrl(
+  kind: HubSpotLinkKind,
+  id: string,
+  override?: HubSpotAccountOverride,
+): Promise<string> {
+  const manualComplete =
+    normalizeHubSpotPortalId(override?.portalId) !== null &&
+    normalizeHubSpotUiDomainInput(override?.uiDomain) !== "";
+  const resolved = manualComplete ? null : await hubspotAccount().catch(() => null);
+  const account = resolveHubSpotAccount(override, resolved);
+  if (!account) return hubSpotFallbackUrl(override);
   if (kind !== "email") {
     return hubSpotRecordUrl(account, kind, id) ?? hubSpotFallbackUrl(account);
   }

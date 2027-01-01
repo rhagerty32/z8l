@@ -9,6 +9,10 @@ import {
   genericPrefValue,
   genericPrefWrite,
 } from "./settingsSyncPrefs.ts";
+import {
+  normalizeHubSpotPortalId,
+  normalizeHubSpotUiDomainInput,
+} from "../electron/hubspotLinks.ts";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -614,6 +618,11 @@ export function macPluginsToCanonical(snapshot: LocalSnapshot, extras: PluginExt
         bccAddress: extras.hubspotBcc ?? asString(hubspot.bccAddress),
         trackingEnabled: extras.hubspotTracking ?? hubspot.trackingEnabled !== false,
         historyEnabled: hubspot.historyEnabled === true,
+        // Link overrides are not secrets (the portal id is in every
+        // HubSpot URL), so they sync like the other prefs. The token
+        // stays in the secret store and never rides this row.
+        portalId: normalizeHubSpotPortalId(hubspot.portalId)?.toString() ?? "",
+        uiDomain: normalizeHubSpotUiDomainInput(hubspot.uiDomain),
         card: true,
         autoLog: false,
       },
@@ -701,8 +710,9 @@ export function canonicalPluginToMac(row: PluginConfigRow, snapshot: LocalSnapsh
   }
   if (row.plugin_id === "hubspot") {
     // BCC tracking and CRM history/search are independent toggles. A row from
-    // an older client may not carry historyEnabled; keep the local value then
-    // instead of silently turning the HubSpot Emails page off.
+    // an older client may not carry historyEnabled (or the link overrides);
+    // keep the local values then instead of silently turning the HubSpot
+    // Emails page off or dropping a manual portal.
     const local = asObject(parseJson(snapshot["z8l-hubspot"])) ?? {};
     return [{
       key: "z8l-hubspot",
@@ -713,6 +723,14 @@ export function canonicalPluginToMac(row: PluginConfigRow, snapshot: LocalSnapsh
           typeof settings.historyEnabled === "boolean"
             ? settings.historyEnabled
             : local.historyEnabled === true,
+        portalId:
+          typeof settings.portalId === "string" || typeof settings.portalId === "number"
+            ? (normalizeHubSpotPortalId(settings.portalId)?.toString() ?? "")
+            : (normalizeHubSpotPortalId(local.portalId)?.toString() ?? ""),
+        uiDomain:
+          typeof settings.uiDomain === "string"
+            ? normalizeHubSpotUiDomainInput(settings.uiDomain)
+            : normalizeHubSpotUiDomainInput(local.uiDomain),
       }),
     }];
   }

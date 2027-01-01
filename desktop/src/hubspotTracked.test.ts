@@ -18,6 +18,7 @@ function email(id: string, subject: string, timestamp: number): CrmEmail {
     html: "",
     direction: "inbound",
     from: "maya@northline.co",
+    fromName: "Maya Chen",
     to: ["ryan@spotparking.com"],
     cc: [],
     timestamp,
@@ -39,7 +40,12 @@ test("trackThread pins with a summary and no bodies", () => {
   assert.equal(threads[0].latestSubject, "Newer");
   assert.equal(threads[0].lastActivityAt, 2000);
   assert.equal(threads[0].refreshedAt, 5000);
-  assert.ok(!JSON.stringify(threads).includes("body"));
+  // Row summary for the native thread row: sender, participants, snippet.
+  assert.equal(threads[0].latestSender, "Maya Chen");
+  assert.equal(threads[0].latestSenderEmail, "maya@northline.co");
+  assert.deepEqual(threads[0].participants, ["maya@northline.co", "ryan@spotparking.com"]);
+  assert.equal(threads[0].snippet, "body");
+  assert.equal(threads[0].attachmentCount, 0);
 });
 
 test("re-tracking keeps trackedAt and refresh updates activity", () => {
@@ -78,4 +84,32 @@ test("sortTrackedThreads puts latest activity first", () => {
   const a = trackThread([], { kind: "deal", id: "1", title: "A", subtitle: "" }, [email("1", "x", 100)], 10);
   const b = trackThread(a, { kind: "deal", id: "2", title: "B", subtitle: "" }, [email("2", "y", 300)], 20);
   assert.deepEqual(sortTrackedThreads(b).map((t) => t.id), ["2", "1"]);
+});
+
+test("pins saved before the row summary existed still parse", () => {
+  const legacy = JSON.stringify([
+    {
+      key: "email:9",
+      kind: "email",
+      id: "9",
+      title: "Pricing",
+      subtitle: "maya@northline.co",
+      trackedAt: 1,
+      lastActivityAt: 2,
+      emailCount: 3,
+      latestSubject: "Re: Pricing",
+      refreshedAt: 4,
+    },
+  ]);
+  const parsed = parseTrackedThreads(legacy);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].latestSubject, "Re: Pricing");
+  assert.equal(parsed[0].participants, undefined);
+  assert.equal(parsed[0].snippet, undefined);
+  // Junk summary fields are dropped, not trusted.
+  const junk = parseTrackedThreads(
+    '[{"kind":"deal","id":"3","title":"Q3","participants":[1,"a@b.co"],"snippet":42}]',
+  );
+  assert.deepEqual(junk[0].participants, ["a@b.co"]);
+  assert.equal(junk[0].snippet, undefined);
 });

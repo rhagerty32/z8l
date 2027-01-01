@@ -248,7 +248,7 @@ test("every remaining preference maps to a cloud key", () => {
 test("plugin mapping covers every plugin both directions", () => {
   const snapshot: LocalSnapshot = {
     "z8l.integrations": JSON.stringify({ grokBot: { enabled: true, postUrl: "https://grok.example/hook", key: "" }, muse: { enabled: true, watchUrl: "https://muse/watch", jobsUrl: "https://muse/jobs", ackUrl: "https://muse/ack", key: "" } }),
-    "z8l-hubspot": JSON.stringify({ bccAddress: "bcc@hubspot.com", trackingEnabled: false, historyEnabled: true }),
+    "z8l-hubspot": JSON.stringify({ bccAddress: "bcc@hubspot.com", trackingEnabled: false, historyEnabled: true, portalId: "1234567", uiDomain: "https://app-eu1.hubspot.com/contacts/1234567" }),
     "z8l-linear": JSON.stringify({ defaultTeamId: "team-1" }),
     "z8l.gohighlevelLogOnSend": "1",
   };
@@ -265,6 +265,9 @@ test("plugin mapping covers every plugin both directions", () => {
   assert.equal(byId.hubspot.settings.trackingEnabled, false);
   // BCC tracking off, CRM history/search on: the toggles are independent.
   assert.equal(byId.hubspot.settings.historyEnabled, true);
+  // Link overrides sync (not secrets), normalized on the way out.
+  assert.equal(byId.hubspot.settings.portalId, "1234567");
+  assert.equal(byId.hubspot.settings.uiDomain, "app-eu1.hubspot.com");
   assert.equal(byId.slack.settings.workspace, "Spot");
   assert.equal(byId.linear.settings.defaultTeamId, "team-1");
   assert.equal(byId.ticktick.settings.send, true);
@@ -280,6 +283,8 @@ test("plugin mapping covers every plugin both directions", () => {
   const hubspotBack = JSON.parse(canonicalPluginToMac(byId.hubspot, snapshot)[0].value ?? "");
   assert.equal(hubspotBack.trackingEnabled, false);
   assert.equal(hubspotBack.historyEnabled, true);
+  assert.equal(hubspotBack.portalId, "1234567");
+  assert.equal(hubspotBack.uiDomain, "app-eu1.hubspot.com");
   // A row from an older client without historyEnabled keeps the local toggle.
   const legacyRow = { ...byId.hubspot, settings: { bccAddress: "bcc@hubspot.com", trackingEnabled: true } };
   const legacyBack = JSON.parse(canonicalPluginToMac(legacyRow, snapshot)[0].value ?? "");

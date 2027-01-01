@@ -19,11 +19,17 @@ import { InfoTip } from "./InfoTip";
 import { handleSwitchRowClick, ToggleRow } from "./SettingsGeneral";
 import { settingsFindId } from "../settingsKeyboard";
 import {
+  normalizeHubSpotPortalId,
+  normalizeHubSpotUiDomainInput,
+} from "../../electron/hubspotLinks";
+import {
   hubspotAddressConfigured,
   setHubSpotApiConfigured,
   setHubSpotBccAddress,
   setHubSpotHistoryEnabled,
+  setHubSpotPortalId,
   setHubSpotTracking,
+  setHubSpotUiDomain,
   useHubSpot,
 } from "../hubspotStore";
 import { copyText } from "../grokBotCopy";
@@ -887,11 +893,16 @@ function HubSpotCard({
 }) {
   const prefs = useHubSpot();
   const [draft, setDraft] = useState(prefs.bccAddress);
+  const [portalDraft, setPortalDraft] = useState(prefs.portalId);
+  const [domainDraft, setDomainDraft] = useState(prefs.uiDomain);
   const [token, setToken] = useState("");
   const [tokenSaved, setTokenSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tokenError, setTokenError] = useState<string | null>(null);
+  const [portalError, setPortalError] = useState<string | null>(null);
+  const [domainError, setDomainError] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState(false);
+  const [linkSaved, setLinkSaved] = useState<"portal" | "domain" | null>(null);
   const [tokenBusy, setTokenBusy] = useState(false);
   const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -910,7 +921,17 @@ function HubSpotCard({
 
   const unchanged = draft === prefs.bccAddress;
   const typed = draft.trim();
-  const editing = !unchanged || token.trim().length > 0 || Boolean(error) || Boolean(tokenError);
+  const portalUnchanged = portalDraft === prefs.portalId;
+  const domainUnchanged = domainDraft === prefs.uiDomain;
+  const editing =
+    !unchanged ||
+    !portalUnchanged ||
+    !domainUnchanged ||
+    token.trim().length > 0 ||
+    Boolean(error) ||
+    Boolean(tokenError) ||
+    Boolean(portalError) ||
+    Boolean(domainError);
 
   useEffect(() => {
     onEditingChange(editing);
@@ -919,10 +940,15 @@ function HubSpotCard({
   useEffect(() => {
     revertRef.current = () => {
       setDraft(prefs.bccAddress);
+      setPortalDraft(prefs.portalId);
+      setDomainDraft(prefs.uiDomain);
       setToken("");
       setError(null);
       setTokenError(null);
+      setPortalError(null);
+      setDomainError(null);
       setJustSaved(false);
+      setLinkSaved(null);
     };
   });
 
@@ -943,6 +969,39 @@ function HubSpotCard({
     setDraft(typed);
     setError(null);
     flashSaved();
+  };
+
+  const flashLinkSaved = (which: "portal" | "domain") => {
+    setLinkSaved(which);
+    if (savedTimer.current) clearTimeout(savedTimer.current);
+    savedTimer.current = setTimeout(() => setLinkSaved(null), 1600);
+  };
+
+  const savePortal = () => {
+    if (portalUnchanged) return;
+    const typedPortal = portalDraft.trim();
+    if (typedPortal && normalizeHubSpotPortalId(typedPortal) === null) {
+      setPortalError("Portal ID is the number in your HubSpot URL — digits only, or blank for auto.");
+      return;
+    }
+    setHubSpotPortalId(typedPortal);
+    setPortalDraft(normalizeHubSpotPortalId(typedPortal)?.toString() ?? "");
+    setPortalError(null);
+    flashLinkSaved("portal");
+  };
+
+  const saveDomain = () => {
+    if (domainUnchanged) return;
+    const typedDomain = domainDraft.trim();
+    const normalized = normalizeHubSpotUiDomainInput(typedDomain);
+    if (typedDomain && !normalized) {
+      setDomainError("Enter a HubSpot domain like app.hubspot.com or app-eu1.hubspot.com, or blank for auto.");
+      return;
+    }
+    setHubSpotUiDomain(normalized);
+    setDomainDraft(normalized);
+    setDomainError(null);
+    flashLinkSaved("domain");
   };
 
   const saveToken = async () => {
@@ -1022,7 +1081,7 @@ function HubSpotCard({
         <div className="settings-field-label settings-field-label-sub">
           <strong>
             Private app token
-            <InfoTip text="Private app scopes: contacts, companies, deals (read); emails (write). Add sales-email-read for CRM email history, plus files.read and files.ui_hidden.read to view/download email attachments. Stored encrypted on this Mac." />
+            <InfoTip text="Stored encrypted on this Mac. Scopes are listed below the token field." />
           </strong>
         </div>
         <form
@@ -1056,6 +1115,15 @@ function HubSpotCard({
           </button>
         </form>
         {tokenError ? <p className="settings-error">{tokenError}</p> : null}
+        <p className="plugin-note is-plain">
+          Private app scopes z8l uses: <code>crm.objects.contacts.read</code>,{" "}
+          <code>crm.objects.companies.read</code>, and <code>crm.objects.deals.read</code> to
+          search records; <code>sales-email-read</code> to read logged email bodies (without it
+          they come back redacted); <code>files.read</code> + <code>files.ui_hidden.read</code>{" "}
+          to view/download email attachments; and email write to log sent mail. “Open in
+          HubSpot” links resolve your portal through HubSpot’s account-info API — if the token
+          can’t read that, set the portal ID / UI domain below instead.
+        </p>
 
         <ToggleRow
           label="CRM email search & history"
@@ -1070,6 +1138,92 @@ function HubSpotCard({
             may allow. Only turn this on if that visibility is intended.
           </p>
         ) : null}
+
+        <div className="settings-field-label settings-field-label-sub">
+          <strong>
+            Open in HubSpot link
+            <InfoTip text="Optional overrides for Open in HubSpot / Copy HubSpot link. Blank means auto: z8l asks HubSpot’s account-info API for your portal ID and UI domain. A value set here wins over that lookup, which helps when the token can’t read account-info." />
+          </strong>
+        </div>
+        <p className="plugin-note is-plain">
+          Leave blank to auto-resolve. Find both in your HubSpot URL —{" "}
+          <code>app-eu1.hubspot.com/contacts/1234567/…</code> is domain{" "}
+          <code>app-eu1.hubspot.com</code>, portal ID <code>1234567</code> (EU/NA2 portals use{" "}
+          <code>app-eu1</code> / <code>app-na2</code> instead of <code>app</code>).
+        </p>
+        <div className="settings-field-label">
+          <strong>Portal ID</strong>
+        </div>
+        <form
+          className="settings-field-row"
+          data-plugin-field="hubspot-portal"
+          onSubmit={(e) => {
+            e.preventDefault();
+            savePortal();
+          }}
+        >
+          <input
+            className="settings-text-input"
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            spellCheck={false}
+            value={portalDraft}
+            aria-label="HubSpot portal ID"
+            onChange={(e) => {
+              setPortalDraft(e.target.value);
+              setPortalError(null);
+              setLinkSaved(null);
+            }}
+            placeholder="1234567 — blank = auto"
+            aria-invalid={Boolean(portalError)}
+          />
+          <button
+            className={portalUnchanged ? "settings-save" : "primary-chip"}
+            type="submit"
+            disabled={portalUnchanged}
+          >
+            Save
+          </button>
+          {linkSaved === "portal" ? <span className="settings-save-note">Saved</span> : null}
+        </form>
+        {portalError ? <p className="settings-error">{portalError}</p> : null}
+        <div className="settings-field-label">
+          <strong>UI domain</strong>
+        </div>
+        <form
+          className="settings-field-row"
+          data-plugin-field="hubspot-ui-domain"
+          onSubmit={(e) => {
+            e.preventDefault();
+            saveDomain();
+          }}
+        >
+          <input
+            className="settings-text-input"
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            value={domainDraft}
+            aria-label="HubSpot UI domain"
+            onChange={(e) => {
+              setDomainDraft(e.target.value);
+              setDomainError(null);
+              setLinkSaved(null);
+            }}
+            placeholder="app.hubspot.com — blank = auto"
+            aria-invalid={Boolean(domainError)}
+          />
+          <button
+            className={domainUnchanged ? "settings-save" : "primary-chip"}
+            type="submit"
+            disabled={domainUnchanged}
+          >
+            Save
+          </button>
+          {linkSaved === "domain" ? <span className="settings-save-note">Saved</span> : null}
+        </form>
+        {domainError ? <p className="settings-error">{domainError}</p> : null}
     </div>
   );
 }

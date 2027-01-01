@@ -10,9 +10,13 @@ import {
 } from "react";
 import { Bookmark, BookmarkCheck, ExternalLink, Link2, RefreshCw, Search, X } from "lucide-react";
 import hubspotIcon from "../assets/hubspot.webp";
-import { hubSpotFallbackUrl, hubSpotRecordUrl } from "../../electron/hubspotLinks";
+import {
+  hubSpotFallbackUrl,
+  hubSpotRecordUrl,
+  normalizeHubSpotUiDomainInput,
+  resolveHubSpotAccount,
+} from "../../electron/hubspotLinks";
 import { useAppPrefs } from "../appPrefs";
-import { relativeDayLabel } from "../contactPageData";
 import { relativeListTime } from "../format";
 import { Icon } from "../icons";
 import { initialsFrom } from "../person";
@@ -30,7 +34,12 @@ import {
   type HubSpotTrackedKind,
   type HubSpotTrackedThread,
 } from "../hubspotTracked";
-import { extractAddress, groupCrmEmailThreads, type CrmEmailThread } from "../hubspotThreads";
+import {
+  cleanSubject,
+  extractAddress,
+  groupCrmEmailThreads,
+  type CrmEmailThread,
+} from "../hubspotThreads";
 import { eventMatchesShortcut } from "../shortcuts";
 import { actions } from "../store";
 import { isUiPreviewEnv } from "../uiPreview";
@@ -405,6 +414,24 @@ function previewTracked(): HubSpotTrackedThread[] {
   const now = Date.now();
   return [
     {
+      key: "email:pe6",
+      kind: "email",
+      id: "pe6",
+      title: `Re: ${PREVIEW_RFQ}`,
+      subtitle: "buyer@umn.edu, ryan@spotparking.com, trystan@spotparking.com",
+      trackedAt: now - 259_200_000,
+      lastActivityAt: now - 1_800_000,
+      emailCount: 6,
+      latestSubject: `Re: ${PREVIEW_RFQ}`,
+      participants: ["buyer@umn.edu", "ryan@spotparking.com", "trystan@spotparking.com"],
+      snippet:
+        "Thanks for the revised quote. Our evaluation committee meets Thursday — can you hold pricing through the end of the month?",
+      latestSender: "Dana Whitfield",
+      latestSenderEmail: "buyer@umn.edu",
+      attachmentCount: 3,
+      refreshedAt: now,
+    },
+    {
       key: "deal:3",
       kind: "deal",
       id: "3",
@@ -414,6 +441,12 @@ function previewTracked(): HubSpotTrackedThread[] {
       lastActivityAt: now - 3_600_000,
       emailCount: 6,
       latestSubject: `Re: ${PREVIEW_RFQ}`,
+      participants: ["buyer@umn.edu", "ryan@spotparking.com", "info@eastlanebay.com"],
+      snippet:
+        "Thanks for the revised quote. Our evaluation committee meets Thursday — can you hold pricing through the end of the month?",
+      latestSender: "Dana Whitfield",
+      latestSenderEmail: "buyer@umn.edu",
+      attachmentCount: 5,
       refreshedAt: now,
     },
     {
@@ -426,6 +459,28 @@ function previewTracked(): HubSpotTrackedThread[] {
       lastActivityAt: now - 172_800_000,
       emailCount: 5,
       latestSubject: "Pilot expansion timeline",
+      participants: ["jordan@northline.co", "ryan@spotparking.com"],
+      snippet: "Budget approved for two pilot lots. Expansion depends on Q1 utilization.",
+      latestSender: "Jordan Lee",
+      latestSenderEmail: "jordan@northline.co",
+      attachmentCount: 1,
+      refreshedAt: now,
+    },
+    {
+      key: "company:7",
+      kind: "company",
+      id: "7",
+      title: "University of Minnesota",
+      subtitle: "umn.edu",
+      trackedAt: now - 1_814_400_000,
+      lastActivityAt: now - 432_000_000,
+      emailCount: 2,
+      latestSubject: "Q3 offsite — parking counts",
+      participants: ["maya@northline.co", "ryan@spotparking.com"],
+      snippet: "Maya — attached are the counts from the pilot lots.",
+      latestSender: "Ryan Hagerty",
+      latestSenderEmail: "ryan@spotparking.com",
+      attachmentCount: 0,
       refreshedAt: now,
     },
   ];
@@ -443,21 +498,39 @@ async function fetchEmailsFor(kind: HubSpotTrackedKind, id: string): Promise<Crm
 }
 
 /**
- * One email-thread search result, drawn as an inbox thread row: same
- * conv-row/tl-row classes, the user's thread-list layout and density, the
- * same hover wash, selected wash, and hover pill crossfading with the
- * time. The pill carries only the ••• — no custom quick actions, since
+ * One HubSpot thread, drawn as an inbox thread row: same conv-row/tl-row
+ * classes, the user's thread-list layout and density, the same hairlines,
+ * hover wash, selected wash, focus ring, and hover pill crossfading with
+ * the time. The pill carries only the ••• — no custom quick actions, since
  * archive/todo/etc. do not exist for HubSpot mail — opening the same
- * context menu a right-click on the row opens.
+ * context menu a right-click (or ContextMenu / Shift+F10) on the row opens.
+ * Email search results and tracked threads both render through this, so a
+ * tracked thread looks like a normal thread because it is the same row.
  */
-function HubSpotEmailThreadRow({
-  thread,
+function HubSpotThreadRow({
+  sender,
+  senderEmail,
+  subject,
+  preview,
+  timeAt,
+  attachCount,
+  messageCount,
+  ariaLabel,
+  title,
   selected,
   actionsOpen,
   onOpen,
   onMenu,
 }: {
-  thread: CrmEmailThread;
+  sender: string;
+  senderEmail?: string;
+  subject: string;
+  preview: string;
+  timeAt: number;
+  attachCount: number;
+  messageCount: number;
+  ariaLabel: string;
+  title?: string;
   selected: boolean;
   actionsOpen: boolean;
   onOpen: () => void;
@@ -468,10 +541,6 @@ function HubSpotEmailThreadRow({
   const layout = prefs.threadRowLayout.layout;
   const side = prefs.rowQuickActions.side;
   const geo = layoutRowGeometry(layout, tl.density, false);
-  const latest = thread.messages[thread.messages.length - 1]!;
-  const sender =
-    latest.fromName?.trim() || extractAddress(latest.from) || latest.from || "Unknown sender";
-  const senderEmail = extractAddress(latest.from);
   const avatarSize = ([20, 22, 28] as const)[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1];
   const openMenuFromRow = (row: HTMLElement) => {
     // Anchor at the •••, mirroring ConversationList's rowMenuPoint.
@@ -512,10 +581,8 @@ function HubSpotEmailThreadRow({
       role="button"
       tabIndex={0}
       aria-selected={selected}
-      aria-label={`${thread.subject}, ${thread.messages.length} message${
-        thread.messages.length === 1 ? "" : "s"
-      }, ${thread.participants.join(", ")}`}
-      title={thread.participants.join(", ")}
+      aria-label={ariaLabel}
+      title={title}
       onClick={onOpen}
       onContextMenu={(event) => {
         event.preventDefault();
@@ -563,18 +630,18 @@ function HubSpotEmailThreadRow({
         wide={false}
         sender={sender}
         senderEmail={senderEmail || undefined}
-        subject={thread.subject || "(no subject)"}
-        subjectEmpty={!thread.subject}
-        preview={thread.snippet}
-        hasPreview={Boolean(thread.snippet) && thread.snippet !== thread.subject}
-        time={thread.latestAt ? relativeListTime(new Date(thread.latestAt).toISOString()) : ""}
-        attachCount={thread.attachmentCount}
-        messageCount={thread.messages.length}
+        subject={subject || "(no subject)"}
+        subjectEmpty={!subject}
+        preview={preview}
+        hasPreview={Boolean(preview) && preview !== subject}
+        time={timeAt ? relativeListTime(new Date(timeAt).toISOString()) : ""}
+        attachCount={attachCount}
+        messageCount={messageCount}
         avatar={
           <Avatar
             person={{
               name: sender,
-              email: senderEmail || latest.from,
+              email: senderEmail || sender,
               initials: initialsFrom(sender),
               color: "gray",
             }}
@@ -583,6 +650,108 @@ function HubSpotEmailThreadRow({
         }
       />
     </div>
+  );
+}
+
+/** An email-thread search result as a native row. */
+function HubSpotEmailThreadRow({
+  thread,
+  selected,
+  actionsOpen,
+  onOpen,
+  onMenu,
+}: {
+  thread: CrmEmailThread;
+  selected: boolean;
+  actionsOpen: boolean;
+  onOpen: () => void;
+  onMenu: (x: number, y: number, returnTo: HTMLElement) => void;
+}) {
+  const latest = thread.messages[thread.messages.length - 1]!;
+  const sender =
+    latest.fromName?.trim() || extractAddress(latest.from) || latest.from || "Unknown sender";
+  return (
+    <HubSpotThreadRow
+      sender={sender}
+      senderEmail={extractAddress(latest.from) || undefined}
+      subject={thread.subject}
+      preview={thread.snippet}
+      timeAt={thread.latestAt}
+      attachCount={thread.attachmentCount}
+      messageCount={thread.messages.length}
+      ariaLabel={`${thread.subject}, ${thread.messages.length} message${
+        thread.messages.length === 1 ? "" : "s"
+      }, ${thread.participants.join(", ")}`}
+      title={thread.participants.join(", ")}
+      selected={selected}
+      actionsOpen={actionsOpen}
+      onOpen={onOpen}
+      onMenu={onMenu}
+    />
+  );
+}
+
+/**
+ * A tracked thread as the same native row. An email pin is exactly an
+ * inbox thread (latest sender, subject, snippet, counts, time); a record
+ * pin keeps the same chrome with the record as the sender line and its
+ * latest mail as subject/preview. Pins saved before the summary fields
+ * existed fall back to title/subtitle until the next refresh fills them.
+ */
+function HubSpotTrackedThreadRow({
+  thread,
+  selected,
+  actionsOpen,
+  onOpen,
+  onMenu,
+}: {
+  thread: HubSpotTrackedThread;
+  selected: boolean;
+  actionsOpen: boolean;
+  onOpen: () => void;
+  onMenu: (x: number, y: number, returnTo: HTMLElement) => void;
+}) {
+  const isEmail = thread.kind === "email";
+  const recordTitle = displayRecordName(thread.title, thread.subtitle);
+  const recordSubtitle = displaySubtitle(recordTitle, thread.subtitle);
+  const subject =
+    cleanSubject(thread.latestSubject) ||
+    (isEmail ? cleanSubject(thread.title) : recordSubtitle) ||
+    (isEmail ? "" : `${KIND_LABEL[thread.kind]} · no email yet`);
+  const sender = isEmail
+    ? thread.latestSender?.trim() ||
+      thread.participants?.[0] ||
+      extractAddress(thread.subtitle) ||
+      "Unknown sender"
+    : recordTitle;
+  const senderEmail = isEmail
+    ? thread.latestSenderEmail || thread.participants?.[0]
+    : extractAddress(recordSubtitle) || undefined;
+  const preview =
+    thread.snippet?.trim() ||
+    (!isEmail && cleanSubject(thread.latestSubject) ? recordSubtitle : "") ||
+    (isEmail ? thread.subtitle : "");
+  const participants = thread.participants?.length
+    ? thread.participants.join(", ")
+    : thread.subtitle;
+  return (
+    <HubSpotThreadRow
+      sender={sender}
+      senderEmail={senderEmail || undefined}
+      subject={subject}
+      preview={preview}
+      timeAt={thread.lastActivityAt || thread.trackedAt}
+      attachCount={thread.attachmentCount ?? 0}
+      messageCount={thread.emailCount}
+      ariaLabel={`${KIND_LABEL[thread.kind]} ${recordTitle}, ${subject}, ${thread.emailCount} email${
+        thread.emailCount === 1 ? "" : "s"
+      }${participants ? `, ${participants}` : ""}`}
+      title={participants || recordTitle}
+      selected={selected}
+      actionsOpen={actionsOpen}
+      onOpen={onOpen}
+      onMenu={onMenu}
+    />
   );
 }
 
@@ -629,8 +798,12 @@ export function HubSpotEmailsPage() {
   );
   const [refreshing, setRefreshing] = useState(false);
   const [refreshNote, setRefreshNote] = useState<string | null>(null);
+  // One menu for both native rows (email search + tracked): the selection
+  // it acts on, plus the search thread when tracking needs its messages.
   const [rowMenu, setRowMenu] = useState<{
-    thread: CrmEmailThread;
+    selection: Selection;
+    thread?: CrmEmailThread;
+    source: "search" | "tracked";
     x: number;
     y: number;
     returnTo: HTMLElement;
@@ -833,31 +1006,36 @@ export function HubSpotEmailsPage() {
     }
   };
 
-  /* Portal + associated record are resolved in main (account-info API);
-     without that IPC (older main, preview) the link degrades to the
-     fixture record in preview and HubSpot's root live. */
-  const resolveHubSpotUrl = async (thread: CrmEmailThread): Promise<string> => {
-    const emailId = thread.messages[thread.messages.length - 1]!.id;
+  /* Portal + associated record are resolved in main: a manual portal /
+     UI domain from plugin settings wins, else the account-info API.
+     Without that IPC (older main, preview) the link degrades to the
+     fixture/manual record in preview and HubSpot's root live. */
+  const linkOverride = { portalId: hubspot.portalId, uiDomain: hubspot.uiDomain };
+  const resolveHubSpotUrl = async (kind: HubSpotTrackedKind, id: string): Promise<string> => {
     if (preview) {
-      return hubSpotRecordUrl(PREVIEW_ACCOUNT, "email", emailId) ?? hubSpotFallbackUrl();
+      const account = resolveHubSpotAccount(linkOverride, PREVIEW_ACCOUNT);
+      return hubSpotRecordUrl(account, kind, id) ?? hubSpotFallbackUrl(linkOverride);
     }
     try {
-      const url = await desktopAPI()?.hubspotOpenUrl?.("email", emailId);
+      const url = await desktopAPI()?.hubspotOpenUrl?.(kind, id, linkOverride);
       if (url && /^https:\/\/[a-z0-9-]+\.hubspot\.com\//.test(url)) return url;
     } catch {
       /* fall through to the root link */
     }
-    return hubSpotFallbackUrl();
+    // Even the degraded root link should land on the manual domain.
+    return hubSpotFallbackUrl({
+      uiDomain: normalizeHubSpotUiDomainInput(hubspot.uiDomain) || undefined,
+    });
   };
 
-  const openInHubSpot = (thread: CrmEmailThread) => {
-    void resolveHubSpotUrl(thread).then((url) => {
+  const openInHubSpot = (kind: HubSpotTrackedKind, id: string) => {
+    void resolveHubSpotUrl(kind, id).then((url) => {
       window.open(url, "_blank", "noopener,noreferrer");
     });
   };
 
-  const copyHubSpotLink = (thread: CrmEmailThread) => {
-    void resolveHubSpotUrl(thread).then((url) => navigator.clipboard.writeText(url));
+  const copyHubSpotLink = (kind: HubSpotTrackedKind, id: string) => {
+    void resolveHubSpotUrl(kind, id).then((url) => navigator.clipboard.writeText(url));
   };
 
   // Email search hits are engagements; the rail lists conversations, so
@@ -1012,9 +1190,20 @@ export function HubSpotEmailsPage() {
                           selection?.kind === "email" &&
                           thread.messages.some((message) => message.id === selection.id)
                         }
-                        actionsOpen={rowMenu?.thread.id === thread.id}
+                        actionsOpen={
+                          rowMenu?.source === "search" && rowMenu.thread?.id === thread.id
+                        }
                         onOpen={() => void openSelection(threadSelection(thread))}
-                        onMenu={(x, y, returnTo) => setRowMenu({ thread, x, y, returnTo })}
+                        onMenu={(x, y, returnTo) =>
+                          setRowMenu({
+                            selection: threadSelection(thread),
+                            thread,
+                            source: "search",
+                            x,
+                            y,
+                            returnTo,
+                          })
+                        }
                       />
                     ))}
                   </div>
@@ -1032,19 +1221,17 @@ export function HubSpotEmailsPage() {
                   page.
                 </p>
               ) : (
-                sortedTracked.map((thread) => (
-                  <div
-                    key={thread.key}
-                    className={
-                      selectedKey === thread.key
-                        ? "hubspot-page-row is-selected has-untrack"
-                        : "hubspot-page-row has-untrack"
-                    }
-                  >
-                    <button
-                      type="button"
-                      className="hubspot-page-row-open"
-                      onClick={() =>
+                <div className="hubspot-tracked-rows">
+                  {sortedTracked.map((thread) => (
+                    <HubSpotTrackedThreadRow
+                      key={thread.key}
+                      thread={thread}
+                      selected={selectedKey === thread.key}
+                      actionsOpen={
+                        rowMenu?.source === "tracked" &&
+                        trackedKey(rowMenu.selection.kind, rowMenu.selection.id) === thread.key
+                      }
+                      onOpen={() =>
                         void openSelection({
                           kind: thread.kind,
                           id: thread.id,
@@ -1052,34 +1239,23 @@ export function HubSpotEmailsPage() {
                           subtitle: thread.subtitle,
                         })
                       }
-                    >
-                      <span className="hubspot-page-row-main">
-                        <span className="hubspot-page-row-title">{thread.title}</span>
-                        <span className="hubspot-page-row-sub">
-                          {thread.latestSubject || thread.subtitle || KIND_LABEL[thread.kind]}
-                        </span>
-                        <span className="hubspot-page-row-sub">
-                          {thread.emailCount
-                            ? `${thread.emailCount} email${thread.emailCount === 1 ? "" : "s"}`
-                            : "No email yet"}
-                          {thread.lastActivityAt
-                            ? ` · ${relativeDayLabel(new Date(thread.lastActivityAt).toISOString())}`
-                            : ""}
-                        </span>
-                      </span>
-                      <span className="contact-page-link-badge is-hubspot">{KIND_LABEL[thread.kind]}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="hubspot-page-untrack"
-                      aria-label={`Untrack ${thread.title}`}
-                      title="Untrack"
-                      onClick={() => persist(untrackThread(tracked, thread.key))}
-                    >
-                      <X size={13} strokeWidth={2} aria-hidden />
-                    </button>
-                  </div>
-                ))
+                      onMenu={(x, y, returnTo) =>
+                        setRowMenu({
+                          selection: {
+                            kind: thread.kind,
+                            id: thread.id,
+                            title: thread.title,
+                            subtitle: thread.subtitle,
+                          },
+                          source: "tracked",
+                          x,
+                          y,
+                          returnTo,
+                        })
+                      }
+                    />
+                  ))}
+                </div>
               )}
             </div>
           </div>
@@ -1226,9 +1402,9 @@ export function HubSpotEmailsPage() {
           <MenuItem
             icon={<Icon name="mailOpen" size={14} />}
             onClick={() => {
-              const thread = rowMenu.thread;
+              const { selection: target } = rowMenu;
               setRowMenu(null);
-              void openSelection(threadSelection(thread));
+              void openSelection(target);
             }}
           >
             Open
@@ -1237,9 +1413,9 @@ export function HubSpotEmailsPage() {
           <MenuItem
             icon={<ExternalLink size={14} strokeWidth={1.75} aria-hidden />}
             onClick={() => {
-              const thread = rowMenu.thread;
+              const { selection: target } = rowMenu;
               setRowMenu(null);
-              openInHubSpot(thread);
+              openInHubSpot(target.kind, target.id);
             }}
           >
             Open in HubSpot
@@ -1247,9 +1423,9 @@ export function HubSpotEmailsPage() {
           <MenuItem
             icon={<Link2 size={14} strokeWidth={1.75} aria-hidden />}
             onClick={() => {
-              const thread = rowMenu.thread;
+              const { selection: target } = rowMenu;
               setRowMenu(null);
-              copyHubSpotLink(thread);
+              copyHubSpotLink(target.kind, target.id);
             }}
           >
             Copy HubSpot link
@@ -1258,7 +1434,8 @@ export function HubSpotEmailsPage() {
           <MenuItem
             icon={
               tracked.some(
-                (item) => item.key === trackedKey("email", threadSelection(rowMenu.thread).id),
+                (item) =>
+                  item.key === trackedKey(rowMenu.selection.kind, rowMenu.selection.id),
               ) ? (
                 <BookmarkCheck size={14} strokeWidth={1.75} aria-hidden />
               ) : (
@@ -1266,15 +1443,22 @@ export function HubSpotEmailsPage() {
               )
             }
             onClick={() => {
-              const thread = rowMenu.thread;
+              const menu = rowMenu;
               setRowMenu(null);
-              toggleTrackThread(thread);
+              const key = trackedKey(menu.selection.kind, menu.selection.id);
+              if (tracked.some((item) => item.key === key)) {
+                persist(untrackThread(tracked, key));
+              } else if (menu.thread) {
+                toggleTrackThread(menu.thread);
+              }
             }}
           >
             {tracked.some(
-              (item) => item.key === trackedKey("email", threadSelection(rowMenu.thread).id),
+              (item) => item.key === trackedKey(rowMenu.selection.kind, rowMenu.selection.id),
             )
-              ? "Untrack thread"
+              ? rowMenu.source === "tracked"
+                ? "Untrack"
+                : "Untrack thread"
               : "Track thread"}
           </MenuItem>
         </ContextMenu>

@@ -3,7 +3,10 @@ import test from "node:test";
 import {
   hubSpotFallbackUrl,
   hubSpotRecordUrl,
+  normalizeHubSpotPortalId,
+  normalizeHubSpotUiDomainInput,
   parseHubSpotAccount,
+  resolveHubSpotAccount,
   sanitizeHubSpotUiDomain,
 } from "./hubspotLinks.js";
 
@@ -65,4 +68,46 @@ test("account-info payloads are validated, hostile uiDomains dropped", () => {
   assert.equal(sanitizeHubSpotUiDomain("evil.example.com"), "app.hubspot.com");
   assert.equal(sanitizeHubSpotUiDomain("https://app.hubspot.com@evil.example"), "app.hubspot.com");
   assert.equal(sanitizeHubSpotUiDomain("APP-NA2.HUBSPOT.COM"), "app-na2.hubspot.com");
+});
+
+test("manual portal/domain overrides normalize and win field-by-field", () => {
+  assert.equal(normalizeHubSpotPortalId("1234567"), 1234567);
+  assert.equal(normalizeHubSpotPortalId(" 42 "), 42);
+  assert.equal(normalizeHubSpotPortalId(""), null);
+  assert.equal(normalizeHubSpotPortalId("12a"), null);
+  assert.equal(normalizeHubSpotPortalId(0), null);
+  assert.equal(
+    normalizeHubSpotUiDomainInput("https://app-eu1.hubspot.com/contacts/123?x=1"),
+    "app-eu1.hubspot.com",
+  );
+  assert.equal(normalizeHubSpotUiDomainInput("app-na2.hubspot.com/"), "app-na2.hubspot.com");
+  assert.equal(normalizeHubSpotUiDomainInput(""), "");
+  assert.equal(normalizeHubSpotUiDomainInput("evil.example.com"), "");
+
+  const resolved = { portalId: 111, uiDomain: "app.hubspot.com" };
+  // Both manual fields set: account-info is not consulted for either.
+  assert.deepEqual(
+    resolveHubSpotAccount({ portalId: "222", uiDomain: "app-eu1.hubspot.com" }, resolved),
+    { portalId: 222, uiDomain: "app-eu1.hubspot.com" },
+  );
+  // One field set: the other still comes from account-info.
+  assert.deepEqual(resolveHubSpotAccount({ portalId: "222" }, resolved), {
+    portalId: 222,
+    uiDomain: "app.hubspot.com",
+  });
+  assert.deepEqual(resolveHubSpotAccount({ uiDomain: "app-eu1.hubspot.com" }, resolved), {
+    portalId: 111,
+    uiDomain: "app-eu1.hubspot.com",
+  });
+  // Account-info failed: a manual portal alone still builds record links.
+  assert.deepEqual(resolveHubSpotAccount({ portalId: "222" }, null), {
+    portalId: 222,
+    uiDomain: "app.hubspot.com",
+  });
+  assert.equal(resolveHubSpotAccount({ uiDomain: "app-eu1.hubspot.com" }, null), null);
+  assert.equal(resolveHubSpotAccount({}, null), null);
+  assert.equal(
+    hubSpotFallbackUrl({ uiDomain: "https://app-eu1.hubspot.com/contacts/1" }),
+    "https://app-eu1.hubspot.com/",
+  );
 });

@@ -279,6 +279,7 @@ contextBridge.exposeInMainWorld("z8l", {
   hubspotFetchAttachment: (fileId) => ipcRenderer.invoke("z8l:hubspot-fetch-attachment", fileId),
   gohighlevelStatus: () => ipcRenderer.invoke("z8l:gohighlevel-status"),
   gohighlevelSetCredentials: (token, locationId) => ipcRenderer.invoke("z8l:gohighlevel-set-credentials", token, locationId),
+  gohighlevelApplyLocationId: (locationId) => ipcRenderer.invoke("z8l:gohighlevel-apply-location", locationId),
   gohighlevelDisconnect: () => ipcRenderer.invoke("z8l:gohighlevel-disconnect"),
   gohighlevelSearch: (query) => ipcRenderer.invoke("z8l:gohighlevel-search", query),
   gohighlevelLookup: (emails) => ipcRenderer.invoke("z8l:gohighlevel-lookup", emails),

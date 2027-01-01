@@ -45,6 +45,31 @@ export type HubSpotTrackedThread = {
 export const HUBSPOT_TRACKED_KEY = "z8l-hubspot-tracked";
 const MAX_TRACKED = 100;
 
+export type HubSpotTrackedList = {
+  items: HubSpotTrackedThread[];
+  removed: { id: string; at: string }[];
+};
+
+const listeners = new Set<() => void>();
+
+export function onHubSpotTrackedChanged(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** Called by settings-sync apply after a remote write lands in localStorage. */
+export function reloadHubSpotTracked(): void {
+  for (const listener of listeners) listener();
+}
+
+function emitTracked(): void {
+  for (const listener of listeners) listener();
+}
+
+function isoFromMs(ms: number): string {
+  return ms > 0 ? new Date(ms).toISOString() : "";
+}
+
 export function trackedKey(kind: HubSpotTrackedKind, id: string): string {
   return `${kind}:${id}`;
 }
@@ -57,25 +82,66 @@ function num(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
-export function parseTrackedThreads(raw: string | null): HubSpotTrackedThread[] {
-  if (!raw) return [];
+function parseRemoved(raw: unknown): { id: string; at: string }[] {
+  if (!Array.isArray(raw)) return [];
+  const out: { id: string; at: string }[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    if (typeof row.id === "string" && row.id && typeof row.at === "string" && row.at) {
+      out.push({ id: row.id, at: row.at });
+    }
+  }
+  return out;
+}
+
+export function parseTrackedList(raw: string | null): HubSpotTrackedList {
+  if (!raw) return { items: [], removed: [] };
   try {
     const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
+    const itemsRaw = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object" && Array.isArray((parsed as HubSpotTrackedList).items)
+        ? (parsed as HubSpotTrackedList).items
+        : [];
+    const removed =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parseRemoved((parsed as HubSpotTrackedList).removed)
+        : [];
+    return { items: parseTrackedItems(itemsRaw), removed };
+  } catch {
+    return { items: [], removed: [] };
+  }
+}
+
+export function parseTrackedThreads(raw: string | null): HubSpotTrackedThread[] {
+  return parseTrackedList(raw).items;
+}
+
+function parseTrackedItems(parsed: unknown[]): HubSpotTrackedThread[] {
     const out: HubSpotTrackedThread[] = [];
     const seen = new Set<string>();
     for (const item of parsed) {
       if (!item || typeof item !== "object") continue;
       const row = item as Record<string, unknown>;
-      if (!isKind(row.kind) || typeof row.id !== "string" || !row.id) continue;
-      const key = trackedKey(row.kind, row.id);
+      if (!isKind(row.kind)) continue;
+      const recordId =
+        typeof row.recordId === "string" && row.recordId
+          ? row.recordId
+          : typeof row.id === "string" && row.id.includes(":")
+            ? row.id.slice(row.id.indexOf(":") + 1)
+            : typeof row.id === "string"
+              ? row.id
+              : "";
+      if (!recordId) continue;
+      const key = trackedKey(row.kind, recordId);
       if (seen.has(key)) continue;
       seen.add(key);
       out.push({
         key,
         kind: row.kind,
-        id: row.id,
-        title: typeof row.title === "string" && row.title ? row.title : row.id,
+        id: recordId,
+        title: typeof row.title === "string" && row.title ? row.title : recordId,
         subtitle: typeof row.subtitle === "string" ? row.subtitle : "",
         meta: typeof row.meta === "string" ? row.meta : undefined,
         detail: typeof row.detail === "string" ? row.detail : undefined,
@@ -100,25 +166,61 @@ export function parseTrackedThreads(raw: string | null): HubSpotTrackedThread[] 
       });
     }
     return out.slice(0, MAX_TRACKED);
+}
+
+export function loadTrackedList(): HubSpotTrackedList {
+  try {
+    return parseTrackedList(localStorage.getItem(HUBSPOT_TRACKED_KEY));
   } catch {
-    return [];
+    return { items: [], removed: [] };
   }
 }
 
 export function loadTrackedThreads(): HubSpotTrackedThread[] {
+  return loadTrackedList().items;
+}
+
+export function writeTrackedList(list: HubSpotTrackedList): void {
   try {
-    return parseTrackedThreads(localStorage.getItem(HUBSPOT_TRACKED_KEY));
+    localStorage.setItem(
+      HUBSPOT_TRACKED_KEY,
+      JSON.stringify({
+        items: list.items.slice(0, MAX_TRACKED),
+        removed: list.removed,
+      }),
+    );
+    emitTracked();
   } catch {
-    return [];
+    /* ignore quota / private mode */
   }
 }
 
 export function saveTrackedThreads(threads: HubSpotTrackedThread[]): void {
-  try {
-    localStorage.setItem(HUBSPOT_TRACKED_KEY, JSON.stringify(threads.slice(0, MAX_TRACKED)));
-  } catch {
-    /* ignore quota / private mode */
+  const prev = loadTrackedList();
+  const next = threads.slice(0, MAX_TRACKED);
+  const nextIds = new Set(next.map((thread) => thread.key));
+  const now = new Date().toISOString();
+  const removed = prev.removed.filter((row) => !nextIds.has(row.id));
+  for (const item of prev.items) {
+    if (!nextIds.has(item.key) && !removed.some((row) => row.id === item.key)) {
+      removed.push({ id: item.key, at: now });
+    }
   }
+  writeTrackedList({ items: next, removed });
+}
+
+export function trackedListToCanonical(list: HubSpotTrackedList): HubSpotTrackedList & {
+  items: Array<HubSpotTrackedThread & { id: string; addedAt: string }>;
+} {
+  return {
+    items: list.items.map((thread) => ({
+      ...thread,
+      recordId: thread.id,
+      id: thread.key,
+      addedAt: isoFromMs(thread.trackedAt) || new Date(0).toISOString(),
+    })),
+    removed: list.removed,
+  };
 }
 
 /** Summary fields derived from a fresh fetch of associated emails. */

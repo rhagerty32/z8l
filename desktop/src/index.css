@@ -12339,11 +12339,15 @@ html.is-thread-splitting iframe {
   --thread-avatar: 32px;
 }
 
-html[data-thread-width="wide"] .thread-pane {
+html[data-thread-width="wide"] .thread-pane,
+html[data-thread-width="wide"] .hubspot-page-detail.is-crm-email,
+html[data-thread-width="wide"] .hubspot-page-detail-body.is-crm-email {
   --thread-read: 1080px;
 }
 
-html[data-thread-width="full"] .thread-pane {
+html[data-thread-width="full"] .thread-pane,
+html[data-thread-width="full"] .hubspot-page-detail.is-crm-email,
+html[data-thread-width="full"] .hubspot-page-detail-body.is-crm-email {
   --thread-read: 100%;
 }
 
@@ -16012,7 +16016,8 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   background: color-mix(in srgb, var(--text) 8%, transparent);
 }
 
-.thread-pane .bubble-row {
+.thread-pane .bubble-row,
+.crm-thread-timeline .bubble-row {
   width: 100%;
   max-width: none;
   min-width: 0;
@@ -16020,14 +16025,20 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 
 .thread-pane .bubble-col,
 .thread-pane .bubble,
-.thread-pane .bubble-body {
+.thread-pane .bubble-body,
+.crm-thread-timeline .bubble-col,
+.crm-thread-timeline .bubble,
+.crm-thread-timeline .bubble-body {
   max-width: 100%;
   min-width: 0;
 }
 
 .thread-pane .bubble-col:has(.bubble.is-rich-mail),
 .thread-pane .bubble.is-rich-mail,
-.thread-pane .bubble-rich-mail {
+.thread-pane .bubble-rich-mail,
+.crm-thread-timeline .bubble-col:has(.bubble.is-rich-mail),
+.crm-thread-timeline .bubble.is-rich-mail,
+.crm-thread-timeline .bubble-rich-mail {
   width: 100%;
   max-width: 100%;
 }
@@ -16038,11 +16049,19 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .thread-pane .bubble-body.is-html table,
 .thread-pane .bubble-body.is-html pre,
 .thread-pane .bubble-body.is-html .z8l-grid-frame,
-.thread-pane .bubble-body.is-html .z8l-grid-scroll {
+.thread-pane .bubble-body.is-html .z8l-grid-scroll,
+.crm-thread-timeline .bubble-body.is-html .inline-img,
+.crm-thread-timeline .bubble-body.is-html .inline-img > img,
+.crm-thread-timeline .bubble-body.is-html img,
+.crm-thread-timeline .bubble-body.is-html table,
+.crm-thread-timeline .bubble-body.is-html pre,
+.crm-thread-timeline .bubble-body.is-html .z8l-grid-frame,
+.crm-thread-timeline .bubble-body.is-html .z8l-grid-scroll {
   max-width: 100%;
 }
 
-.thread-pane .bubble-body.is-html table:not(.z8l-grid) {
+.thread-pane .bubble-body.is-html table:not(.z8l-grid),
+.crm-thread-timeline .bubble-body.is-html table:not(.z8l-grid) {
   width: 100% !important;
 }
 
@@ -40797,6 +40816,12 @@ button.hubspot-page-row:hover {
   background: var(--bg-thread);
 }
 
+/* Email threads use the same reading column as inbox threads. */
+.hubspot-page-detail.is-crm-email,
+.hubspot-page-detail-body.is-crm-email {
+  --thread-read: 720px;
+}
+
 .hubspot-page-detail-body {
   padding: 4px 20px 48px;
 }
@@ -40805,6 +40830,11 @@ button.hubspot-page-row:hover {
   max-width: 1280px;
   margin-left: auto;
   margin-right: auto;
+}
+
+.hubspot-page-detail.is-crm-email .hubspot-page-detail-body > *,
+.hubspot-page-detail-body.is-crm-email > * {
+  max-width: min(var(--thread-read), 100%);
 }
 
 .hubspot-page-setup-pane {
@@ -41309,10 +41339,13 @@ button.hubspot-record-row:hover .hubspot-record-row-chevron {
 /* Synthesized CRM timeline: the rows themselves are the normal thread
    bubble-row/bubble/meta classes; only the read-only extras live here. */
 .crm-thread-timeline {
-  max-width: 720px;
+  width: min(var(--thread-read, 720px), 100%);
+  max-width: 100%;
+  margin-inline: auto;
 }
 
 .crm-thread-body .crm-thread-timeline {
+  width: 100%;
   max-width: none;
 }
 
@@ -41323,7 +41356,7 @@ button.hubspot-record-row:hover .hubspot-record-row-chevron {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 68ch;
+  max-width: 100%;
 }
 
 .crm-bubble-empty {

@@ -1,4 +1,4 @@
-import { timedFetch } from "./fetchTimeout.js";
+import { queuedGoHighLevelFetch } from "./crmQuota.js";
 import type { GoHighLevelCredentials } from "./gohighlevelToken.js";
 import {
   capBody,
@@ -58,7 +58,7 @@ class GoHighLevelError extends Error {
 
 type FetchImpl = (input: string | URL, init?: RequestInit) => Promise<Response>;
 
-const defaultFetch: FetchImpl = (input, init) => timedFetch(input, init);
+const defaultFetch: FetchImpl = (input, init) => queuedGoHighLevelFetch(input, init);
 
 async function loadStoredCredentials(): Promise<GoHighLevelCredentials | null> {
   const { gohighlevelTokenStore } = await import("./gohighlevelToken.js");
@@ -172,6 +172,22 @@ export async function verifyAndSaveGoHighLevel(
   const { gohighlevelTokenStore } = await import("./gohighlevelToken.js");
   gohighlevelTokenStore.save(next);
   return { configured: true, locationId: next.locationId };
+}
+
+/** Apply a synced location ID without re-verifying. Empty values are ignored. */
+export async function applyGoHighLevelLocationId(
+  locationId: string,
+): Promise<{ configured: boolean; locationId: string }> {
+  const next = locationId.trim();
+  const { gohighlevelTokenStore } = await import("./gohighlevelToken.js");
+  if (!next) return gohighlevelStatus();
+  const current = gohighlevelTokenStore.load();
+  if (current?.locationId === next) return gohighlevelStatus();
+  gohighlevelTokenStore.save(
+    { token: current?.token ?? "", locationId: next },
+    { notifySecret: Boolean(current?.token) },
+  );
+  return gohighlevelStatus();
 }
 
 export async function disconnectGoHighLevel(): Promise<{ configured: boolean; locationId: string }> {

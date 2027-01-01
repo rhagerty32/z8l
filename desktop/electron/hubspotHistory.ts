@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { attachmentOverLimit, attachmentTooLargeMessage } from "./attachmentLimit.js";
-import { timedFetch } from "./fetchTimeout.js";
+import { queuedHubSpotFetch } from "./crmQuota.js";
 import {
   capBody,
   finishCrmHistory,
@@ -15,7 +15,7 @@ const BASE = "https://api.hubapi.com";
 
 type FetchImpl = (input: string | URL, init?: RequestInit) => Promise<Response>;
 
-const defaultFetch: FetchImpl = (input, init) => timedFetch(input, init);
+const defaultFetch: FetchImpl = (input, init) => queuedHubSpotFetch(input, init);
 
 async function hubJson<T>(
   token: string,

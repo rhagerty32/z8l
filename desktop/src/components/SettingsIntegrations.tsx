@@ -15,6 +15,7 @@ import linearIcon from "../assets/linear.svg";
 import museIcon from "../assets/muse.svg";
 import ticktickIcon from "../assets/ticktick.svg";
 import { desktopAPI } from "../desktopApi";
+import { notePluginCredentialsChanged } from "../settingsSyncApply";
 import { InfoTip } from "./InfoTip";
 import { handleSwitchRowClick, ToggleRow } from "./SettingsGeneral";
 import { settingsFindId } from "../settingsKeyboard";
@@ -1065,6 +1066,7 @@ function HubSpotCard({
       setTokenSaved(status.configured);
       setHubSpotApiConfigured(status.configured);
       setToken("");
+      notePluginCredentialsChanged();
     } catch (err) {
       setTokenError(err instanceof Error ? err.message : "Could not save the token.");
     } finally {
@@ -1388,6 +1390,7 @@ function GoHighLevelCard() {
       await saveGoHighLevelCredentials(token, locationId);
       setToken("");
       setSaved(true);
+      notePluginCredentialsChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not connect GoHighLevel.");
     } finally {
@@ -1403,6 +1406,7 @@ function GoHighLevelCard() {
       await disconnectGoHighLevel();
       setToken("");
       setLocationId("");
+      notePluginCredentialsChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not disconnect GoHighLevel.");
     } finally {

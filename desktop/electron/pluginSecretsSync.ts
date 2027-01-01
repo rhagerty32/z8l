@@ -65,7 +65,22 @@ export function readLocalPluginSecrets(plugin: PluginId): Record<string, string>
     return session ? { "": JSON.stringify(session) } : {};
   }
   const creds = gohighlevelTokenStore.load();
-  return creds?.token ? { "": creds.token } : {};
+  return creds?.token ? { "": JSON.stringify({ token: creds.token, locationId: creds.locationId }) } : {};
+}
+
+function parseGoHighLevelSecret(secret: string): { token: string; locationId: string } {
+  try {
+    const parsed = JSON.parse(secret) as { token?: unknown; locationId?: unknown };
+    if (parsed && typeof parsed === "object" && typeof parsed.token === "string") {
+      return {
+        token: parsed.token,
+        locationId: typeof parsed.locationId === "string" ? parsed.locationId : "",
+      };
+    }
+  } catch {
+    /* legacy rows stored the raw token */
+  }
+  return { token: secret, locationId: "" };
 }
 
 export function writeLocalPluginSecrets(plugin: PluginId, secrets: Record<string, string>): void {
@@ -92,7 +107,11 @@ export function writeLocalPluginSecrets(plugin: PluginId, secrets: Record<string
     }
   } else if (plugin === "gohighlevel") {
     const current = gohighlevelTokenStore.load();
-    gohighlevelTokenStore.save({ token: secret, locationId: current?.locationId ?? "" });
+    const parsed = parseGoHighLevelSecret(secret);
+    gohighlevelTokenStore.save({
+      token: parsed.token,
+      locationId: parsed.locationId || current?.locationId || "",
+    });
   }
 }
 

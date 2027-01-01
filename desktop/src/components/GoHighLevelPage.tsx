@@ -7,6 +7,12 @@ import {
   refreshGoHighLevelStatus,
   useGoHighLevel,
 } from "../gohighlevelStore";
+import {
+  loadGoHighLevelTracked,
+  onGoHighLevelTrackedChanged,
+  saveGoHighLevelTracked,
+  type GoHighLevelTrackedContact,
+} from "../gohighlevelTracked";
 import { groupCrmEmailThreads } from "../hubspotThreads";
 import { initialsFrom } from "../person";
 import { actions } from "../store";
@@ -19,44 +25,11 @@ import { PanelResizeHandle } from "./PanelResizeHandle";
  * GoHighLevel under External (#140): the same rail/detail shape as HubSpot,
  * scoped to what the GHL API actually exposes read-only — contact search and
  * each contact's conversation email, synthesized into normal z8l threads.
- * Nothing is cached, indexed, or synced into the inbox; tracked contacts
- * persist summaries only, per device.
+ * Nothing is cached, indexed, or synced into the inbox. Tracked contacts
+ * persist a short summary and sync across signed-in Macs.
  */
 
-const TRACKED_KEY = "z8l.gohighlevelTrackedContacts";
-
-type TrackedContact = {
-  id: string;
-  name: string;
-  email: string;
-  companyName: string;
-  tags: string[];
-};
-
-function loadTracked(): TrackedContact[] {
-  try {
-    const raw = localStorage.getItem(TRACKED_KEY);
-    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is TrackedContact =>
-        Boolean(item) &&
-        typeof item === "object" &&
-        typeof (item as TrackedContact).id === "string" &&
-        typeof (item as TrackedContact).email === "string",
-    );
-  } catch {
-    return [];
-  }
-}
-
-function saveTracked(tracked: TrackedContact[]) {
-  try {
-    localStorage.setItem(TRACKED_KEY, JSON.stringify(tracked));
-  } catch {
-    /* ignore */
-  }
-}
+type TrackedContact = GoHighLevelTrackedContact;
 
 const PREVIEW_EMAILS: CrmEmail[] = [
   {
@@ -117,7 +90,7 @@ export function GoHighLevelPage() {
           companyName: c.companyName,
           tags: c.tags,
         }))
-      : loadTracked(),
+      : loadGoHighLevelTracked(),
   );
   const [selected, setSelected] = useState<TrackedContact | null>(() =>
     previewMode === "detail"
@@ -139,6 +112,11 @@ export function GoHighLevelPage() {
   useEffect(() => {
     void refreshGoHighLevelStatus();
   }, []);
+
+  useEffect(() => {
+    if (preview) return;
+    return onGoHighLevelTrackedChanged(() => setTracked(loadGoHighLevelTracked()));
+  }, [preview]);
 
   const needsSetup = !preview && (!gohighlevel.configured || !gohighlevel.historyEnabled);
   const searchActive = query.trim().length > 0;
@@ -219,7 +197,7 @@ export function GoHighLevelPage() {
       const next = prev.some((item) => item.id === selected.id)
         ? prev.filter((item) => item.id !== selected.id)
         : [selected, ...prev];
-      if (!preview) saveTracked(next);
+      if (!preview) saveGoHighLevelTracked(next);
       return next;
     });
   };
@@ -349,7 +327,7 @@ export function GoHighLevelPage() {
           </div>
         </div>
       ) : (
-        <div className="hubspot-page-detail">
+        <div className={selected ? "hubspot-page-detail is-crm-email" : "hubspot-page-detail"}>
           {!selected ? (
             <div className="hubspot-page-detail-empty">
               <p>Search GoHighLevel or pick a tracked contact to read its email here, read-only.</p>
@@ -416,7 +394,7 @@ export function GoHighLevelPage() {
                   </div>
                 </header>
               </div>
-              <div className="hubspot-page-detail-body">
+              <div className="hubspot-page-detail-body is-crm-email">
                 {selected.tags.length ? (
                   <p className="hubspot-page-thread-summary">
                     Tags · {selected.tags.join(" · ")}

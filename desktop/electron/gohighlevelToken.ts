@@ -28,8 +28,9 @@ export const gohighlevelTokenStore = {
     return null;
   },
 
-  save(creds: GoHighLevelCredentials): void {
+  save(creds: GoHighLevelCredentials, opts?: { notifySecret?: boolean }): void {
     file.save(JSON.stringify(creds));
+    if (opts?.notifySecret === false) return;
     void import("./pluginSecretsSync.js").then((mod) => {
       if (creds.token.trim()) mod.notePluginSecretChanged("gohighlevel");
       else mod.notePluginSecretCleared("gohighlevel");

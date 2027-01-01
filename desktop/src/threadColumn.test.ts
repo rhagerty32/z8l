@@ -22,6 +22,20 @@ test("the thread and the composer share a reading column", () => {
   assert.match(bodiesFor(".thread-pane").join(";"), /--thread-read:\s*720px/);
   assert.match(bodiesFor('html[data-thread-width="wide"] .thread-pane').join(";"), /--thread-read:\s*1080px/);
   assert.match(bodiesFor('html[data-thread-width="full"] .thread-pane').join(";"), /--thread-read:\s*100%/);
+  assert.match(
+    bodiesFor('html[data-thread-width="wide"] .hubspot-page-detail.is-crm-email').join(";"),
+    /--thread-read:\s*1080px/,
+  );
+  assert.match(
+    bodiesFor('html[data-thread-width="full"] .hubspot-page-detail.is-crm-email').join(";"),
+    /--thread-read:\s*100%/,
+  );
+  assert.match(bodiesFor(".hubspot-page-detail.is-crm-email").join(";"), /--thread-read:\s*720px/);
+  assert.match(
+    bodiesFor(".hubspot-page-detail.is-crm-email .hubspot-page-detail-body > *").join(";"),
+    /max-width:\s*min\(var\(--thread-read\),\s*100%\)/,
+  );
+  assert.match(bodiesFor(".crm-thread-timeline").join(";"), /width:\s*min\(var\(--thread-read,\s*720px\),\s*100%\)/);
   assert.match(bodiesFor(".thread-scroll-inner").join(";"), /width:\s*min\(var\(--thread-read\),\s*100%\)/);
   assert.match(bodiesFor(".thread-scroll-inner").join(";"), /min-width:\s*0/);
   assert.match(bodiesFor(".thread-scroll-inner").join(";"), /margin-inline:\s*auto/);
@@ -34,8 +48,11 @@ test("the thread and the composer share a reading column", () => {
 
 test("a wide table stays inside the centered column", () => {
   assert.match(bodiesFor(".thread-pane .bubble-row").join(";"), /max-width:\s*none/);
+  assert.match(bodiesFor(".crm-thread-timeline .bubble-row").join(";"), /max-width:\s*none/);
   assert.match(bodiesFor(".thread-pane .bubble-body.is-html table:not(.z8l-grid)").join(";"), /width:\s*100%\s*!important/);
+  assert.match(bodiesFor(".crm-thread-timeline .bubble-body.is-html table:not(.z8l-grid)").join(";"), /width:\s*100%\s*!important/);
   assert.match(bodiesFor(".thread-pane .bubble-body.is-html table").join(";"), /max-width:\s*100%/);
+  assert.match(bodiesFor(".crm-thread-timeline .bubble-body.is-html table").join(";"), /max-width:\s*100%/);
   assert.match(emailHtml, /max-width", "100%"/);
   const composerBox = bodiesFor(".thread-pane > .composer-dock > .composer-wrap").join(";");
   assert.match(composerBox, /width:\s*100%/);

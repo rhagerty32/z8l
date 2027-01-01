@@ -1198,6 +1198,7 @@ export type DesktopAPI = {
   ) => Promise<string>;
   gohighlevelStatus?: () => Promise<GoHighLevelStatus>;
   gohighlevelSetCredentials?: (token: string, locationId: string) => Promise<GoHighLevelStatus>;
+  gohighlevelApplyLocationId?: (locationId: string) => Promise<GoHighLevelStatus>;
   gohighlevelDisconnect?: () => Promise<GoHighLevelStatus>;
   gohighlevelSearch?: (query: string) => Promise<GoHighLevelContact[]>;
   gohighlevelLookup?: (emails: string[]) => Promise<GoHighLevelContact[]>;

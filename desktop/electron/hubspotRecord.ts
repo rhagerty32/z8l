@@ -1,4 +1,4 @@
-import { timedFetch } from "./fetchTimeout.js";
+import { queuedHubSpotFetch } from "./crmQuota.js";
 import { capBody, parseTimestamp } from "./crmHistory.js";
 import { hubspotActivityBodyToMarkdown } from "./hubspotActivityBody.js";
 import type { HubSpotRecordKind } from "./hubspotHistory.js";
@@ -16,7 +16,7 @@ import type { HubSpotRecordKind } from "./hubspotHistory.js";
 const BASE = "https://api.hubapi.com";
 
 type FetchImpl = (input: string | URL, init?: RequestInit) => Promise<Response>;
-const defaultFetch: FetchImpl = (input, init) => timedFetch(input, init);
+const defaultFetch: FetchImpl = (input, init) => queuedHubSpotFetch(input, init);
 
 export type HubSpotDetailProperty = { label: string; value: string };
 

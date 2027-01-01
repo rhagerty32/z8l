@@ -13,7 +13,9 @@ import { reloadPluginHeaderOrder } from "./pluginHeaderOrder.ts";
 import { reloadShortcutsFromStorage } from "./shortcuts.ts";
 import { reloadLabelHotkeysFromStorage } from "./store.ts";
 import { refreshGoHighLevelStatus, reloadGoHighLevel } from "./gohighlevelStore.ts";
+import { reloadGoHighLevelTracked } from "./gohighlevelTracked.ts";
 import { refreshHubSpotApi, reloadHubSpot } from "./hubspotStore.ts";
+import { reloadHubSpotTracked } from "./hubspotTracked.ts";
 import { hydratePluginSecrets, reloadIntegrations } from "./integrations.ts";
 import { refreshLinearStatus } from "./linearStore.ts";
 import { refreshSlackStatus } from "./slackStore.ts";
@@ -45,6 +47,7 @@ let started = false;
 let held: Record<string, unknown> = {};
 let teamNames: Record<string, string> = {};
 let snippetNames: Record<string, string> = {};
+let syncAccountEmail = "";
 
 export function isApplyingRemote(): boolean {
   return applyingRemote;
@@ -87,6 +90,8 @@ function reloadStores(): void {
   reloadIntegrations();
   reloadHubSpot();
   reloadGoHighLevel();
+  reloadHubSpotTracked();
+  reloadGoHighLevelTracked();
   reloadTheme();
   reloadColorTheme();
   reloadPinnedReactions();
@@ -148,11 +153,24 @@ export function applyRemotePlugins(rows: PluginConfigRow[]): void {
         writeLocal(write.key, write.value);
         snapshot = { ...snapshot, [write.key]: write.value };
       }
+      if (row.plugin_id === "gohighlevel") {
+        const locationId = typeof row.settings?.locationId === "string" ? row.settings.locationId.trim() : "";
+        if (locationId) void desktopAPI()?.gohighlevelApplyLocationId?.(locationId);
+      }
     }
     reloadStores();
   } finally {
     applyingRemote = false;
   }
+}
+
+/** Push plugin on/off and GHL location after a token save or clear. */
+export function notePluginCredentialsChanged(): void {
+  if (applyingRemote || !syncAccountEmail) return;
+  notifyLocalChange(syncAccountEmail, "edit");
+  const api = desktopAPI();
+  if (!api?.settingsSyncNow) return;
+  void api.settingsSyncNow().then(() => refreshAfterPluginSync()).catch(() => undefined);
 }
 
 export function localSyncPayload(
@@ -226,6 +244,7 @@ export function startSettingsSyncClient(): void {
     const next = email?.trim().toLowerCase() ?? "";
     if (next === accountEmail) return;
     accountEmail = next;
+    syncAccountEmail = next;
     if (!next) return;
     notifyLocalChange(accountEmail, "snapshot");
     watchEdits();

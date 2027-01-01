@@ -131,6 +131,8 @@ test("record pins keep their meta/detail row lines through parse and re-track", 
   assert.equal(threads[0].meta, "evolutionpgs.com · Hospitality");
   assert.equal(threads[0].detail, "150 employees · Tampa, FL");
   const parsed = parseTrackedThreads(JSON.stringify(threads));
+  const listed = parseTrackedThreads(JSON.stringify({ items: threads, removed: [{ id: "company:7", at: "2027-01-01T00:00:00.000Z" }] }));
+  assert.equal(listed[0].id, "7");
   assert.equal(parsed[0].meta, "evolutionpgs.com · Hospitality");
   assert.equal(parsed[0].detail, "150 employees · Tampa, FL");
   // Re-tracking without lines (e.g. from an association) keeps the stored ones.

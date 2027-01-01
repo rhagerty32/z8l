@@ -1,5 +1,5 @@
 import { hubspotTokenStore } from "./hubspotToken.js";
-import { timedFetch } from "./fetchTimeout.js";
+import { queuedHubSpotFetch } from "./crmQuota.js";
 import { hubSpotEmailLogProperties } from "./hubspotEmailLog.js";
 import type { CrmEmail } from "./crmHistory.js";
 import { hubspotRecordDetailWithToken, type HubSpotRecordDetail } from "./hubspotRecord.js";
@@ -69,7 +69,7 @@ async function hubFetch(path: string, init: RequestInit = {}): Promise<Response>
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${token}`);
   if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-  const res = await timedFetch(`${BASE}${path}`, { ...init, headers });
+  const res = await queuedHubSpotFetch(`${BASE}${path}`, { ...init, headers });
   if (res.status === 401) throw new HubSpotError("HubSpot token was rejected. Check the private app token.");
   return res;
 }

@@ -32,6 +32,7 @@ import { filterHubSpotPreview, refreshHubSpotApi, useHubSpot } from "../hubspotS
 import {
   applyTrackedRefresh,
   loadTrackedThreads,
+  onHubSpotTrackedChanged,
   saveTrackedThreads,
   sortTrackedThreads,
   trackThread,
@@ -1167,6 +1168,11 @@ export function HubSpotEmailsPage() {
     refreshHubSpotApi();
   }, []);
 
+  useEffect(() => {
+    if (preview) return;
+    return onHubSpotTrackedChanged(() => setTracked(loadTrackedThreads()));
+  }, [preview]);
+
   const persist = useCallback(
     (next: HubSpotTrackedThread[]) => {
       setTracked(next);
@@ -1845,7 +1851,10 @@ export function HubSpotEmailsPage() {
         </div>
         </div>
       ) : (
-          <div className="hubspot-page-detail" ref={detailScrollRef}>
+          <div
+            className={selection?.kind === "email" ? "hubspot-page-detail is-crm-email" : "hubspot-page-detail"}
+            ref={detailScrollRef}
+          >
             {!selection ? (
               <div className="hubspot-page-detail-empty">
                 <p>Search HubSpot or pick a tracked thread to read its email here, read-only.</p>
@@ -1986,7 +1995,11 @@ export function HubSpotEmailsPage() {
                 ) : null}
                 </div>
                 <div
-                  className="hubspot-page-detail-body"
+                  className={
+                    selection.kind === "email" || recordTab === "email"
+                      ? "hubspot-page-detail-body is-crm-email"
+                      : "hubspot-page-detail-body"
+                  }
                   role={selection.kind !== "email" ? "tabpanel" : undefined}
                   aria-label={
                     selection.kind !== "email"

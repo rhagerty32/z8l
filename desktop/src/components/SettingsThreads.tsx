@@ -45,7 +45,7 @@ export function SettingsReading() {
 
         <GeneralSection
           kicker="Width"
-          info="Applies to the thread and the composer."
+          info="Applies to inbox threads, External email, and the composer."
           extra={
             <ChoiceSegment
               label="Thread width"

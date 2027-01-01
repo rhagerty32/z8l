@@ -320,7 +320,36 @@ test("plugin secrets use the canonical string and never a hint", () => {
   const linear = JSON.stringify({ accessToken: "lin", userId: "1", userName: "Ryan", organizationName: "Spot" });
   assert.equal(macPluginSecret("linear", "", linear)?.secret, linear);
   assert.equal(macPluginSecret("ticktick", "", "tt")?.secret, "tt");
-  assert.equal(macPluginSecret("gohighlevel", "", JSON.stringify({ token: "ghl-token", locationId: "loc-1" }))?.secret, "ghl-token");
+  assert.equal(
+    macPluginSecret("gohighlevel", "", JSON.stringify({ token: "ghl-token", locationId: "loc-1" }))?.secret,
+    JSON.stringify({ token: "ghl-token", locationId: "loc-1" }),
+  );
+});
+
+test("tracked HubSpot and GoHighLevel pins sync as lists with tombstones", () => {
+  const hubspot = {
+    items: [{ key: "deal:3", kind: "deal", id: "3", title: "Q3 offsite", subtitle: "Negotiation", trackedAt: 5000, lastActivityAt: 2000, emailCount: 2, latestSubject: "Newer", refreshedAt: 5000 }],
+    removed: [],
+  };
+  const ghl = {
+    items: [{ id: "c1", name: "Sam Lee", email: "sam@example.com", companyName: "Acme", tags: ["vip"], trackedAt: 6000 }],
+    removed: [],
+  };
+  const { row, applied } = roundTrip({ "z8l-hubspot-tracked": JSON.stringify(hubspot) }, "hubspot.tracked");
+  assert.equal((row.value as { items: { id: string; title: string }[] }).items[0]?.id, "deal:3");
+  assert.equal((row.value as { items: { title: string }[] }).items[0]?.title, "Q3 offsite");
+  const written = JSON.parse(applied.writes[0].value ?? "") as { items: { id: string; recordId?: string }[] };
+  assert.equal(written.items[0]?.id, "deal:3");
+  const ghlTrip = roundTrip({ "z8l.gohighlevelTrackedContacts": JSON.stringify([{ id: "c1", name: "Sam Lee", email: "sam@example.com", companyName: "Acme", tags: ["vip"] }]) }, "gohighlevel.tracked");
+  assert.equal((ghlTrip.row.value as { items: { id: string }[] }).items[0]?.id, "c1");
+  assert.equal(isSyncedMacKey("z8l-hubspot-tracked"), true);
+  assert.equal(isSyncedMacKey("z8l.gohighlevelTrackedContacts"), true);
+  const untracked = mergeListValues(
+    { items: [{ id: "deal:3", addedAt: "2027-01-01T21:00:00.000Z", title: "Q3 offsite" }], removed: [] },
+    { items: [], removed: [{ id: "deal:3", at: "2027-01-01T22:00:00.000Z" }] },
+  );
+  assert.equal(untracked.items.length, 0);
+  void ghl;
 });
 
 test("plugin config mapping never includes a secret field", () => {

@@ -11,6 +11,7 @@ import { hubspotTokenStore } from "./hubspotToken.js";
 import { slackTokenStore } from "./slackToken.js";
 import { linearTokenStore } from "./linearToken.js";
 import { ticktickTokenStore } from "./ticktickToken.js";
+import { applyGoHighLevelLocationId } from "./gohighlevelApi.js";
 import { gohighlevelTokenStore } from "./gohighlevelToken.js";
 import { broadcastToWindows } from "./ipcSend.js";
 import { PluginSecretsSync, setPluginSecretsSync } from "./pluginSecretsSync.js";
@@ -46,11 +47,16 @@ function localPluginEnabled(): Record<string, boolean> {
 
 function overlayEnabled(payload: LocalSettingsPayload): LocalSettingsPayload {
   const enabled = localPluginEnabled();
+  const ghlLocationId = gohighlevelTokenStore.load()?.locationId?.trim() ?? "";
   return {
     ...payload,
     plugins: payload.plugins.map((row) => ({
       ...row,
       enabled: row.plugin_id === "grok" || row.plugin_id === "muse" ? row.enabled : Boolean(enabled[row.plugin_id]),
+      settings:
+        row.plugin_id === "gohighlevel" && ghlLocationId
+          ? { ...row.settings, locationId: ghlLocationId }
+          : row.settings,
     })),
   };
 }
@@ -62,7 +68,14 @@ function settingsSync(deviceId: () => string): SettingsSync {
     account: () => tokenStore.load()?.email ?? null,
     deviceId,
     nowIso: () => new Date().toISOString(),
-    onRemote: (payload) => broadcastToWindows("z8l:settings-remote-applied", payload),
+    onRemote: (payload) => {
+      for (const row of payload.plugins) {
+        if (row.plugin_id !== "gohighlevel") continue;
+        const locationId = typeof row.settings?.locationId === "string" ? row.settings.locationId : "";
+        if (locationId.trim()) void applyGoHighLevelLocationId(locationId);
+      }
+      broadcastToWindows("z8l:settings-remote-applied", payload);
+    },
     log: (message) => console.log(`[z8l] ${message}`),
   });
   return sync;

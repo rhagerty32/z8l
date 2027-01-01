@@ -13,6 +13,11 @@ import {
   normalizeHubSpotPortalId,
   normalizeHubSpotUiDomainInput,
 } from "../electron/hubspotLinks.ts";
+import {
+  parseGoHighLevelTrackedList,
+  gohighlevelTrackedListToCanonical,
+} from "./gohighlevelTracked.ts";
+import { parseTrackedList, trackedListToCanonical } from "./hubspotTracked.ts";
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
@@ -86,9 +91,11 @@ export const SYNCED_MAC_KEYS = [
   "z8l.driveFolder",
   "z8l.integrations",
   "z8l-hubspot",
+  "z8l-hubspot-tracked",
   "z8l-linear",
   "z8l.gohighlevelLogOnSend",
   "z8l.gohighlevelHistoryEnabled",
+  "z8l.gohighlevelTrackedContacts",
   ...GENERIC_PREFS.map((row) => row.local),
 ] as const;
 
@@ -182,6 +189,8 @@ export const MAC_DEFAULTS: Record<string, unknown> = {
   "muted.senders": { items: [], removed: [] },
   "muted.threads": { items: [], removed: [] },
   "threads.pinned": { items: [], removed: [] },
+  "hubspot.tracked": { items: [], removed: [] },
+  "gohighlevel.tracked": { items: [], removed: [] },
   "team.members": [],
   "search.saved": [],
   "schedule.presets": { custom: [] },
@@ -250,7 +259,7 @@ export function mergeListValues(local: unknown, remote: unknown): ListValue {
   const items = new Map<string, { id: string; [key: string]: unknown }>();
   for (const item of [...left.items, ...right.items]) {
     const prev = items.get(item.id);
-    items.set(item.id, prev ? { ...prev, ...item } : item);
+    items.set(item.id, prev ? preferFresherListItem(prev, item) : item);
   }
   const kept: { id: string; [key: string]: unknown }[] = [];
   for (const item of items.values()) {
@@ -263,6 +272,16 @@ export function mergeListValues(local: unknown, remote: unknown): ListValue {
     items: kept,
     removed: [...removed.entries()].map(([id, at]) => ({ id, at })),
   };
+}
+
+function preferFresherListItem(
+  prev: { id: string; [key: string]: unknown },
+  next: { id: string; [key: string]: unknown },
+): { id: string; [key: string]: unknown } {
+  const prevAt = typeof prev.refreshedAt === "number" ? prev.refreshedAt : 0;
+  const nextAt = typeof next.refreshedAt === "number" ? next.refreshedAt : 0;
+  if (prevAt === 0 && nextAt === 0) return { ...prev, ...next };
+  return nextAt >= prevAt ? { ...prev, ...next } : { ...next, ...prev };
 }
 
 function normalizeList(value: unknown): ListValue {
@@ -315,7 +334,13 @@ export function lastWriteWins(local: Clocked | null, cloud: { updated_at: string
 export function isUnsetMacValue(settingKey: string, value: unknown, touched: boolean): boolean {
   if (touched) return false;
   const fallback = defaultForKey(settingKey);
-  if (settingKey === "muted.senders" || settingKey === "muted.threads" || settingKey === "threads.pinned") {
+  if (
+    settingKey === "muted.senders" ||
+    settingKey === "muted.threads" ||
+    settingKey === "threads.pinned" ||
+    settingKey === "hubspot.tracked" ||
+    settingKey === "gohighlevel.tracked"
+  ) {
     return listIds(value).length === 0 && normalizeList(value).removed.length === 0;
   }
   if (Array.isArray(fallback)) return Array.isArray(value) ? value.length === 0 : true;
@@ -422,6 +447,16 @@ export function macToCanonical(snapshot: LocalSnapshot, ctx: MapContext): Canoni
     { scope: "global", setting_key: "reactions.pinned", value: asArray(parseJson(snapshot["z8l.pinnedReactions"])) },
     { scope: "global", setting_key: "contacts.locked_names", value: asObject(parseJson(snapshot["z8l-locked-names"])) ?? {} },
     { scope: "global", setting_key: "drive.folder", value: parseJson(snapshot["z8l.driveFolder"]) ?? null },
+    {
+      scope: "global",
+      setting_key: "hubspot.tracked",
+      value: trackedListToCanonical(parseTrackedList(snapshot["z8l-hubspot-tracked"] ?? null)),
+    },
+    {
+      scope: "global",
+      setting_key: "gohighlevel.tracked",
+      value: gohighlevelTrackedListToCanonical(parseGoHighLevelTrackedList(snapshot["z8l.gohighlevelTrackedContacts"] ?? null)),
+    },
   ];
   if (email) {
     const from = snapshot["z8l.sendAsFrom"]?.trim().toLowerCase();
@@ -547,6 +582,14 @@ export function canonicalToMac(row: CanonicalRow, snapshot: LocalSnapshot, ctx: 
   if (key === "reactions.pinned") return { writes: [{ key: "z8l.pinnedReactions", value: JSON.stringify(asArray(value)) }] };
   if (key === "contacts.locked_names") return { writes: [{ key: "z8l-locked-names", value: JSON.stringify(asObject(value) ?? {}) }] };
   if (key === "drive.folder") return { writes: [{ key: "z8l.driveFolder", value: JSON.stringify(value ?? null) }] };
+  if (key === "hubspot.tracked") {
+    const merged = mergeListValues(trackedListToCanonical(parseTrackedList(snapshot["z8l-hubspot-tracked"] ?? null)), value);
+    return { writes: [{ key: "z8l-hubspot-tracked", value: JSON.stringify(merged) }] };
+  }
+  if (key === "gohighlevel.tracked") {
+    const merged = mergeListValues(gohighlevelTrackedListToCanonical(parseGoHighLevelTrackedList(snapshot["z8l.gohighlevelTrackedContacts"] ?? null)), value);
+    return { writes: [{ key: "z8l.gohighlevelTrackedContacts", value: JSON.stringify(merged) }] };
+  }
   const generic = GENERIC_PREF_BY_SETTING.get(key);
   if (generic) {
     const local = ACCOUNT_SCOPED_SETTINGS.has(key)
@@ -765,7 +808,12 @@ export function macPluginSecret(plugin: PluginId, secretName: string, raw: strin
     try {
       const parsed = asObject(JSON.parse(secret));
       const token = asString(parsed?.token);
-      return token ? { plugin_id: plugin, secret_name: "", secret: token } : { plugin_id: plugin, secret_name: "", secret };
+      if (!token) return { plugin_id: plugin, secret_name: "", secret };
+      return {
+        plugin_id: plugin,
+        secret_name: "",
+        secret: JSON.stringify({ token, locationId: asString(parsed?.locationId) }),
+      };
     } catch {
       return { plugin_id: plugin, secret_name: "", secret };
     }
@@ -805,6 +853,8 @@ export function keysForMacLocalKey(localKey: string): string[] {
     "z8l.pinnedReactions": ["reactions.pinned"],
     "z8l-locked-names": ["contacts.locked_names"],
     "z8l.driveFolder": ["drive.folder"],
+    "z8l-hubspot-tracked": ["hubspot.tracked"],
+    "z8l.gohighlevelTrackedContacts": ["gohighlevel.tracked"],
   };
   if (map[localKey]) return map[localKey];
   const colon = localKey.lastIndexOf(":");

@@ -117,7 +117,7 @@ export function mergeListValues(local: unknown, remote: unknown): ListValue {
   const items = new Map<string, ListItem>();
   for (const item of [...left.items, ...right.items]) {
     const prev = items.get(item.id);
-    items.set(item.id, prev ? { ...prev, ...item } : item);
+    items.set(item.id, prev ? preferFresherListItem(prev, item) : item);
   }
   const kept: ListItem[] = [];
   for (const item of items.values()) {
@@ -127,6 +127,13 @@ export function mergeListValues(local: unknown, remote: unknown): ListValue {
     kept.push(item);
   }
   return { items: kept, removed: [...removed.entries()].map(([id, at]) => ({ id, at })) };
+}
+
+function preferFresherListItem(prev: ListItem, next: ListItem): ListItem {
+  const prevAt = typeof prev.refreshedAt === "number" ? prev.refreshedAt : 0;
+  const nextAt = typeof next.refreshedAt === "number" ? next.refreshedAt : 0;
+  if (prevAt === 0 && nextAt === 0) return { ...prev, ...next };
+  return nextAt >= prevAt ? { ...prev, ...next } : { ...next, ...prev };
 }
 
 export function mergeSchedulePresets(local: unknown, remote: unknown): { custom: unknown[]; default?: string } {
@@ -149,7 +156,13 @@ export function mergeSchedulePresets(local: unknown, remote: unknown): { custom:
 }
 
 export function isListKey(settingKey: string): boolean {
-  return settingKey === "muted.senders" || settingKey === "muted.threads" || settingKey === "threads.pinned";
+  return (
+    settingKey === "muted.senders" ||
+    settingKey === "muted.threads" ||
+    settingKey === "threads.pinned" ||
+    settingKey === "hubspot.tracked" ||
+    settingKey === "gohighlevel.tracked"
+  );
 }
 
 export function newestCursor(rows: { server_updated_at?: string }[], current: string): string {

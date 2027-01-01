@@ -142,7 +142,12 @@ function looksUnset(settingKey: string, value: unknown): boolean {
   if (value == null) return true;
   if (settingKey in FIRST_SYNC_DEFAULTS && JSON.stringify(value) === JSON.stringify(FIRST_SYNC_DEFAULTS[settingKey])) return true;
   if (Array.isArray(value)) return value.length === 0;
-  if (settingKey === "muted.senders" || settingKey === "muted.threads") {
+  if (
+    settingKey === "muted.senders" ||
+    settingKey === "muted.threads" ||
+    settingKey === "hubspot.tracked" ||
+    settingKey === "gohighlevel.tracked"
+  ) {
     const items = value && typeof value === "object" && Array.isArray((value as { items?: unknown }).items) ? (value as { items: unknown[] }).items : [];
     return items.length === 0;
   }

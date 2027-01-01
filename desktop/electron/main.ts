@@ -105,6 +105,7 @@ import {
   addGoHighLevelNote,
   addGoHighLevelTags,
   createGoHighLevelTask,
+  applyGoHighLevelLocationId,
   disconnectGoHighLevel,
   enrollGoHighLevelWorkflow,
   gohighlevelEmailHistory,
@@ -1578,6 +1579,9 @@ function registerIpc() {
   ipcMain.handle("z8l:gohighlevel-status", () => gohighlevelStatus());
   ipcMain.handle("z8l:gohighlevel-set-credentials", (_event, token: string, locationId: string) =>
     verifyAndSaveGoHighLevel(String(token ?? ""), String(locationId ?? "")),
+  );
+  ipcMain.handle("z8l:gohighlevel-apply-location", (_event, locationId: string) =>
+    applyGoHighLevelLocationId(String(locationId ?? "")),
   );
   ipcMain.handle("z8l:gohighlevel-disconnect", () => disconnectGoHighLevel());
   ipcMain.handle("z8l:gohighlevel-search", (_event, query: string) => searchGoHighLevelContacts(String(query ?? "")));

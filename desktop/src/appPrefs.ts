@@ -24,7 +24,7 @@ import { applyStoredLayoutVars, readSplitRatio } from "./threadSplit";
 import { COPY_SHORTCUT_TARGETS, type CopyShortcutTarget } from "./copyLinks";
 import { hiddenCategoryLabelIds, parkedInboxTabs } from "./hiddenNotice";
 import { sanitizeCollapsedLabelIds } from "./labelNest";
-import { sanitizeSidebarIdOrder, sanitizeSidebarItems, sanitizeSidebarMailboxOrder } from "./sidebarOrder";
+import { sanitizeSidebarIdOrder, sanitizeSidebarItems, sanitizeSidebarMailboxOrder, sanitizeSidebarSectionOrder } from "./sidebarOrder";
 import type { InboxSortMode } from "./types";
 import {
   DEFAULT_THREAD_LIST,
@@ -137,6 +137,8 @@ export type AppPrefs = {
   threadMiddleClick: ThreadMiddleClick;
   /** Mailbox row ids. Empty means the built-in order. */
   sidebarMailboxOrder: string[];
+  /** Section ids (external/spaces/labels) in sidebar order. Empty means built-in. */
+  sidebarSectionOrder: string[];
   /** Label ids in sidebar order. Empty means alphabetical. */
   sidebarLabelOrder: string[];
   /** Parent label ids whose children are collapsed in the sidebar tree. */
@@ -238,6 +240,7 @@ export const PREF_KEYS = {
   threadDoubleClick: "z8l.threadDoubleClick",
   threadMiddleClick: "z8l.threadMiddleClick",
   sidebarMailboxOrder: "z8l.sidebarMailboxOrder",
+  sidebarSectionOrder: "z8l.sidebarSectionOrder",
   sidebarLabelOrder: "z8l.sidebarLabelOrder",
   collapsedLabelIds: "z8l.collapsedLabelIds",
   sidebarItems: "z8l.sidebarItems",
@@ -359,6 +362,7 @@ const DEFAULTS: AppPrefs = {
   threadDoubleClick: "none",
   threadMiddleClick: "none",
   sidebarMailboxOrder: [],
+  sidebarSectionOrder: [],
   sidebarLabelOrder: [],
   collapsedLabelIds: [],
   sidebarItems: {},
@@ -530,6 +534,7 @@ function loadPrefs(): AppPrefs {
       DEFAULTS.threadMiddleClick,
     ),
     sidebarMailboxOrder: sanitizeSidebarMailboxOrder(readJSON(PREF_KEYS.sidebarMailboxOrder, [])),
+    sidebarSectionOrder: sanitizeSidebarSectionOrder(readJSON(PREF_KEYS.sidebarSectionOrder, [])),
     sidebarLabelOrder: sanitizeSidebarIdOrder(
       readJSON(scopedStorageKey(PREF_KEYS.sidebarLabelOrder), []),
     ),
@@ -775,6 +780,7 @@ function commit(next: AppPrefs) {
     threadSplitCol1: readSplitRatio(next.threadSplitCol1),
     threadSplitRow: readSplitRatio(next.threadSplitRow),
     sidebarMailboxOrder: sanitizeSidebarMailboxOrder(next.sidebarMailboxOrder),
+    sidebarSectionOrder: sanitizeSidebarSectionOrder(next.sidebarSectionOrder),
     sidebarLabelOrder: sanitizeSidebarIdOrder(next.sidebarLabelOrder),
     collapsedLabelIds: sanitizeCollapsedLabelIds(next.collapsedLabelIds),
     sidebarItems: sanitizeSidebarItems(next.sidebarItems),
@@ -837,6 +843,7 @@ function commit(next: AppPrefs) {
   persistString(PREF_KEYS.threadDoubleClick, next.threadDoubleClick);
   persistString(PREF_KEYS.threadMiddleClick, next.threadMiddleClick);
   persistJSON(PREF_KEYS.sidebarMailboxOrder, next.sidebarMailboxOrder);
+  persistJSON(PREF_KEYS.sidebarSectionOrder, next.sidebarSectionOrder);
   // Label order/collapsed ids are per-account (Gmail label ids differ by
   // account): never write them to the legacy unscoped keys.
   if (localStateAccount()) {

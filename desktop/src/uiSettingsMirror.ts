@@ -37,6 +37,7 @@ export const UI_SETTING_KEYS = [
   "z8l.threadDoubleClick",
   "z8l.threadMiddleClick",
   "z8l.sidebarMailboxOrder",
+  "z8l.sidebarSectionOrder",
   "z8l.sidebarLabelOrder",
   "z8l.collapsedLabelIds",
   "z8l.sidebarItems",

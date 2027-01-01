@@ -74,6 +74,7 @@ export const SYNCED_MAC_KEYS = [
   "z8l.avatarMarkFill",
   "z8l.sidebarLabelOrder",
   "z8l.sidebarMailboxOrder",
+  "z8l.sidebarSectionOrder",
   "z8l.sidebarItems",
   "z8l.foldHiddenCategories",
   "z8l-theme",
@@ -197,6 +198,7 @@ export const MAC_DEFAULTS: Record<string, unknown> = {
   "display.thread_list": {},
   "sidebar.label_order": [],
   "sidebar.mailbox_order": [],
+  "sidebar.section_order": [],
   "sidebar.items": {},
   "home.labels_on_home": false,
   "home.views": [],
@@ -409,6 +411,7 @@ export function macToCanonical(snapshot: LocalSnapshot, ctx: MapContext): Canoni
       value: asArray(parseJson(snapshot["z8l.sidebarLabelOrder"])),
     },
     { scope: "global", setting_key: "sidebar.mailbox_order", value: asArray(parseJson(snapshot["z8l.sidebarMailboxOrder"])) },
+    { scope: "global", setting_key: "sidebar.section_order", value: asArray(parseJson(snapshot["z8l.sidebarSectionOrder"])) },
     { scope: "global", setting_key: "sidebar.items", value: asObject(parseJson(snapshot["z8l.sidebarItems"])) ?? {} },
     { scope: "global", setting_key: "home.labels_on_home", value: readBool(snapshot, "z8l.foldHiddenCategories", false) },
     { scope: "global", setting_key: "appearance.theme_mode", value: snapshot["z8l-theme"] === "light" || snapshot["z8l-theme"] === "system" || snapshot["z8l-theme"] === "dark" ? snapshot["z8l-theme"] : "dark" },
@@ -520,6 +523,7 @@ export function canonicalToMac(row: CanonicalRow, snapshot: LocalSnapshot, ctx: 
     };
   }
   if (key === "sidebar.mailbox_order") return { writes: [{ key: "z8l.sidebarMailboxOrder", value: JSON.stringify(asArray(value)) }] };
+  if (key === "sidebar.section_order") return { writes: [{ key: "z8l.sidebarSectionOrder", value: JSON.stringify(asArray(value)) }] };
   if (key === "sidebar.items") return { writes: [{ key: "z8l.sidebarItems", value: JSON.stringify(asObject(value) ?? {}) }] };
   if (key === "home.labels_on_home") return { writes: [{ key: "z8l.foldHiddenCategories", value: writeBool(value, false) }] };
   if (key === "appearance.theme_mode") {
@@ -781,6 +785,7 @@ export function keysForMacLocalKey(localKey: string): string[] {
     "z8l.avatarMarkFill": ["display.avatar_fill"],
     "z8l.sidebarLabelOrder": ["sidebar.label_order"],
     "z8l.sidebarMailboxOrder": ["sidebar.mailbox_order"],
+    "z8l.sidebarSectionOrder": ["sidebar.section_order"],
     "z8l.sidebarItems": ["sidebar.items"],
     "z8l.foldHiddenCategories": ["home.labels_on_home"],
     "z8l-theme": ["appearance.theme_mode"],

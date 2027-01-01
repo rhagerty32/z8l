@@ -19,7 +19,8 @@ export function SettingsSidebarPages({ state }: { state: AppState }) {
     Object.keys(prefs.sidebarItems).length > 0 ||
     prefs.legacySentMailbox ||
     prefs.foldHiddenCategories ||
-    prefs.sidebarMailboxOrder.length > 0;
+    prefs.sidebarMailboxOrder.length > 0 ||
+    prefs.sidebarSectionOrder.length > 0;
   const categories = SIDEBAR_PAGES.filter((page) => page.group === "tabs");
   const mailboxes = SIDEBAR_PAGES.filter((page) => page.group === "mailboxes");
   const other = SIDEBAR_PAGES.filter((page) => page.group === "other");
@@ -90,7 +91,7 @@ export function SettingsSidebarPages({ state }: { state: AppState }) {
         <div>
           <h2>Sidebar</h2>
           <p>
-Show/hide pages. Drag in the sidebar to reorder. Label colors and hotkeys live on each label's right-click menu.
+Show/hide pages. Drag in the sidebar to reorder rows and sections. Label colors and hotkeys live on each label's right-click menu.
           </p>
         </div>
         {customized ? (
@@ -102,6 +103,7 @@ Show/hide pages. Drag in the sidebar to reorder. Label colors and hotkeys live o
                 patchAppPrefs({
                   sidebarItems: {},
                   sidebarMailboxOrder: [],
+                  sidebarSectionOrder: [],
                   legacySentMailbox: false,
                   foldHiddenCategories: false,
                 })

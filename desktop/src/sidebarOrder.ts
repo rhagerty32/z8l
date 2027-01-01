@@ -26,6 +26,24 @@ export function sanitizeSidebarMailboxOrder(value: unknown): string[] {
   return sanitizeSidebarIdOrder(value).filter((id) => MAILBOX_IDS.has(id));
 }
 
+/** Sidebar sections below the mailboxes, in the order they ship. Dragging a
+ * section head (or Alt+Arrow on it) reorders them; the order is a synced
+ * user setting (`sidebar.section_order`). */
+export const DEFAULT_SIDEBAR_SECTIONS = ["external", "spaces", "labels"] as const;
+
+export type SidebarSectionId = (typeof DEFAULT_SIDEBAR_SECTIONS)[number];
+
+const SECTION_IDS = new Set<string>(DEFAULT_SIDEBAR_SECTIONS);
+
+export function sanitizeSidebarSectionOrder(value: unknown): string[] {
+  return sanitizeSidebarIdOrder(value).filter((id) => SECTION_IDS.has(id));
+}
+
+/** Section ids in saved order; sections missing from the save keep built-in order at the end. */
+export function orderSidebarSections(saved: readonly string[]): SidebarSectionId[] {
+  return orderSidebarItems(DEFAULT_SIDEBAR_SECTIONS, saved, (id) => id);
+}
+
 export function sanitizeSidebarIdOrder(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();

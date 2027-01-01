@@ -119,6 +119,8 @@ export type ShortcutId =
   | "sidebarOpen"
   | "sidebarCollapse"
   | "sidebarExpand"
+  | "sidebarSectionUp"
+  | "sidebarSectionDown"
   | "toggleSidebar"
   | "toggleConversationList"
   | "toggleInspector"
@@ -935,6 +937,20 @@ const RAW_SHORTCUTS: RawShortcutDefinition[] = [
   },
 
   {
+    id: "sidebarSectionUp",
+    section: "sidebar",
+    label: "Move section up",
+    description: "Move the focused sidebar section (External Inbox, Spaces, Labels) up one slot. Dragging its header does the same.",
+    default: { key: "arrowup", alt: true },
+  },
+  {
+    id: "sidebarSectionDown",
+    section: "sidebar",
+    label: "Move section down",
+    description: "Move the focused sidebar section (External Inbox, Spaces, Labels) down one slot. Dragging its header does the same.",
+    default: { key: "arrowdown", alt: true },
+  },
+  {
     id: "openSidebarMenu",
     section: "sidebar",
     label: "Sidebar menu",
@@ -1296,6 +1312,8 @@ const SCOPES_BY_ID: Record<ShortcutId, readonly ShortcutScope[]> = {
   sidebarOpen: ["sidebar"],
   sidebarCollapse: ["sidebar"],
   sidebarExpand: ["sidebar"],
+  sidebarSectionUp: ["sidebar"],
+  sidebarSectionDown: ["sidebar"],
   toggleSidebar: ["global"],
   toggleConversationList: ["global"],
   toggleInspector: ["global"],

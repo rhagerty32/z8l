@@ -9,6 +9,9 @@ import {
   SIDEBAR_PAGES,
   sanitizeSidebarItems,
   sanitizeSidebarMailboxOrder,
+  sanitizeSidebarSectionOrder,
+  orderSidebarSections,
+  DEFAULT_SIDEBAR_SECTIONS,
   setSidebarItem,
   sidebarItemOn,
   sidebarItemPatch,
@@ -203,4 +206,19 @@ test("the drop slot is the row whose midpoint the pointer has not passed", () =>
   assert.equal(sidebarDropEdge(0, 3, 0), "before");
   assert.equal(sidebarDropEdge(1, 3, 0), null);
   assert.equal(sidebarDropEdge(2, 3, 3), "after");
+});
+
+test("sidebar sections default to external, spaces, labels and follow the saved order", () => {
+  assert.deepEqual([...DEFAULT_SIDEBAR_SECTIONS], ["external", "spaces", "labels"]);
+  assert.deepEqual(orderSidebarSections([]), ["external", "spaces", "labels"]);
+  assert.deepEqual(orderSidebarSections(["labels", "external"]), ["labels", "external", "spaces"]);
+  assert.deepEqual(sanitizeSidebarSectionOrder(["labels", "nope", "labels", "external", 3]), ["labels", "external"]);
+  assert.deepEqual(sanitizeSidebarSectionOrder("labels"), []);
+});
+
+test("moving a visible section keeps a hidden section beside its neighbor", () => {
+  // External hidden: drag Labels above Spaces. External keeps its slot
+  // relative to Spaces, so unhiding it lands between Labels and Spaces.
+  const moved = moveSidebarItem(["spaces", "labels"], "labels", 0);
+  assert.deepEqual(mergeSidebarOrder([], DEFAULT_SIDEBAR_SECTIONS, moved), ["labels", "external", "spaces"]);
 });

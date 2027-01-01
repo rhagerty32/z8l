@@ -151,12 +151,18 @@ test("row 12 sidebar keys stay Mac-shaped; home.views is held", () => {
   const snapshot = {
     "z8l.sidebarLabelOrder": JSON.stringify(["Label_1"]),
     "z8l.sidebarMailboxOrder": JSON.stringify(["inbox"]),
+    "z8l.sidebarSectionOrder": JSON.stringify(["labels", "external", "spaces"]),
     "z8l.sidebarItems": JSON.stringify({ inbox: true }),
     "z8l.foldHiddenCategories": "1",
   };
   const rows = macToCanonical(snapshot, ctx);
   assert.deepEqual(rows.find((row) => row.setting_key === "sidebar.label_order")?.value, ["Label_1"]);
   assert.deepEqual(rows.find((row) => row.setting_key === "sidebar.mailbox_order")?.value, ["inbox"]);
+  assert.deepEqual(rows.find((row) => row.setting_key === "sidebar.section_order")?.value, ["labels", "external", "spaces"]);
+  assert.deepEqual(
+    canonicalToMac({ scope: "global", setting_key: "sidebar.section_order", value: ["spaces", "labels", "external"] }, {}, ctx).writes,
+    [{ key: "z8l.sidebarSectionOrder", value: JSON.stringify(["spaces", "labels", "external"]) }],
+  );
   assert.deepEqual(rows.find((row) => row.setting_key === "sidebar.items")?.value, { inbox: true });
   assert.equal(rows.find((row) => row.setting_key === "home.labels_on_home")?.value, true);
   assert.equal(canonicalToMac({ scope: "global", setting_key: "home.labels_on_home", value: false }, {}, ctx).writes[0].value, "0");

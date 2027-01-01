@@ -57,6 +57,8 @@ import { syncFillPercent, syncFillTip, type SyncFillTipInput } from "../backfill
 import { defaultInboxNav, resolveNav } from "../inboxSort";
 import {
   DEFAULT_SIDEBAR_MAILBOXES,
+  DEFAULT_SIDEBAR_SECTIONS,
+  orderSidebarSections,
   mergeSidebarOrder,
   moveSidebarItem,
   orderSidebarItems,
@@ -92,7 +94,7 @@ import {
   useSidebar,
 } from "./ui/sidebar";
 
-type ReorderGroup = "root" | "labels" | "spaces";
+type ReorderGroup = "root" | "labels" | "spaces" | "sections";
 
 type ReorderSession = {
   id: string;
@@ -936,6 +938,24 @@ export const Sidebar = memo(function Sidebar() {
     }
   };
 
+  /** Move a whole sidebar section (External Inbox / Spaces / Labels) one slot. */
+  const moveSection = (id: string, dir: -1 | 1) => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const ids = [...nav.querySelectorAll<HTMLElement>('[data-reorder-group="sections"]')]
+      .map((row) => row.dataset.reorderId)
+      .filter((item): item is string => Boolean(item));
+    const from = ids.indexOf(id);
+    const to = from + dir;
+    if (from < 0 || to < 0 || to >= ids.length) return;
+    const moved = [...ids];
+    [moved[from], moved[to]] = [moved[to], moved[from]];
+    patchAppPrefs({
+      sidebarSectionOrder: mergeSidebarOrder(getAppPrefs().sidebarSectionOrder, DEFAULT_SIDEBAR_SECTIONS, moved),
+    });
+    pendingFocus.current = `header:${id}`;
+  };
+
   const onNavKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing || event.key === "Process") return;
     if (isTypingTarget(event.target)) return;
@@ -946,6 +966,23 @@ export const Sidebar = memo(function Sidebar() {
     const target = event.target instanceof HTMLElement ? event.target : null;
     if (target?.closest(".sidebar-update")) return;
     const current = target?.closest<HTMLElement>("[data-sidebar-stop]") ?? null;
+    // Move-section shortcut on a section head moves the whole section (keyboard drag).
+    const sectionDir = eventMatchesShortcut(event, "sidebarSectionUp")
+      ? -1
+      : eventMatchesShortcut(event, "sidebarSectionDown")
+        ? 1
+        : 0;
+    if (
+      sectionDir !== 0 &&
+      current?.dataset.sidebarKind === "header" &&
+      current.dataset.sidebarGroup &&
+      (DEFAULT_SIDEBAR_SECTIONS as readonly string[]).includes(current.dataset.sidebarGroup)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      moveSection(current.dataset.sidebarGroup, sectionDir as -1 | 1);
+      return;
+    }
     if (isSidebarMenuKey(event)) {
       if (!current) return;
       event.preventDefault();
@@ -993,7 +1030,7 @@ export const Sidebar = memo(function Sidebar() {
       return;
     }
     focusStop(root, root.querySelector<HTMLElement>(`[data-sidebar-stop="${pending}"]`));
-  }, [collapsed]);
+  }, [collapsed, prefs.sidebarSectionOrder]);
 
   useLayoutEffect(() => {
     if (sidebarPreview() !== "focus") return;
@@ -1071,7 +1108,10 @@ export const Sidebar = memo(function Sidebar() {
   const measureDrop = (group: ReorderGroup, clientY: number) => {
     const nav = navRef.current;
     if (!nav) return 0;
-    const rows = [...nav.querySelectorAll<HTMLElement>(`[data-reorder-group="${group}"]`)];
+    const rows =
+      group === "sections"
+        ? [...nav.querySelectorAll<HTMLElement>('[data-reorder-group="sections"] .sidebar-group-toggle')]
+        : [...nav.querySelectorAll<HTMLElement>(`[data-reorder-group="${group}"]`)];
     return sidebarDropIndex(
       rows.map((row) => {
         const rect = row.getBoundingClientRect();
@@ -1117,6 +1157,12 @@ export const Sidebar = memo(function Sidebar() {
     }
     if (session.group === "spaces") {
       spacesActions.reorder(moved);
+      return;
+    }
+    if (session.group === "sections") {
+      patchAppPrefs({
+        sidebarSectionOrder: mergeSidebarOrder(getAppPrefs().sidebarSectionOrder, DEFAULT_SIDEBAR_SECTIONS, moved),
+      });
       return;
     }
     patchAppPrefs({ sidebarLabelOrder: moved });
@@ -1474,68 +1520,45 @@ export const Sidebar = memo(function Sidebar() {
     setAccountMenu({ x, y });
   };
 
-  return (
-    <>
-    <SidebarRoot collapsible="offcanvas" className={shortNav ? "is-short-nav" : undefined}>
-      <div
-        ref={navRef}
-        className={reorder ? "sidebar-nav-shell is-reordering" : "sidebar-nav-shell"}
-        onKeyDown={onNavKeyDown}
-        onFocus={onNavFocus}
-        onBlur={onNavBlur}
-        onContextMenu={(event) => {
-          const target = event.target instanceof Element ? event.target : null;
-          if (!target || !navRef.current?.contains(target)) return;
-          const stop = target.closest<HTMLElement>("[data-sidebar-stop]");
-          event.preventDefault();
-          if (stop && stop.dataset.sidebarKind !== "account") {
-            setAccountMenu(null);
-            openSideMenu(stop, event.clientX, event.clientY);
-            return;
-          }
-          openAccountMenu(event.clientX, event.clientY);
-        }}
-      >
-        <SidebarContent>
-          <SidebarGroup className="sidebar-nav-group">
-            <SidebarGroupContent className="sidebar-nav-groups">
-              <section className="sidebar-nav-well" data-sidebar-nav-group="root">
-                <SidebarMenu>
-                  {mailboxItems.map((item, index) => (
-                    <NavRow
-                      key={item.id}
-                      stopId={item.id}
-                      group=""
-                      active={item.active}
-                      icon={item.icon}
-                      label={item.label}
-                      count={item.count}
-                      interactive={interactive}
-                      onClick={item.onSelect}
-                      reorder={{
-                        id: item.id,
-                        group: "root",
-                        dragging: reorder?.group === "root" && reorder.id === item.id,
-                        dropEdge: reorder?.group === "root" ? sidebarDropEdge(index, mailboxItems.length, reorder.toIndex) : null,
-                        onPointerDown: onReorderPointerDown,
-                        consumeClick: () => {
-                          if (!suppressNavClick.current) return false;
-                          suppressNavClick.current = false;
-                          return true;
-                        },
-                      }}
-                    />
-                  ))}
-                </SidebarMenu>
-              </section>
-              {showHubSpotEmails ? (
-              <section className="sidebar-nav-well" data-sidebar-nav-group="external">
+  // Sections below the mailboxes render in the user's saved order; drag a
+  // section head (or Alt+Arrow on it) to reorder. Hidden sections keep
+  // their slot in the saved order (mergeSidebarOrder on commit).
+  const visibleSectionIds = orderSidebarSections(prefs.sidebarSectionOrder).filter((id) =>
+    id === "external" ? showHubSpotEmails : shown(`group:${id}`),
+  );
+  const sectionClass = (id: string) => {
+    const edge =
+      reorder?.group === "sections"
+        ? sidebarDropEdge(visibleSectionIds.indexOf(id as (typeof visibleSectionIds)[number]), visibleSectionIds.length, reorder.toIndex)
+        : null;
+    return [
+      "sidebar-nav-well",
+      reorder?.group === "sections" && reorder.id === id ? "is-reorder-source" : "",
+      edge === "before" ? "is-drop-before" : "",
+      edge === "after" ? "is-drop-after" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  };
+  const sectionReorder = (id: string) => ({
+    id,
+    dragging: reorder?.group === "sections" && reorder.id === id,
+    onPointerDown: onReorderPointerDown,
+    consumeClick: () => {
+      if (!suppressNavClick.current) return false;
+      suppressNavClick.current = false;
+      return true;
+    },
+  });
+  const externalSection = showHubSpotEmails ? (
+              <section className={sectionClass("external")} data-sidebar-nav-group="external" data-reorder-group="sections" data-reorder-id="external">
                 <GroupHeading
                   id="external"
                   label="External Inbox"
                   collapsed={Boolean(collapsed.external)}
                   interactive={interactive}
                   onToggle={() => toggleGroup("external")}
+                  reorder={sectionReorder("external")}
                 />
                 {collapsed.external ? null : (
                 <SidebarMenu>
@@ -1553,15 +1576,16 @@ export const Sidebar = memo(function Sidebar() {
                 </SidebarMenu>
                 )}
               </section>
-              ) : null}
-              {shown("group:spaces") ? (
-              <section className="sidebar-nav-well" data-sidebar-nav-group="spaces">
+              ) : null;
+  const spacesSection = shown("group:spaces") ? (
+              <section className={sectionClass("spaces")} data-sidebar-nav-group="spaces" data-reorder-group="sections" data-reorder-id="spaces">
                 <GroupHeading
                   id="spaces"
                   label="Spaces"
                   collapsed={Boolean(collapsed.spaces)}
                   interactive={interactive}
                   onToggle={() => toggleGroup("spaces")}
+                  reorder={sectionReorder("spaces")}
                   action={{ label: "New Space", onClick: addSpace }}
                 />
                 {collapsed.spaces ? null : spaces.length > 0 ? (
@@ -1604,15 +1628,17 @@ export const Sidebar = memo(function Sidebar() {
                   <EmptyState className="sidebar-section-empty" title="No spaces" />
                 )}
               </section>
-              ) : null}
-              {shown("group:labels") ? (
+              ) : null;
+  const labelsSection = shown("group:labels") ? (
               <section
                 className={
                   reorder?.group === "labels" && reorder.labelDrop?.kind === "root"
-                    ? "sidebar-nav-well is-drop-root"
-                    : "sidebar-nav-well"
+                    ? `${sectionClass("labels")} is-drop-root`
+                    : sectionClass("labels")
                 }
                 data-sidebar-nav-group="labels"
+                data-reorder-group="sections"
+                data-reorder-id="labels"
               >
                 <GroupHeading
                   id="labels"
@@ -1620,6 +1646,7 @@ export const Sidebar = memo(function Sidebar() {
                   collapsed={Boolean(collapsed.labels)}
                   interactive={interactive}
                   onToggle={() => toggleGroup("labels")}
+                  reorder={sectionReorder("labels")}
                   action={{ label: "New label", onClick: addLabel }}
                   dropRoot={reorder?.group === "labels" && reorder.labelDrop?.kind === "root"}
                 />
@@ -1729,7 +1756,68 @@ export const Sidebar = memo(function Sidebar() {
                   />
                 )}
               </section>
-              ) : null}
+              ) : null;
+  const sectionNodes: Record<string, ReactNode> = {
+    external: externalSection,
+    spaces: spacesSection,
+    labels: labelsSection,
+  };
+
+  return (
+    <>
+    <SidebarRoot collapsible="offcanvas" className={shortNav ? "is-short-nav" : undefined}>
+      <div
+        ref={navRef}
+        className={reorder ? "sidebar-nav-shell is-reordering" : "sidebar-nav-shell"}
+        onKeyDown={onNavKeyDown}
+        onFocus={onNavFocus}
+        onBlur={onNavBlur}
+        onContextMenu={(event) => {
+          const target = event.target instanceof Element ? event.target : null;
+          if (!target || !navRef.current?.contains(target)) return;
+          const stop = target.closest<HTMLElement>("[data-sidebar-stop]");
+          event.preventDefault();
+          if (stop && stop.dataset.sidebarKind !== "account") {
+            setAccountMenu(null);
+            openSideMenu(stop, event.clientX, event.clientY);
+            return;
+          }
+          openAccountMenu(event.clientX, event.clientY);
+        }}
+      >
+        <SidebarContent>
+          <SidebarGroup className="sidebar-nav-group">
+            <SidebarGroupContent className="sidebar-nav-groups">
+              <section className="sidebar-nav-well" data-sidebar-nav-group="root">
+                <SidebarMenu>
+                  {mailboxItems.map((item, index) => (
+                    <NavRow
+                      key={item.id}
+                      stopId={item.id}
+                      group=""
+                      active={item.active}
+                      icon={item.icon}
+                      label={item.label}
+                      count={item.count}
+                      interactive={interactive}
+                      onClick={item.onSelect}
+                      reorder={{
+                        id: item.id,
+                        group: "root",
+                        dragging: reorder?.group === "root" && reorder.id === item.id,
+                        dropEdge: reorder?.group === "root" ? sidebarDropEdge(index, mailboxItems.length, reorder.toIndex) : null,
+                        onPointerDown: onReorderPointerDown,
+                        consumeClick: () => {
+                          if (!suppressNavClick.current) return false;
+                          suppressNavClick.current = false;
+                          return true;
+                        },
+                      }}
+                    />
+                  ))}
+                </SidebarMenu>
+              </section>
+              {visibleSectionIds.map((id) => sectionNodes[id])}
             </SidebarGroupContent>
           </SidebarGroup>
         </SidebarContent>
@@ -1991,6 +2079,33 @@ export const Sidebar = memo(function Sidebar() {
             >
               {collapsed[sideMenu.groupId] ? "Expand section" : "Collapse section"}
             </MenuItem>
+            {(DEFAULT_SIDEBAR_SECTIONS as readonly string[]).includes(sideMenu.groupId) ? (
+              <>
+                <MenuItem
+                  disabled={visibleSectionIds.indexOf(sideMenu.groupId as (typeof visibleSectionIds)[number]) <= 0}
+                  onClick={() => {
+                    const group = sideMenu.groupId;
+                    setSideMenu(null);
+                    if (group) moveSection(group, -1);
+                  }}
+                >
+                  Move section up
+                </MenuItem>
+                <MenuItem
+                  disabled={
+                    visibleSectionIds.indexOf(sideMenu.groupId as (typeof visibleSectionIds)[number]) >=
+                    visibleSectionIds.length - 1
+                  }
+                  onClick={() => {
+                    const group = sideMenu.groupId;
+                    setSideMenu(null);
+                    if (group) moveSection(group, 1);
+                  }}
+                >
+                  Move section down
+                </MenuItem>
+              </>
+            ) : null}
             {sideMenu.groupId === "labels" || sideMenu.groupId === "spaces" ? (
               <>
                 <MenuDivider />
@@ -2110,6 +2225,7 @@ function GroupHeading({
   onToggle,
   action,
   dropRoot = false,
+  reorder,
 }: {
   id: string;
   label: string;
@@ -2118,6 +2234,13 @@ function GroupHeading({
   onToggle: () => void;
   action?: { label: string; onClick: () => void };
   dropRoot?: boolean;
+  /** Drag the head to reorder whole sections; Alt+Arrow does the same from the keyboard. */
+  reorder?: {
+    id: string;
+    dragging: boolean;
+    onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>, id: string, group: ReorderGroup) => void;
+    consumeClick: () => boolean;
+  };
 }) {
   const toggle = (
     <button
@@ -2128,8 +2251,14 @@ function GroupHeading({
       data-sidebar-group={id}
       data-sidebar-label={label}
       aria-expanded={!collapsed}
+      aria-keyshortcuts={reorder ? "Alt+ArrowUp Alt+ArrowDown" : undefined}
+      title={reorder ? "Drag to reorder section" : undefined}
       tabIndex={interactive ? 0 : -1}
-      onClick={onToggle}
+      onPointerDown={reorder ? (event) => reorder.onPointerDown(event, reorder.id, "sections") : undefined}
+      onClick={() => {
+        if (reorder?.consumeClick()) return;
+        onToggle();
+      }}
     >
       <span className="sidebar-group-chevron" aria-hidden>
         <Icon name={collapsed ? "chevronRight" : "chevronDown"} size={10} />

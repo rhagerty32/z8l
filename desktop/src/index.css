@@ -40584,6 +40584,62 @@ a.contact-page-link:hover {
   gap: 14px;
 }
 
+/* Searching replaces Tracked in the rail: the tabs and the Tracked section
+   use the settings grid-row reveal so one slides in as the other collapses
+   away, instead of both snapping. Negative top margins cancel the flex gap
+   a collapsed reveal would otherwise leave behind; the tracked reveal also
+   bleeds to the rail edges (margin/padding pair) so its full-bleed rows
+   are not clipped by the reveal's overflow while it animates. */
+.settings-reveal.hubspot-tabs-reveal,
+.settings-reveal.hubspot-tracked-reveal {
+  transition:
+    grid-template-rows 280ms var(--ease-out),
+    opacity 220ms var(--ease-out),
+    visibility 0s linear 280ms,
+    margin-top 280ms var(--ease-out);
+}
+.settings-reveal.hubspot-tabs-reveal {
+  margin-top: -10px;
+}
+.settings-reveal.hubspot-tracked-reveal {
+  margin: -14px -12px 0;
+  padding: 0 12px;
+}
+.hubspot-tabs-reveal.is-open,
+.hubspot-tracked-reveal.is-open {
+  margin-top: 0;
+  /* Opening shows immediately (only closing delays visibility), matching
+     .settings-reveal.is-open, which the override above would otherwise
+     beat on source order. */
+  transition:
+    grid-template-rows 280ms var(--ease-out),
+    opacity 220ms var(--ease-out) 40ms,
+    visibility 0s,
+    margin-top 280ms var(--ease-out);
+}
+.hubspot-page-results {
+  animation: hubspot-results-in 240ms var(--ease-out);
+}
+@keyframes hubspot-results-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-reveal.hubspot-tabs-reveal,
+  .settings-reveal.hubspot-tracked-reveal {
+    transition: none;
+  }
+  .hubspot-page-results {
+    animation: none;
+  }
+}
+
 .hubspot-page-row {
   display: flex;
   align-items: center;

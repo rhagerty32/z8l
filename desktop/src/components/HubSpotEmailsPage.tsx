@@ -1411,6 +1411,9 @@ export function HubSpotEmailsPage() {
     [records, searchTab],
   );
   const activeCount = searchTab === "email" ? emailThreads.length : activeRecords.length;
+  // Searching takes over the rail: results replace the Tracked section
+  // (which collapses away) until the query is cleared.
+  const searchActive = query.trim().length >= 2;
 
   const sortedTracked = useMemo(() => sortTrackedThreads(tracked), [tracked]);
   const trackedGroups = useMemo(
@@ -1597,7 +1600,12 @@ export function HubSpotEmailsPage() {
                 </button>
               ) : null}
             </label>
-              {query.trim().length >= 2 ? (
+              <div
+                className={`settings-reveal hubspot-tabs-reveal${searchActive ? " is-open" : ""}`}
+                aria-hidden={!searchActive}
+                inert={!searchActive}
+              >
+                <div className="settings-reveal-inner">
                 <div
                   className="pref-segment hubspot-search-tabs"
                   role="tablist"
@@ -1637,10 +1645,11 @@ export function HubSpotEmailsPage() {
                     </button>
                   ))}
                 </div>
-              ) : null}
+                </div>
+              </div>
             </div>
 
-            {query.trim().length >= 2 ? (
+            {searchActive ? (
               <div className="hubspot-page-results" aria-live="polite">
                 {searching ? <p className="hubspot-page-empty">Searching HubSpot…</p> : null}
                 {searchError ? <p className="hubspot-page-error">{searchError}</p> : null}
@@ -1719,6 +1728,12 @@ export function HubSpotEmailsPage() {
               </div>
             ) : null}
 
+            <div
+              className={`settings-reveal hubspot-tracked-reveal${searchActive ? "" : " is-open"}`}
+              aria-hidden={searchActive}
+              inert={searchActive}
+            >
+              <div className="settings-reveal-inner">
             <div className="hubspot-page-tracked">
               <span className="person-popover-kicker">Tracked</span>
               {refreshNote ? <p className="hubspot-page-error">{refreshNote}</p> : null}

@@ -29,7 +29,7 @@ test("normalizer drops unknowns and dupes, fixes bad forms, fills missing into h
     middle: ["subject:wrap"],
     hidden: ["spacer", "preview:9"],
   });
-  assert.deepEqual(layout.top, ["sender:name", "spacer", "time"]);
+  assert.deepEqual(layout.top, ["sender:name", "sentLast", "spacer", "time"]);
   assert.deepEqual(layout.middle, ["subject:wrap"]);
   assert.ok(!layout.hidden.includes("spacer"));
   assert.ok(layout.hidden.includes("preview:1"));
@@ -38,7 +38,7 @@ test("normalizer drops unknowns and dupes, fixes bad forms, fills missing into h
     .map((e) => e.split(":")[0])
     .filter((id) => id !== "spacer");
   assert.equal(new Set(ids).size, ids.length);
-  assert.equal(ids.length, 12);
+  assert.equal(ids.length, 13);
 });
 
 test("normalizer on junk is the Classic layout", () => {
@@ -185,7 +185,7 @@ test("spacers tidy: spacer-only lanes, consecutive and excess spacers drop", () 
     middle: ["spacer", "spacer"],
     bottom: ["subject:truncate", "spacer", "preview:1", "spacer", "labels:chips", "spacer"],
   });
-  assert.deepEqual(layout.top, ["sender:name", "spacer", "time"]);
+  assert.deepEqual(layout.top, ["sender:name", "sentLast", "spacer", "time"]);
   assert.deepEqual(layout.middle, []);
   assert.deepEqual(layout.bottom, ["subject:truncate", "spacer", "preview:1", "spacer", "labels:chips"]);
   // Cap: a third spacer in a lane is refused; an empty lane takes none.
@@ -195,7 +195,7 @@ test("spacers tidy: spacer-only lanes, consecutive and excess spacers drop", () 
   assert.equal(addSpacer(capped, "bottom"), capped);
   // Moving the last real item out drops the lane's spacers with it.
   const moved = moveRowItem(
-    normalizeThreadRowLayout({ top: ["sender:name", "spacer"], middle: ["subject:truncate", "time"] }),
+    normalizeThreadRowLayout({ top: ["sender:name", "spacer"], middle: ["subject:truncate", "time"], hidden: ["sentLast"] }),
     "top",
     0,
     "middle",

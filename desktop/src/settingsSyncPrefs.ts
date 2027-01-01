@@ -44,7 +44,7 @@ export const GENERIC_PREFS: GenericPref[] = [
     fallback: {
       layout: {
         top: ["unreadDot", "sender:name", "spacer", "time"],
-        middle: ["subject:truncate", "preview:1", "labels:chips", "todoRing", "attachmentCount", "replyCount"],
+        middle: ["subject:truncate", "preview:1", "labels:chips", "todoRing", "attachmentCount", "replyCount", "sentLast"],
         bottom: [],
         hidden: ["avatar", "pinned", "muted"],
       },

@@ -26,6 +26,7 @@ export type RowItemId =
   | "attachmentCount"
   | "replyCount"
   | "pinned"
+  | "sentLast"
   | "muted"
   | "todoRing"
   | "spacer";
@@ -48,6 +49,7 @@ export const ROW_ITEMS: { id: RowItemId; title: string }[] = [
   { id: "attachmentCount", title: "Attachments" },
   { id: "replyCount", title: "Replies" },
   { id: "pinned", title: "Pinned" },
+  { id: "sentLast", title: "You sent last" },
   { id: "muted", title: "Muted" },
   { id: "todoRing", title: "To do ring" },
   { id: "spacer", title: "Spacer" },
@@ -111,24 +113,24 @@ function canonical(entry: unknown): string | null {
 export const ROW_LAYOUT_PRESETS: Record<ThreadListPreset, ThreadRowLayout> = {
   classic: {
     top: ["unreadDot", "sender:name", "spacer", "time"],
-    middle: ["subject:truncate", "preview:1", "labels:chips", "todoRing", "attachmentCount", "replyCount"],
+    middle: ["subject:truncate", "preview:1", "labels:chips", "todoRing", "attachmentCount", "replyCount", "sentLast"],
     bottom: [],
     hidden: ["avatar", "pinned", "muted"],
   },
   subjectFirst: {
     top: ["unreadDot", "subject:truncate"],
-    middle: ["sender:name", "time", "spacer", "labels:chips", "todoRing", "attachmentCount", "replyCount"],
+    middle: ["sender:name", "time", "spacer", "labels:chips", "todoRing", "attachmentCount", "replyCount", "sentLast"],
     bottom: ["preview:1"],
     hidden: ["avatar", "pinned", "muted"],
   },
   compact: {
-    top: ["unreadDot", "sender:name", "subject:truncate", "spacer", "labels:chips", "todoRing", "attachmentCount", "time"],
+    top: ["unreadDot", "sender:name", "subject:truncate", "spacer", "labels:chips", "todoRing", "attachmentCount", "sentLast", "time"],
     middle: [],
     bottom: [],
     hidden: ["avatar", "preview:1", "replyCount", "pinned", "muted"],
   },
   conversation: {
-    top: ["unreadDot", "avatar", "sender:name", "spacer", "labels:chips", "todoRing", "attachmentCount", "replyCount", "time"],
+    top: ["unreadDot", "avatar", "sender:name", "spacer", "labels:chips", "todoRing", "attachmentCount", "replyCount", "sentLast", "time"],
     middle: ["preview:2"],
     bottom: [],
     hidden: ["subject:truncate", "pinned", "muted"],
@@ -230,7 +232,26 @@ export function normalizeThreadRowLayout(raw: unknown): ThreadRowLayout {
   }
   for (const item of ROW_ITEMS) {
     if (item.id === "spacer" || seen.has(item.id)) continue;
+    if (item.id === "sentLast") continue;
     out.hidden.push(makeEntry(item.id));
+  }
+  if (!seen.has("sentLast")) {
+    const countsLane = ROW_VISIBLE_LANES.find((lane) =>
+      out[lane].some((entry) => ["replyCount", "attachmentCount", "todoRing"].includes(entryId(entry) ?? "")),
+    );
+    if (countsLane) {
+      out[countsLane].push("sentLast");
+    } else {
+      const anchorLane = ROW_VISIBLE_LANES.find((lane) =>
+        out[lane].some((entry) => entryId(entry) === "sender" || entryId(entry) === "subject"),
+      );
+      if (anchorLane) {
+        const at = out[anchorLane].findIndex((entry) => entryId(entry) === "sender" || entryId(entry) === "subject");
+        out[anchorLane].splice(at + 1, 0, "sentLast");
+      } else {
+        out.middle.push("sentLast");
+      }
+    }
   }
   if (!itemVisible(out, "sender") && !itemVisible(out, "subject")) {
     out.hidden = out.hidden.filter((entry) => entryId(entry) !== "subject");
@@ -279,6 +300,7 @@ export function layoutFromThreadList(tl: ThreadListSettings): ThreadRowLayout {
   else hidden.push("attachmentCount");
   if (tl.replyCount) countsLane.push("replyCount");
   else hidden.push("replyCount");
+  countsLane.push("sentLast");
   hidden.push("pinned", "muted");
 
   // Time: after the sender when inline, otherwise pushed to the right edge.

@@ -25,6 +25,7 @@ import {
 } from "../format";
 import { bubbleName, initialsFrom, selfEmailSet } from "../person";
 import { visibleThreadMessages } from "../reactionRules";
+import { conversationSentLast } from "../sentLast";
 import { Icon, SplitSlotIcon } from "../icons";
 import { eventMatchesShortcut, getBinding, useShortcutBindings } from "../shortcuts";
 import { acceptNavRepeat } from "../holdRepeat";
@@ -1628,6 +1629,7 @@ const ConversationRow = memo(function ConversationRow({
         wide={wide}
         unread={unread}
         pinned={Boolean(conversation.pinnedAt)}
+        sentLast={conversationSentLast(conversation, loaded ? messages : undefined, selfEmailSet(state.account, state.google?.email))}
         muted={isThreadMuted(conversation.id)}
         todoOn={todoOn}
         todoNode={todoNode}

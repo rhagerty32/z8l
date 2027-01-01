@@ -12,6 +12,8 @@ export type MessageFace = {
   attachmentCount: number;
   lastFrom: string;
   lastFromName?: string;
+  lastRealFrom: string;
+  lastRealFromSelf: boolean;
   hasDraft: boolean;
   hasScheduled: boolean;
   scheduledAt?: string;
@@ -71,6 +73,16 @@ export function messageFace(messages: readonly Message[], subject = ""): Message
       if (message.scheduledAt && (!scheduledAt || message.scheduledAt < scheduledAt)) scheduledAt = message.scheduledAt;
     }
   }
+  // Newest real message: a draft or queued send on top is not sent yet, and
+  // a bare reaction is not a reply — neither may set or clear "you sent last".
+  let lastReal: Message | undefined;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
+    if (!message.isDraft && !message.scheduledAt && !message.scheduleId && !message.reaction?.emoji) {
+      lastReal = message;
+      break;
+    }
+  }
   const text = listPreviewText(messages);
   const preview = text.length <= PREVIEW_CHARS ? text : `${text.slice(0, PREVIEW_CHARS - 1).trimEnd()}…`;
   const inbound = inboundMeta(messages);
@@ -80,6 +92,8 @@ export function messageFace(messages: readonly Message[], subject = ""): Message
     attachmentCount,
     lastFrom: last?.from ?? "",
     lastFromName: last?.fromName?.trim() || undefined,
+    lastRealFrom: lastReal?.from ?? "",
+    lastRealFromSelf: Boolean(lastReal?.fromSelf),
     hasDraft,
     hasScheduled,
     scheduledAt,
@@ -116,6 +130,8 @@ export function withMessageFace<T extends Conversation>(conversation: T, message
     conversation.messageCount === face.messageCount &&
     conversation.attachmentCount === face.attachmentCount &&
     (conversation.lastFrom ?? "") === face.lastFrom &&
+    (conversation.lastRealFrom ?? "") === face.lastRealFrom &&
+    Boolean(conversation.lastRealFromSelf) === face.lastRealFromSelf &&
     (conversation.lastFromName ?? "") === (lastFromName ?? "") &&
     Boolean(conversation.hasDraft) === face.hasDraft &&
     Boolean(conversation.hasScheduled) === face.hasScheduled &&
@@ -134,6 +150,8 @@ export function withMessageFace<T extends Conversation>(conversation: T, message
     attachmentCount: face.attachmentCount,
     lastFrom: face.lastFrom,
     lastFromName,
+    lastRealFrom: face.lastRealFrom,
+    lastRealFromSelf: face.lastRealFromSelf || undefined,
     hasDraft: face.hasDraft || undefined,
     hasScheduled: face.hasScheduled || undefined,
     scheduledAt: face.scheduledAt,

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { BellOff, MessageSquare } from "lucide-react";
+import { BellOff, Forward, MessageSquare } from "lucide-react";
 import { Icon } from "../icons";
 import type { ThreadListRow } from "../threadListSettings";
 import {
@@ -46,6 +46,8 @@ export type ThreadRowBodyProps = {
   more?: ReactNode;
   unread?: boolean;
   pinned?: boolean;
+  /** Newest real message is yours — the ball is in their court. */
+  sentLast?: boolean;
   muted?: boolean;
   todoOn?: boolean;
   /** To-do linger chip; takes the to-do ring item's place while it shows. */
@@ -197,6 +199,13 @@ export function ThreadRowBody(props: ThreadRowBodyProps) {
         return (
           <span key={key} className="tl-mark-slot" title={props.pinned ? "Pinned" : undefined} aria-label={props.pinned ? "Pinned" : undefined}>
             {props.pinned ? <Icon name="pin" size={12} /> : null}
+          </span>
+        );
+      case "sentLast":
+        if (!props.sentLast) return null;
+        return (
+          <span key={key} className="tl-mark-slot is-sent-last" title="You sent the last message" aria-label="You sent the last message">
+            <Forward size={12} strokeWidth={1.75} aria-hidden="true" />
           </span>
         );
       case "muted":

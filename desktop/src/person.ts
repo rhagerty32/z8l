@@ -110,7 +110,7 @@ export function selfEmailSet(
 
 /** True for a message the user sent, from the main address, a send-as alias, or anything Gmail labelled SENT. */
 export function isOwnMessage(message: Pick<Message, "from" | "fromSelf">, selfEmails: Set<string>): boolean {
-  return Boolean(message.fromSelf) || selfEmails.has(message.from.toLowerCase());
+  return Boolean(message.fromSelf) || selfEmails.has(message.from.trim().toLowerCase());
 }
 
 /** Default signature-template line — never a real person name. */

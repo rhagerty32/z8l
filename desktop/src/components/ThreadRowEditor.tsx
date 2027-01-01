@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { BellOff, Circle, CircleUser, Clock, Mail, MessageSquare, Paperclip, Plus, RefreshCw, Reply, RotateCcw, Tag, Type, X, ChevronDown } from "lucide-react";
+import { BellOff, Circle, CircleUser, Clock, Forward, Mail, MessageSquare, Paperclip, Plus, RefreshCw, Reply, RotateCcw, Tag, Type, X, ChevronDown } from "lucide-react";
 import { isThreadMuted, patchAppPrefs, patchThreadListPrefs, setThreadListPreset, setThreadRowLayout, useAppPrefs } from "../appPrefs";
 import { presentEsignList } from "../esign/parse";
 import { EsignListStatus } from "../esign/SignatureCard";
@@ -11,7 +11,8 @@ import { listedConversations, useAppPick, userLabelsOn } from "../store";
 import { previewThreads, previewUsesRealThreads } from "../threadRowPreview";
 import { conversationHasTodo, resolveTodoLabelId } from "../todo";
 import { Icon } from "../icons";
-import { initialsFrom } from "../person";
+import { initialsFrom, selfEmailSet } from "../person";
+import { conversationSentLast } from "../sentLast";
 import { DEFAULT_ROW_QUICK, ROW_QUICK_ACTIONS, type RowQuickAction } from "../rowQuickActions";
 import { THREAD_LIST_PRESET_COPY, THREAD_LIST_UNREAD, TL_AVATAR, type ThreadListPresetId } from "../threadListSettings";
 import {
@@ -72,6 +73,7 @@ type SampleThread = {
   messageCount: number;
   labels: { name: string; color: string }[];
   pinned?: boolean;
+  sentLast?: boolean;
   muted?: boolean;
   todo?: boolean;
   color: PersonColor;
@@ -80,7 +82,7 @@ type SampleThread = {
 const SAMPLES: SampleThread[] = [
   { id: "s1", sender: "Dean Smith", email: "dean@example.com", subject: "Access Control Review", preview: "Walked the garage with facilities this morning. Two gates still fail the badge test at the east entrance, notes inside.", time: "9:42 AM", unread: true, attachCount: 2, messageCount: 4, labels: [{ name: "Ops", color: "#45b06b" }], todo: true, color: "green" },
   { id: "s2", sender: "Cooper Young", email: "cooper@example.com", subject: "Revenue Share Update", preview: "November numbers are in. Net is up 11% after the rate change, and I split it out by property in the sheet.", time: "9:18 AM", unread: true, attachCount: 1, messageCount: 3, labels: [{ name: "Finance", color: "#a55bd6" }, { name: "Q4", color: "#ef8c1f" }], color: "purple" },
-  { id: "s3", sender: "Lorenzo Vitale", email: "lorenzo@example.com", subject: "Hotel parking rollout", preview: "The hotel wants to start the valet pilot on the 14th. Can we confirm signage and the QR codes by Friday?", time: "8:51 AM", unread: false, attachCount: 0, messageCount: 6, labels: [], pinned: true, color: "orange" },
+  { id: "s3", sender: "Lorenzo Vitale", email: "lorenzo@example.com", subject: "Hotel parking rollout", preview: "The hotel wants to start the valet pilot on the 14th. Can we confirm signage and the QR codes by Friday?", time: "8:51 AM", unread: false, attachCount: 0, messageCount: 6, labels: [], pinned: true, sentLast: true, color: "orange" },
   { id: "s4", sender: "Priya Raman", email: "priya@example.com", subject: "Packaging dielines, round 2 — final files for the spring run", preview: "Attached the corrected dielines. The bleed on the back panel was off by two millimeters, all fixed now.", time: "Yesterday", unread: false, attachCount: 3, messageCount: 2, labels: [{ name: "Design", color: "#3d7a59" }], color: "green" },
   { id: "s5", sender: "Marco Bellini", email: "marco@example.com", subject: "Hotel Alba quote: March offsite", preview: "They can hold the courtyard rooms until Thursday. Breakfast is included if we book twenty or more.", time: "Yesterday", unread: true, attachCount: 0, messageCount: 1, labels: [{ name: "Travel", color: "#5b9cff" }], muted: true, color: "purple" },
   { id: "s6", sender: "Ana Ruiz", email: "ana@example.com", subject: "(no subject)", preview: "Sending the signed copy back now — let me know if the countersignature page came through clean.", time: "Tue", unread: false, attachCount: 1, messageCount: 5, labels: [], color: "orange" },
@@ -189,6 +191,7 @@ function SampleRow({
         wide={wide}
         unread={sample.unread}
         pinned={sample.pinned}
+        sentLast={sample.sentLast}
         muted={sample.muted}
         todoOn={sample.todo}
         sender={sample.sender}
@@ -279,6 +282,7 @@ function RealRow({
         wide={wide}
         unread={conversation.unread}
         pinned={Boolean(conversation.pinnedAt)}
+        sentLast={conversationSentLast(conversation, undefined, selfEmailSet(people.account, people.google?.email))}
         muted={isThreadMuted(conversation.id)}
         todoOn={conversationHasTodo(conversation, todoLabelId)}
         sender={sender}
@@ -728,6 +732,7 @@ const ITEM_ICON: Partial<Record<RowItemId, ReactNode>> = {
   attachmentCount: <Paperclip size={13} aria-hidden="true" />,
   replyCount: <Reply size={13} aria-hidden="true" />,
   pinned: <Icon name="pin" size={13} />,
+  sentLast: <Forward size={13} aria-hidden="true" />,
   muted: <BellOff size={13} aria-hidden="true" />,
   todoRing: <Icon name="todoCircleCheck" size={13} />,
 };

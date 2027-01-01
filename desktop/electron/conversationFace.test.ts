@@ -168,3 +168,40 @@ test("message face stamps durable inbound id and count, ignoring own sends and d
   assert.equal(stamped.inboundCount, 2);
   assert.equal(stamped.latestInboundMessageID, "m-new");
 });
+
+test("face stamps the newest real sender, skipping drafts, queued sends and reactions", () => {
+  const face = messageFace([
+    message({ id: "1", body: "question", from: "dean@b.co" }),
+    message({ id: "2", body: "answer", from: "ryan@alias.co", fromSelf: true }),
+    message({ id: "3", body: "draft", from: "ryan@b.co", isDraft: true }),
+    message({ id: "4", body: "queued", from: "ryan@b.co", isDraft: true, scheduledAt: "2027-01-02T00:00:00.000Z", scheduleId: "s1" }),
+    message({ id: "5", body: "👍", from: "dean@b.co", reaction: { emoji: "👍", to: "<x>" } }),
+  ]);
+  assert.equal(face.lastRealFrom, "ryan@alias.co");
+  assert.equal(face.lastRealFromSelf, true);
+
+  const inbound = messageFace([
+    message({ id: "1", body: "answer", from: "ryan@b.co", fromSelf: true }),
+    message({ id: "2", body: "reply", from: "dean@b.co" }),
+    message({ id: "3", body: "draft", from: "ryan@b.co", isDraft: true }),
+  ]);
+  assert.equal(inbound.lastRealFrom, "dean@b.co");
+  assert.equal(inbound.lastRealFromSelf, false);
+
+  const draftOnly = messageFace([message({ id: "1", body: "draft", from: "ryan@b.co", isDraft: true })]);
+  assert.equal(draftOnly.lastRealFrom, "");
+  assert.equal(draftOnly.lastRealFromSelf, false);
+
+  const stamped = withMessageFace(conversation, [
+    message({ id: "1", body: "answer", from: "ryan@alias.co", fromSelf: true }),
+  ]);
+  assert.equal(stamped.lastRealFrom, "ryan@alias.co");
+  assert.equal(stamped.lastRealFromSelf, true);
+  // A re-stamp with a newer inbound message clears the self flag.
+  const cleared = withMessageFace(stamped, [
+    message({ id: "1", body: "answer", from: "ryan@alias.co", fromSelf: true }),
+    message({ id: "2", body: "reply", from: "dean@b.co" }),
+  ]);
+  assert.equal(cleared.lastRealFrom, "dean@b.co");
+  assert.equal(cleared.lastRealFromSelf, undefined);
+});

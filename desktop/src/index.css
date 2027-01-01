@@ -39962,6 +39962,7 @@ a.contact-page-link:hover {
 .tl-count-slot:empty,.tl-mark-slot:empty,.tl-labels-item:empty{display:none}
 .tl-mark-slot{flex:none;display:inline-flex;align-items:center;justify-content:center;color:var(--text-2)}
 .tl-mark-slot.is-todo{color:var(--accent)}
+.tl-mark-slot.is-sent-last{color:var(--accent)}
 .tl-customize-btn{align-self:flex-start;margin-top:12px;height:28px;padding:0 12px;border:1px solid var(--tl-hair,color-mix(in srgb,var(--text) 12%,transparent));border-radius:7px;background:var(--bg-elev);color:var(--text);font:inherit;font-size:12px;font-weight:550;cursor:default}
 .tl-editor-overlay{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:24px 20px;background:color-mix(in srgb,var(--bg) 28%,rgb(0 0 0/.58));-webkit-app-region:no-drag;animation:settings-overlay-in .12s var(--ease-out)}
 .tl-editor{--tl-hair:color-mix(in srgb,var(--text) 10%,transparent);display:flex;flex-direction:column;width:min(820px,calc(100vw - 40px));max-height:min(900px,calc(100vh - 40px));border:1px solid color-mix(in srgb,var(--border) 80%,transparent);border-radius:12px;background:var(--bg-elev);box-shadow:var(--shadow-modal);color:var(--text);overflow:hidden;animation:settings-modal-in .14s var(--ease-out)}
@@ -40087,7 +40088,7 @@ a.contact-page-link:hover {
 .conv-row.tl-row .tl-line.has-subject-preview .tl-subject.conv-title:not(.is-wrap){max-width:min(56%,max(64px,calc(100% - 190px)))}
 .conv-row.tl-row .tl-line.has-sender-subject.has-subject-preview .tl-sender{max-width:28%}
 @container (max-width:360px){.has-sender-subject.has-subject-preview .tl-count-slot{display:none}}
-@container (max-width:300px){.has-sender-subject.has-subject-preview .tl-mark-slot:not(.is-todo){display:none}}
+@container (max-width:300px){.has-sender-subject.has-subject-preview .tl-mark-slot:not(.is-todo):not(.is-sent-last){display:none}}
 .conv-row.tl-row .tl-subject.conv-title{flex:0 2 auto}
 /* Name + email: the email gives way first, the name keeps its room. */
 .tl-sender-text{flex:0 1 auto}
@@ -40151,7 +40152,7 @@ a.contact-page-link:hover {
 @container (max-width:228px){
   .tl-count-slot{display:none}
   .tl-labels-item .conv-count{display:none}
-  .tl-mark-slot:not(.is-todo){display:none}
+  .tl-mark-slot:not(.is-todo):not(.is-sent-last){display:none}
 }
 
 /* Hover pill: geometry-placed, never clipped by the row. */

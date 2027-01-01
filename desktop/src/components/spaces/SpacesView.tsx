@@ -47,6 +47,7 @@ import { hoverClusterReplacesTime, itemVisible, layoutRowGeometry } from "../../
 import { conversationHasTodo, resolveTodoLabelId } from "../../todo";
 import { selfEmailSet } from "../../person";
 import { visibleThreadMessages } from "../../reactionRules";
+import { conversationSentLast } from "../../sentLast";
 import { labelSwatch } from "../../labelStorage";
 import { useTilePreview } from "../AttachmentViews";
 import { ThumbBody } from "../ThumbBody";
@@ -584,6 +585,7 @@ function SpaceMailRow({
         wide={false}
         unread={conv.unread}
         pinned={Boolean(conv.pinnedAt)}
+        sentLast={conversationSentLast(conv, loaded ? messages : undefined, selfEmailSet(mail.account, mail.google?.email))}
         muted={isThreadMuted(conv.id)}
         todoOn={conversationHasTodo(conv, resolveTodoLabelId(mail.gmailLabels))}
         sender={loopSender(faces)}

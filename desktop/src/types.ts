@@ -252,6 +252,14 @@ export type Conversation = {
   messageCount?: number;
   attachmentCount?: number;
   lastFrom?: string;
+  /**
+   * Sender of the newest real message — drafts, queued sends and bare
+   * reactions skipped — so a row can tell "you sent last" without loading
+   * the thread. Absent on older caches; empty when no real message exists.
+   */
+  lastRealFrom?: string;
+  /** Gmail labelled that newest real message SENT (covers send-as aliases). */
+  lastRealFromSelf?: boolean;
   /** From-header name on the newest message. Shared senders need this when the thread is not loaded. */
   lastFromName?: string;
   /**

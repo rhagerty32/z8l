@@ -2617,6 +2617,45 @@ button.sidebar-account-btn.context-menu-return:focus-visible {
   bottom: 0;
 }
 
+/* Whole-section reorder: drag a section head (External Inbox / Spaces /
+   Labels). Same source fade and drop-edge bar as row reorder. */
+.sidebar-nav-well[data-reorder-group="sections"] {
+  position: relative;
+}
+
+.sidebar-nav-well[data-reorder-group="sections"] .sidebar-group-toggle {
+  cursor: grab;
+}
+
+.sidebar-nav-shell.is-reordering .sidebar-nav-well[data-reorder-group="sections"] .sidebar-group-toggle {
+  cursor: grabbing;
+}
+
+.sidebar-nav-well.is-reorder-source {
+  opacity: 0.4;
+}
+
+.sidebar-nav-well.is-drop-before::before,
+.sidebar-nav-well.is-drop-after::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--text);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.sidebar-nav-well.is-drop-before::before {
+  top: -5px;
+}
+
+.sidebar-nav-well.is-drop-after::after {
+  bottom: -5px;
+}
+
 .sidebar-nav-item.is-label-tree {
   --label-depth: 0;
 }
@@ -41293,5 +41332,94 @@ button.hubspot-activity-chip.is-copy:hover {
   .hubspot-activity-chevron,
   .hubspot-activity-join {
     transition: none;
+  }
+}
+
+/* Record detail tabs (#140): header + Settings pref-segment stick as one
+   unit; Overview summarizes, Activity/Email/Related contain the mega
+   lists. Counts ride the search-tab pill, placeholdered while loading so
+   the segment never changes size as data lands. */
+.hubspot-detail-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--bg-thread);
+}
+.hubspot-detail-sticky .hubspot-detail-header {
+  position: static;
+}
+.hubspot-record-tabs-wrap {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 10px 20px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+}
+.hubspot-record-tabs {
+  display: flex;
+  width: min(560px, 100%);
+  box-sizing: border-box;
+}
+.hubspot-record-tabs .hubspot-search-tab:nth-child(1) { flex-grow: 1.15; }
+.hubspot-record-tabs .hubspot-search-tab:nth-child(3) { flex-grow: 0.85; }
+.hubspot-record-tabs .hubspot-search-tab:nth-child(4) { flex-grow: 1; }
+.hubspot-record {
+  border-bottom: 0;
+  margin-bottom: 0;
+  padding-top: 14px;
+}
+.hubspot-record-skeleton.is-list {
+  max-width: 860px;
+}
+.hubspot-record-email-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.hubspot-record-email-summary:hover {
+  background: var(--hover);
+}
+.hubspot-record-email-summary:hover .hubspot-record-row-chevron {
+  opacity: 1;
+}
+.hubspot-record-view-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 6px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--type-caption);
+  font-weight: 600;
+  cursor: pointer;
+}
+.hubspot-record-view-all:hover {
+  background: var(--hover);
+}
+.hubspot-related-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  max-width: 860px;
+}
+@media (max-width: 560px) {
+  .hubspot-record-tabs {
+    width: 100%;
+  }
+  .hubspot-record-tabs .hubspot-search-tab-label {
+    font-size: 12px;
   }
 }

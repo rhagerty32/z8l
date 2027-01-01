@@ -21,7 +21,13 @@ import { relativeListTime } from "../format";
 import { Icon } from "../icons";
 import { initialsFrom } from "../person";
 import { hoverClusterReplacesTime, layoutRowGeometry } from "../threadRowLayout";
-import { desktopAPI, type CrmEmail, type HubSpotRecord, type HubSpotRecordDetail } from "../desktopApi";
+import {
+  desktopAPI,
+  type CrmEmail,
+  type HubSpotDetailAssociation,
+  type HubSpotRecord,
+  type HubSpotRecordDetail,
+} from "../desktopApi";
 import { filterHubSpotPreview, refreshHubSpotApi, useHubSpot } from "../hubspotStore";
 import {
   applyTrackedRefresh,
@@ -46,7 +52,14 @@ import { isUiPreviewEnv } from "../uiPreview";
 import { Avatar } from "./Avatar";
 import { ContextMenu, MenuDivider, MenuItem } from "./ContextMenu";
 import { CrmThreadList, CrmThreadPeople } from "./CrmThreads";
-import { HubSpotRecordDetailSection, HubSpotRecordDetailSkeleton } from "./HubSpotRecordDetail";
+import {
+  HubSpotRecordActivity,
+  HubSpotRecordDetailSkeleton,
+  HubSpotRecordOverview,
+  HubSpotRecordRelated,
+  type HubSpotEmailSummary,
+  type HubSpotRecordTab,
+} from "./HubSpotRecordDetail";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { ThreadRowBody } from "./ThreadRowBody";
 
@@ -87,6 +100,15 @@ const SEARCH_TABS: { kind: HubSpotTrackedKind; label: string }[] = [
   { kind: "contact", label: "Contacts" },
   { kind: "company", label: "Companies" },
   { kind: "email", label: "Emails" },
+];
+
+/* Record detail organization: Overview is the calm summary (properties +
+   contained previews); the mega lists live in their own tabs. */
+const RECORD_TABS: { kind: HubSpotRecordTab; label: string }[] = [
+  { kind: "overview", label: "Overview" },
+  { kind: "activity", label: "Activity" },
+  { kind: "email", label: "Email" },
+  { kind: "related", label: "Related" },
 ];
 
 /* UI-preview fixtures so the page can be screenshotted without a token.
@@ -1058,6 +1080,19 @@ export function HubSpotEmailsPage() {
   );
   const [recordDetailError, setRecordDetailError] = useState<string | null>(null);
   const [focusEmailId, setFocusEmailId] = useState<string | null>(null);
+  const [recordTab, setRecordTab] = useState<HubSpotRecordTab>(() => {
+    const tab = preview
+      ? new URLSearchParams(window.location.search).get("recordTab")
+      : null;
+    return RECORD_TABS.some((entry) => entry.kind === tab)
+      ? (tab as HubSpotRecordTab)
+      : "overview";
+  });
+  const detailScrollRef = useRef<HTMLDivElement>(null);
+  const showRecordTab = useCallback((tab: HubSpotRecordTab) => {
+    setRecordTab(tab);
+    detailScrollRef.current?.scrollTo({ top: 0 });
+  }, []);
   const [tracked, setTracked] = useState<HubSpotTrackedThread[]>(() =>
     preview ? previewTracked() : loadTrackedThreads(),
   );
@@ -1189,6 +1224,8 @@ export function HubSpotEmailsPage() {
       if (!opts?.refresh) {
         setEmails([]);
         setRecordDetail(null);
+        setRecordTab("overview");
+        detailScrollRef.current?.scrollTo({ top: 0 });
       }
       setRecordDetailError(null);
       const seq = ++detailSeq.current;
@@ -1402,6 +1439,98 @@ export function HubSpotEmailsPage() {
       window.open(`https://${contactDomain}`, "_blank", "noopener,noreferrer");
     }
   };
+
+  const recordTabCounts: Record<HubSpotRecordTab, number | null> = {
+    overview: null,
+    activity: recordDetail ? recordDetail.activities.length : null,
+    email: loadingDetail && !emails.length ? null : messageCount,
+    related: recordDetail ? recordDetail.associations.length : null,
+  };
+  const emailSummary: HubSpotEmailSummary =
+    loadingDetail && !emails.length
+      ? { state: "loading" }
+      : threads.length
+        ? {
+            state: "ready",
+            threadCount: threads.length,
+            messageCount,
+            latestSubject: cleanSubject(threads[0]!.subject),
+          }
+        : { state: "empty" };
+  const openAssociation = (association: HubSpotDetailAssociation) => {
+    if (association.kind === "ticket") return;
+    void openSelection({
+      kind: association.kind,
+      id: association.id,
+      title: association.name,
+      subtitle: association.subtitle,
+    });
+  };
+  const emailContent = selection ? (
+    <DetailSlot reserve={360} busy={loadingDetail}>
+      {emails.length ? (
+        <>
+          {detailError ? <p className="hubspot-page-error">{detailError}</p> : null}
+          {selection.kind !== "email" ? (
+            <p className="hubspot-page-thread-summary">
+              Email \u00b7 {threads.length} thread{threads.length === 1 ? "" : "s"} \u00b7 {messageCount}{" "}
+              message{messageCount === 1 ? "" : "s"}
+              {emails.length > messageCount
+                ? ` \u00b7 ${emails.length - messageCount} duplicate${emails.length - messageCount === 1 ? "" : "s"} folded in`
+                : ""}
+            </p>
+          ) : null}
+          <CrmThreadList
+            key={selectedKey ?? "none"}
+            threads={threads}
+            focusEmailId={focusEmailId}
+            hideSingleHeader={selection.kind === "email"}
+            resolveHubSpotUrl={(engagementId) => resolveHubSpotUrl("email", engagementId)}
+          />
+        </>
+      ) : loadingDetail ? (
+        <HubSpotEmailsSkeleton />
+      ) : detailError ? (
+        <p className="hubspot-page-error">{detailError}</p>
+      ) : (
+        <p className="hubspot-page-empty">
+          No HubSpot email on this {KIND_LABEL[selection.kind].toLowerCase()} yet.
+        </p>
+      )}
+    </DetailSlot>
+  ) : null;
+  const recordContent = (
+    <DetailSlot reserve={recordTab === "overview" ? 404 : 440} busy={loadingRecord}>
+      {recordDetail ? (
+        <>
+          {recordDetailError ? <p className="hubspot-page-error">{recordDetailError}</p> : null}
+          {recordDetail.warnings.map((warning) => (
+            <p key={warning} className="hubspot-page-error">
+              {warning}
+            </p>
+          ))}
+          {recordTab === "activity" ? (
+            <HubSpotRecordActivity detail={recordDetail} />
+          ) : recordTab === "related" ? (
+            <HubSpotRecordRelated detail={recordDetail} onOpenAssociation={openAssociation} />
+          ) : (
+            <HubSpotRecordOverview
+              detail={recordDetail}
+              emailSummary={emailSummary}
+              onOpenAssociation={openAssociation}
+              onShowTab={showRecordTab}
+            />
+          )}
+        </>
+      ) : recordDetailError ? (
+        <div className="hubspot-record hubspot-record-error">
+          <p className="hubspot-page-error">{recordDetailError}</p>
+        </div>
+      ) : (
+        <HubSpotRecordDetailSkeleton variant={recordTab === "overview" ? "overview" : "list"} />
+      )}
+    </DetailSlot>
+  );
 
   return (
     <section className="hubspot-page" aria-label="HubSpot Emails">
@@ -1647,15 +1776,16 @@ export function HubSpotEmailsPage() {
         </div>
         </div>
       ) : (
-          <div className="hubspot-page-detail">
+          <div className="hubspot-page-detail" ref={detailScrollRef}>
             {!selection ? (
               <div className="hubspot-page-detail-empty">
                 <p>Search HubSpot or pick a tracked thread to read its email here, read-only.</p>
               </div>
             ) : (
               <>
-                {/* The inbox thread header, verbatim: same classes, height,
-                    padding, title truncation, and people line. */}
+                {/* Header + record tabs stick together: the inbox thread
+                    header verbatim, then Settings' pref-segment. */}
+                <div className="hubspot-detail-sticky">
                 <header className="thread-header hubspot-detail-header">
                   <div className="thread-heading">
                     <h2>
@@ -1719,69 +1849,66 @@ export function HubSpotEmailsPage() {
                     </button>
                   </div>
                 </header>
-                <div className="hubspot-page-detail-body">
                 {selection.kind !== "email" ? (
-                  <DetailSlot reserve={404} busy={loadingRecord}>
-                    {recordDetail ? (
-                      <>
-                        {recordDetailError ? (
-                          <p className="hubspot-page-error">{recordDetailError}</p>
-                        ) : null}
-                        <HubSpotRecordDetailSection
-                          detail={recordDetail}
-                          onOpenAssociation={(association) => {
-                            if (association.kind === "ticket") return;
-                            void openSelection({
-                              kind: association.kind,
-                              id: association.id,
-                              title: association.name,
-                              subtitle: association.subtitle,
-                            });
-                          }}
-                        />
-                      </>
-                    ) : recordDetailError ? (
-                      <div className="hubspot-record hubspot-record-error">
-                        <p className="hubspot-page-error">{recordDetailError}</p>
-                      </div>
-                    ) : (
-                      <HubSpotRecordDetailSkeleton />
-                    )}
-                  </DetailSlot>
+                  <div className="hubspot-record-tabs-wrap">
+                    <div
+                      className="pref-segment hubspot-record-tabs"
+                      role="tablist"
+                      aria-label="HubSpot record sections"
+                      onKeyDown={(event) => {
+                        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                        event.preventDefault();
+                        const index = RECORD_TABS.findIndex((tab) => tab.kind === recordTab);
+                        const next =
+                          RECORD_TABS[
+                            (index + (event.key === "ArrowRight" ? 1 : RECORD_TABS.length - 1)) %
+                              RECORD_TABS.length
+                          ]!;
+                        showRecordTab(next.kind);
+                        event.currentTarget
+                          .querySelector<HTMLElement>(`[data-record-tab="${next.kind}"]`)
+                          ?.focus();
+                      }}
+                    >
+                      {RECORD_TABS.map((tab) => (
+                        <button
+                          key={tab.kind}
+                          type="button"
+                          role="tab"
+                          data-record-tab={tab.kind}
+                          aria-selected={recordTab === tab.kind}
+                          tabIndex={recordTab === tab.kind ? 0 : -1}
+                          className={
+                            recordTab === tab.kind
+                              ? "hubspot-search-tab is-active"
+                              : "hubspot-search-tab"
+                          }
+                          onClick={() => showRecordTab(tab.kind)}
+                        >
+                          <span className="hubspot-search-tab-label">{tab.label}</span>
+                          {tab.kind !== "overview" ? (
+                            <span className="hubspot-search-tab-count">
+                              {recordTabCounts[tab.kind] ?? "\u2013"}
+                            </span>
+                          ) : null}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 ) : null}
-                <DetailSlot reserve={360} busy={loadingDetail}>
-                  {emails.length ? (
-                    <>
-                      {detailError ? <p className="hubspot-page-error">{detailError}</p> : null}
-                      {selection.kind !== "email" ? (
-                      <p className="hubspot-page-thread-summary">
-                        Email · {threads.length} thread{threads.length === 1 ? "" : "s"} · {messageCount}{" "}
-                        message{messageCount === 1 ? "" : "s"}
-                        {emails.length > messageCount
-                          ? ` · ${emails.length - messageCount} duplicate${emails.length - messageCount === 1 ? "" : "s"} folded in`
-                          : ""}
-                      </p>
-                      ) : null}
-                      <CrmThreadList
-                        key={selectedKey ?? "none"}
-                        threads={threads}
-                        focusEmailId={focusEmailId}
-                        hideSingleHeader={selection.kind === "email"}
-                        resolveHubSpotUrl={(engagementId) =>
-                          resolveHubSpotUrl("email", engagementId)
-                        }
-                      />
-                    </>
-                  ) : loadingDetail ? (
-                    <HubSpotEmailsSkeleton />
-                  ) : detailError ? (
-                    <p className="hubspot-page-error">{detailError}</p>
-                  ) : (
-                    <p className="hubspot-page-empty">
-                      No HubSpot email on this {KIND_LABEL[selection.kind].toLowerCase()} yet.
-                    </p>
-                  )}
-                </DetailSlot>
+                </div>
+                <div
+                  className="hubspot-page-detail-body"
+                  role={selection.kind !== "email" ? "tabpanel" : undefined}
+                  aria-label={
+                    selection.kind !== "email"
+                      ? RECORD_TABS.find((tab) => tab.kind === recordTab)!.label
+                      : undefined
+                  }
+                >
+                  {selection.kind === "email" || recordTab === "email"
+                    ? emailContent
+                    : recordContent}
                 </div>
               </>
             )}

@@ -43,7 +43,24 @@ const ASSOCIATION_LABEL: Record<HubSpotDetailAssociation["kind"], string> = {
  * pushing the thread around. Heights live in index.css beside the real
  * section's metrics.
  */
-export function HubSpotRecordDetailSkeleton() {
+export function HubSpotRecordDetailSkeleton({ variant = "overview" }: { variant?: "overview" | "list" }) {
+  if (variant === "list") {
+    return (
+      <div className="hubspot-record hubspot-record-skeleton is-list" role="status" aria-label="Loading HubSpot record">
+        <span className="hubspot-skeleton-bar is-head" style={{ width: 92 }} aria-hidden="true" />
+        <div className="hubspot-record-rows" aria-hidden="true">
+          {[72, 58, 66, 50, 62, 54].map((width, row) => (
+            <div key={row} className="hubspot-record-row is-static hubspot-skeleton-row">
+              <span className="hubspot-record-row-main">
+                <span className="hubspot-skeleton-bar is-value" style={{ width: `${width}%` }} />
+                <span className="hubspot-skeleton-bar is-label" style={{ width: `${width - 24}%` }} />
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="hubspot-record hubspot-record-skeleton" role="status" aria-label="Loading HubSpot record">
       <div className="hubspot-record-props" aria-hidden="true">
@@ -252,14 +269,29 @@ function ActivityRow({ group }: { group: ActivityGroup }) {
   );
 }
 
-function ActivityList({ activities }: { activities: HubSpotDetailActivity[] }) {
+function ActivityList({
+  activities,
+  limit,
+  hideHead,
+}: {
+  activities: HubSpotDetailActivity[];
+  limit?: number;
+  hideHead?: boolean;
+}) {
   const groups = useMemo(() => groupActivities(activities), [activities]);
-  const upcoming = groups.filter((group) => group.upcoming);
-  const earlier = groups.filter((group) => !group.upcoming);
+  const ordered = [
+    ...groups.filter((group) => group.upcoming),
+    ...groups.filter((group) => !group.upcoming),
+  ];
+  const shown = limit ? ordered.slice(0, limit) : ordered;
+  const upcoming = shown.filter((group) => group.upcoming);
+  const earlier = shown.filter((group) => !group.upcoming);
   const section = (label: string, rows: ActivityGroup[]) =>
     rows.length ? (
       <>
-        {upcoming.length ? <h4 className="hubspot-activity-section-head">{label}</h4> : null}
+        {upcoming.length && !limit ? (
+          <h4 className="hubspot-activity-section-head">{label}</h4>
+        ) : null}
         <ul className="hubspot-record-rows hubspot-activity-rows">
           {rows.map((group) => (
             <ActivityRow key={group.key} group={group} />
@@ -269,126 +301,270 @@ function ActivityList({ activities }: { activities: HubSpotDetailActivity[] }) {
     ) : null;
   return (
     <section aria-label="Activity">
-      <h3 className="hubspot-record-head">
-        Activity <span>{activities.length}</span>
-        {groups.length < activities.length ? (
-          <span className="hubspot-record-head-note">{groups.length} shown</span>
-        ) : null}
-      </h3>
+      {hideHead ? null : (
+        <h3 className="hubspot-record-head">
+          Activity <span>{activities.length}</span>
+          {groups.length < activities.length ? (
+            <span className="hubspot-record-head-note">{groups.length} shown</span>
+          ) : null}
+        </h3>
+      )}
       {section("Upcoming", upcoming)}
       {section("Earlier", earlier)}
     </section>
   );
 }
 
+export type HubSpotRecordTab = "overview" | "activity" | "email" | "related";
+
+function PropertiesSection({ detail }: { detail: HubSpotRecordDetail }) {
+  const isLong = (value: string) => value.length > 110 || value.includes("\n");
+  const shortProps = detail.properties.filter((prop) => !isLong(prop.value));
+  const longProps = detail.properties.filter((prop) => isLong(prop.value));
+  if (!detail.properties.length) return null;
+  return (
+    <section aria-label="Properties">
+      {shortProps.length ? (
+        <dl className="hubspot-record-props">
+          {shortProps.map((prop) => (
+            <div key={prop.label} className="hubspot-record-prop">
+              <dt>{prop.label}</dt>
+              <dd>{prop.value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      {longProps.map((prop) => (
+        <div key={prop.label} className="hubspot-record-long">
+          <span>{prop.label}</span>
+          <p>{prop.value}</p>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+const ASSOCIATION_GROUP: { kind: HubSpotDetailAssociation["kind"]; label: string }[] = [
+  { kind: "contact", label: "Contacts" },
+  { kind: "company", label: "Companies" },
+  { kind: "deal", label: "Deals" },
+  { kind: "ticket", label: "Tickets" },
+];
+
+function AssociationRow({
+  association,
+  showKind,
+  onOpenAssociation,
+}: {
+  association: HubSpotDetailAssociation;
+  showKind?: boolean;
+  onOpenAssociation: (association: HubSpotDetailAssociation) => void;
+}) {
+  const body = (
+    <>
+      <span className="hubspot-record-row-main">
+        <span className="hubspot-record-row-title">{association.name}</span>
+        {association.subtitle ? (
+          <span className="hubspot-record-row-sub">{association.subtitle}</span>
+        ) : null}
+      </span>
+      {showKind ? (
+        <span className="hubspot-record-row-kind">{ASSOCIATION_LABEL[association.kind]}</span>
+      ) : null}
+      {association.kind !== "ticket" ? (
+        <ChevronRight size={13} strokeWidth={2} aria-hidden className="hubspot-record-row-chevron" />
+      ) : null}
+    </>
+  );
+  return association.kind === "ticket" ? (
+    <div className="hubspot-record-row is-static">{body}</div>
+  ) : (
+    <button type="button" className="hubspot-record-row" onClick={() => onOpenAssociation(association)}>
+      {body}
+    </button>
+  );
+}
+
+function RelatedList({
+  associations,
+  limit,
+  grouped,
+  onOpenAssociation,
+}: {
+  associations: HubSpotDetailAssociation[];
+  limit?: number;
+  grouped?: boolean;
+  onOpenAssociation: (association: HubSpotDetailAssociation) => void;
+}) {
+  if (!grouped) {
+    return (
+      <div className="hubspot-record-rows">
+        {(limit ? associations.slice(0, limit) : associations).map((association) => (
+          <AssociationRow
+            key={`${association.kind}:${association.id}`}
+            association={association}
+            showKind
+            onOpenAssociation={onOpenAssociation}
+          />
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className="hubspot-related-groups">
+      {ASSOCIATION_GROUP.map(({ kind, label }) => {
+        const rows = associations.filter((association) => association.kind === kind);
+        if (!rows.length) return null;
+        return (
+          <section key={kind} aria-label={label}>
+            <h3 className="hubspot-record-head">
+              {label} <span>{rows.length}</span>
+            </h3>
+            <div className="hubspot-record-rows">
+              {rows.map((association) => (
+                <AssociationRow
+                  key={`${association.kind}:${association.id}`}
+                  association={association}
+                  onOpenAssociation={onOpenAssociation}
+                />
+              ))}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function ViewAll({ label, count, onClick }: { label: string; count: number; onClick: () => void }) {
+  return (
+    <button type="button" className="hubspot-record-view-all" onClick={onClick}>
+      View all {count} {label}
+      <ChevronRight size={13} strokeWidth={2} aria-hidden />
+    </button>
+  );
+}
+
+export type HubSpotEmailSummary =
+  | { state: "loading" }
+  | { state: "empty" }
+  | { state: "ready"; threadCount: number; messageCount: number; latestSubject: string };
+
 /**
- * Read-only CRM record detail (#140): properties as a quiet meta strip
- * (long values like a deal description run full width underneath),
- * associated records and the notes/calls/meetings/tasks timeline as
- * plain native rows side by side. Email lives below on the HubSpot page.
+ * Overview tab: properties summary up top, then contained previews —
+ * latest email, next/recent activity, top related records — each jumping
+ * to its full tab, so a 50-activity / 30-association record opens calm.
  */
-export function HubSpotRecordDetailSection({
+export function HubSpotRecordOverview({
+  detail,
+  emailSummary,
+  onOpenAssociation,
+  onShowTab,
+}: {
+  detail: HubSpotRecordDetail;
+  emailSummary: HubSpotEmailSummary;
+  onOpenAssociation: (association: HubSpotDetailAssociation) => void;
+  onShowTab: (tab: HubSpotRecordTab) => void;
+}) {
+  const hasActivity = detail.activities.length > 0;
+  const hasRelated = detail.associations.length > 0;
+  return (
+    <div className="hubspot-record">
+      <PropertiesSection detail={detail} />
+      {emailSummary.state !== "empty" ? (
+        <button
+          type="button"
+          className="hubspot-record-email-summary"
+          onClick={() => onShowTab("email")}
+        >
+          <span className="hubspot-record-row-main">
+            <span className="hubspot-record-row-title">
+              {emailSummary.state === "loading" ? "Email" : emailSummary.latestSubject}
+            </span>
+            <span className="hubspot-record-row-sub">
+              {emailSummary.state === "loading"
+                ? "Loading email\u2026"
+                : `${emailSummary.threadCount} thread${emailSummary.threadCount === 1 ? "" : "s"} \u00b7 ${emailSummary.messageCount} message${emailSummary.messageCount === 1 ? "" : "s"}`}
+            </span>
+          </span>
+          <span className="hubspot-record-row-kind">Email</span>
+          <ChevronRight size={13} strokeWidth={2} aria-hidden className="hubspot-record-row-chevron" />
+        </button>
+      ) : null}
+      {hasActivity || hasRelated ? (
+        <div
+          className={
+            hasActivity && hasRelated
+              ? "hubspot-record-columns"
+              : "hubspot-record-columns is-single"
+          }
+        >
+          {hasActivity ? (
+            <section aria-label="Recent activity">
+              <h3 className="hubspot-record-head">
+                Activity <span>{detail.activities.length}</span>
+              </h3>
+              <ActivityList activities={detail.activities} limit={4} hideHead />
+              {detail.activities.length > 4 ? (
+                <ViewAll
+                  label="activities"
+                  count={detail.activities.length}
+                  onClick={() => onShowTab("activity")}
+                />
+              ) : null}
+            </section>
+          ) : null}
+          {hasRelated ? (
+            <section aria-label="Related records">
+              <h3 className="hubspot-record-head">
+                Related <span>{detail.associations.length}</span>
+              </h3>
+              <RelatedList
+                associations={detail.associations}
+                limit={6}
+                onOpenAssociation={onOpenAssociation}
+              />
+              {detail.associations.length > 6 ? (
+                <ViewAll
+                  label="related"
+                  count={detail.associations.length}
+                  onClick={() => onShowTab("related")}
+                />
+              ) : null}
+            </section>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function HubSpotRecordActivity({ detail }: { detail: HubSpotRecordDetail }) {
+  return (
+    <div className="hubspot-record">
+      {detail.activities.length ? (
+        <ActivityList activities={detail.activities} />
+      ) : (
+        <p className="hubspot-page-empty">No HubSpot activity on this record yet.</p>
+      )}
+    </div>
+  );
+}
+
+export function HubSpotRecordRelated({
   detail,
   onOpenAssociation,
 }: {
   detail: HubSpotRecordDetail;
   onOpenAssociation: (association: HubSpotDetailAssociation) => void;
 }) {
-  const isLong = (value: string) => value.length > 110 || value.includes("\n");
-  const shortProps = detail.properties.filter((prop) => !isLong(prop.value));
-  const longProps = detail.properties.filter((prop) => isLong(prop.value));
-  const associations = detail.associations;
-  const hasColumns = associations.length > 0 || detail.activities.length > 0;
   return (
     <div className="hubspot-record">
-      {detail.warnings.map((warning) => (
-        <p key={warning} className="hubspot-page-error">
-          {warning}
-        </p>
-      ))}
-
-      {detail.properties.length ? (
-        <section aria-label="Properties">
-          {shortProps.length ? (
-            <dl className="hubspot-record-props">
-              {shortProps.map((prop) => (
-                <div key={prop.label} className="hubspot-record-prop">
-                  <dt>{prop.label}</dt>
-                  <dd>{prop.value}</dd>
-                </div>
-              ))}
-            </dl>
-          ) : null}
-          {longProps.map((prop) => (
-            <div key={prop.label} className="hubspot-record-long">
-              <span>{prop.label}</span>
-              <p>{prop.value}</p>
-            </div>
-          ))}
-        </section>
-      ) : null}
-
-      {hasColumns ? (
-        <div
-          className={
-            associations.length && detail.activities.length
-              ? "hubspot-record-columns"
-              : "hubspot-record-columns is-single"
-          }
-        >
-          {associations.length ? (
-            <section aria-label="Associated records">
-              <h3 className="hubspot-record-head">
-                Associated <span>{associations.length}</span>
-              </h3>
-              <div className="hubspot-record-rows">
-                {associations.map((association) => {
-                  const body = (
-                    <>
-                      <span className="hubspot-record-row-main">
-                        <span className="hubspot-record-row-title">{association.name}</span>
-                        {association.subtitle ? (
-                          <span className="hubspot-record-row-sub">{association.subtitle}</span>
-                        ) : null}
-                      </span>
-                      <span className="hubspot-record-row-kind">
-                        {ASSOCIATION_LABEL[association.kind]}
-                      </span>
-                      {association.kind !== "ticket" ? (
-                        <ChevronRight
-                          size={13}
-                          strokeWidth={2}
-                          aria-hidden
-                          className="hubspot-record-row-chevron"
-                        />
-                      ) : null}
-                    </>
-                  );
-                  return association.kind === "ticket" ? (
-                    <div
-                      key={`${association.kind}:${association.id}`}
-                      className="hubspot-record-row is-static"
-                    >
-                      {body}
-                    </div>
-                  ) : (
-                    <button
-                      key={`${association.kind}:${association.id}`}
-                      type="button"
-                      className="hubspot-record-row"
-                      onClick={() => onOpenAssociation(association)}
-                    >
-                      {body}
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          ) : null}
-
-          {detail.activities.length ? <ActivityList activities={detail.activities} /> : null}
-        </div>
-      ) : null}
+      {detail.associations.length ? (
+        <RelatedList associations={detail.associations} grouped onOpenAssociation={onOpenAssociation} />
+      ) : (
+        <p className="hubspot-page-empty">No related HubSpot records yet.</p>
+      )}
     </div>
   );
 }

@@ -12,6 +12,7 @@ import {
 import { desktopAPI } from "../desktopApi";
 import { settingsFindId } from "../settingsKeyboard";
 import type { AppState } from "../store";
+import { useSettingsSubpage } from "../settingsSubpage";
 import { sidebarUserLabels } from "../todo";
 import type { GmailLabel, InboxTab } from "../types";
 import { EmptyState } from "./EmptyState";
@@ -127,13 +128,38 @@ export function SettingsFilters({ state }: { state: AppState }) {
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editor, setEditor] = useState<{ id: string | null; draft: MailFilterDraft } | null>(null);
+  // The editor is a drill-in page: its marker lives in the store so mouse
+  // back returns to the filter list (and forward reopens the editor).
+  const [editorPage, setEditorPage] = useSettingsSubpage<string>("filters");
   const [pendingDelete, setPendingDelete] = useState<MailFilterView | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const listScroll = useRef(0);
   const openEditor = (next: { id: string | null; draft: MailFilterDraft }) => {
     listScroll.current = bodyRef.current?.scrollTop ?? listScroll.current;
     setEditor(next);
+    setEditorPage(next.id ? `edit:${encodeURIComponent(next.id)}` : "new");
   };
+  const closeEditor = () => {
+    setEditor(null);
+    setEditorPage(null);
+  };
+  // History travel writes the marker without touching the local draft:
+  // back (marker cleared) closes the editor, forward reopens it.
+  useEffect(() => {
+    if (!editorPage) {
+      if (editor) setEditor(null);
+      return;
+    }
+    const id = editorPage === "new" ? null : decodeURIComponent(editorPage.slice("edit:".length));
+    if (editor && editor.id === id) return;
+    if (id === null) {
+      setEditor({ id: null, draft: emptyMailFilterDraft() });
+      return;
+    }
+    const filter = filters.find((row) => row.id === id);
+    if (filter) setEditor({ id, draft: draftFromView(filter) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- editor is the output, not an input
+  }, [editorPage, filters]);
   useLayoutEffect(() => {
     // Back from the editor lands where the list was, not at the top.
     if (!editor && bodyRef.current) bodyRef.current.scrollTop = listScroll.current;
@@ -201,14 +227,14 @@ export function SettingsFilters({ state }: { state: AppState }) {
         editId={editor.id}
         preview={preview}
         busy={busy}
-        onCancel={() => setEditor(null)}
+        onCancel={closeEditor}
         onSaved={async (warning) => {
-          setEditor(null);
+          closeEditor();
           setNote(warning ?? (editor.id ? "Filter saved." : "Filter created."));
           await reload();
         }}
         onNeedsScope={() => {
-          setEditor(null);
+          closeEditor();
           setNeedsScope(true);
         }}
       />

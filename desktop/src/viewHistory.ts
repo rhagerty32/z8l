@@ -59,8 +59,8 @@ export function threadPlace(nav: string, id: string): ViewPlace {
   return { key: `thread\t${nav}\t${id}` };
 }
 
-export function settingsPlace(section: string): ViewPlace {
-  return { key: `settings\t${section}` };
+export function settingsPlace(section: string, subpage?: string | null): ViewPlace {
+  return { key: subpage ? `settings\t${section}\t${subpage}` : `settings\t${section}` };
 }
 
 export function spacesPlace(spaceId: string, page: string): ViewPlace {

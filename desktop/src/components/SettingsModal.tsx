@@ -139,7 +139,7 @@ function settingsReturnTarget(stored: HTMLElement | null): HTMLElement | null {
 // Only the slices Settings actually renders. Background sync ticks
 // (syncFraction, send queue, selection, compose…) must not repaint the modal.
 const SETTINGS_KEYS = [
-  "account", "settingsSection", "settingsOpen", "people", "conversations",
+  "account", "settingsSection", "settingsSubpage", "settingsOpen", "people", "conversations",
   "syncLabel", "google", "nav", "gmailLabels", "uiPreview", "oauthConfigured",
   "electron", "messages", "listFill", "authError", "signingIn",
   "listPrefixes", "labelHotkeys",

@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { MODIFIED_SEND_ACTIONS, patchAppPrefs, useAppPrefs } from "../appPrefs";
 import { settingsFindId } from "../settingsKeyboard";
 import type { AppState } from "../store";
+import { useSettingsSubpage } from "../settingsSubpage";
 import { ReviewFieldMenu } from "./ReviewBar";
 import { GeneralSection, ToggleRow } from "./SettingsGeneral";
 import { SettingsSignature } from "./SettingsSignature";
@@ -23,7 +24,7 @@ export function SettingsCompose({ state }: { state: AppState }) {
   const backRef = useRef<HTMLButtonElement>(null);
   const linkRefs = useRef(new Map<ComposePage, HTMLButtonElement>());
   const restoreLink = useRef<ComposePage | null>(null);
-  const [page, setPage] = useState<ComposePage | null>(null);
+  const [page, setPage] = useSettingsSubpage<ComposePage>("compose");
 
   const openPage = (next: ComposePage) => {
     scroll.current = bodyRef.current?.scrollTop ?? scroll.current;

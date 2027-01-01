@@ -30,6 +30,7 @@ import { updateRowView } from "../updateRow";
 import { ReviewFieldMenu } from "./ReviewBar";
 import { stepPersonItem } from "../personPopoverNav";
 import { actions, type AppState } from "../store";
+import { useSettingsSubpage } from "../settingsSubpage";
 import { normalizeEmail } from "../teamAlignment";
 import { EmptyState } from "./EmptyState";
 import { InfoTip } from "./InfoTip";
@@ -47,7 +48,7 @@ export function SettingsGeneral({ state }: { state: AppState }) {
   const generalScroll = useRef(0);
   const muteInputRef = useRef<HTMLInputElement>(null);
   const rowRefs = useRef(new Map<string, HTMLLIElement>());
-  const [page, setPage] = useState<GeneralList | null>(null);
+  const [page, setPage] = useSettingsSubpage<GeneralList>("general");
   const [muteDraft, setMuteDraft] = useState("");
   const [focused, setFocused] = useState<{ list: GeneralList; id: string } | null>(null);
   const backRef = useRef<HTMLButtonElement>(null);

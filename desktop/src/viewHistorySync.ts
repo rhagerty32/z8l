@@ -1,5 +1,5 @@
 import { getAppPrefs } from "./appPrefs";
-import { actions, getState, subscribe, type SettingsSection } from "./store";
+import { actions, decodeSettingsSubpage, getState, subscribe, type SettingsSection } from "./store";
 import { getSpacesState, spacesActions, subscribeSpaces } from "./spaces/spacesStore";
 import type { SpaceTab } from "./spaces/spaceTypes";
 import { readLayoutMode } from "./verticalLayout";
@@ -22,7 +22,12 @@ const SPACE_TABS = new Set<string>(["overview", "threads", "timeline", "files", 
 
 function readPlace(): ViewPlace {
   const state = getState();
-  if (state.settingsOpen) return settingsPlace(state.settingsSection);
+  if (state.settingsOpen) {
+    return settingsPlace(
+      state.settingsSection,
+      decodeSettingsSubpage(state.settingsSubpage, state.settingsSection),
+    );
+  }
   if (state.spacesOpen) {
     const spaces = getSpacesState();
     const page = spaces.configuring
@@ -41,7 +46,7 @@ function readPlace(): ViewPlace {
 function restore(place: ViewPlace): void {
   const [kind, a = "", b = ""] = place.key.split("\t");
   if (kind === "settings") {
-    actions().openSettings(a as SettingsSection);
+    actions().openSettings(a as SettingsSection, b || null);
     return;
   }
   if (getState().settingsOpen) actions().closeSettings();

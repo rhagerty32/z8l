@@ -314,6 +314,22 @@ export function resolveSettingsSection(section: string): SettingsSection {
   return LEGACY_SETTINGS_SECTIONS[section] ?? "general";
 }
 
+/**
+ * The drill-in page inside a Settings section (a plugin detail, a Labs
+ * experiment, …), encoded with its section so a stale value from another
+ * section reads as that section's root. View history records it, so mouse
+ * back from a plugin detail returns to the Plugins list, not the section
+ * visited before Plugins.
+ */
+export function encodeSettingsSubpage(section: SettingsSection, page: string | null): string | null {
+  return page ? `${section}\t${page}` : null;
+}
+
+export function decodeSettingsSubpage(value: string | null, section: SettingsSection): string | null {
+  const prefix = `${section}\t`;
+  return value?.startsWith(prefix) ? value.slice(prefix.length) || null : null;
+}
+
 export type AppState = {
   account: Account | null;
   people: Record<string, Person>;
@@ -336,6 +352,8 @@ export type AppState = {
   replyBccByThread: Record<string, string[]>;
   settingsOpen: boolean;
   settingsSection: SettingsSection;
+  /** Drill-in page within the section, encoded by encodeSettingsSubpage. */
+  settingsSubpage: string | null;
   /** A Space is open: it replaces the thread list and reader. The spaces themselves are a sidebar folder. */
   spacesOpen: boolean;
   /** HubSpot page open: it replaces the thread list and reader, like Spaces. */
@@ -449,6 +467,7 @@ let state: AppState = {
   replyBccByThread: {},
   settingsOpen: false,
   settingsSection: "general",
+  settingsSubpage: null,
   spacesOpen: false,
   hubspotOpen: false,
   gohighlevelOpen: false,
@@ -6978,7 +6997,7 @@ export function actions() {
       );
     },
 
-    openSettings(section: SettingsSection | string = "general") {
+    openSettings(section: SettingsSection | string = "general", subpage: string | null = null) {
       const find = resolveSettingsTarget(section);
       requestSettingsTarget(find ? settingsFindId(find.label) : null, Boolean(find));
       const resolvedSection = find?.section ?? resolveSettingsSection(section);
@@ -6987,15 +7006,26 @@ export function actions() {
         settingsOpen: true,
         composing: false,
         settingsSection: resolvedSection,
+        settingsSubpage: encodeSettingsSubpage(resolvedSection, subpage),
       });
     },
 
-    selectSettingsSection(section: SettingsSection | string) {
-      set({ settingsSection: resolveSettingsSection(section) });
+    selectSettingsSection(section: SettingsSection | string, subpage: string | null = null) {
+      const resolvedSection = resolveSettingsSection(section);
+      set({
+        settingsSection: resolvedSection,
+        settingsSubpage: encodeSettingsSubpage(resolvedSection, subpage),
+      });
+    },
+
+    setSettingsSubpage(section: SettingsSection, page: string | null) {
+      if (state.settingsSection !== section) return;
+      const next = encodeSettingsSubpage(section, page);
+      if (state.settingsSubpage !== next) set({ settingsSubpage: next });
     },
 
     closeSettings() {
-      set({ settingsOpen: false });
+      set({ settingsOpen: false, settingsSubpage: null });
     },
 
     async createUserLabel(name: string, options?: { sync?: boolean }) {

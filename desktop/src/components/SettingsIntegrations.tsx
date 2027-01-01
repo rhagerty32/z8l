@@ -18,6 +18,7 @@ import { desktopAPI } from "../desktopApi";
 import { InfoTip } from "./InfoTip";
 import { handleSwitchRowClick, ToggleRow } from "./SettingsGeneral";
 import { settingsFindId } from "../settingsKeyboard";
+import { useSettingsSubpage } from "../settingsSubpage";
 import {
   normalizeHubSpotPortalId,
   normalizeHubSpotUiDomainInput,
@@ -78,7 +79,7 @@ export function SettingsIntegrations() {
   const backRef = useRef<HTMLButtonElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const hubScroll = useRef(0);
-  const [page, setPage] = useState<PluginPageId | null>(null);
+  const [page, setPage] = useSettingsSubpage<PluginPageId>("integrations");
   const grokBase = useRef<GrokBotConfig>(grokBot);
   const revertHubSpot = useRef<(() => void) | null>(null);
   const [showKey, setShowKey] = useState(false);

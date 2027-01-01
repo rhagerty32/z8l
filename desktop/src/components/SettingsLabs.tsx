@@ -11,6 +11,7 @@ import {
   type LabsPage,
 } from "../settingsKeyboard";
 import { AppleIntelligenceSetting, GeneralSection, PrefSwitch } from "./SettingsGeneral";
+import { useSettingsSubpage } from "../settingsSubpage";
 import { SettingsPluginKeySync } from "./SettingsPluginKeySync";
 import { setTypingSimulation, useTypingSimulation } from "../typingSimulation";
 
@@ -50,7 +51,7 @@ const PAGE_COPY: Record<LabsPage, { title: string; detail: string; pageDetail: s
 export function SettingsLabs() {
   const prefs = useAppPrefs();
   const simulationOn = useTypingSimulation();
-  const [page, setPage] = useState<LabsPage | null>(null);
+  const [page, setPage] = useSettingsSubpage<LabsPage>("labs");
   const [keyStatus, setKeyStatus] = useState<PluginKeySyncStatus | null>(null);
   const targetId = useSyncExternalStore(subscribeSettingsTarget, getSettingsTarget, () => null);
   const openedBySearch = useRef(false);

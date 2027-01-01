@@ -21,6 +21,7 @@ import { desktopAPI } from "../desktopApi";
 import { settingsFindId } from "../settingsKeyboard";
 import { InfoTip } from "./InfoTip";
 import { actions, type AppState } from "../store";
+import { useSettingsSubpage } from "../settingsSubpage";
 import { AdvancedHub, AdvancedPageView, useAdvancedStats, type AdvancedPage } from "./SettingsStatsAdvanced";
 import { barAnchor, heatDetail, Legend, StatsBarChart, StatsTip, type ChartTip } from "./StatsBarChart";
 
@@ -163,7 +164,7 @@ export function SettingsStats({ state }: { state: AppState }) {
   const counted = rollup ? rollup.totals.received + rollup.totals.sent : 0;
   const colorTheme = useSyncExternalStore(subscribeColorTheme, getColorTheme, getColorTheme);
   const neutralAccent = accentIsGrayish(resolveColors(colorTheme, activeScheme()).selected);
-  const [advancedPage, setAdvancedPage] = useState<AdvancedPage | null>(null);
+  const [advancedPage, setAdvancedPage] = useSettingsSubpage<AdvancedPage>("stats");
   const advanced = useAdvancedStats(accountEmail, state.uiPreview);
   const advancedBackRef = useRef<HTMLButtonElement>(null);
   const advancedRestore = useRef<AdvancedPage | null>(null);

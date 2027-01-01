@@ -301,11 +301,11 @@ export function HubSpotEmailsPage() {
 
   return (
     <section className="hubspot-page" aria-label="HubSpot Emails">
-      <header className="hubspot-page-head">
+      <div className="hubspot-page-rail list-pane">
+      <header className="hubspot-page-head list-header">
         <img className="hubspot-page-icon" src={hubspotIcon} alt="" aria-hidden />
         <div className="hubspot-page-title">
           <h1>HubSpot Emails</h1>
-          <p>Read-only search of HubSpot contacts, deals, and email. Nothing syncs into your inbox.</p>
         </div>
         <button
           type="button"
@@ -317,30 +317,8 @@ export function HubSpotEmailsPage() {
           {refreshing ? "Refreshing…" : "Refresh tracked"}
         </button>
       </header>
-
-      {needsSetup ? (
-        <div className="hubspot-page-setup">
-          <p>
-            {!hubspot.historyEnabled
-              ? "CRM email search & history is off. Turn it on in Settings → Plugins → HubSpot — it’s independent of BCC tracking, so either can be on without the other."
-              : "Add a HubSpot private app token in Settings → Plugins → HubSpot to search CRM email. The sales-email-read scope is needed to read bodies."}
-          </p>
-          <p className="hubspot-page-warning">
-            Heads up: the private app token is a workspace credential. Anyone with it can read
-            logged email across the portal, including teammates’ — broader than their own HubSpot
-            login may allow. Only turn this on if that visibility is intended.
-          </p>
-          <button
-            type="button"
-            className="primary-chip"
-            onClick={() => actions().openSettings("integrations")}
-          >
-            Open HubSpot settings
-          </button>
-        </div>
-      ) : (
-        <div className="hubspot-page-body">
-          <div className="hubspot-page-rail">
+      {needsSetup ? null : (
+          <div className="hubspot-page-rail-scroll list-scroll">
             <label className="hubspot-page-search">
               <Search size={14} strokeWidth={2} aria-hidden />
               <input
@@ -495,7 +473,31 @@ export function HubSpotEmailsPage() {
               )}
             </div>
           </div>
-
+      )}
+      </div>
+      {needsSetup ? (
+        <div className="hubspot-page-detail hubspot-page-setup-pane">
+        <div className="hubspot-page-setup">
+          <p>
+            {!hubspot.historyEnabled
+              ? "CRM email search & history is off. Turn it on in Settings → Plugins → HubSpot — it’s independent of BCC tracking, so either can be on without the other."
+              : "Add a HubSpot private app token in Settings → Plugins → HubSpot to search CRM email. The sales-email-read scope is needed to read bodies."}
+          </p>
+          <p className="hubspot-page-warning">
+            Heads up: the private app token is a workspace credential. Anyone with it can read
+            logged email across the portal, including teammates’ — broader than their own HubSpot
+            login may allow. Only turn this on if that visibility is intended.
+          </p>
+          <button
+            type="button"
+            className="primary-chip"
+            onClick={() => actions().openSettings("integrations")}
+          >
+            Open HubSpot settings
+          </button>
+        </div>
+        </div>
+      ) : (
           <div className="hubspot-page-detail">
             {!selection ? (
               <div className="hubspot-page-detail-empty">
@@ -603,7 +605,6 @@ export function HubSpotEmailsPage() {
               </>
             )}
           </div>
-        </div>
       )}
     </section>
   );

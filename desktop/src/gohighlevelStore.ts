@@ -7,9 +7,12 @@ export type GoHighLevelState = {
   locationId: string;
   /** Composer toggle: log sent mail as a note on matched GoHighLevel contacts. */
   logOnSend: boolean;
+  /** Opt-in: show read-only GoHighLevel email history on contact pages. Default off. */
+  historyEnabled: boolean;
 };
 
 const LOG_KEY = "z8l.gohighlevelLogOnSend";
+const HISTORY_KEY = "z8l.gohighlevelHistoryEnabled";
 
 function loadLogOnSend(): boolean {
   try {
@@ -20,10 +23,19 @@ function loadLogOnSend(): boolean {
 }
 
 const listeners = new Set<() => void>();
+function loadHistoryEnabled(): boolean {
+  try {
+    return localStorage.getItem(HISTORY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 let snapshot: GoHighLevelState = {
   configured: isUiPreviewEnv(),
   locationId: "",
   logOnSend: loadLogOnSend(),
+  historyEnabled: loadHistoryEnabled(),
 };
 
 function emit() {
@@ -46,7 +58,7 @@ export function getGoHighLevel(): GoHighLevelState {
 
 /** Re-read the log-on-send switch after a remote settings apply. */
 export function reloadGoHighLevel() {
-  setState({ logOnSend: loadLogOnSend() });
+  setState({ logOnSend: loadLogOnSend(), historyEnabled: loadHistoryEnabled() });
 }
 
 export async function refreshGoHighLevelStatus() {
@@ -92,6 +104,15 @@ export function setGoHighLevelLogOnSend(on: boolean) {
     /* ignore */
   }
   setState({ logOnSend: on });
+}
+
+export function setGoHighLevelHistoryEnabled(on: boolean) {
+  try {
+    localStorage.setItem(HISTORY_KEY, on ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+  setState({ historyEnabled: on });
 }
 
 export function useGoHighLevel() {

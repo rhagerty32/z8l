@@ -1,5 +1,15 @@
 import { timedFetch } from "./fetchTimeout.js";
 import type { GoHighLevelCredentials } from "./gohighlevelToken.js";
+import {
+  capBody,
+  finishCrmHistory,
+  htmlToText,
+  parseTimestamp,
+  splitAddresses,
+  type CrmEmail,
+} from "./crmHistory.js";
+
+export type { CrmEmail };
 
 export type { GoHighLevelCredentials };
 
@@ -68,11 +78,12 @@ async function ghlJson<T>(
   init: RequestInit = {},
   fetchImpl: FetchImpl = defaultFetch,
   override?: GoHighLevelCredentials,
+  version: string = VERSION,
 ): Promise<T> {
   const creds = await credentials(override);
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${creds.token}`);
-  headers.set("Version", VERSION);
+  headers.set("Version", version);
   headers.set("Accept", "application/json");
   if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   const res = await fetchImpl(`${BASE}${path}`, { ...init, headers });
@@ -345,4 +356,126 @@ export async function logGoHighLevelEmail(
     await addGoHighLevelNote(contact.id, body, fetchImpl, override);
   }
   return contacts.length;
+}
+
+type RawConversation = { id?: string; contactId?: string; type?: string };
+
+type RawMessage = {
+  id?: string;
+  type?: number | string;
+  messageType?: string;
+  direction?: string;
+  dateAdded?: string;
+  body?: string;
+  subject?: string;
+  emailMessageId?: string;
+  meta?: { email?: { messageIds?: string[] } };
+};
+
+type RawEmail = {
+  id?: string;
+  subject?: string;
+  body?: string;
+  html?: string;
+  direction?: string;
+  from?: string;
+  to?: string | string[];
+  cc?: string | string[];
+  dateAdded?: string;
+  createdAt?: string;
+  attachments?: unknown[];
+};
+
+/** Map a full GHL email payload (GET /conversations/messages/email/{id}). */
+export function goHighLevelEmailFromRaw(raw: RawEmail, fallbackId: string): CrmEmail {
+  const html = capBody(raw.html ?? (raw.body && /<[a-z][\s\S]*>/i.test(raw.body) ? raw.body : ""));
+  let text = capBody(html && raw.body === html ? "" : (raw.body ?? ""));
+  if (!text && html) text = capBody(htmlToText(html));
+  const direction = (raw.direction ?? "").toLowerCase();
+  return {
+    source: "gohighlevel",
+    id: String(raw.id ?? fallbackId),
+    subject: raw.subject ?? "",
+    text,
+    html,
+    direction: direction === "inbound" || direction === "outbound" ? direction : "",
+    from: raw.from ?? "",
+    to: splitAddresses(raw.to),
+    cc: splitAddresses(raw.cc),
+    timestamp: parseTimestamp(raw.dateAdded ?? raw.createdAt),
+    redacted: !text && !html,
+    attachmentCount: Array.isArray(raw.attachments) ? raw.attachments.length : 0,
+  };
+}
+
+/**
+ * Read-only email history for one contact, resolved by exact email.
+ * Needs conversations.readonly + conversations/message.readonly on the
+ * Private Integration. Only email inside GHL Conversations is visible;
+ * mail z8l logged as notes does not appear here.
+ */
+export async function gohighlevelEmailHistory(
+  email: string,
+  fetchImpl: FetchImpl = defaultFetch,
+  override?: GoHighLevelCredentials,
+): Promise<CrmEmail[]> {
+  const creds = await credentials(override);
+  const contacts = await lookupGoHighLevelContacts([email], fetchImpl, creds);
+  const contact = contacts[0];
+  if (!contact) return [];
+  const search = await ghlJson<{ conversations?: RawConversation[] }>(
+    `/conversations/search?locationId=${encodeURIComponent(creds.locationId)}&contactId=${encodeURIComponent(contact.id)}`,
+    {},
+    fetchImpl,
+    creds,
+  );
+  const conversationIds = (search.conversations ?? []).map((c) => c.id).filter(Boolean) as string[];
+  const emails: CrmEmail[] = [];
+  for (const conversationId of conversationIds.slice(0, 5)) {
+    const payload = await ghlJson<{ messages?: { messages?: RawMessage[] } | RawMessage[] }>(
+      `/conversations/${encodeURIComponent(conversationId)}/messages?type=TYPE_EMAIL&limit=100`,
+      {},
+      fetchImpl,
+      creds,
+    );
+    const list = Array.isArray(payload.messages) ? payload.messages : (payload.messages?.messages ?? []);
+    for (const message of list.slice(0, 50)) {
+      const emailId = message.emailMessageId ?? message.meta?.email?.messageIds?.[0] ?? message.id;
+      if (!emailId) continue;
+      try {
+        const full = await ghlJson<{ email?: RawEmail } & RawEmail>(
+          `/conversations/messages/email/${encodeURIComponent(emailId)}`,
+          {},
+          fetchImpl,
+          creds,
+          "v3",
+        );
+        const mapped = goHighLevelEmailFromRaw(full.email ?? full, String(emailId));
+        if (!mapped.timestamp) mapped.timestamp = parseTimestamp(message.dateAdded);
+        if (!mapped.direction && message.direction) {
+          const d = message.direction.toLowerCase();
+          if (d === "inbound" || d === "outbound") mapped.direction = d;
+        }
+        emails.push(mapped);
+      } catch {
+        // One unreadable message should not sink the whole history; keep a
+        // stub from the list payload so the gap is visible.
+        emails.push({
+          source: "gohighlevel",
+          id: String(emailId),
+          subject: message.subject ?? "",
+          text: capBody(message.body ?? ""),
+          html: "",
+          direction: "",
+          from: "",
+          to: [],
+          cc: [],
+          timestamp: parseTimestamp(message.dateAdded),
+          redacted: !message.body,
+          attachmentCount: 0,
+        });
+      }
+    }
+  }
+  return finishCrmHistory(emails);
 }

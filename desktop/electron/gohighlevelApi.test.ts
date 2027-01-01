@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   addGoHighLevelNote,
+  gohighlevelEmailHistory,
   addGoHighLevelTags,
   createGoHighLevelTask,
   enrollGoHighLevelWorkflow,
@@ -137,4 +138,59 @@ test("email log notes each matched recipient and skips unmatched", async () => {
   );
   assert.equal(logged, 1);
   assert.deepEqual(notes, ["https://services.leadconnectorhq.com/contacts/c1/notes"]);
+});
+
+test("gohighlevelEmailHistory walks contact, conversation, messages, full email", async () => {
+  const urls: string[] = [];
+  const versions: (string | null)[] = [];
+  const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    urls.push(url);
+    versions.push(new Headers(init?.headers).get("Version"));
+    if (url.endsWith("/contacts/search")) {
+      return jsonResponse({ contacts: [{ id: "c1", email: "sam@example.com" }] });
+    }
+    if (url.includes("/conversations/search")) {
+      return jsonResponse({ conversations: [{ id: "conv1", contactId: "c1" }] });
+    }
+    if (url.includes("/conversations/conv1/messages")) {
+      return jsonResponse({
+        messages: {
+          messages: [
+            { id: "m1", emailMessageId: "em1", direction: "inbound", dateAdded: "2023-11-14T22:13:20.000Z" },
+          ],
+        },
+      });
+    }
+    if (url.includes("/conversations/messages/email/em1")) {
+      return jsonResponse({
+        email: {
+          id: "em1",
+          subject: "Quote",
+          body: "<p>Thanks for the quote</p>",
+          direction: "inbound",
+          from: "sam@example.com",
+          to: ["ryan@spotparking.com"],
+          dateAdded: "2023-11-14T22:13:20.000Z",
+          attachments: [{}],
+        },
+      });
+    }
+    return jsonResponse({}, 404);
+  }) as typeof fetch;
+  const emails = await gohighlevelEmailHistory("sam@example.com", fetchImpl, creds);
+  assert.equal(emails.length, 1);
+  assert.equal(emails[0]?.source, "gohighlevel");
+  assert.equal(emails[0]?.subject, "Quote");
+  assert.equal(emails[0]?.direction, "inbound");
+  assert.match(emails[0]?.text ?? "", /Thanks for the quote/);
+  assert.equal(emails[0]?.attachmentCount, 1);
+  // Full-email fetch pins Version v3; the rest keep the global version.
+  assert.equal(versions[versions.length - 1], "v3");
+  assert.ok(urls.some((url) => url.includes("type=TYPE_EMAIL")));
+});
+
+test("gohighlevelEmailHistory returns [] when no contact matches", async () => {
+  const fetchImpl = (async () => jsonResponse({ contacts: [] })) as typeof fetch;
+  assert.deepEqual(await gohighlevelEmailHistory("nobody@example.com", fetchImpl, creds), []);
 });

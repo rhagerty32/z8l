@@ -5,6 +5,8 @@ import { isUiPreviewEnv } from "./uiPreview";
 export type HubSpotPrefs = {
   bccAddress: string;
   trackingEnabled: boolean;
+  /** Opt-in: show read-only HubSpot email history on contact pages. Default off. */
+  historyEnabled: boolean;
 };
 
 export type HubSpotState = HubSpotPrefs & { apiConfigured: boolean };
@@ -15,6 +17,7 @@ const listeners = new Set<() => void>();
 const DEFAULTS: HubSpotPrefs = {
   bccAddress: "",
   trackingEnabled: true,
+  historyEnabled: false,
 };
 
 /** UI preview: compose menu without a private app token. */
@@ -48,20 +51,21 @@ function load(): HubSpotPrefs {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      return isUiPreviewEnv() ? { bccAddress: PREVIEW_BCC, trackingEnabled: true } : { ...DEFAULTS };
+      return isUiPreviewEnv() ? { bccAddress: PREVIEW_BCC, trackingEnabled: true, historyEnabled: false } : { ...DEFAULTS };
     }
     const parsed = JSON.parse(raw) as Partial<HubSpotPrefs>;
     const next = {
       bccAddress: typeof parsed.bccAddress === "string" ? parsed.bccAddress : DEFAULTS.bccAddress,
       trackingEnabled:
         typeof parsed.trackingEnabled === "boolean" ? parsed.trackingEnabled : DEFAULTS.trackingEnabled,
+      historyEnabled: parsed.historyEnabled === true,
     };
     if (isUiPreviewEnv() && !looksLikeEmail(next.bccAddress.trim())) {
       return { ...next, bccAddress: PREVIEW_BCC };
     }
     return next;
   } catch {
-    return isUiPreviewEnv() ? { bccAddress: PREVIEW_BCC, trackingEnabled: true } : { ...DEFAULTS };
+    return isUiPreviewEnv() ? { bccAddress: PREVIEW_BCC, trackingEnabled: true, historyEnabled: false } : { ...DEFAULTS };
   }
 }
 
@@ -106,6 +110,10 @@ export function setHubSpotBccAddress(bccAddress: string) {
 
 export function setHubSpotTracking(trackingEnabled: boolean) {
   setHubSpot((prev) => ({ ...prev, trackingEnabled }));
+}
+
+export function setHubSpotHistoryEnabled(historyEnabled: boolean) {
+  setHubSpot((prev) => ({ ...prev, historyEnabled }));
 }
 
 export function hubspotAddressConfigured(address = prefs.bccAddress) {

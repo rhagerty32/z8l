@@ -22,6 +22,7 @@ import {
   hubspotAddressConfigured,
   setHubSpotApiConfigured,
   setHubSpotBccAddress,
+  setHubSpotHistoryEnabled,
   useHubSpot,
 } from "../hubspotStore";
 import { copyText } from "../grokBotCopy";
@@ -46,6 +47,7 @@ import {
   disconnectGoHighLevel,
   refreshGoHighLevelStatus,
   saveGoHighLevelCredentials,
+  setGoHighLevelHistoryEnabled,
   setGoHighLevelLogOnSend,
   useGoHighLevel,
 } from "../gohighlevelStore";
@@ -1003,7 +1005,7 @@ function HubSpotCard({
         <div className="settings-field-label settings-field-label-sub">
           <strong>
             Private app token
-            <InfoTip text="Private app scopes: contacts, companies, deals (read); emails (write). Stored encrypted on this Mac." />
+            <InfoTip text="Private app scopes: contacts, companies, deals (read); emails (write). Add sales-email-read for CRM email history. Stored encrypted on this Mac." />
           </strong>
         </div>
         <form
@@ -1037,6 +1039,26 @@ function HubSpotCard({
           </button>
         </form>
         {tokenError ? <p className="settings-error">{tokenError}</p> : null}
+
+        <div className="settings-field-label settings-field-label-sub">
+          <strong>
+            CRM email history
+            <InfoTip text="Read-only HubSpot email on contact pages, fetched on demand. Needs the sales-email-read scope on the private app; without it, bodies come back redacted." />
+          </strong>
+        </div>
+        <label className="ticktick-include">
+          <input
+            type="checkbox"
+            checked={prefs.historyEnabled}
+            onChange={(event) => setHubSpotHistoryEnabled(event.target.checked)}
+          />
+          <span>Show HubSpot email history on contact pages</span>
+        </label>
+        <p className="plugin-note is-plain">
+          Heads up: the private app token is a workspace credential. Anyone with it can read logged
+          email across the portal, including teammates&rsquo; — broader than their own HubSpot login
+          may allow. Only turn this on if that visibility is intended.
+        </p>
     </div>
   );
 }
@@ -1109,8 +1131,9 @@ function GoHighLevelCard() {
             <strong>Create a Private Integration Token</strong>
             <p>
               <strong>Settings → Private Integrations → Create New Integration</strong>. Name it “z8l”; scopes:{" "}
-              <code>contacts.readonly</code>, <code>contacts.write</code>, <code>workflows.readonly</code>. Copy it
-              now — shown once.
+              <code>contacts.readonly</code>, <code>contacts.write</code>, <code>workflows.readonly</code>. For CRM
+              email history also add <code>conversations.readonly</code> and{" "}
+              <code>conversations/message.readonly</code>. Copy it now — shown once.
             </p>
           </div>
         </li>
@@ -1219,6 +1242,26 @@ function GoHighLevelCard() {
           />
           <span>Show the “Log to GoHighLevel” toggle in the composer</span>
         </label>
+
+        <div className="settings-field-label settings-field-label-sub">
+          <strong>
+            CRM email history
+            <InfoTip text="Read-only GoHighLevel conversation email on contact pages, fetched on demand. Needs conversations.readonly and conversations/message.readonly on the Private Integration." />
+          </strong>
+        </div>
+        <label className="ticktick-include">
+          <input
+            type="checkbox"
+            checked={gohighlevel.historyEnabled}
+            onChange={(event) => setGoHighLevelHistoryEnabled(event.target.checked)}
+          />
+          <span>Show GoHighLevel email history on contact pages</span>
+        </label>
+        <p className="plugin-note is-plain">
+          Heads up: the Private Integration token is a sub-account credential. Anyone with it can
+          read conversation email across the sub-account, including teammates&rsquo; — broader than
+          their own GoHighLevel login may allow. Only turn this on if that visibility is intended.
+        </p>
       </div>
 
       <p className="plugin-note is-plain">

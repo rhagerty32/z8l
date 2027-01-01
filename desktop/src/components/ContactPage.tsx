@@ -15,7 +15,13 @@ import {
   relativeDayLabel,
   typicalReplyLabel,
 } from "../contactPageData";
-import { desktopAPI, type ContactHistory, type GoHighLevelContact, type HubSpotRecord } from "../desktopApi";
+import {
+  desktopAPI,
+  type ContactHistory,
+  type CrmEmail,
+  type GoHighLevelContact,
+  type HubSpotRecord,
+} from "../desktopApi";
 import { useHubSpot } from "../hubspotStore";
 import { refreshGoHighLevelStatus, useGoHighLevel } from "../gohighlevelStore";
 import { addMutedSender, isSenderMuted, removeMutedSender, useAppPrefs } from "../appPrefs";
@@ -26,6 +32,7 @@ import type { Person } from "../types";
 import { AttachmentView } from "./AttachmentViews";
 import { Avatar } from "./Avatar";
 import { ContactEditForm } from "./PersonProfilePopover";
+import { RawHtmlViewer } from "./lazyViews";
 
 const HISTORY_PAGE = 8;
 const FILES_PAGE = 6;
@@ -398,7 +405,168 @@ export function ContactPage({ email }: { email: string }) {
             <NotesCard email={email} note={note} />
           </div>
         </div>
+
+        {(hubspot.historyEnabled && hubspot.apiConfigured) ||
+        (gohighlevel.historyEnabled && gohighlevel.configured) ? (
+          <CrmHistoryCard
+            email={email}
+            hubspotOn={hubspot.historyEnabled && hubspot.apiConfigured}
+            gohighlevelOn={gohighlevel.historyEnabled && gohighlevel.configured}
+          />
+        ) : null}
       </div>
+    </section>
+  );
+}
+
+type CrmHistoryState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "done"; emails: CrmEmail[]; errors: string[] };
+
+/**
+ * Read-only CRM email history (HubSpot / GoHighLevel), fetched only when the
+ * user asks. Nothing here is cached, indexed, or replyable — it is a viewer
+ * onto the CRM, badged by source.
+ */
+function CrmHistoryCard({
+  email,
+  hubspotOn,
+  gohighlevelOn,
+}: {
+  email: string;
+  hubspotOn: boolean;
+  gohighlevelOn: boolean;
+}) {
+  const [state, setState] = useState<CrmHistoryState>({ status: "idle" });
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setState({ status: "idle" });
+    setOpenId(null);
+  }, [email]);
+
+  const load = async () => {
+    setState({ status: "loading" });
+    const api = desktopAPI();
+    const jobs: Promise<{ emails: CrmEmail[]; error?: string }>[] = [];
+    if (hubspotOn && api?.hubspotEmailHistory) {
+      jobs.push(
+        api
+          .hubspotEmailHistory(email)
+          .then((emails) => ({ emails }))
+          .catch((err: unknown) => ({
+            emails: [],
+            error: `HubSpot: ${err instanceof Error ? err.message : "could not load history"}`,
+          })),
+      );
+    }
+    if (gohighlevelOn && api?.gohighlevelEmailHistory) {
+      jobs.push(
+        api
+          .gohighlevelEmailHistory(email)
+          .then((emails) => ({ emails }))
+          .catch((err: unknown) => ({
+            emails: [],
+            error: `GoHighLevel: ${err instanceof Error ? err.message : "could not load history"}`,
+          })),
+      );
+    }
+    const results = await Promise.all(jobs);
+    const emails = results
+      .flatMap((result) => result.emails)
+      .sort((a, b) => b.timestamp - a.timestamp);
+    const errors = results.map((result) => result.error).filter(Boolean) as string[];
+    setState({ status: "done", emails, errors });
+  };
+
+  return (
+    <section className="contact-page-crm" aria-label="CRM email history">
+      <div className="contact-page-section-head">
+        <span className="person-popover-kicker">CRM email history</span>
+        <span className="contact-page-notes-scope">read-only · fetched on demand, never stored</span>
+      </div>
+      {state.status === "idle" ? (
+        <button type="button" className="contact-page-action" onClick={() => void load()}>
+          Load {[hubspotOn ? "HubSpot" : null, gohighlevelOn ? "GoHighLevel" : null]
+            .filter(Boolean)
+            .join(" + ")}{" "}
+          history
+        </button>
+      ) : state.status === "loading" ? (
+        <p className="contact-page-empty">Loading CRM history…</p>
+      ) : (
+        <>
+          {state.errors.map((error) => (
+            <p key={error} className="contact-page-empty">
+              {error}
+            </p>
+          ))}
+          {state.emails.length === 0 && state.errors.length === 0 ? (
+            <p className="contact-page-empty">No CRM email with this contact.</p>
+          ) : (
+            <ul className="contact-page-threads">
+              {state.emails.map((item) => {
+                const key = `${item.source}:${item.id}`;
+                const open = openId === key;
+                return (
+                  <li key={key} className="contact-page-crm-item">
+                    <button
+                      type="button"
+                      className="contact-page-thread"
+                      aria-expanded={open}
+                      onClick={() => setOpenId(open ? null : key)}
+                    >
+                      <span className="contact-page-thread-main">
+                        <span className="contact-page-thread-subject">
+                          {item.subject || "(no subject)"}
+                        </span>
+                        <span className="contact-page-thread-preview">
+                          {item.direction === "inbound"
+                            ? `From ${item.from || email}`
+                            : item.direction === "outbound"
+                              ? `To ${item.to.join(", ") || email}`
+                              : item.from || item.to.join(", ")}
+                          {item.attachmentCount
+                            ? ` · ${item.attachmentCount} attachment${item.attachmentCount === 1 ? "" : "s"}`
+                            : ""}
+                        </span>
+                      </span>
+                      <span className="contact-page-thread-meta">
+                        <span
+                          className={`contact-page-link-badge is-${item.source}`}
+                          aria-label={item.source === "hubspot" ? "HubSpot" : "GoHighLevel"}
+                        >
+                          {item.source === "hubspot" ? "HubSpot" : "GoHighLevel"}
+                        </span>
+                        {item.timestamp ? relativeDayLabel(new Date(item.timestamp).toISOString()) : ""}
+                      </span>
+                    </button>
+                    {open ? (
+                      <div className="contact-page-crm-body">
+                        {item.redacted ? (
+                          <p className="contact-page-empty">
+                            {item.source === "hubspot"
+                              ? "HubSpot withheld this body. Add the sales-email-read scope to the private app to read it here."
+                              : "GoHighLevel returned this email without a readable body."}
+                          </p>
+                        ) : item.html ? (
+                          <RawHtmlViewer html={item.html} variant="inline" />
+                        ) : (
+                          <pre className="contact-page-crm-text">{item.text}</pre>
+                        )}
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <button type="button" className="contact-page-more" onClick={() => void load()}>
+            Refresh
+          </button>
+        </>
+      )}
     </section>
   );
 }

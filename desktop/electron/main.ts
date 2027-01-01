@@ -88,6 +88,7 @@ import {
 import { getOrGenerateSummary, type SummaryRequest } from "./summaries.js";
 import {
   hubspotConfigured,
+  hubspotEmailHistory,
   logHubSpotEmail,
   searchHubSpot,
   suggestHubSpot,
@@ -100,6 +101,7 @@ import {
   createGoHighLevelTask,
   disconnectGoHighLevel,
   enrollGoHighLevelWorkflow,
+  gohighlevelEmailHistory,
   gohighlevelStatus,
   listGoHighLevelWorkflows,
   logGoHighLevelEmail,
@@ -1518,6 +1520,9 @@ function registerIpc() {
   ipcMain.handle("z8l:hubspot-suggest", (_event, emails: string[]) =>
     suggestHubSpot(Array.isArray(emails) ? emails.map(String) : []),
   );
+  ipcMain.handle("z8l:hubspot-email-history", (_event, email: string) =>
+    hubspotEmailHistory(String(email ?? "")),
+  );
   ipcMain.handle("z8l:hubspot-log-email", (_event, payload: HubSpotLogPayload) => countedPlugin("hubspot", () => logHubSpotEmail(payload)));
   ipcMain.handle("z8l:gohighlevel-status", () => gohighlevelStatus());
   ipcMain.handle("z8l:gohighlevel-set-credentials", (_event, token: string, locationId: string) =>
@@ -1539,6 +1544,9 @@ function registerIpc() {
   ipcMain.handle("z8l:gohighlevel-workflows", () => listGoHighLevelWorkflows());
   ipcMain.handle("z8l:gohighlevel-enroll", (_event, contactId: string, workflowId: string) =>
     enrollGoHighLevelWorkflow(String(contactId ?? ""), String(workflowId ?? "")),
+  );
+  ipcMain.handle("z8l:gohighlevel-email-history", (_event, email: string) =>
+    gohighlevelEmailHistory(String(email ?? "")),
   );
   ipcMain.handle("z8l:gohighlevel-log-email", (_event, payload: GoHighLevelLogPayload) => logGoHighLevelEmail(payload));
   ipcMain.handle("z8l:slack-status", () => slackStatus(slackOAuthConfigured()));

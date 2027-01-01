@@ -38375,6 +38375,34 @@ a.contact-page-link:hover {
   font-size: var(--type-kicker);
 }
 
+.contact-page-crm {
+  margin-top: 28px;
+}
+
+.contact-page-crm-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.contact-page-crm-body {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--bg-elev);
+  overflow: hidden;
+}
+
+.contact-page-crm-text {
+  margin: 0;
+  font: inherit;
+  font-size: var(--type-body);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+}
+
 .sidebar-send-queue {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

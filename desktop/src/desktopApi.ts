@@ -640,6 +640,22 @@ export type GoHighLevelUpsertInput = {
 
 export type GoHighLevelStatus = { configured: boolean; locationId: string };
 
+/** Read-only CRM email from HubSpot/GoHighLevel history. Never cached or indexed. */
+export type CrmEmail = {
+  source: "hubspot" | "gohighlevel";
+  id: string;
+  subject: string;
+  text: string;
+  html: string;
+  direction: string;
+  from: string;
+  to: string[];
+  cc: string[];
+  timestamp: number;
+  redacted: boolean;
+  attachmentCount: number;
+};
+
 export type SlackConversation = {
   id: string;
   kind: "channel" | "dm" | "group";
@@ -1089,6 +1105,7 @@ export type DesktopAPI = {
   hubspotSearch?: (query: string) => Promise<HubSpotRecord[]>;
   hubspotSuggest?: (emails: string[]) => Promise<HubSpotRecord[]>;
   hubspotLogEmail?: (payload: HubSpotLogPayload) => Promise<void>;
+  hubspotEmailHistory?: (email: string) => Promise<CrmEmail[]>;
   gohighlevelStatus?: () => Promise<GoHighLevelStatus>;
   gohighlevelSetCredentials?: (token: string, locationId: string) => Promise<GoHighLevelStatus>;
   gohighlevelDisconnect?: () => Promise<GoHighLevelStatus>;
@@ -1101,6 +1118,7 @@ export type DesktopAPI = {
   gohighlevelWorkflows?: () => Promise<GoHighLevelWorkflow[]>;
   gohighlevelEnroll?: (contactId: string, workflowId: string) => Promise<void>;
   gohighlevelLogEmail?: (payload: { subject: string; text: string; to: string[] }) => Promise<number>;
+  gohighlevelEmailHistory?: (email: string) => Promise<CrmEmail[]>;
   slackStatus?: () => Promise<SlackStatus>;
   slackConnect?: () => Promise<SlackStatus>;
   slackDisconnect?: () => Promise<SlackStatus>;

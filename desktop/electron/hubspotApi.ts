@@ -1,6 +1,10 @@
 import { hubspotTokenStore } from "./hubspotToken.js";
 import { timedFetch } from "./fetchTimeout.js";
 import { hubSpotEmailLogProperties } from "./hubspotEmailLog.js";
+import type { CrmEmail } from "./crmHistory.js";
+import { hubspotEmailHistoryWithToken } from "./hubspotHistory.js";
+
+export type { CrmEmail };
 
 export type HubSpotKind = "contact" | "company" | "deal";
 
@@ -239,4 +243,12 @@ export async function logHubSpotEmail(payload: HubSpotLogPayload): Promise<void>
       })),
     }),
   });
+}
+
+
+/** Read-only HubSpot email history for a contact (see hubspotHistory.ts). */
+export async function hubspotEmailHistory(email: string): Promise<CrmEmail[]> {
+  const token = hubspotTokenStore.load();
+  if (!token) throw new HubSpotError("Add a HubSpot private app token in Settings → HubSpot.");
+  return hubspotEmailHistoryWithToken(email, token);
 }

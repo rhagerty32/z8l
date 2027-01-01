@@ -724,6 +724,7 @@ function HubSpotThreadRow({
   sender,
   senderEmail,
   website,
+  nameFirst,
   subject,
   preview,
   timeAt,
@@ -740,6 +741,10 @@ function HubSpotThreadRow({
   senderEmail?: string;
   /** Company site: the avatar shows its domain icon, initials fallback. */
   website?: string;
+  /** Company rows read name-first in any row layout: sender carries the
+   *  company name and subject the domain · industry, and the row swaps
+   *  them when the user's layout puts the subject lane above sender. */
+  nameFirst?: boolean;
   subject: string;
   preview: string;
   timeAt: number;
@@ -757,6 +762,19 @@ function HubSpotThreadRow({
   const layout = prefs.threadRowLayout.layout;
   const side = prefs.rowQuickActions.side;
   const geo = layoutRowGeometry(layout, tl.density, false);
+  // Name-first rows (companies): if this layout renders subject above
+  // sender, the name takes the subject slot and domain · industry the
+  // sender slot, so the name is always the top line.
+  const laneRank = (id: string) => {
+    for (const [rank, lane] of (["top", "middle", "bottom", "hidden"] as const).entries()) {
+      const at = layout[lane].findIndex((entry) => entry.split(":")[0] === id);
+      if (at >= 0) return rank * 100 + at;
+    }
+    return 999;
+  };
+  const swapLines = Boolean(nameFirst) && laneRank("subject") < laneRank("sender");
+  const senderLine = swapLines ? subject : sender;
+  const subjectLine = swapLines ? sender : subject;
   const avatarSize = ([20, 22, 28] as const)[tl.density === "compact" ? 0 : tl.density === "comfy" ? 2 : 1];
   const openMenuFromRow = (row: HTMLElement) => {
     // Anchor at the •••, mirroring ConversationList's rowMenuPoint.
@@ -844,12 +862,12 @@ function HubSpotThreadRow({
         tl={tl}
         layout={layout}
         wide={false}
-        sender={sender}
+        sender={senderLine}
         senderEmail={senderEmail || undefined}
-        subject={subject || "(no subject)"}
-        subjectEmpty={!subject}
+        subject={subjectLine || "(no subject)"}
+        subjectEmpty={!subjectLine}
         preview={preview}
-        hasPreview={Boolean(preview) && preview !== subject}
+        hasPreview={Boolean(preview) && preview !== subjectLine}
         time={timeAt ? relativeListTime(new Date(timeAt).toISOString()) : ""}
         attachCount={attachCount}
         messageCount={messageCount}
@@ -927,11 +945,15 @@ function HubSpotRecordRow({
   onMenu: (x: number, y: number, returnTo: HTMLElement) => void;
 }) {
   const title = displayRecordName(record.name, record.subtitle);
-  const subject =
+  const meta =
     record.meta?.trim() || displaySubtitle(title, record.subtitle) || KIND_LABEL[record.kind];
+  // Company rows read name-first (see HubSpotThreadRow nameFirst):
+  // name on top, domain · industry below, employees · location preview.
+  const subject = meta;
   return (
     <HubSpotThreadRow
       sender={title}
+      nameFirst={record.kind === "company"}
       senderEmail={
         extractAddress(record.detail ?? "") || extractAddress(record.subtitle) || undefined
       }
@@ -941,7 +963,7 @@ function HubSpotRecordRow({
       timeAt={record.lastActivityAt ?? 0}
       attachCount={0}
       messageCount={0}
-      ariaLabel={`${KIND_LABEL[record.kind]} ${title}, ${subject}${record.detail ? `, ${record.detail}` : ""}`}
+      ariaLabel={`${KIND_LABEL[record.kind]} ${title}, ${meta}${record.detail ? `, ${record.detail}` : ""}`}
       title={title}
       selected={selected}
       actionsOpen={actionsOpen}
@@ -979,6 +1001,7 @@ function HubSpotTrackedThreadRow({
   // close date as the preview — never a random latest-email snippet. Pins
   // saved before meta/detail existed fall back to subtitle + latest
   // subject until the record is opened again and the lines refresh.
+  // Company pins read name-first, like company search rows.
   const subject = isEmail
     ? cleanSubject(thread.latestSubject) || cleanSubject(thread.title)
     : thread.meta?.trim() || recordSubtitle || KIND_LABEL[thread.kind];
@@ -1004,6 +1027,7 @@ function HubSpotTrackedThreadRow({
     <HubSpotThreadRow
       sender={sender}
       senderEmail={senderEmail || undefined}
+      nameFirst={thread.kind === "company"}
       website={companyWebsite(thread.kind, thread.subtitle, thread.meta)}
       subject={subject}
       preview={preview}

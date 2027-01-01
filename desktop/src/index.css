@@ -40221,7 +40221,9 @@ a.contact-page-link:hover {
   position: sticky;
   flex: none;
   top: -12px;
-  z-index: 3;
+  /* Above row avatar stacks (z<=3) and hover clusters (z=4) scrolling
+     underneath; still below menus/popovers. */
+  z-index: 20;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -41342,7 +41344,10 @@ button.hubspot-activity-chip.is-copy:hover {
 .hubspot-detail-sticky {
   position: sticky;
   top: 0;
-  z-index: 3;
+  /* AvatarStack faces carry z-index up to 3 and thread faces/hover
+     affordances up to 9; the sticky header+tabs must paint above all
+     local scrolling content, while staying below menus/popovers. */
+  z-index: 20;
   background: var(--bg-thread);
 }
 .hubspot-detail-sticky .hubspot-detail-header {

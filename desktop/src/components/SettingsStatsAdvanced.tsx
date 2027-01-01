@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Cpu, HardDrive, Search, Send, Timer } from "lucide-react";
 import type { AdvancedStats, StatPoint } from "../../electron/advancedStatsTypes.ts";
-import { desktopAPI } from "../desktopApi";
+import { desktopAPI, type StoragePruneView } from "../desktopApi";
+import { PrefSwitch } from "./SettingsGeneral";
 import { InfoTip } from "./InfoTip";
 import { StatsBarChart, StatsLineChart, StatsPieChart } from "./StatsBarChart";
 
@@ -455,6 +456,92 @@ function DbBlock({ title, detail }: { title: string; detail: AdvancedStats["stor
   );
 }
 
+const PRUNE_GB_CHOICES = [1, 2, 3, 5, 10, 20, 50];
+
+/**
+ * Auto-prune oldest cached mail at a storage threshold (issue #138).
+ * Local cache only: Gmail keeps everything, pruned threads stay in lists
+ * with their snippets, and opening one re-fetches its body.
+ */
+function StoragePruneBlock({ stats }: { stats: AdvancedStats }) {
+  const [view, setView] = useState<StoragePruneView | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void desktopAPI()
+      ?.storagePruneSettings?.()
+      .then((next) => {
+        if (live && next) setView(next);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  const save = (settings: { enabled: boolean; thresholdGB: number }) => {
+    setBusy(true);
+    void desktopAPI()
+      ?.storagePruneSave?.(settings)
+      .then((next) => {
+        if (next) setView(next);
+      })
+      .catch(() => {})
+      .finally(() => setBusy(false));
+  };
+  const report = view?.report ?? stats.storage.prune;
+  const settings = view?.settings ?? { enabled: false, thresholdGB: 5 };
+  return (
+    <Block
+      title="Keep the mail cache under a limit"
+      tip="Counts the mail database, search index, inline images, and image caches on this Mac. Downloaded models do not count."
+    >
+      <div className="pref-toggle-row settings-switch-row">
+        <span>
+          Auto-prune oldest cached mail
+          {view ? <span className="stats-caption"> — cache is {fmtBytes(view.cacheBytes)} now</span> : null}
+        </span>
+        <PrefSwitch
+          label="Auto-prune oldest cached mail"
+          on={settings.enabled}
+          disabled={busy || !view}
+          onChange={(on) => save({ enabled: on, thresholdGB: settings.thresholdGB })}
+        />
+      </div>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+        {PRUNE_GB_CHOICES.map((gb) => (
+          <button
+            key={gb}
+            type="button"
+            className={settings.thresholdGB === gb ? "primary-chip" : "ghost-chip"}
+            disabled={busy || !view}
+            onClick={() => save({ enabled: settings.enabled, thresholdGB: gb })}
+          >
+            {gb} GB
+          </button>
+        ))}
+      </div>
+      <p className="stats-caption">
+        When the cache crosses the limit, z8l prunes the oldest cached bodies and search text in the background
+        until it is back under. Nothing is deleted from Gmail: pruned threads stay in your lists, and opening one
+        downloads its body again. Full-text search cannot see inside a pruned body until it is opened; searching
+        subjects, people, and snippets keeps working. Drafts, scheduled sends, pinned, To do, snoozed, unread, and
+        waiting threads are never pruned, and starred or important mail goes last.
+      </p>
+      {report && report.threads > 0 ? (
+        <p className="stats-caption">
+          Last prune {fmtDate(report.at)}: removed about {fmtBytes(report.prunedBytes)} from {fmtCount(report.threads)}{" "}
+          {report.threads === 1 ? "thread" : "threads"}
+          {report.cutoffAt ? `, mail older than ${fmtDate(report.cutoffAt)}` : ""}. Cache went from{" "}
+          {fmtBytes(report.beforeBytes)} to {fmtBytes(report.afterBytes)}.
+          {report.exhausted
+            ? " Everything prunable is gone and the cache is still over the limit — protected mail and thread metadata are what remains."
+            : ""}
+        </p>
+      ) : null}
+    </Block>
+  );
+}
+
 function StoragePage({ stats }: { stats: AdvancedStats }) {
   const s = stats.storage;
   return (
@@ -466,6 +553,7 @@ function StoragePage({ stats }: { stats: AdvancedStats }) {
           { value: fmtCount(s.calendarInvites), label: "Calendar invites parsed" },
         ]}
       />
+      <StoragePruneBlock stats={stats} />
       <Block
         title="Where it sits"
         tip="Downloaded models are excluded from the pie and listed separately below — at hundreds of megabytes they would swallow every other slice."

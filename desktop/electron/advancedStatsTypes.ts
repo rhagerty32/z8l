@@ -73,6 +73,17 @@ export type StorageStats = {
     attachmentsIndexed: number;
   } | null;
   attachments: { hashed: number; bytes: number; distinctBytes: number; dedupeSavedBytes: number };
+  /** Last auto-prune pass (issue #138), or null when it has never run. */
+  prune: {
+    at: number;
+    thresholdBytes: number;
+    beforeBytes: number;
+    afterBytes: number;
+    prunedBytes: number;
+    threads: number;
+    cutoffAt: number | null;
+    exhausted: boolean;
+  } | null;
   calendarInvites: number;
   models: { label: string; bytes: number }[];
 };

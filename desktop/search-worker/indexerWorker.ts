@@ -157,6 +157,10 @@ async function handle(msg: IndexerIn): Promise<void> {
     case "thread-gone":
       afterWrite(store.deleteThreads(msg.gmailThreadIds));
       return;
+    case "prune-threads":
+      // Storage-threshold prune: docs go, indexed_messages tombstones stay.
+      afterWrite(store.pruneThreads(msg.gmailThreadIds));
+      return;
     case "backfill-page": {
       // Always answer, even with nothing missing: the host waits for this before the next page.
       toMain({ type: "need-threads", gmailThreadIds: store.missingThreads(msg.ids), forPage: true });

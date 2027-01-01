@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { userDataDir } from "./paths.js";
+import { blobsDir, prefsPath, userDataDir } from "./paths.js";
 import { GMAIL_SETTINGS_SCOPE, googleConfig, scheduleConfig, uiPreviewConfig } from "./config.js";
 import { broadcastToWindows } from "./ipcSend.js";
 import { blobStore } from "./blobs.js";
@@ -103,7 +103,23 @@ import {
   type OlderQuery,
   threadsNeedingFiles,
 } from "./olderMail.js";
-import { BODY_CULL_EVERY_MS, cullStaleBodies, newestInboxThreadIDs, NEWEST_INBOX_BODY_KEEP } from "./bodyCull.js";
+import { BODY_CULL_EVERY_MS, cullStaleBodies, heavyBodyBytes, newestInboxThreadIDs, NEWEST_INBOX_BODY_KEEP, pruneThreadBodies } from "./bodyCull.js";
+import {
+  measureCacheUsage,
+  planPrune,
+  pruneProtection,
+  pruneUnreferencedBlobs,
+  readStoragePruneSettings,
+  referencedBlobNames,
+  requestSearchPrune,
+  searchBytesByThread,
+  searchIndexFile,
+  thresholdBytes,
+  writeStoragePruneReport,
+  STORAGE_PRUNE_EVERY_MS,
+  type PruneCandidate,
+  type StoragePruneReport,
+} from "./storagePrune.js";
 import { createThreadPrefetchQueue } from "./threadPrefetch.js";
 import { SPACE_BACKFILL_DETAIL, SPACE_BACKFILL_PAGE, spaceBackfillRequest, type SpaceBackfillPage } from "./spaceBackfillPolicy.js";
 import {
@@ -643,6 +659,8 @@ class SyncWorker {
     goal: OLDER_PREFETCH_THREADS,
   };
   private bodyCullTimer: ReturnType<typeof setTimeout> | null = null;
+  private storagePruneTimer: ReturnType<typeof setTimeout> | null = null;
+  private storagePruneRunning = false;
   /** One background pass that fills signature threads so the list pie stays current. */
   private esignWarming = false;
   private searchGen = new Map<string, number>();
@@ -870,6 +888,8 @@ class SyncWorker {
     this.migrateInlineImages();
     this.applyBodyCull();
     this.scheduleBodyCull();
+    void this.runStoragePrune();
+    this.scheduleStoragePrune();
     if (tokenStore.load()) this.warmEsignThreads();
   }
 
@@ -2192,6 +2212,137 @@ class SyncWorker {
       this.scheduleBodyCull();
     }, BODY_CULL_EVERY_MS);
     this.bodyCullTimer.unref?.();
+  }
+
+  private scheduleStoragePrune(): void {
+    if (this.storagePruneTimer) clearTimeout(this.storagePruneTimer);
+    this.storagePruneTimer = setTimeout(() => {
+      this.storagePruneTimer = null;
+      void this.runStoragePrune();
+      this.scheduleStoragePrune();
+    }, STORAGE_PRUNE_EVERY_MS);
+    this.storagePruneTimer.unref?.();
+  }
+
+  /**
+   * Auto-prune oldest cached mail at the user's storage threshold
+   * (issue #138). Local cache only — Gmail is never touched, thread rows
+   * and snippets stay, and opening a pruned thread re-fetches its body
+   * through hydrateThread. Bounded batch per pass; the timer repeats
+   * while the cache is over. Returns the quiet report Settings shows,
+   * or null when disabled or already under the threshold.
+   */
+  async runStoragePrune(): Promise<StoragePruneReport | null> {
+    if (this.storagePruneRunning || !this.live) return null;
+    const settings = readStoragePruneSettings(prefsPath());
+    if (!settings.enabled) return null;
+    const limit = thresholdBytes(settings);
+    const before = measureCacheUsage(userDataDir()).totalBytes;
+    if (before <= limit) return null;
+    this.storagePruneRunning = true;
+    try {
+      const now = Date.now();
+      const email = this.cache.account?.email ?? tokenStore.load()?.email ?? "";
+      const searchBytes = email ? searchBytesByThread(searchIndexFile(userDataDir(), email)) : new Map<string, number>();
+      const labelsByID = new Map(this.cache.gmailLabels.map((label) => [label.id, label]));
+      const keep = new Set(this.bodyKeep);
+      for (const id of newestInboxThreadIDs(this.cache.conversations)) keep.add(id);
+      const conversations = new Map(this.cache.conversations.map((c) => [c.id, c]));
+      const resident = { ...this.cache.messages };
+      const lists = new Map<string, Message[]>();
+      const blobNamesByThread = new Map<string, Set<string>>();
+      const candidates: PruneCandidate[] = [];
+      mailStore.forEachThread((id, diskList) => {
+        const list = resident[id] ?? diskList;
+        lists.set(id, list);
+        blobNamesByThread.set(id, referencedBlobNames([list]));
+        const conversation = conversations.get(id);
+        if (!conversation) return;
+        if (pruneProtection(conversation, list, labelsByID, keep, now)) return;
+        const bodyBytes = list.reduce(
+          (sum, message) =>
+            sum + (message.isDraft || message.scheduledAt || message.scheduleId || message.unread ? 0 : heavyBodyBytes(message)),
+          0,
+        );
+        const bytes = bodyBytes + (conversation.gmailThreadID ? (searchBytes.get(conversation.gmailThreadID) ?? 0) : 0);
+        if (bytes <= 0) return;
+        candidates.push({
+          conversationID: id,
+          gmailThreadID: conversation.gmailThreadID ?? null,
+          lastMessageAtMs: Date.parse(conversation.lastMessageAt) || 0,
+          bytes,
+          tier: conversation.starred || conversation.important ? 1 : 0,
+        });
+      });
+      const excess = before - limit;
+      const plan = planPrune(candidates, excess);
+      const planned = new Set(plan.threads.map((thread) => thread.conversationID));
+      let residentChanged = false;
+      const gmailMessageIDs: string[] = [];
+      const referenced = new Set<string>();
+      for (const [id, names] of blobNamesByThread) {
+        if (planned.has(id)) continue;
+        for (const name of names) referenced.add(name);
+      }
+      for (const thread of plan.threads) {
+        const list = lists.get(thread.conversationID) ?? [];
+        for (const message of list) if (message.gmailMessageID) gmailMessageIDs.push(message.gmailMessageID);
+        const pruned = pruneThreadBodies(list);
+        for (const name of referencedBlobNames([pruned.messages])) referenced.add(name);
+        if (!pruned.changed) continue;
+        if (resident[thread.conversationID]) {
+          resident[thread.conversationID] = pruned.messages;
+          residentChanged = true;
+        } else {
+          try {
+            mailStore.writeThread(thread.conversationID, pruned.messages);
+          } catch (error) {
+            console.log("[z8l] storage prune write failed:", messageOf(error));
+          }
+        }
+        this.stampFace(thread.conversationID, pruned.messages);
+      }
+      if (residentChanged) this.cache = { ...this.cache, messages: resident };
+      if (plan.threads.length > 0) {
+        try {
+          mailStore.pruneThreadArtifacts([...planned], gmailMessageIDs);
+        } catch (error) {
+          console.log("[z8l] storage prune artifacts failed:", messageOf(error));
+        }
+        if (email) {
+          requestSearchPrune(
+            email,
+            plan.threads.map((thread) => thread.gmailThreadID).filter((id): id is string => Boolean(id)),
+          );
+        }
+      }
+      const blobs = pruneUnreferencedBlobs(blobsDir(), referenced, Math.max(0, excess - plan.estimatedBytes));
+      this.persist();
+      await mailStore.flush();
+      mailStore.compact();
+      const after = measureCacheUsage(userDataDir()).totalBytes;
+      const report: StoragePruneReport = {
+        at: now,
+        thresholdBytes: limit,
+        beforeBytes: before,
+        afterBytes: after,
+        prunedBytes: plan.estimatedBytes + blobs.bytes,
+        threads: plan.threads.length,
+        cutoffAt: plan.threads.length ? Math.max(...plan.threads.map((thread) => thread.lastMessageAtMs)) : null,
+        exhausted: after > limit && candidates.length <= plan.threads.length,
+      };
+      writeStoragePruneReport(userDataDir(), report);
+      console.log(
+        `[z8l] storage prune: ${report.threads} thread(s), cache ${before} -> ${after} bytes (threshold ${limit})`,
+      );
+      if (residentChanged) this.push();
+      return report;
+    } catch (error) {
+      console.log("[z8l] storage prune failed:", messageOf(error));
+      return null;
+    } finally {
+      this.storagePruneRunning = false;
+    }
   }
 
   private resumeOlderPrefetch(): void {

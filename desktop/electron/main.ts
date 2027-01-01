@@ -142,6 +142,13 @@ import { cancelLinearSignIn, linearOAuthConfigured, signInWithLinear } from "./l
 import { linearStatus, linearTokenStore } from "./linearToken.js";
 import { mailStore, prefsStore } from "./mailStore.js";
 import { computeAdvancedStats, type AdvancedStats } from "./advancedStats.js";
+import {
+  measureCacheUsage,
+  normalizeStoragePruneSettings,
+  readStoragePruneReport,
+  readStoragePruneSettings,
+  writeStoragePruneSettings,
+} from "./storagePrune.js";
 import { NERD_EVENTS, recordInboxDay, recordNerdEvent, type NerdEvent } from "./nerdCounters.js";
 import { AVATAR_SCHEME, avatarFileForRequest } from "./profilePhotoSync.js";
 import { BLOB_SCHEME } from "./blobStore.js";
@@ -1266,6 +1273,20 @@ function registerIpc() {
     }
   });
   ipcMain.handle("z8l:mail-usage", () => mailStore.usage()); // threads, messages, and database bytes
+  // Storage threshold (issue #138): device-local setting in prefs.json.
+  // Saving with the toggle on runs a pass now; the background timer in
+  // syncWorker keeps the cache under the threshold from there.
+  ipcMain.handle("z8l:storage-prune-settings", () => ({
+    settings: readStoragePruneSettings(prefsPath()),
+    cacheBytes: measureCacheUsage(userDataDir()).totalBytes,
+    report: readStoragePruneReport(userDataDir()),
+  }));
+  ipcMain.handle("z8l:storage-prune-save", async (_event, value: unknown) => {
+    const settings = writeStoragePruneSettings(prefsPath(), normalizeStoragePruneSettings(value));
+    advancedStatsCache = null;
+    const report = settings.enabled ? await syncWorker.runStoragePrune() : readStoragePruneReport(userDataDir());
+    return { settings, cacheBytes: measureCacheUsage(userDataDir()).totalBytes, report };
+  });
   ipcMain.handle("z8l:prefetch-threads", (_event, ids: unknown, options: unknown) =>
     syncWorker.prefetchThreads(
       Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [],

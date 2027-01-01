@@ -25,6 +25,7 @@ import {
 import { searchExitAction } from "./localSearchRestart.js";
 import { LocalSearchPump, type LocalCorpus, type PowerMode, type PumpIn, type PumpOut, type PumpState, type StoredSearchThread } from "./localSearchPump.js";
 import type { Conversation, Message } from "./types.js";
+import { pruneSearchIndexFile, registerSearchPruner, searchIndexFile } from "./storagePrune.js";
 
 export type LocalSearchDeps = {
   onMailboxChange: (listener: () => void) => () => void;
@@ -401,6 +402,19 @@ function stopChild(): void {
 }
 
 /** Called once from main.ts after `syncWorker.restore()`. Wires listeners even when search is off, so Settings can start it. */
+/**
+ * Storage-threshold prune (issue #138): while the indexer runs it stays
+ * the index's only writer, so prune requests go to it as messages. When
+ * it is not running (search off), prune the file directly.
+ */
+registerSearchPruner((accountEmail, gmailThreadIds) => {
+  if (child && childAccount?.toLowerCase() === accountEmail.trim().toLowerCase()) {
+    child.postMessage({ type: "prune-threads", gmailThreadIds });
+    return;
+  }
+  if (!child) pruneSearchIndexFile(searchIndexFile(userDataDir(), accountEmail), gmailThreadIds);
+});
+
 export function startLocalSearch(input: LocalSearchDeps): void {
   if (started) return;
   started = true;

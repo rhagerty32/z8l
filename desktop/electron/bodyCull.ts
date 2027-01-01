@@ -14,6 +14,7 @@ export type CullableMessage = {
   body: string;
   isPartial?: boolean;
   isDraft?: boolean;
+  unread?: boolean;
   scheduledAt?: string;
   scheduleId?: string;
   htmlBody?: string;
@@ -104,4 +105,52 @@ export function cullStaleBodies<M extends CullableMessage>(
     if (listChanged) changed = true;
   }
   return changed ? out : messages;
+}
+
+/** Bytes a prune would reclaim from one message: everything past the snippet. */
+export function heavyBodyBytes(message: CullableMessage): number {
+  let bytes = 0;
+  for (const part of [message.htmlBody, message.rawHtmlBody, message.quotedBody, message.signatureBody]) {
+    if (part) bytes += Buffer.byteLength(part);
+  }
+  if (!message.isPartial && message.body.length > BODY_SNIPPET_CHARS) {
+    bytes += Buffer.byteLength(message.body) - BODY_SNIPPET_CHARS;
+  }
+  for (const attachment of message.attachments ?? []) {
+    if (attachment.dataURL) bytes += Buffer.byteLength(attachment.dataURL);
+    if (attachment.fileURL) bytes += Buffer.byteLength(attachment.fileURL);
+  }
+  return bytes;
+}
+
+/**
+ * Threshold prune for one thread (issue #138): same snippet shape as the
+ * week-old cull, but age does not matter — the storage threshold chose
+ * this thread. Drafts, scheduled sends, and unread messages stay whole.
+ * The thread row and snippets remain; opening the thread re-fetches.
+ */
+export function pruneThreadBodies<M extends CullableMessage>(
+  messages: readonly M[],
+): { messages: M[]; freedBytes: number; changed: boolean } {
+  let freedBytes = 0;
+  let changed = false;
+  const next = messages.map((message) => {
+    if (message.isDraft || message.scheduledAt || message.scheduleId || message.unread) return message;
+    const heavy = heavyBodyBytes(message);
+    if (heavy === 0) return message;
+    const attachments = lightAttachments(message.attachments);
+    changed = true;
+    freedBytes += heavy;
+    return {
+      ...message,
+      body: snippet(message.body),
+      isPartial: true,
+      htmlBody: undefined,
+      rawHtmlBody: undefined,
+      quotedBody: undefined,
+      signatureBody: undefined,
+      ...(attachments ? { attachments } : {}),
+    };
+  });
+  return { messages: changed ? next : [...messages], freedBytes, changed };
 }

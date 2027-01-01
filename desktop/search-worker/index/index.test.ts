@@ -234,3 +234,17 @@ test("filtered exact search walks past the newest page to find older matches; -w
   assert.ok((await ix.threadIds("revenue -sam")).includes("t-dean-old"));
   assert.ok(!(await ix.threadIds("revenue -dean")).includes("t-dean-old"));
 });
+
+test("pruneThreads drops docs but keeps the indexed_messages tombstone (issue #138)", async () => {
+  const ix = makeIndex();
+  ix.add(...corpus());
+  assert.ok((await ix.threadIds("tradewinds ")).includes("t-plate"));
+  ix.store.pruneThreads(["t-plate"]);
+  ix.engine.touch();
+  assert.ok(!(await ix.threadIds("tradewinds ")).includes("t-plate"), "pruned body text no longer matches");
+  // The tombstone stops backfill from re-adding the pruned thread.
+  assert.deepEqual(ix.store.missingThreads(["t-plate"]), []);
+  assert.equal(ix.store.isMessageIndexed("m-plate"), true);
+  // Other threads are untouched.
+  assert.ok((await ix.threadIds("tradewinds ")).includes("t-sent"));
+});

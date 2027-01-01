@@ -290,6 +290,32 @@ export class IndexStore {
     });
   }
 
+  /**
+   * Storage-threshold prune (issue #138): drop a thread's docs, chunks,
+   * vectors, and FTS rows, but keep its indexed_messages rows. Those rows
+   * are the tombstone that stops backfill re-adding a pruned thread;
+   * opening it re-indexes through the live path. VACUUM so the bytes
+   * actually leave the disk — deleting rows alone does not shrink the file.
+   */
+  pruneThreads(ids: string[]): WriteResult {
+    const result = this.tx(() => {
+      const out = emptyResult();
+      for (const id of ids) {
+        out.removedChunkIds.push(...this.chunkIdsForDocs("d.gmail_thread_id = ?", id));
+        this.db.prepare("DELETE FROM docs WHERE gmail_thread_id = ?").run(id);
+      }
+      return out;
+    });
+    if (result.removedChunkIds.length > 0) {
+      try {
+        this.db.exec("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
+      } catch {
+        /* rows are gone; the next prune retries the vacuum */
+      }
+    }
+    return result;
+  }
+
   /** Label changes from history. Trash and spam are label changes, so restore just flips them back. Returns false when unknown. */
   applyLabels(gmailMessageId: string, add: string[], remove: string[], names: LabelNames): boolean {
     return this.tx(() => {

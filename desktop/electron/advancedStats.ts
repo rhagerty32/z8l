@@ -9,6 +9,7 @@ import {
   type LatencyAgg,
   type NerdCounters,
 } from "./nerdCounters.js";
+import { readStoragePruneReport } from "./storagePrune.js";
 
 /**
  * Advanced stats for Stats for nerds: response time + inbox, storage,
@@ -701,6 +702,7 @@ export function computeAdvancedStats(input: {
     attachments,
     calendarInvites,
     models,
+    prune: readStoragePruneReport(dir),
   };
 
   // ---- sending ----

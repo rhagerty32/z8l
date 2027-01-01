@@ -3,6 +3,21 @@ import type { StatsFacts } from "../electron/statsFacts.ts";
 import type { AdvancedStats, NerdEvent } from "../electron/advancedStatsTypes.ts";
 export type { AdvancedStats };
 
+export type StoragePruneView = {
+  settings: { enabled: boolean; thresholdGB: number };
+  cacheBytes: number;
+  report: {
+    at: number;
+    thresholdBytes: number;
+    beforeBytes: number;
+    afterBytes: number;
+    prunedBytes: number;
+    threads: number;
+    cutoffAt: number | null;
+    exhausted: boolean;
+  } | null;
+};
+
 export type { ContactFileRow, ContactHistory, ContactStats, ContactThreadRow } from "../electron/contactHistory.ts";
 import type { AttachmentFileStage } from "./attachmentFileDrag.ts";
 import type { AttachmentDrag } from "./attachmentDrag.ts";
@@ -914,6 +929,9 @@ export type DesktopAPI = {
   hydrateThread: (id: string) => Promise<void>;
   /** Threads, messages, and database bytes stored on this Mac. */
   mailUsage?: () => Promise<{ threads: number; messages: number; bytes: number }>;
+  /** Storage threshold (issue #138): device-local auto-prune setting + last report. */
+  storagePruneSettings?: () => Promise<StoragePruneView>;
+  storagePruneSave?: (settings: { enabled: boolean; thresholdGB: number }) => Promise<StoragePruneView>;
   /** Daily totals and local-hour counts. The messages stay in SQLite. */
   statsFacts?: (timeZone: string) => Promise<StatsFacts>;
   /** Advanced stats aggregates, computed locally in the main process. */

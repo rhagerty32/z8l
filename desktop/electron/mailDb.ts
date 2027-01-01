@@ -1249,6 +1249,43 @@ export class MailDatabase {
     }
   }
 
+  /**
+   * Drop cached artifacts for pruned threads (issue #138): AI summaries and
+   * attachment hashes. Message and conversation rows stay — lists and
+   * metadata search keep working, and opening a thread re-fetches its body.
+   * One transaction, so a kill mid-prune leaves a consistent database.
+   */
+  pruneThreadArtifacts(conversationIDs: readonly string[], gmailMessageIDs: readonly string[]): void {
+    if (conversationIDs.length === 0 && gmailMessageIDs.length === 0) return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const summaries = this.db.prepare("DELETE FROM ai_summaries WHERE conversation_id = ?");
+      for (const id of conversationIDs) summaries.run(id);
+      const hashes = this.db.prepare("DELETE FROM attachment_hashes WHERE gmail_message_id = ?");
+      for (const id of gmailMessageIDs) hashes.run(id);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  /**
+   * Reclaim freed pages after a prune: deleting rows alone does not shrink
+   * the file, so the storage threshold is only met once VACUUM runs.
+   * Best-effort — a busy database keeps its rows deleted and the next
+   * pass retries the vacuum.
+   */
+  compact(): boolean {
+    try {
+      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
+      restrict(this.filePath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   clear(): void {
     this.db.exec("BEGIN IMMEDIATE");
     try {

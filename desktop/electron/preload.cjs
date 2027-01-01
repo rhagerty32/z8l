@@ -109,6 +109,8 @@ contextBridge.exposeInMainWorld("z8l", {
   advancedStats: (accountEmail) => ipcRenderer.invoke("z8l:advanced-stats", accountEmail),
   nerdCounter: (event, value) => ipcRenderer.invoke("z8l:nerd-counter", event, value),
   mailUsage: () => ipcRenderer.invoke("z8l:mail-usage"),
+  storagePruneSettings: () => ipcRenderer.invoke("z8l:storage-prune-settings"),
+  storagePruneSave: (settings) => ipcRenderer.invoke("z8l:storage-prune-save", settings),
   prefetchThreads: (ids, options) => ipcRenderer.invoke("z8l:prefetch-threads", ids, options),
   fetchAttachment: (payload) => ipcRenderer.invoke("z8l:fetch-attachment", payload),
   downloadFolder: () => ipcRenderer.invoke("z8l:download-folder"),

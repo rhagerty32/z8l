@@ -139,6 +139,7 @@ export type HostMsg =
   | { type: "history"; records: unknown[]; historyId: string }
   | { type: "reconcile-ids"; liveThreadIds: string[]; complete: boolean }
   | { type: "thread-gone"; gmailThreadIds: string[] }
+  | { type: "prune-threads"; gmailThreadIds: string[] }
   | { type: "set-state"; values: Partial<IndexStateValues> }
   | { type: "labels"; labels: { id: string; name: string }[] }
   | { type: "power"; mode: PowerMode }

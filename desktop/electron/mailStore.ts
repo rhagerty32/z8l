@@ -482,6 +482,16 @@ export const mailStore = {
     return databaseOrOpen().usage();
   },
 
+  /** Cached summaries/hashes for pruned threads (issue #138). Rows stay; artifacts go. */
+  pruneThreadArtifacts(conversationIDs: readonly string[], gmailMessageIDs: readonly string[]): void {
+    databaseOrOpen().pruneThreadArtifacts(conversationIDs, gmailMessageIDs);
+  },
+
+  /** VACUUM mail.sqlite so pruned bytes actually leave the disk. */
+  compact(): boolean {
+    return databaseOrOpen().compact();
+  },
+
   inboxSnapshot() {
     return databaseOrOpen().inboxSnapshot();
   },

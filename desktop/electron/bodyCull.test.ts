@@ -81,3 +81,20 @@ test("a message that is already a snippet is left as the same object", () => {
   const input = { c1: [partial] };
   assert.equal(cullStaleBodies(input, NOW), input);
 });
+
+test("threshold prune snippets a young body but never drafts, scheduled, or unread (issue #138)", async () => {
+  const { pruneThreadBodies, heavyBodyBytes } = await import("./bodyCull.js");
+  const young = message({ sentAt: new Date(NOW - 60_000).toISOString() });
+  const draft = message({ isDraft: true });
+  const scheduled = message({ scheduleId: "s1" });
+  const unread = message({ unread: true });
+  const result = pruneThreadBodies([young, draft, scheduled, unread]);
+  assert.equal(result.changed, true);
+  assert.equal(result.messages[0]!.isPartial, true);
+  assert.equal(result.messages[0]!.htmlBody, undefined);
+  assert.equal(result.messages[1], draft);
+  assert.equal(result.messages[2], scheduled);
+  assert.equal(result.messages[3], unread);
+  assert.equal(result.freedBytes, heavyBodyBytes(young));
+  assert.ok(result.freedBytes > 0);
+});

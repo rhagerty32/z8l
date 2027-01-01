@@ -45,7 +45,7 @@ import { actions } from "../store";
 import { isUiPreviewEnv } from "../uiPreview";
 import { Avatar } from "./Avatar";
 import { ContextMenu, MenuDivider, MenuItem } from "./ContextMenu";
-import { CrmThreadList } from "./CrmThreads";
+import { CrmThreadList, CrmThreadPeople } from "./CrmThreads";
 import { HubSpotRecordDetailSection, HubSpotRecordDetailSkeleton } from "./HubSpotRecordDetail";
 import { ThreadRowBody } from "./ThreadRowBody";
 
@@ -62,6 +62,22 @@ const KIND_LABEL: Record<HubSpotTrackedKind, string> = {
   deal: "Deal",
   email: "Email",
 };
+
+/** A record whose HubSpot name is missing arrives titled by raw id;
+ *  its subtitle (domain / email) is the human name. */
+function displayRecordName(name: string, subtitle: string): string {
+  if (/^\d+$/.test(name.trim()) && subtitle.trim() && !/^\d+$/.test(subtitle.trim())) {
+    return subtitle.trim();
+  }
+  return name;
+}
+
+/** Subtitle with the duplicates removed: never the title again, never a raw id. */
+function displaySubtitle(title: string, subtitle: string): string {
+  const clean = subtitle.trim();
+  if (!clean || clean === title.trim() || /^\d+$/.test(clean)) return "";
+  return clean;
+}
 
 const SEARCH_TABS: { kind: HubSpotTrackedKind; label: string }[] = [
   { kind: "deal", label: "Deals" },
@@ -334,6 +350,31 @@ const PREVIEW_DETAIL: HubSpotRecordDetail = {
       body: "Budget approved for two pilot lots. Expansion depends on Q1 utilization.",
     },
   ],
+  warnings: [],
+};
+
+const PREVIEW_CONTACT_DETAIL: HubSpotRecordDetail = {
+  kind: "contact",
+  id: "31",
+  title: "info@eastlanebay.com",
+  subtitle: "",
+  properties: [
+    { label: "Lifecycle stage", value: "Opportunity" },
+    { label: "Owner", value: "Michael Baggott" },
+    { label: "Last contacted", value: "Jan 1, 2027" },
+    { label: "Created", value: "Dec 31, 2026" },
+    { label: "Last modified", value: "Jan 1, 2027" },
+  ],
+  associations: [
+    { kind: "company", id: "384051122927", name: "eastlanebay.com", subtitle: "" },
+    {
+      kind: "deal",
+      id: "4163500784",
+      name: "University of Minnesota Twin Cities – PARCS Replacement (RFP 11593.2449730.BW, via Eastlane Bay)",
+      subtitle: "$1,185,531",
+    },
+  ],
+  activities: [],
   warnings: [],
 };
 
@@ -782,14 +823,33 @@ export function HubSpotEmailsPage() {
   const [selection, setSelection] = useState<Selection | null>(
     previewMode === "detail" || previewMode === "loading"
       ? { kind: "deal", id: "3", title: "University of Minnesota", subtitle: "$184,000 \u00b7 Negotiation" }
-      : null,
+      : previewMode === "contact"
+        ? { kind: "contact", id: "31", title: "info@eastlanebay.com", subtitle: "info@eastlanebay.com" }
+        : previewMode === "thread"
+          ? {
+              kind: "email",
+              id: "pe6",
+              title: `Re: ${PREVIEW_RFQ}`,
+              subtitle: "info@eastlanebay.com, trystan@spotparking.com, michael@spotparking.com",
+            }
+          : null,
   );
-  const [emails, setEmails] = useState<CrmEmail[]>(previewMode === "detail" ? PREVIEW_EMAILS : []);
+  const [emails, setEmails] = useState<CrmEmail[]>(
+    previewMode === "thread"
+      ? PREVIEW_EMAILS.filter((email) => email.subject.includes("Minnesota"))
+      : previewMode === "detail" || previewMode === "contact"
+        ? PREVIEW_EMAILS
+        : [],
+  );
   const [loadingDetail, setLoadingDetail] = useState(previewMode === "loading");
   const [loadingRecord, setLoadingRecord] = useState(previewMode === "loading");
   const [detailError, setDetailError] = useState<string | null>(null);
   const [recordDetail, setRecordDetail] = useState<HubSpotRecordDetail | null>(
-    previewMode === "detail" ? PREVIEW_DETAIL : null,
+    previewMode === "detail"
+      ? PREVIEW_DETAIL
+      : previewMode === "contact"
+        ? PREVIEW_CONTACT_DETAIL
+        : null,
   );
   const [recordDetailError, setRecordDetailError] = useState<string | null>(null);
   const [focusEmailId, setFocusEmailId] = useState<string | null>(null);
@@ -1063,6 +1123,49 @@ export function HubSpotEmailsPage() {
   const messageCount = threads.reduce((sum, thread) => sum + thread.messages.length, 0);
   const needsSetup = !preview && (!hubspot.historyEnabled || !hubspot.apiConfigured);
 
+  // Contact domain link: from the contact's email, opening the associated
+  // HubSpot company when there is one, else the domain itself.
+  const contactEmail =
+    selection?.kind === "contact"
+      ? [selection.title, selection.subtitle, recordDetail?.title, recordDetail?.subtitle].find(
+          (value) => value && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()),
+        )?.trim()
+      : undefined;
+  const contactDomain = contactEmail?.split("@")[1]?.toLowerCase();
+  const domainCompany = contactDomain
+    ? recordDetail?.associations.find(
+        (association) =>
+          association.kind === "company" &&
+          (association.name.toLowerCase() === contactDomain ||
+            association.subtitle.toLowerCase() === contactDomain),
+      )
+    : undefined;
+  const headerSubtitle = selection
+    ? selection.kind === "email"
+      ? [
+          displaySubtitle(selection.title, selection.subtitle),
+          messageCount ? `${messageCount} message${messageCount === 1 ? "" : "s"}` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : displaySubtitle(selection.title, selection.subtitle)
+          .split(" · ")
+          .filter((part) => part !== contactEmail || selection.title !== contactEmail)
+          .join(" · ")
+    : "";
+  const openContactDomain = () => {
+    if (domainCompany) {
+      void openSelection({
+        kind: "company",
+        id: domainCompany.id,
+        title: domainCompany.name,
+        subtitle: domainCompany.subtitle,
+      });
+    } else if (contactDomain) {
+      window.open(`https://${contactDomain}`, "_blank", "noopener,noreferrer");
+    }
+  };
+
   return (
     <section className="hubspot-page" aria-label="HubSpot Emails">
       <div className="hubspot-page-rail list-pane">
@@ -1167,14 +1270,29 @@ export function HubSpotEmailsPage() {
                           void openSelection({
                             kind: record.kind,
                             id: record.id,
-                            title: record.name,
-                            subtitle: record.subtitle,
+                            title: displayRecordName(record.name, record.subtitle),
+                            subtitle: displaySubtitle(
+                              displayRecordName(record.name, record.subtitle),
+                              record.subtitle,
+                            ),
                           })
                         }
                       >
                         <span className="hubspot-page-row-main">
-                          <span className="hubspot-page-row-title">{record.name}</span>
-                          <span className="hubspot-page-row-sub">{record.subtitle}</span>
+                          <span className="hubspot-page-row-title">
+                            {displayRecordName(record.name, record.subtitle)}
+                          </span>
+                          {displaySubtitle(
+                            displayRecordName(record.name, record.subtitle),
+                            record.subtitle,
+                          ) ? (
+                            <span className="hubspot-page-row-sub">
+                              {displaySubtitle(
+                                displayRecordName(record.name, record.subtitle),
+                                record.subtitle,
+                              )}
+                            </span>
+                          ) : null}
                         </span>
                         <span className="contact-page-link-badge is-hubspot">{KIND_LABEL[record.kind]}</span>
                       </button>
@@ -1291,16 +1409,41 @@ export function HubSpotEmailsPage() {
               </div>
             ) : (
               <>
-                <header className="hubspot-page-detail-head">
-                  <div>
-                    <span className="person-popover-kicker">
-                      {KIND_LABEL[selection.kind]} · read-only
-                    </span>
-                    <h2>{selection.title}</h2>
-                    {selection.subtitle && !/^\d+$/.test(selection.subtitle) ? (
-                      <p>{selection.subtitle}</p>
+                {/* The inbox thread header, verbatim: same classes, height,
+                    padding, title truncation, and people line. */}
+                <header className="thread-header hubspot-detail-header">
+                  <div className="thread-heading">
+                    <h2>
+                      <span className="thread-subject" title={selection.title}>
+                        {selection.title}
+                      </span>
+                    </h2>
+                    {headerSubtitle || contactDomain ? (
+                      <p className="thread-with">
+                        {headerSubtitle}
+                        {contactDomain ? (
+                          <>
+                            {headerSubtitle ? " · " : null}
+                            <button
+                              type="button"
+                              className="hubspot-domain-link"
+                              title={
+                                domainCompany
+                                  ? `Open ${contactDomain} in HubSpot`
+                                  : `Visit ${contactDomain}`
+                              }
+                              onClick={openContactDomain}
+                            >
+                              {contactDomain}
+                            </button>
+                          </>
+                        ) : null}
+                      </p>
                     ) : null}
                   </div>
+                  {selection.kind === "email" && threads.length === 1 ? (
+                    <CrmThreadPeople thread={threads[0]!} />
+                  ) : null}
                   <div className="hubspot-page-detail-actions">
                     <button
                       type="button"
@@ -1331,6 +1474,7 @@ export function HubSpotEmailsPage() {
                     </button>
                   </div>
                 </header>
+                <div className="hubspot-page-detail-body">
                 {selection.kind !== "email" ? (
                   <DetailSlot reserve={404} busy={loadingRecord}>
                     {recordDetail ? (
@@ -1364,18 +1508,20 @@ export function HubSpotEmailsPage() {
                   {emails.length ? (
                     <>
                       {detailError ? <p className="hubspot-page-error">{detailError}</p> : null}
+                      {selection.kind !== "email" ? (
                       <p className="hubspot-page-thread-summary">
-                        {selection.kind !== "email" ? "Email · " : ""}
-                        {threads.length} thread{threads.length === 1 ? "" : "s"} · {messageCount}{" "}
+                        Email · {threads.length} thread{threads.length === 1 ? "" : "s"} · {messageCount}{" "}
                         message{messageCount === 1 ? "" : "s"}
                         {emails.length > messageCount
                           ? ` · ${emails.length - messageCount} duplicate${emails.length - messageCount === 1 ? "" : "s"} folded in`
                           : ""}
                       </p>
+                      ) : null}
                       <CrmThreadList
                         key={selectedKey ?? "none"}
                         threads={threads}
                         focusEmailId={focusEmailId}
+                        hideSingleHeader={selection.kind === "email"}
                       />
                     </>
                   ) : loadingDetail ? (
@@ -1388,6 +1534,7 @@ export function HubSpotEmailsPage() {
                     </p>
                   )}
                 </DetailSlot>
+                </div>
               </>
             )}
           </div>

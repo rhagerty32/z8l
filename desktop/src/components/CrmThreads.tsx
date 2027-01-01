@@ -562,13 +562,34 @@ function fullTime(timestamp: number): string {
   });
 }
 
+/** Participant faces for a thread header, like the inbox HeaderPeople cluster. */
+export function CrmThreadPeople({ thread }: { thread: CrmEmailThread }) {
+  const { people } = useAppPick(["people"]);
+  const faces = thread.participants.slice(0, 5).map((address) => {
+    const known = personForEmail(people, address);
+    if (known) return known;
+    const entry = thread.messages.find((message) => extractAddress(message.from) === address);
+    return fallbackPerson(address, entry?.fromName);
+  });
+  if (!faces.length) return null;
+  return (
+    <div className="thread-people" aria-label={`With ${thread.participants.join(", ")}`}>
+      <AvatarStack people={faces} size={26} />
+    </div>
+  );
+}
+
 export function CrmThreadList({
   threads,
   focusEmailId,
+  hideSingleHeader,
 }: {
   threads: CrmEmailThread[];
   /** Expand the thread containing this engagement and open that message. */
   focusEmailId?: string | null;
+  /** The page header already shows subject + participants (email selection),
+   *  so a lone thread must not repeat them above its timeline. */
+  hideSingleHeader?: boolean;
 }) {
   const { people } = useAppPick(["people"]);
   const focusThreadId = useMemo(
@@ -602,6 +623,7 @@ export function CrmThreadList({
     const thread = threads[0]!;
     return (
       <div className="crm-thread is-single">
+        {hideSingleHeader ? null : (
         <header className="crm-thread-head">
           <h3 className="crm-thread-subject">{thread.subject}</h3>
           <div className="crm-thread-participants">
@@ -615,6 +637,7 @@ export function CrmThreadList({
             <span className={sourceBadge(thread).className}>{sourceBadge(thread).label}</span>
           </p>
         </header>
+        )}
         <ThreadTimeline thread={thread} focusEmailId={focusEmailId} />
       </div>
     );

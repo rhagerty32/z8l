@@ -104,3 +104,52 @@ test("missing scopes degrade per section with warnings, record still loads", asy
   // Owner falls back to the raw id rather than disappearing.
   assert.equal(detail.properties.find((p) => p.label === "Owner")?.value, "7");
 });
+
+test("unnamed contact: no repeated email, domain-named company, no raw ids", async () => {
+  const fetchImpl = async (input: string | URL) => {
+    const url = String(input);
+    if (url.includes("/crm/v3/objects/contacts/31?")) {
+      return json({
+        id: "31",
+        properties: {
+          email: "info@eastlanebay.com",
+          lifecyclestage: "opportunity",
+          hubspot_owner_id: "7",
+          notes_last_contacted: "2027-01-01T00:00:00Z",
+          createdate: "2026-12-31T00:00:00Z",
+        },
+      });
+    }
+    if (url.includes("/crm/v3/owners/7")) {
+      return json({ firstName: "Michael", lastName: "Baggott" });
+    }
+    if (url.includes("/associations/companies")) return json({ results: [{ toObjectId: 384051122927 }] });
+    if (url.includes("/associations/deals")) return json({ results: [{ toObjectId: 4163500784 }] });
+    if (url.includes("/associations/tickets")) return json({ results: [] });
+    if (url.includes("/objects/companies/batch/read")) {
+      // No company name in HubSpot — only the domain.
+      return json({ results: [{ id: "384051122927", properties: { domain: "eastlanebay.com" } }] });
+    }
+    if (url.includes("/objects/deals/batch/read")) {
+      return json({
+        results: [
+          {
+            id: "4163500784",
+            properties: { dealname: "University of Minnesota Twin Cities", dealstage: "4163500784", amount: "1185531" },
+          },
+        ],
+      });
+    }
+    return json({ results: [] });
+  };
+  const detail = await hubspotRecordDetailWithToken("contact", "31", "token", fetchImpl);
+  assert.equal(detail.title, "info@eastlanebay.com");
+  assert.equal(detail.subtitle, "");
+  const labels = detail.properties.map((prop) => prop.label);
+  assert.ok(!labels.includes("Email"), "email already in the title");
+  assert.equal(detail.properties.find((prop) => prop.label === "Lifecycle stage")?.value, "Opportunity");
+  assert.deepEqual(
+    detail.associations.map((a) => `${a.kind}:${a.name}|${a.subtitle}`),
+    ["company:eastlanebay.com|", "deal:University of Minnesota Twin Cities|$1,185,531"],
+  );
+});

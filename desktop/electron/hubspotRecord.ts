@@ -51,7 +51,7 @@ const PLURAL: Record<HubSpotRecordKind, string> = {
   deal: "deals",
 };
 
-type PropSpec = { key: string; label: string; format?: "date" | "money" | "number" | "percent" | "owner" | "stage" | "pipeline" };
+type PropSpec = { key: string; label: string; format?: "date" | "money" | "number" | "percent" | "owner" | "stage" | "pipeline" | "enum" };
 
 const PROPERTY_SPECS: Record<HubSpotRecordKind, PropSpec[]> = {
   contact: [
@@ -64,8 +64,8 @@ const PROPERTY_SPECS: Record<HubSpotRecordKind, PropSpec[]> = {
     { key: "city", label: "City" },
     { key: "state", label: "State" },
     { key: "country", label: "Country" },
-    { key: "lifecyclestage", label: "Lifecycle stage" },
-    { key: "hs_lead_status", label: "Lead status" },
+    { key: "lifecyclestage", label: "Lifecycle stage", format: "enum" },
+    { key: "hs_lead_status", label: "Lead status", format: "enum" },
     { key: "hubspot_owner_id", label: "Owner", format: "owner" },
     { key: "notes_last_contacted", label: "Last contacted", format: "date" },
     { key: "hs_last_activity_date", label: "Last activity", format: "date" },
@@ -77,13 +77,13 @@ const PROPERTY_SPECS: Record<HubSpotRecordKind, PropSpec[]> = {
     { key: "website", label: "Website" },
     { key: "phone", label: "Phone" },
     { key: "industry", label: "Industry" },
-    { key: "type", label: "Type" },
+    { key: "type", label: "Type", format: "enum" },
     { key: "numberofemployees", label: "Employees", format: "number" },
     { key: "annualrevenue", label: "Annual revenue", format: "money" },
     { key: "city", label: "City" },
     { key: "state", label: "State" },
     { key: "country", label: "Country" },
-    { key: "lifecyclestage", label: "Lifecycle stage" },
+    { key: "lifecyclestage", label: "Lifecycle stage", format: "enum" },
     { key: "hubspot_owner_id", label: "Owner", format: "owner" },
     { key: "notes_last_contacted", label: "Last contacted", format: "date" },
     { key: "createdate", label: "Created", format: "date" },
@@ -153,11 +153,32 @@ function formatValue(spec: PropSpec, raw: string): string {
     const n = Number(raw);
     return Number.isFinite(n) ? n.toLocaleString() : raw;
   }
+  if (spec.format === "enum") return enumLabel(raw);
   if (spec.format === "percent") {
     const n = Number(raw);
     return Number.isFinite(n) ? `${Math.round(n <= 1 ? n * 100 : n)}%` : raw;
   }
   return raw;
+}
+
+/** HubSpot enum values arrive as "opportunity" / "salesqualifiedlead" / "in_progress". */
+const ENUM_LABELS: Record<string, string> = {
+  subscriber: "Subscriber",
+  lead: "Lead",
+  marketingqualifiedlead: "Marketing qualified lead",
+  salesqualifiedlead: "Sales qualified lead",
+  opportunity: "Opportunity",
+  customer: "Customer",
+  evangelist: "Evangelist",
+  other: "Other",
+};
+
+export function enumLabel(raw: string): string {
+  const known = ENUM_LABELS[raw.trim().toLowerCase()];
+  if (known) return known;
+  const spaced = raw.replace(/[_-]+/g, " ").trim();
+  if (!spaced || /^\d+$/.test(spaced)) return "";
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
 async function resolveOwner(token: string, ownerId: string, fetchImpl: FetchImpl): Promise<string | null> {
@@ -197,15 +218,23 @@ const ASSOCIATION_TARGETS: { kind: HubSpotDetailAssociation["kind"]; plural: str
 function associationName(kind: HubSpotDetailAssociation["kind"], hit: ObjectHit): { name: string; subtitle: string } {
   const p = hit.properties ?? {};
   if (kind === "contact") {
-    const name = `${p.firstname ?? ""} ${p.lastname ?? ""}`.trim() || p.email || hit.id;
-    return { name, subtitle: [p.jobtitle, p.email].filter(Boolean).join(" · ") };
+    const name = `${p.firstname ?? ""} ${p.lastname ?? ""}`.trim() || p.email || "Contact";
+    // The email is the name for unnamed contacts; don't repeat it below.
+    const subtitle = [p.jobtitle, name === p.email ? "" : p.email].filter(Boolean).join(" · ");
+    return { name, subtitle };
   }
-  if (kind === "company") return { name: p.name || hit.id, subtitle: p.domain ?? "" };
+  if (kind === "company") {
+    const name = p.name || p.domain || "Company";
+    return { name, subtitle: name === p.domain ? "" : (p.domain ?? "") };
+  }
   if (kind === "deal") {
     const amount = p.amount ? formatValue({ key: "amount", label: "Amount", format: "money" }, p.amount) : "";
-    return { name: p.dealname || hit.id, subtitle: [amount, p.dealstage].filter(Boolean).join(" · ") };
+    // dealstage here is a raw pipeline-stage id ("4163500784" / "rfp_created"
+    // at best) — the amount is the useful subtitle; the resolved stage
+    // label lives on the deal's own page.
+    return { name: p.dealname || "Deal", subtitle: amount };
   }
-  return { name: p.subject || hit.id, subtitle: p.hs_pipeline_stage ?? "" };
+  return { name: p.subject || "Ticket", subtitle: enumLabel(p.hs_pipeline_stage ?? "") };
 }
 
 async function fetchAssociations(
@@ -381,7 +410,25 @@ export async function hubspotRecordDetailWithToken(
     dealLabels = await resolveDealLabels(token, props.pipeline ?? "", props.dealstage ?? "", fetchImpl);
   }
 
+  const title =
+    kind === "contact"
+      ? `${props.firstname ?? ""} ${props.lastname ?? ""}`.trim() || props.email || "Contact"
+      : kind === "company"
+        ? props.name || props.domain || "Company"
+        : props.dealname || "Deal";
+  const subtitle =
+    kind === "contact"
+      ? [props.jobtitle, title === props.email ? "" : props.email].filter(Boolean).join(" · ")
+      : kind === "company"
+        ? title === props.domain
+          ? ""
+          : (props.domain ?? "")
+        : // Stage only: the amount is already a property below, and the
+          // header repeating it was pure duplication.
+          (dealLabels.stage ?? "");
+
   const properties: HubSpotDetailProperty[] = [];
+  const seenValues = new Set<string>();
   for (const spec of specs) {
     const raw = props[spec.key]?.trim();
     if (!raw) continue;
@@ -389,23 +436,17 @@ export async function hubspotRecordDetailWithToken(
     if (spec.format === "owner" && ownerName) value = ownerName;
     if (spec.format === "stage" && dealLabels.stage) value = dealLabels.stage;
     if (spec.format === "pipeline" && dealLabels.pipeline) value = dealLabels.pipeline;
+    if (!value) continue;
+    // Dedupe: a property that just repeats the header title/subtitle
+    // (Email under an email-titled contact, Domain under a domain-titled
+    // company) or an earlier property (Website == Domain) is noise.
+    const normalized = value.toLowerCase().replace(/^https?:\/\//, "").replace(/\/$/, "");
+    if (value === title) continue;
+    if ((spec.key === "email" || spec.key === "domain") && subtitle.includes(value)) continue;
+    if (seenValues.has(normalized)) continue;
+    seenValues.add(normalized);
     properties.push({ label: spec.label, value });
   }
-
-  const title =
-    kind === "contact"
-      ? `${props.firstname ?? ""} ${props.lastname ?? ""}`.trim() || props.email || recordId
-      : kind === "company"
-        ? props.name || recordId
-        : props.dealname || recordId;
-  const subtitle =
-    kind === "contact"
-      ? [props.jobtitle, props.email].filter(Boolean).join(" · ")
-      : kind === "company"
-        ? props.domain ?? ""
-        : [dealLabels.stage ?? props.dealstage, props.amount ? formatValue({ key: "amount", label: "Amount", format: "money" }, props.amount) : ""]
-            .filter(Boolean)
-            .join(" · ");
 
   return { kind, id: recordId, title, subtitle, properties, associations, activities, warnings };
 }

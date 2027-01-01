@@ -194,12 +194,31 @@ export function RecipientName({
     setRect((prev) => prev ?? hitRef.current?.getBoundingClientRect() ?? null);
   };
 
+  const pointerInsideOwn = (): boolean => {
+    const point = lastPointer.current;
+    if (!point) return false;
+    const boxes = [hitRef.current, popRef.current, document.getElementById(previewId)];
+    return boxes.some((el) => {
+      if (!el) return false;
+      const box = snapshotBox(el.getBoundingClientRect());
+      // The preview card's invisible CSS bridge extends 16px sideways and
+      // 6px vertically; count that margin as inside the card.
+      if (el.id === previewId) {
+        box.left -= 16;
+        box.right += 16;
+        box.top -= 6;
+        box.bottom += 6;
+      }
+      return boxContains(box, point);
+    });
+  };
+
   const hideSoon = () => {
     if (focusWithin.current) return;
     clearCloseTimer();
     closeTimer.current = window.setTimeout(() => {
       closeTimer.current = null;
-      if (!focusWithin.current && !bridge.current) hideNow();
+      if (!focusWithin.current && !bridge.current && !pointerInsideOwn()) hideNow();
     }, previewRef.current ? 420 : 140);
   };
 
@@ -261,7 +280,7 @@ export function RecipientName({
       // A keyboard-focused row owns its preview even if the pointer wandered
       // over another row/card and then left.
       if (previewFocus.current && restoreFocusedPreview()) return;
-      if (!previewFocus.current) setPreview(null);
+      if (!previewFocus.current && !pointerInsideOwn()) setPreview(null);
     }, 420);
   };
 
@@ -287,6 +306,35 @@ export function RecipientName({
    * inside the triangle from the previewed row to the card, crossed rows do
    * not steal or hide the preview.
    */
+  const armBridge = (
+    point: MenuPoint,
+    pending: PreviewBridge["pending"] = null,
+  ): boolean => {
+    const current = previewRef.current;
+    if (!current) return false;
+    const card = document.getElementById(previewId);
+    const currentRow = Array.from(
+      popRef.current?.querySelectorAll<HTMLElement>("[data-rc-row]") ?? [],
+    ).find((candidate) => candidate.dataset.rcEmail?.toLowerCase() === current.email.toLowerCase());
+    if (!card || !currentRow) return false;
+    const from = snapshotBox(currentRow.getBoundingClientRect());
+    const to = snapshotBox(card.getBoundingClientRect());
+    to.left -= 16;
+    to.right += 16;
+    to.top -= 6;
+    to.bottom += 6;
+    const apex = aimApex(point, lastPointer.current, from);
+    if (!bridgeContains(point, apex, from, to)) {
+      clearBridge();
+      return false;
+    }
+    bridge.current = { email: current.email, apex, from, to, pending };
+    clearCloseTimer();
+    clearPreviewTimer();
+    armBridgeRest();
+    return true;
+  };
+
   const bridgeHoldsFor = (
     email: string,
     person: Person,
@@ -297,29 +345,20 @@ export function RecipientName({
   ): boolean => {
     const current = previewRef.current;
     if (!current || current.email.toLowerCase() === email.toLowerCase()) return false;
-    const card = document.getElementById(previewId);
-    const currentRow = Array.from(
-      popRef.current?.querySelectorAll<HTMLElement>("[data-rc-row]") ?? [],
-    ).find((candidate) => candidate.dataset.rcEmail?.toLowerCase() === current.email.toLowerCase());
-    if (!card || !currentRow) return false;
-    const from = snapshotBox(currentRow.getBoundingClientRect());
-    const to = snapshotBox(card.getBoundingClientRect());
-    const apex = aimApex(point, lastPointer.current, from);
-    if (!bridgeContains(point, apex, from, to)) {
-      clearBridge();
-      return false;
-    }
-    bridge.current = {
-      email: current.email,
-      apex,
-      from,
-      to,
-      pending: { email, person, isSelf, row, returnFocus },
-    };
-    clearCloseTimer();
-    clearPreviewTimer();
-    armBridgeRest();
-    return true;
+    return armBridge(point, { email, person, isSelf, row, returnFocus });
+  };
+
+  /**
+   * Leaving a surface while a preview is open: if the pointer is heading
+   * into the corridor toward the card, hold everything open until it lands
+   * (the window tracker releases it if it leaves the corridor). Only a
+   * pointer already outside the corridor starts the hide timers.
+   */
+  const leaveTowardCard = (point: MenuPoint) => {
+    lastPointer.current = point;
+    if (previewRef.current && armBridge(point)) return;
+    schedulePreviewHide();
+    hideSoon();
   };
 
   const isInsideOwn = (target: EventTarget | null): boolean => {
@@ -477,11 +516,14 @@ export function RecipientName({
       lastPointer.current = point;
       const active = bridge.current;
       if (!active) return;
-      const card = document.getElementById(previewId);
-      if (card && boxContains(snapshotBox(card.getBoundingClientRect()), point)) {
-        clearBridge();
-        clearCloseTimer();
-        clearPreviewTimer();
+      if (pointerInsideOwn()) {
+        // Back inside our own surfaces. A pending crossed row keeps its
+        // bridge so resting on it can still switch the preview.
+        if (!active.pending) {
+          clearBridge();
+          clearCloseTimer();
+          clearPreviewTimer();
+        }
         return;
       }
       if (bridgeContains(point, active.apex, active.from, active.to)) {
@@ -632,9 +674,13 @@ export function RecipientName({
         aria-expanded={clarity.sections.length > 0 ? open : undefined}
         aria-controls={open ? popId : undefined}
         onMouseEnter={show}
-        onMouseLeave={() => {
+        onMouseLeave={(event) => {
           suppressed.current = false;
-          hideSoon();
+          if (previewRef.current) {
+            leaveTowardCard({ x: event.clientX, y: event.clientY });
+          } else {
+            hideSoon();
+          }
         }}
         onFocus={(event) => {
           focusWithin.current = true;
@@ -682,10 +728,9 @@ export function RecipientName({
               onMouseMove={(event) => {
                 lastPointer.current = { x: event.clientX, y: event.clientY };
               }}
-              onMouseLeave={() => {
-                schedulePreviewHide();
-                hideSoon();
-              }}
+              onMouseLeave={(event) =>
+                leaveTowardCard({ x: event.clientX, y: event.clientY })
+              }
               onFocus={() => {
                 focusWithin.current = true;
                 previewFocus.current = true;
@@ -738,11 +783,15 @@ export function RecipientName({
                           }
                           schedulePreview(email, person, isSelf, row, returnFocus);
                         }}
-                        onMouseLeave={() => {
+                        onMouseLeave={(event) => {
                           if (suppressedPreviewEmail.current === email.toLowerCase()) {
                             suppressedPreviewEmail.current = null;
                           }
-                          schedulePreviewHide();
+                          if (previewRef.current?.email.toLowerCase() === email.toLowerCase()) {
+                            leaveTowardCard({ x: event.clientX, y: event.clientY });
+                          } else {
+                            schedulePreviewHide();
+                          }
                         }}
                         onClick={(event) => {
                           event.stopPropagation();
@@ -854,10 +903,9 @@ export function RecipientName({
             clearCloseTimer();
             clearPreviewTimer();
           }}
-          onPointerLeave={() => {
-            schedulePreviewHide();
-            hideSoon();
-          }}
+          onPointerLeave={(event) =>
+            leaveTowardCard({ x: event.clientX, y: event.clientY })
+          }
           onFocusWithin={() => {
             focusWithin.current = true;
             previewFocus.current = true;

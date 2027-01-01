@@ -178,7 +178,7 @@ function usePersonCard(person: Person, isSelf: boolean) {
     hideTimer.current = window.setTimeout(() => {
       hideTimer.current = null;
       setCard((current) => (current?.preview ? null : current));
-    }, 220);
+    }, 500);
   };
   const open = (el: HTMLElement) => {
     clearTimers();

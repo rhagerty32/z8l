@@ -148,4 +148,13 @@ test("contact preview survives the diagonal pointer path to its buttons", () => 
   // across the gap between list and card.
   assert.match(source, /previewRef\.current \? 420 : 140/);
   assert.match(css, /\.person-popover\.is-preview::before \{[^}]*inset: -6px -16px/);
+  // The corridor arms on any exit toward the card, not only when crossing a
+  // sibling row: a single-recipient list has no sibling to cross, and the
+  // diagonal across the gap must not run out the hide timers.
+  assert.match(source, /const leaveTowardCard = \(point: MenuPoint\)/);
+  assert.match(source, /if \(previewRef\.current && armBridge\(point\)\) return;/);
+  assert.match(source, /leaveTowardCard\(\{ x: event\.clientX, y: event\.clientY \}\)/);
+  // Hide timers re-check the pointer is really outside our own surfaces.
+  assert.match(source, /!bridge\.current && !pointerInsideOwn\(\)/);
+  assert.match(source, /!previewFocus\.current && !pointerInsideOwn\(\)/);
 });

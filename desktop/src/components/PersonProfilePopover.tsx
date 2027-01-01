@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Check, Copy, Globe, MapPin, Pencil, Phone, Plus, X } from "lucide-react";
 import {
@@ -319,7 +319,7 @@ export function PersonProfilePopover({
   returnFocus?: HTMLElement | null;
   onClose: () => void;
   onPointerEnter?: () => void;
-  onPointerLeave?: () => void;
+  onPointerLeave?: (event: ReactPointerEvent) => void;
   onFocusWithin?: () => void;
   onBlurWithin?: (relatedTarget: EventTarget | null) => void;
   /** Full profile / new message is about to replace the owning popover. */

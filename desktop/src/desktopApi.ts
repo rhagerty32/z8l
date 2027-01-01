@@ -649,6 +649,10 @@ export type CrmEmail = {
   html: string;
   direction: string;
   from: string;
+  fromName?: string;
+  messageId?: string;
+  inReplyTo?: string;
+  references?: string[];
   to: string[];
   cc: string[];
   timestamp: number;

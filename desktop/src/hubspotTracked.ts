@@ -1,4 +1,5 @@
 import type { CrmEmail, HubSpotKind } from "./desktopApi";
+import { dedupeCrmEmails } from "./hubspotThreads";
 
 /**
  * Tracked HubSpot threads: the user pins a record (contact/company/deal) or
@@ -94,10 +95,13 @@ export function summarizeTracked(
   emails: CrmEmail[],
   now: number,
 ): HubSpotTrackedThread {
-  const latest = [...emails].sort((a, b) => b.timestamp - a.timestamp)[0];
+  // Count messages, not engagements: HubSpot logs the same email more than
+  // once (BCC + sync), and the tracked row should match the thread view.
+  const { emails: deduped } = dedupeCrmEmails(emails);
+  const latest = [...deduped].sort((a, b) => b.timestamp - a.timestamp)[0];
   return {
     ...thread,
-    emailCount: emails.length,
+    emailCount: deduped.length,
     lastActivityAt: latest?.timestamp ?? 0,
     latestSubject: latest?.subject ?? "",
     refreshedAt: now,

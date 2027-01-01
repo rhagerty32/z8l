@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   hubSpotEmailFromProperties,
+  parseHubSpotEmailHeaders,
   hubspotEmailHistoryWithToken,
   hubspotEmailThreadWithToken,
   hubspotRecordEmailsWithToken,
@@ -134,4 +135,56 @@ test("hubspotEmailThreadWithToken unions mail on associated records", async () =
   }) as typeof fetch;
   const emails = await hubspotEmailThreadWithToken("101", "pat-test", fetchImpl);
   assert.deepEqual(emails.map((item) => item.subject), ["Reply", "First"]);
+});
+
+test("parseHubSpotEmailHeaders reads threading ids from the JSON shape", () => {
+  const headers = parseHubSpotEmailHeaders(
+    JSON.stringify({
+      from: { email: "maya@northline.co", firstName: "Maya", lastName: "Chen" },
+      to: [{ email: "ryan@spotparking.com" }],
+      cc: [],
+      "message-id": "<m2@northline.co>",
+      "in-reply-to": "<m1@spotparking.com>",
+      references: "<m0@spotparking.com> <m1@spotparking.com>",
+    }),
+  );
+  assert.equal(headers.from?.email, "maya@northline.co");
+  assert.equal(headers.messageId, "<m2@northline.co>");
+  assert.equal(headers.inReplyTo, "<m1@spotparking.com>");
+  assert.deepEqual(headers.references, ["<m0@spotparking.com>", "<m1@spotparking.com>"]);
+});
+
+test("parseHubSpotEmailHeaders reads a raw RFC header block", () => {
+  const headers = parseHubSpotEmailHeaders(
+    [
+      "From: Maya Chen <maya@northline.co>",
+      "Message-ID: <m2@northline.co>",
+      "In-Reply-To: <m1@spotparking.com>",
+      "References: <m0@spotparking.com>",
+      " <m1@spotparking.com>",
+    ].join("\r\n"),
+  );
+  assert.equal(headers.from?.email, "maya@northline.co");
+  assert.equal(headers.messageId, "<m2@northline.co>");
+  assert.deepEqual(headers.references, ["<m0@spotparking.com>", "<m1@spotparking.com>"]);
+  assert.deepEqual(parseHubSpotEmailHeaders("not headers"), {
+    messageId: "",
+    inReplyTo: "",
+    references: [],
+  });
+});
+
+test("hubSpotEmailFromProperties surfaces name and threading ids", () => {
+  const mapped = hubSpotEmailFromProperties("e9", {
+    hs_email_subject: "Re: Pricing",
+    hs_email_text: "body",
+    hs_email_message_id: "<m9@mail>",
+    hs_email_headers: JSON.stringify({
+      from: { email: "maya@northline.co", firstName: "Maya", lastName: "Chen" },
+      "in-reply-to": "<m8@mail>",
+    }),
+  });
+  assert.equal(mapped.fromName, "Maya Chen");
+  assert.equal(mapped.messageId, "<m9@mail>");
+  assert.equal(mapped.inReplyTo, "<m8@mail>");
 });

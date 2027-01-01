@@ -48,6 +48,7 @@ const EMAIL_HISTORY_PROPERTIES = [
   "hs_email_text",
   "hs_email_html",
   "hs_email_headers",
+  "hs_email_message_id",
   "hs_email_from_email",
   "hs_email_to_email",
   "hs_email_cc_email",
@@ -56,14 +57,94 @@ const EMAIL_HISTORY_PROPERTIES = [
   "hs_attachment_ids",
 ];
 
-type EmailHeaders = {
-  from?: { email?: string };
-  to?: { email?: string }[];
-  cc?: { email?: string }[];
+type HeaderPerson = { email?: string; firstName?: string; lastName?: string };
+
+export type HubSpotEmailHeaders = {
+  from?: HeaderPerson;
+  to?: HeaderPerson[];
+  cc?: HeaderPerson[];
+  messageId: string;
+  inReplyTo: string;
+  references: string[];
 };
 
-function headerAddresses(list: { email?: string }[] | undefined): string[] {
+function headerAddresses(list: HeaderPerson[] | undefined): string[] {
   return (list ?? []).map((item) => item.email ?? "").filter(Boolean);
+}
+
+function headerString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/** All `<id@host>` tokens in a header value, in order. */
+function messageIdTokens(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap((item) => messageIdTokens(item));
+  const raw = headerString(value);
+  if (!raw) return [];
+  const angled = raw.match(/<[^<>\s]+>/g);
+  if (angled) return angled;
+  return raw.split(/\s+/).filter(Boolean);
+}
+
+/**
+ * Parse `hs_email_headers`. HubSpot stores a JSON object
+ * ({ from: {email, firstName, lastName}, to: [...], cc: [...] }) and, for
+ * mail it synced rather than composed, may also carry threading ids under
+ * "message-id" / "in-reply-to" / "references" (casing varies). A raw RFC
+ * header block is handled too, so either shape yields the same fields.
+ */
+export function parseHubSpotEmailHeaders(raw: string | null | undefined): HubSpotEmailHeaders {
+  const out: HubSpotEmailHeaders = { messageId: "", inReplyTo: "", references: [] };
+  const value = (raw ?? "").trim();
+  if (!value) return out;
+  let parsed: Record<string, unknown> | null = null;
+  try {
+    const json = JSON.parse(value) as unknown;
+    if (json && typeof json === "object" && !Array.isArray(json)) {
+      parsed = json as Record<string, unknown>;
+    }
+  } catch {
+    /* fall through to raw-header parsing */
+  }
+  if (parsed) {
+    const byLowerKey = new Map<string, unknown>();
+    for (const [key, entry] of Object.entries(parsed)) {
+      byLowerKey.set(key.toLowerCase().replace(/_/g, "-"), entry);
+    }
+    const person = (entry: unknown): HeaderPerson | undefined =>
+      entry && typeof entry === "object" ? (entry as HeaderPerson) : undefined;
+    const people = (entry: unknown): HeaderPerson[] | undefined =>
+      Array.isArray(entry)
+        ? entry.filter((item) => item && typeof item === "object")
+        : undefined;
+    out.from = person(byLowerKey.get("from"));
+    out.to = people(byLowerKey.get("to"));
+    out.cc = people(byLowerKey.get("cc"));
+    out.messageId =
+      messageIdTokens(byLowerKey.get("message-id") ?? byLowerKey.get("messageid"))[0] ?? "";
+    out.inReplyTo =
+      messageIdTokens(byLowerKey.get("in-reply-to") ?? byLowerKey.get("inreplyto"))[0] ?? "";
+    out.references = messageIdTokens(byLowerKey.get("references"));
+    return out;
+  }
+  // Raw header block: unfold continuation lines, then read the fields we use.
+  const unfolded = value.replace(/\r?\n[ \t]+/g, " ");
+  for (const line of unfolded.split(/\r?\n/)) {
+    const match = line.match(/^([A-Za-z-]+):\s*(.*)$/);
+    if (!match) continue;
+    const name = match[1]!.toLowerCase();
+    const body = match[2]!;
+    if (name === "message-id") out.messageId = messageIdTokens(body)[0] ?? out.messageId;
+    else if (name === "in-reply-to") out.inReplyTo = messageIdTokens(body)[0] ?? out.inReplyTo;
+    else if (name === "references") out.references = messageIdTokens(body);
+    else if (name === "from") {
+      const angled = body.match(/^(.*?)<([^<>\s]+@[^<>\s]+)>/);
+      out.from = angled
+        ? { email: angled[2], firstName: angled[1]!.replace(/^"|"$/g, "").trim() }
+        : { email: body.trim() };
+    }
+  }
+  return out;
 }
 
 /** Map one HubSpot email engagement's properties to the shared CRM shape. */
@@ -74,12 +155,11 @@ export function hubSpotEmailFromProperties(
   const html = capBody(props?.hs_email_html ?? "");
   let text = capBody(props?.hs_email_text ?? "");
   if (!text && html) text = capBody(htmlToText(html));
-  let headers: EmailHeaders = {};
-  try {
-    headers = JSON.parse(props?.hs_email_headers ?? "{}") as EmailHeaders;
-  } catch {
-    /* headers are best-effort */
-  }
+  const headers = parseHubSpotEmailHeaders(props?.hs_email_headers);
+  const fromName = [headers.from?.firstName, headers.from?.lastName]
+    .map((part) => (part ?? "").trim())
+    .filter(Boolean)
+    .join(" ");
   const directionRaw = (props?.hs_email_direction ?? "").toUpperCase();
   const attachmentIds = (props?.hs_attachment_ids ?? "").split(";").filter(Boolean);
   const to = splitAddresses(props?.hs_email_to_email);
@@ -97,6 +177,10 @@ export function hubSpotEmailFromProperties(
           ? "outbound"
           : "",
     from: props?.hs_email_from_email || headers.from?.email || "",
+    fromName: fromName || undefined,
+    messageId: props?.hs_email_message_id?.trim() || headers.messageId || undefined,
+    inReplyTo: headers.inReplyTo || undefined,
+    references: headers.references.length ? headers.references : undefined,
     to: to.length ? to : headerAddresses(headers.to),
     cc: cc.length ? cc : headerAddresses(headers.cc),
     timestamp: parseTimestamp(props?.hs_timestamp),

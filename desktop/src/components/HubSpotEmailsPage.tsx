@@ -15,9 +15,10 @@ import {
   type HubSpotTrackedKind,
   type HubSpotTrackedThread,
 } from "../hubspotTracked";
+import { groupCrmEmailThreads } from "../hubspotThreads";
 import { actions } from "../store";
 import { isUiPreviewEnv } from "../uiPreview";
-import { RawHtmlViewer } from "./lazyViews";
+import { CrmThreadList } from "./CrmThreads";
 
 type Selection = {
   kind: HubSpotTrackedKind;
@@ -33,21 +34,124 @@ const KIND_LABEL: Record<HubSpotTrackedKind, string> = {
   email: "Email",
 };
 
-/* UI-preview fixtures so the page can be screenshotted without a token. */
+/* UI-preview fixtures so the page can be screenshotted without a token.
+   One RFQ-style chain (with duplicate engagements HubSpot commonly logs:
+   the same Message-ID twice and a BCC/sync copy seconds later) plus a
+   second, unrelated thread on the same deal. */
+const PREVIEW_RFQ =
+  "Request for Quote: Parking Access and Contract System Replacement (11593.2449730.BW-20270103) K Minnesota";
 const PREVIEW_EMAILS: CrmEmail[] = [
   {
     source: "hubspot",
-    id: "pe2",
-    subject: "Re: Q3 offsite — parking counts",
-    text: "Thanks Ryan — the counts work for us. Can you send the updated quote for the pilot lots before Friday?",
+    id: "pe6",
+    subject: `Re: ${PREVIEW_RFQ}`,
+    text: "Thanks for the revised quote. Our evaluation committee meets Thursday — can you hold pricing through the end of the month?",
     html: "",
     direction: "inbound",
-    from: "maya@northline.co",
-    to: ["ryan@spotparking.com"],
-    cc: [],
+    from: "buyer@umn.edu",
+    fromName: "Dana Whitfield",
+    to: ["ryan@spotparking.com", "trystan@spotparking.com"],
+    cc: ["info@eastlanebay.com"],
     timestamp: Date.now() - 3_600_000,
     redacted: false,
+    attachmentCount: 0,
+    messageId: "<pe6@umn.edu>",
+    inReplyTo: "<pe5@spotparking.com>",
+  },
+  {
+    source: "hubspot",
+    id: "pe5",
+    subject: `Re: ${PREVIEW_RFQ}`,
+    text: "Dana — revised quote attached with the contract-system replacement phased over two summers, so no lot is ever fully offline.",
+    html: "",
+    direction: "outbound",
+    from: "ryan@spotparking.com",
+    fromName: "Ryan Hagerty",
+    to: ["buyer@umn.edu"],
+    cc: ["trystan@spotparking.com", "info@eastlanebay.com"],
+    timestamp: Date.now() - 86_400_000,
+    redacted: false,
     attachmentCount: 1,
+    messageId: "<pe5@spotparking.com>",
+    inReplyTo: "<pe4@umn.edu>",
+  },
+  {
+    // BCC/sync duplicate of pe5: same body, 40 seconds later, no Message-ID.
+    source: "hubspot",
+    id: "pe5-dup",
+    subject: `Re: ${PREVIEW_RFQ}`,
+    text: "Dana — revised quote attached with the contract-system replacement phased over two summers, so no lot is ever fully offline.",
+    html: "",
+    direction: "outbound",
+    from: "ryan@spotparking.com",
+    to: ["buyer@umn.edu"],
+    cc: ["trystan@spotparking.com"],
+    timestamp: Date.now() - 86_400_000 + 40_000,
+    redacted: false,
+    attachmentCount: 0,
+  },
+  {
+    source: "hubspot",
+    id: "pe4",
+    subject: `Re: ${PREVIEW_RFQ}`,
+    fromName: "Dana Whitfield",
+    text: "Could you phase the replacement so the contract lots stay open during move-in?",
+    html: "",
+    direction: "inbound",
+    from: "buyer@umn.edu",
+    to: ["trystan@spotparking.com", "ryan@spotparking.com"],
+    cc: [],
+    timestamp: Date.now() - 2 * 86_400_000,
+    redacted: false,
+    attachmentCount: 0,
+    messageId: "<pe4@umn.edu>",
+  },
+  {
+    source: "hubspot",
+    id: "pe3",
+    subject: `Re: ${PREVIEW_RFQ}`,
+    text: "Sharing our response to the RFQ — access hardware, contract system, and install timeline are all in the attached packet.",
+    html: "",
+    direction: "outbound",
+    from: "trystan@spotparking.com",
+    fromName: "Trystan Henry",
+    to: ["info@eastlanebay.com", "buyer@umn.edu"],
+    cc: ["ryan@spotparking.com"],
+    timestamp: Date.now() - 4 * 86_400_000,
+    redacted: false,
+    attachmentCount: 2,
+    messageId: "<pe3@spotparking.com>",
+  },
+  {
+    // Same Message-ID as pe3, logged again by mailbox sync.
+    source: "hubspot",
+    id: "pe3-dup",
+    subject: `Re: ${PREVIEW_RFQ}`,
+    text: "Sharing our response to the RFQ — access hardware, contract system, and install timeline are all in the attached packet.",
+    html: "",
+    direction: "outbound",
+    from: "trystan@spotparking.com",
+    to: ["info@eastlanebay.com"],
+    cc: [],
+    timestamp: Date.now() - 4 * 86_400_000,
+    redacted: false,
+    attachmentCount: 0,
+    messageId: "<pe3@spotparking.com>",
+  },
+  {
+    source: "hubspot",
+    id: "pe2",
+    subject: PREVIEW_RFQ,
+    text: "The University is requesting quotes for parking access and contract system replacement. Full scope and submission details are attached.",
+    html: "",
+    direction: "inbound",
+    from: "info@eastlanebay.com",
+    to: ["trystan@spotparking.com"],
+    cc: [],
+    timestamp: Date.now() - 7 * 86_400_000,
+    redacted: false,
+    attachmentCount: 1,
+    messageId: "<pe2@eastlanebay.com>",
   },
   {
     source: "hubspot",
@@ -57,9 +161,10 @@ const PREVIEW_EMAILS: CrmEmail[] = [
     html: "",
     direction: "outbound",
     from: "ryan@spotparking.com",
+    fromName: "Ryan Hagerty",
     to: ["maya@northline.co"],
     cc: [],
-    timestamp: Date.now() - 86_400_000,
+    timestamp: Date.now() - 9 * 86_400_000,
     redacted: false,
     attachmentCount: 0,
   },
@@ -72,12 +177,12 @@ function previewTracked(): HubSpotTrackedThread[] {
       key: "deal:3",
       kind: "deal",
       id: "3",
-      title: "Q3 offsite",
-      subtitle: "$18,400 · Negotiation",
+      title: "University of Minnesota",
+      subtitle: "$184,000 · Negotiation",
       trackedAt: now - 604_800_000,
       lastActivityAt: now - 3_600_000,
-      emailCount: 2,
-      latestSubject: "Re: Q3 offsite — parking counts",
+      emailCount: 6,
+      latestSubject: `Re: ${PREVIEW_RFQ}`,
       refreshedAt: now,
     },
     {
@@ -127,13 +232,13 @@ export function HubSpotEmailsPage() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection | null>(
     previewMode === "detail"
-      ? { kind: "deal", id: "3", title: "Q3 offsite", subtitle: "$18,400 \u00b7 Negotiation" }
+      ? { kind: "deal", id: "3", title: "University of Minnesota", subtitle: "$184,000 \u00b7 Negotiation" }
       : null,
   );
   const [emails, setEmails] = useState<CrmEmail[]>(previewMode === "detail" ? PREVIEW_EMAILS : []);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
-  const [openEmailId, setOpenEmailId] = useState<string | null>(previewMode === "detail" ? "pe2" : null);
+  const [focusEmailId, setFocusEmailId] = useState<string | null>(null);
   const [tracked, setTracked] = useState<HubSpotTrackedThread[]>(() =>
     preview ? previewTracked() : loadTrackedThreads(),
   );
@@ -246,7 +351,7 @@ export function HubSpotEmailsPage() {
   const openSelection = useCallback(
     async (next: Selection) => {
       setSelection(next);
-      setOpenEmailId(next.kind === "email" ? next.id : null);
+      setFocusEmailId(next.kind === "email" ? next.id : null);
       setLoadingDetail(true);
       setDetailError(null);
       const seq = ++detailSeq.current;
@@ -297,6 +402,8 @@ export function HubSpotEmailsPage() {
   }, [records]);
 
   const sortedTracked = useMemo(() => sortTrackedThreads(tracked), [tracked]);
+  const threads = useMemo(() => groupCrmEmailThreads(emails), [emails]);
+  const messageCount = threads.reduce((sum, thread) => sum + thread.messages.length, 0);
   const needsSetup = !preview && (!hubspot.historyEnabled || !hubspot.apiConfigured);
 
   return (
@@ -550,57 +657,20 @@ export function HubSpotEmailsPage() {
                 ) : !emails.length ? (
                   <p className="hubspot-page-empty">No HubSpot email on this {KIND_LABEL[selection.kind].toLowerCase()} yet.</p>
                 ) : (
-                  <ul className="contact-page-threads hubspot-page-emails">
-                    {emails.map((item) => {
-                      const open = openEmailId === item.id;
-                      return (
-                        <li key={item.id} className="contact-page-crm-item">
-                          <button
-                            type="button"
-                            className="contact-page-thread"
-                            aria-expanded={open}
-                            onClick={() => setOpenEmailId(open ? null : item.id)}
-                          >
-                            <span className="contact-page-thread-main">
-                              <span className="contact-page-thread-subject">
-                                {item.subject || "(no subject)"}
-                              </span>
-                              <span className="contact-page-thread-preview">
-                                {item.direction === "inbound"
-                                  ? `From ${item.from}`
-                                  : item.direction === "outbound"
-                                    ? `To ${item.to.join(", ")}`
-                                    : item.from || item.to.join(", ")}
-                                {item.attachmentCount
-                                  ? ` · ${item.attachmentCount} attachment${item.attachmentCount === 1 ? "" : "s"}`
-                                  : ""}
-                              </span>
-                            </span>
-                            <span className="contact-page-thread-meta">
-                              <span className="contact-page-link-badge is-hubspot">HubSpot</span>
-                              {item.timestamp
-                                ? relativeDayLabel(new Date(item.timestamp).toISOString())
-                                : ""}
-                            </span>
-                          </button>
-                          {open ? (
-                            <div className="contact-page-crm-body">
-                              {item.redacted ? (
-                                <p className="contact-page-empty">
-                                  HubSpot withheld this body. Add the sales-email-read scope to
-                                  the private app to read it here.
-                                </p>
-                              ) : item.html ? (
-                                <RawHtmlViewer html={item.html} variant="inline" />
-                              ) : (
-                                <pre className="contact-page-crm-text">{item.text}</pre>
-                              )}
-                            </div>
-                          ) : null}
-                        </li>
-                      );
-                    })}
-                  </ul>
+                  <>
+                    <p className="hubspot-page-thread-summary">
+                      {threads.length} thread{threads.length === 1 ? "" : "s"} · {messageCount}{" "}
+                      message{messageCount === 1 ? "" : "s"}
+                      {emails.length > messageCount
+                        ? ` · ${emails.length - messageCount} duplicate${emails.length - messageCount === 1 ? "" : "s"} folded in`
+                        : ""}
+                    </p>
+                    <CrmThreadList
+                      key={selectedKey ?? "none"}
+                      threads={threads}
+                      focusEmailId={focusEmailId}
+                    />
+                  </>
                 )}
               </>
             )}

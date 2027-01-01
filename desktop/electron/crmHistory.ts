@@ -17,6 +17,12 @@ export type CrmEmail = {
   /** "inbound" | "outbound" | "" when the provider does not say. */
   direction: string;
   from: string;
+  /** Sender display name when the provider kept one (HubSpot headers). */
+  fromName?: string;
+  /** RFC Message-ID, when the provider kept it; drives thread grouping/dedupe. */
+  messageId?: string;
+  inReplyTo?: string;
+  references?: string[];
   to: string[];
   cc: string[];
   /** Epoch ms; 0 when unknown. */

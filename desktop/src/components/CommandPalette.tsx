@@ -2658,6 +2658,7 @@ function paletteCommands(
   const settingsSections: { id: SettingsSection; title: string }[] = [
     { id: "general", title: "General" },
     { id: "compose", title: "Compose" },
+    { id: "ai", title: "AI" },
     { id: "theme", title: "Appearance" },
     { id: "threadlist", title: "Thread list" },
     { id: "reading", title: "Reading" },

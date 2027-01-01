@@ -1,4 +1,4 @@
-import { BookOpen, ChartColumn, CircleUser, FlaskConical, Funnel, Keyboard, List, PanelLeft, PenLine, Plug, SlidersHorizontal, Smartphone, SunMoon, Users } from "lucide-react";
+import { BookOpen, ChartColumn, CircleUser, FlaskConical, Funnel, Keyboard, List, PanelLeft, PenLine, Plug, SlidersHorizontal, Smartphone, Sparkles, SunMoon, Users } from "lucide-react";
 import { settingsFindId, settingsFindsMatching, settingsNavRowHighlight, settingsQueryMatches, type SettingsFind } from "../settingsKeyboard";
 import { actions, type AppState, type SettingsSection } from "../store";
 import { preloadSettingsSection } from "./settingsSections";
@@ -6,6 +6,7 @@ import { preloadSettingsSection } from "./settingsSections";
 export const SETTINGS_SECTIONS: { id: SettingsSection; label: string; keywords: string; icon: typeof SunMoon }[] = [
   { id: "general", label: "General", keywords: "notifications dock mute waiting done sent folder badges sign-in codes otp verification 2fa auto-archive automation", icon: SlidersHorizontal },
   { id: "compose", label: "Compose", keywords: "send shortcut modified send shift enter mention cc signature sign-off slash commands snippets writing", icon: PenLine },
+  { id: "ai", label: "AI", keywords: "ai byok byos openai anthropic gemini api key codex chatgpt claude cursor autocomplete draft summary provider setup", icon: Sparkles },
   { id: "theme", label: "Appearance", keywords: "theme color dark mode light window gradient icon layout traffic lights composer glass", icon: SunMoon },
   { id: "threadlist", label: "Thread list", keywords: "rows inbox sort z8l gmail double-click double click middle-click middle click wheel read unread archive trash delete todo hover actions pill cluster left right meatball rename pop out preset classic subject first compact conversation custom preview density read dot bold background avatars attachment reply count behavior", icon: List },
   { id: "reading", label: "Reading", keywords: "threads profile pictures pfp avatar sender icons bubbles quotes width comfortable wide full column messages length collapse long runs", icon: BookOpen },

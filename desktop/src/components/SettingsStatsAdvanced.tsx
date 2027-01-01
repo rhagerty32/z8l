@@ -663,7 +663,7 @@ function AiPage({ stats }: { stats: AdvancedStats }) {
       ) : null}
       <Block
         title="Drafted replies"
-        tip="Generated counts every Apple Intelligence draft, including suggestions. Inserted counts drafts you put in the composer."
+        tip="Generated counts every AI draft, including suggestions. Inserted counts drafts you put in the composer."
       >
         <Totals
           items={[

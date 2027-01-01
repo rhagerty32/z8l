@@ -483,7 +483,75 @@ export type CancelScheduledMailPayload = {
 export type DraftStatus = {
   available: boolean;
   help: string;
+  needsSetup?: boolean;
+  needsSignIn?: boolean;
+  connectedLabel?: string;
 };
+
+export type AiProviderKind =
+  | "none"
+  | "openai"
+  | "anthropic"
+  | "gemini"
+  | "openai-compat"
+  | "codex"
+  | "claude"
+  | "cursor"
+  | "apple";
+
+export type AiKeyKind = "openai" | "anthropic" | "gemini" | "openai-compat";
+export type AiCliId = "codex" | "claude" | "cursor";
+
+export type AiCliDetection = {
+  id: AiCliId;
+  name: string;
+  binary: string;
+  installed: boolean;
+  signedIn: boolean;
+  account: string;
+  plan: string;
+  installCommand: string;
+  oneClickLabel: string;
+};
+
+export type AiEnvKeyDetection = {
+  kind: AiKeyKind;
+  varName: string;
+  found: boolean;
+  oneClickLabel: string;
+};
+
+export type AiDetection = {
+  clis: AiCliDetection[];
+  envKeys: AiEnvKeyDetection[];
+  apple: { available: boolean; help: string };
+};
+
+export type AiConnectionStatus = {
+  kind: AiProviderKind;
+  label: string;
+  ready: boolean;
+  needsSetup: boolean;
+  needsSignIn: boolean;
+  model: string;
+  autocompleteModel: string;
+  keyLast4: string;
+  baseUrl: string;
+};
+
+export type AiSetupEvent = {
+  phase: "install" | "signin" | "idle";
+  status: "running" | "url" | "waiting" | "ok" | "error";
+  message: string;
+  url?: string;
+  command?: string;
+};
+
+export type AiTestResult =
+  | { ok: true; status?: AiConnectionStatus }
+  | { ok: false; code?: string; message: string; fix?: string; needsInstall?: boolean };
+
+export type AiKeyHint = { ok: boolean; message: string };
 
 export type DictationStatus = {
   available: boolean;
@@ -1069,7 +1137,24 @@ export type DesktopAPI = {
   /** Contact page history/files/stats folded from the local mail cache. No Gmail traffic. */
   contactHistory?: (email: string) => Promise<ContactHistory>;
   draftStatus?: () => Promise<DraftStatus>;
-  draftReply?: (prompt: string) => Promise<DraftReplyResult>;
+  draftReply?: (prompt: string, mode?: "draft" | "suggest") => Promise<DraftReplyResult>;
+  aiDetect?: () => Promise<AiDetection>;
+  aiStatus?: () => Promise<AiConnectionStatus>;
+  aiValidateKey?: (payload: { kind: AiKeyKind; key: string }) => Promise<AiKeyHint>;
+  aiTestKey?: (payload: { kind: AiKeyKind; key: string; model?: string; baseUrl?: string }) => Promise<AiTestResult>;
+  aiSetKey?: (payload: { kind: AiKeyKind; key: string; baseUrl?: string }) => Promise<AiTestResult>;
+  aiUseEnvKey?: (kind: AiKeyKind) => Promise<AiTestResult>;
+  aiUseCli?: (id: AiCliId) => Promise<AiTestResult>;
+  aiInstallCli?: (id: "codex" | "claude") => Promise<AiTestResult & { detection?: AiDetection }>;
+  aiLogin?: (id: AiCliId) => Promise<AiTestResult>;
+  aiCancelLogin?: () => Promise<{ ok: boolean }>;
+  aiLogout?: () => Promise<{ ok: boolean; status: AiConnectionStatus }>;
+  aiClearKey?: (kind: AiKeyKind) => Promise<{ ok: boolean; status: AiConnectionStatus }>;
+  aiSetModels?: (payload: { model?: string; autocompleteModel?: string }) => Promise<{ model: string; autocompleteModel: string }>;
+  aiTest?: () => Promise<AiTestResult>;
+  aiOpenUrl?: (url: string) => Promise<{ ok: boolean }>;
+  aiCopyCommand?: (command: string) => Promise<{ ok: boolean }>;
+  onAiSetup?: (callback: (event: AiSetupEvent) => void) => () => void;
   /** On-device streaming dictation. Audio stays on this Mac. */
   dictationStatus?: () => Promise<DictationStatus>;
   dictationStart?: (engine?: "enhanced" | "apple") => Promise<DictationStart>;

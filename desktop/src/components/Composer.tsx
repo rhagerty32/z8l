@@ -21,6 +21,7 @@ import {
   Users,
 } from "lucide-react";
 import { AppleIntelligenceIcon } from "./AppleIntelligenceIcon";
+import { AiSetupPrompt } from "./AiSetupPrompt";
 import { useComposerDictation } from "../composerDictation";
 import { track } from "../analytics";
 import { dictationEnterShouldSend } from "../dictationAudio";
@@ -470,6 +471,8 @@ function ComposerView({
   onDraftReply,
   isDraftingReply = false,
   draftReplyEnabled = false,
+  aiNeedsSetup = false,
+  aiNeedsSignIn = false,
   suggestionHtml = null,
   suggestionPending = false,
   onAcceptSuggestion,
@@ -522,6 +525,8 @@ function ComposerView({
   isDraftingReply?: boolean;
   draftReplyEnabled?: boolean;
   draftReplyHelp?: string;
+  aiNeedsSetup?: boolean;
+  aiNeedsSignIn?: boolean;
   suggestionHtml?: string | null;
   suggestionPending?: boolean;
   onAcceptSuggestion?: () => void;
@@ -2590,6 +2595,7 @@ function ComposerView({
           }}
         >
           <div className="composer-editor-stack">
+          <AiSetupPrompt needsSetup={aiNeedsSetup} needsSignIn={aiNeedsSignIn} />
           {attachWarn ? (
             <div
               className="composer-prompt composer-attach-warn"

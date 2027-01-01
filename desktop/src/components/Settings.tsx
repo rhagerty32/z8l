@@ -7,6 +7,7 @@ import {
   SettingsFilters,
   SettingsIntegrations,
   SettingsLabs,
+  SettingsAi,
   SettingsReading,
   SettingsReview,
   SettingsShortcuts,
@@ -37,6 +38,7 @@ export function Settings({ state }: { state: AppState }) {
       {state.settingsSection === "integrations" ? <SettingsIntegrations /> : null}
       {state.settingsSection === "devices" ? <SettingsDevices /> : null}
       {state.settingsSection === "labs" ? <SettingsLabs /> : null}
+      {state.settingsSection === "ai" ? <SettingsAi /> : null}
       {state.settingsSection === "review" ? (
         <SettingsReview accountId={state.account?.email ?? "local"} people={Object.values(state.people)} />
       ) : null}

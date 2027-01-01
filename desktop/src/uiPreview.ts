@@ -576,7 +576,8 @@ export type SettingsPreviewSection =
   | "threadlist"
   | "reading"
   | "labs"
-  | "devices";
+  | "devices"
+  | "ai";
 
 export type SettingsPreview = {
   mode: SettingsPreviewMode;
@@ -606,6 +607,7 @@ const SETTINGS_PREVIEW_SECTIONS: SettingsPreviewSection[] = [
   "reading",
   "labs",
   "devices",
+  "ai",
 ];
 
 /**

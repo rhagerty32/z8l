@@ -271,7 +271,7 @@ const allItem: SlashMenuItem = {
 const draftItem: SlashMenuItem = {
   id: "draft",
   title: "/draft",
-  subtitle: "Write a reply with Apple Intelligence",
+  subtitle: "Write a reply with AI",
   icon: "draft",
   payload: { kind: "draftReply" },
 };

@@ -593,6 +593,8 @@ type ThreadPaneState = Pick<
   | "scheduleConfigured"
   | "draftReplyAvailable"
   | "draftReplyHelp"
+  | "draftReplyNeedsSetup"
+  | "draftReplyNeedsSignIn"
   | "replyToEmailsByThread"
   | "replyCcByThread"
   | "replyBccByThread"
@@ -672,6 +674,8 @@ export function Thread({
       scheduleConfigured: s.scheduleConfigured,
       draftReplyAvailable: s.draftReplyAvailable,
       draftReplyHelp: s.draftReplyHelp,
+      draftReplyNeedsSetup: s.draftReplyNeedsSetup,
+      draftReplyNeedsSignIn: s.draftReplyNeedsSignIn,
       replyToEmailsByThread: s.replyToEmailsByThread,
       replyCcByThread: s.replyCcByThread,
       replyBccByThread: s.replyBccByThread,
@@ -2356,7 +2360,7 @@ export function Thread({
     let cancelled = false;
     setSuggesting(true);
     setSuggestedHTML(null);
-    void generateReply(state, conversation, messages, "")
+    void generateReply(state, conversation, messages, "", "suggest")
       .then((html) => {
         if (!cancelled) setSuggestedHTML(html);
       })
@@ -2984,6 +2988,18 @@ export function Thread({
           state.draftReplyAvailable
         }
         draftReplyHelp={state.draftReplyHelp}
+        aiNeedsSetup={
+          !noReplyThread &&
+          draftedRepliesEnabled &&
+          !(forwardPanel && !forwardChild) &&
+          state.draftReplyNeedsSetup
+        }
+        aiNeedsSignIn={
+          !noReplyThread &&
+          draftedRepliesEnabled &&
+          !(forwardPanel && !forwardChild) &&
+          state.draftReplyNeedsSignIn
+        }
         suggestionHtml={!noReplyThread && !forwardPanel && showsSuggestion ? suggestedHTML : null}
         suggestionPending={!noReplyThread && !forwardPanel && showsSuggestion && suggesting}
         onAcceptSuggestion={() => {
@@ -3865,6 +3881,7 @@ async function generateReply(
   conversation: Conversation,
   messages: Message[],
   notes: string,
+  mode: "draft" | "suggest" = "draft",
 ) {
   const built = buildDraftPrompt({
     subject: conversation.subject,
@@ -3875,10 +3892,10 @@ async function generateReply(
   });
   if (!built) throw new Error("Open a thread with messages before drafting a reply.");
   const api = desktopAPI();
-  if (!api?.draftReply) throw new Error("Apple Intelligence needs the Electron app.");
-  const reply = await api.draftReply(built.prompt);
+  if (!api?.draftReply) throw new Error("Set up AI in Settings to draft replies.");
+  const reply = await api.draftReply(built.prompt, mode);
   const html = assembleReply(reply, built.addressAs, built.lastWasThanks);
-  if (!editorPlainText(html)) throw new Error("Apple Intelligence returned an empty draft.");
+  if (!editorPlainText(html)) throw new Error("The AI returned an empty draft.");
   return html;
 }
 

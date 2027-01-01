@@ -43,6 +43,8 @@ test("settings filter matches a section name or its keywords", () => {
   assert.equal(settingsFindsMatching("quiet")[0]?.label, "Quiet hours");
   assert.equal(settingsFindsMatching("teammates").length, 0);
   assert.equal(settingsFindsMatching("apple intelligence")[0]?.section, "labs");
+  assert.equal(settingsFindsMatching("chatgpt plan")[0]?.section, "ai");
+  assert.equal(settingsFindsMatching("api keys")[0]?.section, "ai");
   assert.equal(settingsFindsMatching("otp")[0]?.label, "Sign-in codes");
   assert.equal(settingsFindsMatching("attachment preview")[0]?.label, "Composer during preview");
   assert.equal(settingsFindsMatching("downloads")[0]?.section, "accounts");

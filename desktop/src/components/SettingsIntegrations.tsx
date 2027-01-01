@@ -16,7 +16,7 @@ import museIcon from "../assets/muse.svg";
 import ticktickIcon from "../assets/ticktick.svg";
 import { desktopAPI } from "../desktopApi";
 import { InfoTip } from "./InfoTip";
-import { handleSwitchRowClick } from "./SettingsGeneral";
+import { handleSwitchRowClick, ToggleRow } from "./SettingsGeneral";
 import { settingsFindId } from "../settingsKeyboard";
 import {
   hubspotAddressConfigured,
@@ -967,10 +967,24 @@ function HubSpotCard({
 
   return (
     <div className="settings-field plugin-fields">
+        <ToggleRow
+          label="BCC tracking on sent mail"
+          info="BCC’d when Track with HubSpot is on. Optional if you only attach records. Independent of CRM search/history below: either can be on without the other."
+          on={prefs.trackingEnabled}
+          onChange={(on) => {
+            setHubSpotTracking(on);
+            if (!on) {
+              setDraft(prefs.bccAddress);
+              setError(null);
+              setJustSaved(false);
+            }
+          }}
+        />
+        {prefs.trackingEnabled ? (
+          <>
         <div className="settings-field-label">
           <strong>
             BCC address
-            <InfoTip text="BCC’d when Track with HubSpot is on. Optional if you only attach records." />
           </strong>
         </div>
         <form
@@ -1002,17 +1016,8 @@ function HubSpotCard({
           {justSaved ? <span className="settings-save-note">Saved</span> : null}
         </form>
         {error ? <p className="settings-error">Enter an address that looks like an email.</p> : null}
-        <label className="ticktick-include">
-          <input
-            type="checkbox"
-            checked={prefs.trackingEnabled}
-            onChange={(event) => setHubSpotTracking(event.target.checked)}
-          />
-          <span>BCC tracking on sent mail</span>
-        </label>
-        <p className="plugin-note is-plain">
-          Independent of CRM search/history below: either can be on without the other.
-        </p>
+          </>
+        ) : null}
 
         <div className="settings-field-label settings-field-label-sub">
           <strong>
@@ -1052,25 +1057,19 @@ function HubSpotCard({
         </form>
         {tokenError ? <p className="settings-error">{tokenError}</p> : null}
 
-        <div className="settings-field-label settings-field-label-sub">
-          <strong>
-            CRM email search &amp; history
-            <InfoTip text="Read-only HubSpot Emails page in the sidebar (search contacts, deals, and email) plus history on contact pages, fetched on demand. Needs the sales-email-read scope on the private app; without it, bodies come back redacted." />
-          </strong>
-        </div>
-        <label className="ticktick-include">
-          <input
-            type="checkbox"
-            checked={prefs.historyEnabled}
-            onChange={(event) => setHubSpotHistoryEnabled(event.target.checked)}
-          />
-          <span>Show the HubSpot Emails page and CRM history</span>
-        </label>
-        <p className="plugin-note is-plain">
-          Heads up: the private app token is a workspace credential. Anyone with it can read logged
-          email across the portal, including teammates&rsquo; — broader than their own HubSpot login
-          may allow. Only turn this on if that visibility is intended.
-        </p>
+        <ToggleRow
+          label="CRM email search & history"
+          info="Show the HubSpot Emails page in the sidebar (search contacts, deals, and email) plus read-only history on contact pages, fetched on demand. Needs the sales-email-read scope on the private app; without it, bodies come back redacted."
+          on={prefs.historyEnabled}
+          onChange={setHubSpotHistoryEnabled}
+        />
+        {prefs.historyEnabled ? (
+          <p className="plugin-note is-plain">
+            Heads up: the private app token is a workspace credential. Anyone with it can read logged
+            email across the portal, including teammates&rsquo; — broader than their own HubSpot login
+            may allow. Only turn this on if that visibility is intended.
+          </p>
+        ) : null}
     </div>
   );
 }

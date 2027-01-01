@@ -1,9 +1,17 @@
+import type { Conversation, Message } from "./types";
+
 export type PluginKind = "grok" | "muse" | "slack" | "linear" | "ticktick" | "gohighlevel";
 
 export type PluginModalRequest = {
   kind: PluginKind;
   conversationId: string;
   restore: HTMLElement | null;
+  /**
+   * Frozen conversation + messages for threads that do not live in the
+   * store (synthesized CRM threads). The host uses this instead of
+   * resolving `conversationId` against the mailbox.
+   */
+  payload?: { conversation: Conversation; messages: Message[] };
 };
 
 let current: PluginModalRequest | null = null;

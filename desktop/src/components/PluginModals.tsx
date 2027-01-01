@@ -6,7 +6,7 @@ import linearIcon from "../assets/linear.svg";
 import museIcon from "../assets/muse.svg";
 import slackIcon from "../assets/slack.png";
 import ticktickIcon from "../assets/ticktick.svg";
-import { closePluginModal, openPluginModal, pluginModalSnapshot, subscribePluginModal, type PluginKind } from "../pluginModal";
+import { closePluginModal, openPluginModal, pluginModalSnapshot, subscribePluginModal, type PluginKind, type PluginModalRequest } from "../pluginModal";
 import { usePluginHeaderOrder, type PluginHeaderId } from "../pluginHeaderOrder";
 import { useActivePlugins } from "../pluginActive";
 import { getState, subscribe } from "../store";
@@ -33,8 +33,12 @@ export function PluginModalsHost() {
   const requestKey = `${request.kind}:${request.conversationId}`;
   const live = state.conversations.find((item) => item.id === request.conversationId);
   if (frozen.current?.key !== requestKey) {
-    if (!live) return null;
-    frozen.current = { key: requestKey, conversation: live, messages: state.messages[live.id] ?? [] };
+    if (request.payload) {
+      frozen.current = { key: requestKey, ...request.payload };
+    } else {
+      if (!live) return null;
+      frozen.current = { key: requestKey, conversation: live, messages: state.messages[live.id] ?? [] };
+    }
   }
   const conversation = frozen.current.conversation;
   const messages = frozen.current.messages;
@@ -110,15 +114,18 @@ function PluginLogo({ src }: { src: string }) {
 
 export function PluginMenuItems({
   conversationId,
+  payload,
   restore,
   onClose,
 }: {
   conversationId: string;
+  /** Frozen thread for non-store (CRM) conversations. */
+  payload?: PluginModalRequest["payload"];
   restore: HTMLElement | null;
   onClose: () => void;
 }) {
   const open = (kind: PluginKind) => {
-    openPluginModal({ kind, conversationId, restore });
+    openPluginModal({ kind, conversationId, payload, restore });
     onClose();
   };
   const order = usePluginHeaderOrder();

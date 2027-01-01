@@ -1,5 +1,17 @@
-import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Paperclip } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AtSign,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  Hash,
+  Link2,
+  Paperclip,
+  Quote,
+  Type,
+  Users,
+} from "lucide-react";
 import { previewBodyCap, useAppPrefs } from "../appPrefs";
 import { bodyLikelyOverflows } from "../bodyOverflow";
 import { relativeDayLabel } from "../contactPageData";
@@ -11,7 +23,11 @@ import { messageBubbleHtml, messageBubblePlain } from "../emailHtml";
 import { dateSeparator, messageTime, personForEmail, sameClockMinute } from "../format";
 import { extractAddress, type CrmEmailThread } from "../hubspotThreads";
 import { bubbleName, initialsFrom, isOwnMessage, selfEmailSet } from "../person";
+import { copyText } from "../copyLinks";
+import { eventMatchesShortcut } from "../shortcuts";
+import type { GoogleProfile } from "../desktopApi";
 import { useAppPick } from "../store";
+import { formatCopiedMessage } from "../threadCopy";
 import {
   bubbleSenderLabel,
   digestMinCount,
@@ -22,9 +38,19 @@ import {
   type ThreadRunStyle,
 } from "../threadDisplay";
 import { namesFromPeople, timelineItems, type BranchRun } from "../timeline";
-import type { Message, Person, PersonColor } from "../types";
+import type { Account, Conversation, Message, Person, PersonColor } from "../types";
 import { AttachmentList } from "./AttachmentViews";
 import { Avatar, AvatarStack } from "./Avatar";
+import {
+  ContextMenu,
+  MenuDivider,
+  MenuItem,
+  MenuSubmenu,
+  restoreContextMenuFocus,
+} from "./ContextMenu";
+import { PersonProfilePopover, profileAnchorRect } from "./PersonProfilePopover";
+import { PluginMenuItems } from "./PluginModals";
+import { RecipientName } from "./RecipientName";
 
 /**
  * Consolidated CRM threads rendered through z8l's normal thread presentation:
@@ -71,7 +97,14 @@ function fallbackPerson(address: string, name?: string): Person {
 
 type ThreadContext = {
   people: Record<string, Person>;
+  account: Account | null;
+  google: GoogleProfile | null;
   selfEmails: Set<string>;
+  subject: string;
+  /** Frozen synthetic conversation + messages for plugin actions. */
+  pluginPayload: { conversation: Conversation; messages: Message[] };
+  /** Resolve a HubSpot engagement deep link, when the host page can. */
+  resolveHubSpotUrl?: (engagementId: string) => Promise<string>;
   runStyle: ThreadRunStyle;
   compact: boolean;
   quoteStyle: ReturnType<typeof useAppPrefs>["threadQuoteStyle"];
@@ -95,6 +128,113 @@ function recipientLine(message: Message): string {
   if (message.toEmails?.length) parts.push(`To ${message.toEmails.join(", ")}`);
   if (message.ccEmails?.length) parts.push(`Cc ${message.ccEmails.join(", ")}`);
   return parts.join(" · ");
+}
+
+/**
+ * Contact card for a CRM person, matching normal threads: hovering (or
+ * focusing) the face previews the person card, clicking pins the full
+ * profile popover. The preview is owned here — pointer moving from the
+ * face into the card keeps it, leaving both dismisses it.
+ */
+function usePersonCard(person: Person, isSelf: boolean) {
+  const [card, setCard] = useState<{ anchor: DOMRect; preview: boolean } | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const showTimer = useRef<number | null>(null);
+  const hideTimer = useRef<number | null>(null);
+  const cardRef = useRef(card);
+  cardRef.current = card;
+
+  const clearTimers = () => {
+    if (showTimer.current != null) window.clearTimeout(showTimer.current);
+    if (hideTimer.current != null) window.clearTimeout(hideTimer.current);
+    showTimer.current = null;
+    hideTimer.current = null;
+  };
+  useEffect(() => clearTimers, []);
+
+  const anchorFor = (el: HTMLElement): DOMRect =>
+    profileAnchorRect(el) ?? el.getBoundingClientRect();
+
+  const preview = (el: HTMLElement) => {
+    if (cardRef.current && !cardRef.current.preview) return;
+    clearTimers();
+    openerRef.current = el;
+    showTimer.current = window.setTimeout(() => {
+      showTimer.current = null;
+      if (openerRef.current?.isConnected) {
+        setCard({ anchor: anchorFor(openerRef.current), preview: true });
+      }
+    }, 320);
+  };
+  const keep = () => {
+    if (hideTimer.current != null) window.clearTimeout(hideTimer.current);
+    hideTimer.current = null;
+  };
+  const dismissPreview = () => {
+    if (showTimer.current != null) window.clearTimeout(showTimer.current);
+    showTimer.current = null;
+    if (!cardRef.current?.preview) return;
+    keep();
+    hideTimer.current = window.setTimeout(() => {
+      hideTimer.current = null;
+      setCard((current) => (current?.preview ? null : current));
+    }, 220);
+  };
+  const open = (el: HTMLElement) => {
+    clearTimers();
+    openerRef.current = el;
+    setCard({ anchor: anchorFor(el), preview: false });
+  };
+  const close = () => {
+    clearTimers();
+    setCard(null);
+  };
+
+  const node = card ? (
+    <PersonProfilePopover
+      person={person}
+      isSelf={isSelf}
+      align={isSelf ? "end" : "start"}
+      anchor={card.anchor}
+      preview={card.preview}
+      returnFocus={openerRef.current}
+      onClose={close}
+      onPointerEnter={keep}
+      onPointerLeave={dismissPreview}
+    />
+  ) : null;
+
+  return { preview, dismissPreview, open, close, node };
+}
+
+/** Header face cluster member: thread-face chrome, hover card, click profile. */
+function CrmHeaderFace({ person, isSelf }: { person: Person; isSelf: boolean }) {
+  const card = usePersonCard(person, isSelf);
+  return (
+    <>
+      <button
+        type="button"
+        className="thread-face"
+        data-profile-toggle=""
+        data-person-email={person.email}
+        aria-label={`Profile · ${person.name}`}
+        onMouseEnter={(event) => card.preview(event.currentTarget)}
+        onMouseLeave={card.dismissPreview}
+        onFocus={(event) => card.preview(event.currentTarget)}
+        onBlur={card.dismissPreview}
+        onClick={(event) => card.open(event.currentTarget)}
+      >
+        <Avatar person={person} size={22} title="" />
+        <span className="thread-face-tip" role="tooltip">
+          <strong>{person.name}</strong>
+          {person.email && person.email.toLowerCase() !== person.name.trim().toLowerCase() ? (
+            <em>{person.email}</em>
+          ) : null}
+        </span>
+      </button>
+      {card.node}
+    </>
+  );
 }
 
 function CrmBubble({
@@ -122,6 +262,11 @@ function CrmBubble({
   const clamped = expandable && !bodyOpen;
   const [quoteOpen, setQuoteOpen] = useState(false);
   const [signatureOpen, setSignatureOpen] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number; returnTo: HTMLElement | null } | null>(
+    null,
+  );
+  const bubbleRef = useRef<HTMLDivElement>(null);
+  const personCard = usePersonCard(person, outgoing);
 
   const hints = { hideSignature: true, senderName: person.name };
   const html = crm.redacted ? "" : messageBubbleHtml(message, hints);
@@ -152,26 +297,51 @@ function CrmBubble({
         .filter(Boolean)
         .join(" ")}
       data-message-id={message.id}
+      onContextMenu={(event) => {
+        const hit = event.target;
+        if (hit instanceof Element && hit.closest("input, textarea, [data-z8l-menu]")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setMenu({ x: event.clientX, y: event.clientY, returnTo: bubbleRef.current });
+      }}
     >
       <div className="bubble-avatar">
         {showAvatar ? (
-          <div className="bubble-avatar-face">
+          <div
+            className="bubble-avatar-face"
+            data-person-opener=""
+            data-person-surface="thread"
+            data-person-email={person.email}
+            data-person-self={outgoing ? "1" : "0"}
+            onMouseEnter={(event) => personCard.preview(event.currentTarget)}
+            onMouseLeave={personCard.dismissPreview}
+          >
             <Avatar
               person={person}
               size={ctx.compact ? 22 : 28}
-              title={outgoing ? "You" : `${person.name} · ${message.from}`}
+              title={outgoing ? "You" : `Profile · ${person.name}`}
+              onClick={(event) => personCard.open(event.currentTarget)}
             />
           </div>
         ) : null}
+        {personCard.node}
         {showRail ? <div className="bubble-spine" aria-hidden="true" /> : null}
       </div>
       <div className="bubble-col">
         {showName || !quietTime ? (
           <div className="bubble-meta">
             {showName ? (
-              <strong className="bubble-name" title={message.from}>
+              <RecipientName
+                message={message}
+                people={ctx.people}
+                account={ctx.account}
+                google={ctx.google}
+                outgoing={outgoing}
+                label={bubbleSenderLabel(outgoing, person.name)}
+                onClick={(event) => personCard.open(event.currentTarget)}
+              >
                 {bubbleSenderLabel(outgoing, person.name)}
-              </strong>
+              </RecipientName>
             ) : null}
             {!quietTime ? <time dateTime={message.sentAt}>{messageTime(message.sentAt)}</time> : null}
             {attachmentCount ? (
@@ -191,9 +361,20 @@ function CrmBubble({
           </div>
         ) : null}
         <div
+          ref={bubbleRef}
+          tabIndex={-1}
+          data-message-focus=""
           className={["bubble", clamped ? "is-clamped" : ""].filter(Boolean).join(" ")}
           role="group"
           aria-label={`Message from ${bubbleSenderLabel(outgoing, person.name)}`}
+          onKeyDown={(event) => {
+            if (event.target !== event.currentTarget) return;
+            if (event.key !== "ContextMenu" && !eventMatchesShortcut(event, "openContextMenu")) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const rect = event.currentTarget.getBoundingClientRect();
+            setMenu({ x: rect.left + 24, y: rect.top + 24, returnTo: bubbleRef.current });
+          }}
           onClick={(event) => {
             if (!clamped) return;
             const hit = event.target;
@@ -309,7 +490,147 @@ function CrmBubble({
           ) : null}
         </div>
       </div>
+      {menu ? (
+        <CrmMessageMenu
+          entry={entry}
+          ctx={ctx}
+          person={person}
+          x={menu.x}
+          y={menu.y}
+          returnTo={menu.returnTo}
+          onClose={() => setMenu(null)}
+        />
+      ) : null}
     </div>
+  );
+}
+
+/**
+ * Right-click menu for a CRM message: the read-only slice of the normal
+ * message menu — Copy actions and Plugins, no reply/forward/delete.
+ * Plugin actions receive the synthesized thread, so sending it to
+ * Slack/Linear/Grok/etc. works exactly like a Gmail thread.
+ */
+function CrmMessageMenu({
+  entry,
+  ctx,
+  person,
+  x,
+  y,
+  returnTo,
+  onClose,
+}: {
+  entry: SynthesizedCrmMessage;
+  ctx: ThreadContext;
+  person: Person;
+  x: number;
+  y: number;
+  returnTo: HTMLElement | null;
+  onClose: () => void;
+}) {
+  const { crm, message } = entry;
+  const done = () => {
+    onClose();
+    if (returnTo) restoreContextMenuFocus(returnTo);
+  };
+  const copy = (text: string, label: string) => {
+    void copyText(text, label);
+    done();
+  };
+  const visiblePlain =
+    messageBubblePlain(message, { hideSignature: true, senderName: person.name }) ||
+    message.body;
+  const recipients = [...(message.toEmails ?? []), ...(message.ccEmails ?? [])];
+  const hubspot = crm.source === "hubspot" && ctx.resolveHubSpotUrl;
+  const openInHubSpot = () => {
+    const resolve = ctx.resolveHubSpotUrl;
+    done();
+    if (!resolve) return;
+    void resolve(crm.id).then((url) => window.open(url, "_blank", "noopener,noreferrer"));
+  };
+  const copyHubSpotLink = () => {
+    const resolve = ctx.resolveHubSpotUrl;
+    done();
+    if (!resolve) return;
+    void resolve(crm.id).then((url) => copyText(url, "HubSpot link"));
+  };
+  return (
+    <ContextMenu x={x} y={y} returnTo={returnTo} onClose={onClose}>
+      <MenuSubmenu label="Copy" icon={<Copy size={14} strokeWidth={1.75} />}>
+        <MenuItem
+          icon={<Copy size={14} strokeWidth={1.75} />}
+          onClick={() =>
+            copy(formatCopiedMessage(person.name, message.sentAt, visiblePlain), "message")
+          }
+        >
+          Copy message
+        </MenuItem>
+        <MenuItem
+          icon={<Quote size={14} strokeWidth={1.75} />}
+          onClick={() =>
+            copy(
+              visiblePlain
+                .split("\n")
+                .map((line) => `> ${line}`)
+                .join("\n"),
+              "quote",
+            )
+          }
+        >
+          Copy as quote
+        </MenuItem>
+        <MenuDivider />
+        <MenuItem
+          icon={<AtSign size={14} strokeWidth={1.75} />}
+          onClick={() => copy(message.from, "sender email")}
+        >
+          Copy sender email
+        </MenuItem>
+        {recipients.length ? (
+          <MenuItem
+            icon={<Users size={14} strokeWidth={1.75} />}
+            onClick={() => copy(recipients.join(", "), "recipients")}
+          >
+            Copy recipients
+          </MenuItem>
+        ) : null}
+        {ctx.subject ? (
+          <MenuItem
+            icon={<Type size={14} strokeWidth={1.75} />}
+            onClick={() => copy(ctx.subject, "subject")}
+          >
+            Copy subject
+          </MenuItem>
+        ) : null}
+        {hubspot ? (
+          <MenuItem icon={<Link2 size={14} strokeWidth={1.75} />} onClick={copyHubSpotLink}>
+            Copy HubSpot link
+          </MenuItem>
+        ) : null}
+        <MenuDivider />
+        <MenuItem
+          icon={<Hash size={14} strokeWidth={1.75} />}
+          onClick={() => copy(crm.id, crm.source === "hubspot" ? "HubSpot ID" : "message ID")}
+        >
+          {crm.source === "hubspot" ? "Copy HubSpot ID" : "Copy message ID"}
+        </MenuItem>
+      </MenuSubmenu>
+      <MenuDivider />
+      <PluginMenuItems
+        conversationId={message.conversationID}
+        payload={ctx.pluginPayload}
+        restore={returnTo}
+        onClose={onClose}
+      />
+      {hubspot ? (
+        <>
+          <MenuDivider />
+          <MenuItem icon={<ExternalLink size={14} strokeWidth={1.75} />} onClick={openInHubSpot}>
+            Open in HubSpot
+          </MenuItem>
+        </>
+      ) : null}
+    </ContextMenu>
   );
 }
 
@@ -482,9 +803,11 @@ function PresentedRow({ item, ctx }: { item: PresentedItem; ctx: ThreadContext }
 function ThreadTimeline({
   thread,
   focusEmailId,
+  resolveHubSpotUrl,
 }: {
   thread: CrmEmailThread;
   focusEmailId?: string | null;
+  resolveHubSpotUrl?: (engagementId: string) => Promise<string>;
 }) {
   const prefs = useAppPrefs();
   const { account, google, people } = useAppPick(["account", "google", "people"]);
@@ -493,7 +816,29 @@ function ThreadTimeline({
     const selfEmails = selfEmailSet(account, google?.email);
     return {
       people,
+      account,
+      google: google ?? null,
       selfEmails,
+      subject: thread.subject,
+      pluginPayload: {
+        conversation: {
+          id: `crm:${thread.id}`,
+          accountID: account?.email ?? "",
+          mailbox: "inbox",
+          inboxTab: null,
+          subject: thread.subject,
+          participantEmails: thread.participants,
+          lastMessageAt: new Date(thread.latestAt || 0).toISOString(),
+          unread: false,
+          localTitle: null,
+          pinnedAt: null,
+          preview: thread.snippet,
+          messageCount: thread.messages.length,
+          attachmentCount: thread.attachmentCount,
+        },
+        messages: synthesized.map((entry) => entry.message),
+      },
+      resolveHubSpotUrl,
       runStyle: prefs.threadRunStyle,
       compact: prefs.threadDensity === "compact",
       quoteStyle: prefs.threadQuoteStyle,
@@ -502,7 +847,7 @@ function ThreadTimeline({
       focusId: focusEmailId ?? undefined,
       byMessageId: new Map(synthesized.map((entry) => [entry.message.id, entry])),
     };
-  }, [account, google, people, prefs, synthesized, focusEmailId]);
+  }, [account, google, people, prefs, synthesized, focusEmailId, thread, resolveHubSpotUrl]);
 
   const presented = useMemo(() => {
     const messages = synthesized.map((entry) => entry.message);
@@ -562,19 +907,39 @@ function fullTime(timestamp: number): string {
   });
 }
 
-/** Participant faces for a thread header, like the inbox HeaderPeople cluster. */
+/** Participant faces for a thread header, like the inbox HeaderPeople cluster:
+ *  hover spreads the tooltip + contact card, click opens the full profile. */
 export function CrmThreadPeople({ thread }: { thread: CrmEmailThread }) {
-  const { people } = useAppPick(["people"]);
-  const faces = thread.participants.slice(0, 5).map((address) => {
+  const { account, google, people } = useAppPick(["account", "google", "people"]);
+  const selfEmails = selfEmailSet(account, google?.email);
+  const faces = thread.participants.map((address) => {
     const known = personForEmail(people, address);
     if (known) return known;
     const entry = thread.messages.find((message) => extractAddress(message.from) === address);
     return fallbackPerson(address, entry?.fromName);
   });
   if (!faces.length) return null;
+  const shown = faces.slice(0, 6);
+  const rest = faces.slice(6);
   return (
     <div className="thread-people" aria-label={`With ${thread.participants.join(", ")}`}>
-      <AvatarStack people={faces} size={26} />
+      <div className="thread-faces">
+        {shown.map((person) => (
+          <CrmHeaderFace
+            key={person.email}
+            person={person}
+            isSelf={selfEmails.has(person.email.toLowerCase())}
+          />
+        ))}
+        {rest.length > 0 ? (
+          <span className="thread-face thread-face-more">
+            <span className="thread-face-count">+{rest.length}</span>
+            <span className="thread-face-tip" role="tooltip">
+              {rest.map((person) => person.name).join(", ")}
+            </span>
+          </span>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -583,6 +948,7 @@ export function CrmThreadList({
   threads,
   focusEmailId,
   hideSingleHeader,
+  resolveHubSpotUrl,
 }: {
   threads: CrmEmailThread[];
   /** Expand the thread containing this engagement and open that message. */
@@ -590,6 +956,8 @@ export function CrmThreadList({
   /** The page header already shows subject + participants (email selection),
    *  so a lone thread must not repeat them above its timeline. */
   hideSingleHeader?: boolean;
+  /** Resolve a HubSpot engagement deep link for message menus. */
+  resolveHubSpotUrl?: (engagementId: string) => Promise<string>;
 }) {
   const { people } = useAppPick(["people"]);
   const focusThreadId = useMemo(
@@ -627,7 +995,7 @@ export function CrmThreadList({
         <header className="crm-thread-head">
           <h3 className="crm-thread-subject">{thread.subject}</h3>
           <div className="crm-thread-participants">
-            <AvatarStack people={participantPeople(thread, 5)} size={22} />
+            <CrmThreadPeople thread={thread} />
             <span className="crm-thread-participant-list">
               {thread.participants.join(", ")}
             </span>
@@ -638,7 +1006,11 @@ export function CrmThreadList({
           </p>
         </header>
         )}
-        <ThreadTimeline thread={thread} focusEmailId={focusEmailId} />
+        <ThreadTimeline
+          thread={thread}
+          focusEmailId={focusEmailId}
+          resolveHubSpotUrl={resolveHubSpotUrl}
+        />
       </div>
     );
   }
@@ -694,7 +1066,11 @@ export function CrmThreadList({
                   {threadMeta(thread)}
                   <span className={sourceBadge(thread).className}>{sourceBadge(thread).label}</span>
                 </p>
-                <ThreadTimeline thread={thread} focusEmailId={focusEmailId} />
+                <ThreadTimeline
+                  thread={thread}
+                  focusEmailId={focusEmailId}
+                  resolveHubSpotUrl={resolveHubSpotUrl}
+                />
               </div>
             ) : null}
           </li>

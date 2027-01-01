@@ -1522,6 +1522,9 @@ export function HubSpotEmailsPage() {
                         threads={threads}
                         focusEmailId={focusEmailId}
                         hideSingleHeader={selection.kind === "email"}
+                        resolveHubSpotUrl={(engagementId) =>
+                          resolveHubSpotUrl("email", engagementId)
+                        }
                       />
                     </>
                   ) : loadingDetail ? (

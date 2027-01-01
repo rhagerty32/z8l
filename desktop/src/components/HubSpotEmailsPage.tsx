@@ -1793,6 +1793,8 @@ export function HubSpotEmailsPage() {
                 ))
               )}
             </div>
+              </div>
+            </div>
           </div>
       )}
       </div>

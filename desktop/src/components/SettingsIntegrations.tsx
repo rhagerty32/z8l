@@ -905,7 +905,7 @@ function SettingsReveal({
   );
 }
 
-function HubSpotSettingsSection({
+function CrmSettingsSection({
   title,
   description,
   badge,
@@ -917,15 +917,15 @@ function HubSpotSettingsSection({
   children: ReactNode;
 }) {
   return (
-    <section className="hubspot-settings-section">
-      <div className="hubspot-settings-section-head">
+    <section className="crm-settings-section">
+      <div className="crm-settings-section-head">
         <div>
           <h3>{title}</h3>
           <p>{description}</p>
         </div>
-        {badge ? <span className="hubspot-settings-badge">{badge}</span> : null}
+        {badge ? <span className="crm-settings-badge">{badge}</span> : null}
       </div>
-      <div className="hubspot-settings-section-body">{children}</div>
+      <div className="crm-settings-section-body">{children}</div>
     </section>
   );
 }
@@ -1072,13 +1072,13 @@ function HubSpotCard({
   };
 
   return (
-    <div className="settings-field plugin-fields hubspot-settings">
-      <HubSpotSettingsSection
+    <div className="settings-field plugin-fields crm-settings">
+      <CrmSettingsSection
         title="Connection"
         description="Connect HubSpot with a private app token. It is stored encrypted on this Mac."
         badge={tokenSaved ? "Connected" : "Not connected"}
       >
-        <div className="hubspot-settings-field">
+        <div className="crm-settings-field">
           <div className="settings-field-label">
             <strong>
               Private app token
@@ -1116,14 +1116,14 @@ function HubSpotCard({
             </button>
           </form>
           <SettingsReveal open={Boolean(tokenError)}>
-            {tokenError ? <p className="settings-error hubspot-settings-message">{tokenError}</p> : null}
+            {tokenError ? <p className="settings-error crm-settings-message">{tokenError}</p> : null}
           </SettingsReveal>
         </div>
 
-        <div className="hubspot-settings-disclosure">
+        <div className="crm-settings-disclosure">
           <button
             type="button"
-            className="hubspot-settings-disclosure-button"
+            className="crm-settings-disclosure-button"
             aria-expanded={showScopes}
             onClick={() => setShowScopes((shown) => !shown)}
           >
@@ -1131,7 +1131,7 @@ function HubSpotCard({
             <ChevronDown size={15} strokeWidth={2} aria-hidden />
           </button>
           <SettingsReveal open={showScopes}>
-            <dl className="hubspot-scope-list">
+            <dl className="crm-scope-list">
               <div>
                 <dt>Search records</dt>
                 <dd>
@@ -1163,9 +1163,9 @@ function HubSpotCard({
             </dl>
           </SettingsReveal>
         </div>
-      </HubSpotSettingsSection>
+      </CrmSettingsSection>
 
-      <HubSpotSettingsSection
+      <CrmSettingsSection
         title="Sent mail"
         description="Optionally BCC HubSpot when you choose Track with HubSpot while composing."
       >
@@ -1183,7 +1183,7 @@ function HubSpotCard({
           }}
         />
         <SettingsReveal open={prefs.trackingEnabled}>
-          <div className="hubspot-settings-field hubspot-settings-conditional">
+          <div className="crm-settings-field crm-settings-conditional">
             <div className="settings-field-label">
               <strong>BCC address</strong>
             </div>
@@ -1214,20 +1214,20 @@ function HubSpotCard({
                 Save
               </button>
               <span
-                className={`settings-save-note hubspot-settings-saved${justSaved ? " is-visible" : ""}`}
+                className={`settings-save-note crm-settings-saved${justSaved ? " is-visible" : ""}`}
                 aria-live="polite"
               >
                 {justSaved ? "Saved" : ""}
               </span>
             </form>
             <SettingsReveal open={Boolean(error)}>
-              {error ? <p className="settings-error hubspot-settings-message">{error}</p> : null}
+              {error ? <p className="settings-error crm-settings-message">{error}</p> : null}
             </SettingsReveal>
           </div>
         </SettingsReveal>
-      </HubSpotSettingsSection>
+      </CrmSettingsSection>
 
-      <HubSpotSettingsSection
+      <CrmSettingsSection
         title="CRM history"
         description="Search contacts, companies, deals, and logged email from the HubSpot page."
       >
@@ -1238,21 +1238,21 @@ function HubSpotCard({
           onChange={setHubSpotHistoryEnabled}
         />
         <SettingsReveal open={prefs.historyEnabled}>
-          <p className="hubspot-settings-callout">
+          <p className="crm-settings-callout">
             <strong>Workspace-wide visibility.</strong> A private app token can read logged email
             across the portal, including teammates’ mail — broader than an individual HubSpot login
             may allow. Leave this on only if that visibility is intended.
           </p>
         </SettingsReveal>
-      </HubSpotSettingsSection>
+      </CrmSettingsSection>
 
-      <HubSpotSettingsSection
+      <CrmSettingsSection
         title="Open in HubSpot links"
         description="Leave these blank and z8l will resolve your portal automatically."
         badge="Optional"
       >
-        <div className="hubspot-settings-link-fields">
-          <div className="hubspot-settings-field">
+        <div className="crm-settings-link-fields">
+          <div className="crm-settings-field">
             <div className="settings-field-label">
               <strong>Portal ID</strong>
             </div>
@@ -1288,18 +1288,18 @@ function HubSpotCard({
                 Save
               </button>
               <span
-                className={`settings-save-note hubspot-settings-saved${linkSaved === "portal" ? " is-visible" : ""}`}
+                className={`settings-save-note crm-settings-saved${linkSaved === "portal" ? " is-visible" : ""}`}
                 aria-live="polite"
               >
                 {linkSaved === "portal" ? "Saved" : ""}
               </span>
             </form>
             <SettingsReveal open={Boolean(portalError)}>
-              {portalError ? <p className="settings-error hubspot-settings-message">{portalError}</p> : null}
+              {portalError ? <p className="settings-error crm-settings-message">{portalError}</p> : null}
             </SettingsReveal>
           </div>
 
-          <div className="hubspot-settings-field">
+          <div className="crm-settings-field">
             <div className="settings-field-label">
               <strong>UI domain</strong>
             </div>
@@ -1334,23 +1334,23 @@ function HubSpotCard({
                 Save
               </button>
               <span
-                className={`settings-save-note hubspot-settings-saved${linkSaved === "domain" ? " is-visible" : ""}`}
+                className={`settings-save-note crm-settings-saved${linkSaved === "domain" ? " is-visible" : ""}`}
                 aria-live="polite"
               >
                 {linkSaved === "domain" ? "Saved" : ""}
               </span>
             </form>
             <SettingsReveal open={Boolean(domainError)}>
-              {domainError ? <p className="settings-error hubspot-settings-message">{domainError}</p> : null}
+              {domainError ? <p className="settings-error crm-settings-message">{domainError}</p> : null}
             </SettingsReveal>
           </div>
         </div>
-        <p className="hubspot-settings-help">
+        <p className="crm-settings-help">
           Only set these if automatic lookup fails. In a HubSpot URL such as{" "}
           <code>app-eu1.hubspot.com/contacts/1234567/…</code>, the domain is{" "}
           <code>app-eu1.hubspot.com</code> and the portal ID is <code>1234567</code>.
         </p>
-      </HubSpotSettingsSection>
+      </CrmSettingsSection>
     </div>
   );
 }
@@ -1362,6 +1362,7 @@ function GoHighLevelCard() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [showSetup, setShowSetup] = useState(!gohighlevel.configured);
 
   useEffect(() => {
     void refreshGoHighLevelStatus();
@@ -1372,6 +1373,11 @@ function GoHighLevelCard() {
     // Seed the field once status loads; don't fight typing after that.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gohighlevel.locationId]);
+
+  // Setup help is open until connected, then it folds away on its own.
+  useEffect(() => {
+    setShowSetup(!gohighlevel.configured);
+  }, [gohighlevel.configured]);
 
   const connect = async () => {
     setBusy(true);
@@ -1403,164 +1409,179 @@ function GoHighLevelCard() {
     }
   };
 
+  const canConnect = Boolean(token.trim() && locationId.trim());
+
   return (
-    <div className="grok-setup">
-      <ol className="grok-steps">
-        <li className="grok-step">
-          <span className="grok-step-num" aria-hidden>
-            1
-          </span>
-          <div className="grok-step-body">
-            <strong>Switch into your sub-account</strong>
-            <p>Open the sub-account whose contacts you want. Agency-level tokens won’t work.</p>
+    <div className="settings-field plugin-fields crm-settings">
+      <CrmSettingsSection
+        title="Connection"
+        description="Connect a GoHighLevel sub-account. The token is stored encrypted on this Mac and verified before saving."
+        badge={gohighlevel.configured ? "Connected" : "Not connected"}
+      >
+        <div className="crm-settings-field">
+          <div className="settings-field-label">
+            <strong>
+              Private Integration Token
+              <InfoTip text="Created inside the sub-account: Settings → Private Integrations. Agency-level tokens won't work." />
+            </strong>
           </div>
-        </li>
-        <li className="grok-step">
-          <span className="grok-step-num" aria-hidden>
-            2
-          </span>
-          <div className="grok-step-body">
-            <strong>Create a Private Integration Token</strong>
-            <p>
-              <strong>Settings → Private Integrations → Create New Integration</strong>. Name it “z8l”; scopes:{" "}
-              <code>contacts.readonly</code>, <code>contacts.write</code>, <code>workflows.readonly</code>. For CRM
-              email history also add <code>conversations.readonly</code> and{" "}
-              <code>conversations/message.readonly</code>. Copy it now — shown once.
-            </p>
+          <div className="settings-field-row" data-plugin-field="gohighlevel-token">
+            <input
+              className="settings-text-input"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={token}
+              aria-label="Private Integration Token"
+              placeholder={gohighlevel.configured ? "Token saved — paste to replace" : "pit-…"}
+              aria-invalid={Boolean(error)}
+              onChange={(event) => {
+                setToken(event.target.value);
+                setError(null);
+                setSaved(false);
+              }}
+            />
           </div>
-        </li>
-        <li className="grok-step">
-          <span className="grok-step-num" aria-hidden>
-            3
-          </span>
-          <div className="grok-step-body">
-            <strong>Find your Location ID</strong>
-            <p>
-              <strong>Settings → Business Profile</strong>, first field under General Information
-            </p>
-          </div>
-        </li>
-        <li className="grok-step">
-          <span className="grok-step-num" aria-hidden>
-            4
-          </span>
-          <div className="grok-step-body">
-            <strong>Paste both below and connect</strong>
-            <p>Stored encrypted on this Mac; verified before saving</p>
-          </div>
-        </li>
-      </ol>
+        </div>
 
-      <div className="settings-field plugin-fields">
-        <div className="settings-field-label">
-          <strong>
-            Private Integration Token
-            <InfoTip text="Created in the sub-account: Settings → Private Integrations" />
-          </strong>
-        </div>
-        <div className="settings-field-row" data-plugin-field="gohighlevel-token">
-          <input
-            className="settings-text-input"
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            value={token}
-            aria-label="Private Integration Token"
-            placeholder={gohighlevel.configured ? "Token saved — paste to replace" : "pit-…"}
-            aria-invalid={Boolean(error)}
-            onChange={(event) => {
-              setToken(event.target.value);
-              setError(null);
-              setSaved(false);
+        <div className="crm-settings-field">
+          <div className="settings-field-label">
+            <strong>
+              Location ID
+              <InfoTip text="In the sub-account: Settings → Business Profile, first field under General Information." />
+            </strong>
+          </div>
+          <form
+            className="settings-field-row"
+            data-plugin-field="gohighlevel-location"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void connect();
             }}
-          />
-        </div>
-        <div className="settings-field-label settings-field-label-sub">
-          <strong>
-            Location ID
-            <InfoTip text="Settings → Business Profile, first field under General Information" />
-          </strong>
-        </div>
-        <form
-          className="settings-field-row"
-          data-plugin-field="gohighlevel-location"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void connect();
-          }}
-        >
-          <input
-            className="settings-text-input"
-            type="text"
-            autoComplete="off"
-            spellCheck={false}
-            value={locationId}
-            aria-label="Location ID"
-            placeholder="e.g. ve9EPM428h8vShlRW1KT"
-            aria-invalid={Boolean(error)}
-            onChange={(event) => {
-              setLocationId(event.target.value);
-              setError(null);
-              setSaved(false);
-            }}
-          />
-          <button
-            className={token.trim() && locationId.trim() ? "primary-chip" : "settings-save"}
-            type="submit"
-            disabled={busy || !token.trim() || !locationId.trim()}
           >
-            {busy ? "Connecting…" : gohighlevel.configured ? "Reconnect" : "Connect"}
-          </button>
-          {gohighlevel.configured ? (
-            <button className="settings-save" type="button" disabled={busy} onClick={() => void disconnect()}>
-              Disconnect
+            <input
+              className="settings-text-input"
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              value={locationId}
+              aria-label="Location ID"
+              placeholder="e.g. ve9EPM428h8vShlRW1KT"
+              aria-invalid={Boolean(error)}
+              onChange={(event) => {
+                setLocationId(event.target.value);
+                setError(null);
+                setSaved(false);
+              }}
+            />
+            <button
+              className={canConnect ? "primary-chip" : "settings-save"}
+              type="submit"
+              disabled={busy || !canConnect}
+            >
+              {busy ? "Connecting…" : gohighlevel.configured ? "Reconnect" : "Connect"}
             </button>
-          ) : null}
-          {saved ? <span className="settings-save-note">Connected</span> : null}
-        </form>
-        {error ? <p className="settings-error">{error}</p> : null}
-
-        <div className="settings-field-label settings-field-label-sub">
-          <strong>
-            Log sent mail
-            <InfoTip text="Sent mail is noted on matching contacts only; unmatched recipients are skipped" />
-          </strong>
+            {gohighlevel.configured ? (
+              <button className="settings-save" type="button" disabled={busy} onClick={() => void disconnect()}>
+                Disconnect
+              </button>
+            ) : null}
+            <span
+              className={`settings-save-note crm-settings-saved crm-settings-saved-wide${saved ? " is-visible" : ""}`}
+              aria-live="polite"
+            >
+              {saved ? "Connected" : ""}
+            </span>
+          </form>
+          <SettingsReveal open={Boolean(error)}>
+            {error ? <p className="settings-error crm-settings-message">{error}</p> : null}
+          </SettingsReveal>
         </div>
-        <label className="ticktick-include">
-          <input
-            type="checkbox"
-            checked={gohighlevel.logOnSend}
-            onChange={(event) => setGoHighLevelLogOnSend(event.target.checked)}
-          />
-          <span>Show the “Log to GoHighLevel” toggle in the composer</span>
-        </label>
 
-        <div className="settings-field-label settings-field-label-sub">
-          <strong>
-            CRM email history
-            <InfoTip text="Read-only GoHighLevel conversation email on contact pages and the GoHighLevel page under External, fetched on demand. Needs conversations.readonly and conversations/message.readonly on the Private Integration." />
-          </strong>
+        <div className="crm-settings-disclosure">
+          <button
+            type="button"
+            className="crm-settings-disclosure-button"
+            aria-expanded={showSetup}
+            onClick={() => setShowSetup((shown) => !shown)}
+          >
+            <span>Setup steps &amp; required scopes</span>
+            <ChevronDown size={15} strokeWidth={2} aria-hidden />
+          </button>
+          <SettingsReveal open={showSetup}>
+            <ol className="crm-setup-steps">
+              <li>
+                <strong>Switch into your sub-account.</strong> Open the sub-account whose contacts
+                you want — agency-level tokens won’t work.
+              </li>
+              <li>
+                <strong>Create a Private Integration Token.</strong> Settings → Private
+                Integrations → Create New Integration. Name it “z8l”, pick the scopes below, and
+                copy the token — it’s shown once.
+              </li>
+              <li>
+                <strong>Find your Location ID.</strong> Settings → Business Profile, first field
+                under General Information. Paste both above and connect.
+              </li>
+            </ol>
+            <dl className="crm-scope-list">
+              <div>
+                <dt>Log sent mail</dt>
+                <dd>
+                  <code>contacts.readonly</code>
+                  <code>contacts.write</code>
+                  <code>workflows.readonly</code>
+                </dd>
+              </div>
+              <div>
+                <dt>Read conversation email</dt>
+                <dd>
+                  <code>conversations.readonly</code>
+                  <code>conversations/message.readonly</code>
+                  <span>Only needed for CRM email history.</span>
+                </dd>
+              </div>
+            </dl>
+            <p className="crm-settings-help">
+              Private Integrations are available on Starter, Unlimited, and Founder plans. If
+              token creation is blocked, check the Private Integrations permission with your agency
+              admin before upgrading. One token per sub-account.
+            </p>
+          </SettingsReveal>
         </div>
-        <label className="ticktick-include">
-          <input
-            type="checkbox"
-            checked={gohighlevel.historyEnabled}
-            onChange={(event) => setGoHighLevelHistoryEnabled(event.target.checked)}
-          />
-          <span>Show GoHighLevel email history and add GoHighLevel to External</span>
-        </label>
-        <p className="plugin-note is-plain">
-          Heads up: the Private Integration token is a sub-account credential. Anyone with it can
-          read conversation email across the sub-account, including teammates&rsquo; — broader than
-          their own GoHighLevel login may allow. Only turn this on if that visibility is intended.
-        </p>
-      </div>
+      </CrmSettingsSection>
 
-      <p className="plugin-note is-plain">
-        Plans
-        <InfoTip text="Available on Starter, Unlimited, and Founder plans. If token creation is blocked, check Private Integrations permission with your agency admin before upgrading." />
-        <InfoTip text="One token per sub-account. Logging uses notes, so it never triggers workflow automations." />
-      </p>
+      <CrmSettingsSection
+        title="Sent mail"
+        description="Optionally log sent mail as a note on matching GoHighLevel contacts."
+      >
+        <ToggleRow
+          label="Log sent mail to contacts"
+          info="Shows a “Log to GoHighLevel” toggle in the composer. Sent mail is noted on matching contacts only; unmatched recipients are skipped, and notes never trigger workflow automations."
+          on={gohighlevel.logOnSend}
+          onChange={setGoHighLevelLogOnSend}
+        />
+      </CrmSettingsSection>
+
+      <CrmSettingsSection
+        title="CRM history"
+        description="Read conversation email from the GoHighLevel page under External and on contact pages."
+      >
+        <ToggleRow
+          label="CRM email search & history"
+          info="Adds GoHighLevel to External and read-only conversation email history to contact pages. Email is fetched on demand and is not added to your inbox."
+          on={gohighlevel.historyEnabled}
+          onChange={setGoHighLevelHistoryEnabled}
+        />
+        <SettingsReveal open={gohighlevel.historyEnabled}>
+          <p className="crm-settings-callout">
+            <strong>Sub-account-wide visibility.</strong> A Private Integration token can read
+            conversation email across the sub-account, including teammates’ mail — broader than an
+            individual GoHighLevel login may allow. Leave this on only if that visibility is
+            intended.
+          </p>
+        </SettingsReveal>
+      </CrmSettingsSection>
     </div>
   );
 }

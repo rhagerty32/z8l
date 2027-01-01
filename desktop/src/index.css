@@ -29729,7 +29729,7 @@ a.linear-success-id:hover {
   font-size: var(--type-kicker);
 }
 
-/* HubSpot plugin settings: quiet hairline sections, with conditional fields
+/* CRM plugin settings (HubSpot, GoHighLevel): quiet hairline sections, with conditional fields
    using the same grid-row reveal as HubSpot activity so surrounding settings
    slide instead of snapping when a toggle or disclosure changes. */
 .settings-reveal {
@@ -29755,41 +29755,41 @@ a.linear-success-id:hover {
   min-height: 0;
   overflow: hidden;
 }
-.hubspot-settings {
+.crm-settings {
   gap: 0;
 }
-.hubspot-settings-section {
+.crm-settings-section {
   padding: 20px 0;
   border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
 }
-.hubspot-settings-section:first-child {
+.crm-settings-section:first-child {
   padding-top: 4px;
   border-top: 0;
 }
-.hubspot-settings-section:last-child {
+.crm-settings-section:last-child {
   padding-bottom: 4px;
 }
-.hubspot-settings-section-head {
+.crm-settings-section-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
 }
-.hubspot-settings-section-head h3 {
+.crm-settings-section-head h3 {
   margin: 0;
   font-size: var(--type-body);
   font-weight: 640;
   letter-spacing: -0.01em;
   color: var(--text);
 }
-.hubspot-settings-section-head p {
+.crm-settings-section-head p {
   max-width: 620px;
   margin: 3px 0 0;
   font-size: var(--type-caption);
   line-height: 1.45;
   color: var(--text-3);
 }
-.hubspot-settings-badge {
+.crm-settings-badge {
   flex: none;
   padding: 3px 8px;
   border-radius: 999px;
@@ -29798,25 +29798,25 @@ a.linear-success-id:hover {
   font-weight: 600;
   color: var(--text-2);
 }
-.hubspot-settings-section-body {
+.crm-settings-section-body {
   display: flex;
   flex-direction: column;
   gap: 10px;
   margin-top: 14px;
 }
-.hubspot-settings-field {
+.crm-settings-field {
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
 }
-.hubspot-settings-conditional {
+.crm-settings-conditional {
   padding-top: 4px;
 }
-.hubspot-settings-message {
+.crm-settings-message {
   margin-top: 2px;
 }
-.hubspot-settings-saved {
+.crm-settings-saved {
   flex: none;
   width: 38px;
   opacity: 0;
@@ -29825,14 +29825,14 @@ a.linear-success-id:hover {
     opacity 180ms var(--ease-out),
     transform 180ms var(--ease-out);
 }
-.hubspot-settings-saved.is-visible {
+.crm-settings-saved.is-visible {
   opacity: 1;
   transform: translateX(0);
 }
-.hubspot-settings-disclosure {
+.crm-settings-disclosure {
   border-top: 1px solid color-mix(in srgb, var(--border) 52%, transparent);
 }
-.hubspot-settings-disclosure-button {
+.crm-settings-disclosure-button {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -29850,43 +29850,43 @@ a.linear-success-id:hover {
   cursor: pointer;
   transition: background var(--motion-fast, 120ms) var(--ease-out), color var(--motion-fast, 120ms) var(--ease-out);
 }
-.hubspot-settings-disclosure-button:hover {
+.crm-settings-disclosure-button:hover {
   background: color-mix(in srgb, var(--text) 5%, transparent);
   color: var(--text);
 }
-.hubspot-settings-disclosure-button:focus-visible {
+.crm-settings-disclosure-button:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
-.hubspot-settings-disclosure-button svg {
+.crm-settings-disclosure-button svg {
   flex: none;
   transition: transform 240ms var(--ease-out);
 }
-.hubspot-settings-disclosure-button[aria-expanded="true"] svg {
+.crm-settings-disclosure-button[aria-expanded="true"] svg {
   transform: rotate(180deg);
 }
-.hubspot-scope-list {
+.crm-scope-list {
   display: flex;
   flex-direction: column;
   margin: 0;
   padding: 2px 0 6px;
 }
-.hubspot-scope-list > div {
+.crm-scope-list > div {
   display: grid;
   grid-template-columns: minmax(130px, 0.42fr) minmax(0, 1fr);
   gap: 16px;
   padding: 9px 0;
   border-top: 1px solid color-mix(in srgb, var(--border) 42%, transparent);
 }
-.hubspot-scope-list > div:first-child {
+.crm-scope-list > div:first-child {
   border-top: 0;
 }
-.hubspot-scope-list dt {
+.crm-scope-list dt {
   font-size: var(--type-caption);
   font-weight: 600;
   color: var(--text-2);
 }
-.hubspot-scope-list dd {
+.crm-scope-list dd {
   display: flex;
   flex-wrap: wrap;
   gap: 5px 12px;
@@ -29895,14 +29895,14 @@ a.linear-success-id:hover {
   line-height: 1.45;
   color: var(--text-3);
 }
-.hubspot-scope-list code,
-.hubspot-settings-help code {
+.crm-scope-list code,
+.crm-settings-help code {
   font-family: var(--mono);
   font-size: var(--type-kicker);
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
-.hubspot-settings-callout {
+.crm-settings-callout {
   margin: 4px 0 0;
   padding: 10px 12px;
   border-radius: 10px;
@@ -29911,15 +29911,38 @@ a.linear-success-id:hover {
   line-height: 1.5;
   color: var(--text-2);
 }
-.hubspot-settings-callout strong {
+.crm-settings-callout strong {
   color: var(--text);
 }
-.hubspot-settings-link-fields {
+.crm-settings-link-fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px 18px;
 }
-.hubspot-settings-help {
+/* Compact numbered setup steps inside a settings disclosure. */
+.crm-setup-steps {
+  list-style: decimal;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 4px 0 2px 18px;
+  font-size: var(--type-caption);
+  line-height: 1.5;
+  color: var(--text-3);
+}
+.crm-setup-steps strong {
+  color: var(--text-2);
+  font-weight: 600;
+}
+.crm-setup-steps li::marker {
+  font-weight: 600;
+  color: var(--text-2);
+}
+.crm-settings-saved-wide {
+  width: 62px;
+}
+.crm-settings-help {
   max-width: 680px;
   margin: 0;
   font-size: var(--type-caption);
@@ -29927,10 +29950,10 @@ a.linear-success-id:hover {
   color: var(--text-3);
 }
 @media (max-width: 760px) {
-  .hubspot-settings-link-fields {
+  .crm-settings-link-fields {
     grid-template-columns: minmax(0, 1fr);
   }
-  .hubspot-scope-list > div {
+  .crm-scope-list > div {
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
   }
@@ -29938,9 +29961,9 @@ a.linear-success-id:hover {
 @media (prefers-reduced-motion: reduce) {
   .settings-reveal,
   .settings-reveal.is-open,
-  .hubspot-settings-saved,
-  .hubspot-settings-disclosure-button,
-  .hubspot-settings-disclosure-button svg {
+  .crm-settings-saved,
+  .crm-settings-disclosure-button,
+  .crm-settings-disclosure-button svg {
     transition: none;
   }
 }
@@ -40655,6 +40678,15 @@ a.contact-page-link:hover {
 .settings-reveal.hubspot-tracked-reveal {
   margin: -14px -12px 0;
   padding: 0 12px;
+}
+/* Tracked rows bleed 12px past the reveal inner to the rail edges; the
+   inner's overflow:hidden would clip that bleed (and the right edge of
+   the hover meatball pill, which sits 8px inside the rail edge). Clip
+   vertically to the inner box for the grid-row animation, but let the
+   horizontal bleed paint. */
+.settings-reveal.hubspot-tracked-reveal > .settings-reveal-inner {
+  overflow: visible;
+  clip-path: inset(0 -12px);
 }
 .hubspot-tabs-reveal.is-open,
 .hubspot-tracked-reveal.is-open {

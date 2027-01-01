@@ -16719,6 +16719,15 @@ mark.thread-find.is-current {
   outline: none;
 }
 
+/* Invisible hover bridge around a preview card: crossing the small gap
+   from the recipients list must not drop hover before the buttons. */
+.person-popover.is-preview::before {
+  content: "";
+  position: absolute;
+  inset: -6px -16px;
+  z-index: -1;
+}
+
 .person-popover-head {
   display: flex;
   align-items: flex-start;

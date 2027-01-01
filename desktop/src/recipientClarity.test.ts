@@ -128,3 +128,24 @@ test("recipient rows open contacts, emails copy, and hover previews beside the l
   assert.match(person, /if \(!placed \|\| preview\) return;/);
   assert.match(person, /aria-modal=\{preview \? false : true\}/);
 });
+
+test("contact preview survives the diagonal pointer path to its buttons", () => {
+  const source = readFileSync(new URL("./components/RecipientName.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
+
+  // Safe-triangle bridge from the previewed row to the side card: crossed
+  // sibling rows cannot steal/hide the preview while aiming at the card.
+  assert.match(source, /bridgeContains\(point, apex, from, to\)/);
+  assert.match(source, /bridgeHoldsFor\(email, person, isSelf, row, returnFocus/);
+  // Resting on a crossed row still switches to that row.
+  assert.match(source, /Resting on the crossed row/);
+  assert.match(source, /armBridgeRest\(\);/);
+  // Entering the card clears the bridge and both close timers.
+  assert.match(source, /onPointerEnter=\{\(\) => \{\s*clearBridge\(\);\s*clearCloseTimer\(\);\s*clearPreviewTimer\(\);/);
+  // Leaving the triangle releases to the row under the pointer.
+  assert.match(source, /document\.elementFromPoint\(point\.x, point\.y\)/);
+  // Longer grace while a preview is open, plus an invisible CSS bridge
+  // across the gap between list and card.
+  assert.match(source, /previewRef\.current \? 420 : 140/);
+  assert.match(css, /\.person-popover\.is-preview::before \{[^}]*inset: -6px -16px/);
+});

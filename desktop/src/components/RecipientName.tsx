@@ -17,6 +17,7 @@ import type { GoogleProfile } from "../desktopApi";
 import { accountAvatarPerson, personForEmail, withAccountPhoto } from "../format";
 import { initialsFrom, selfEmailSet } from "../person";
 import { recipientClarity } from "../recipientClarity";
+import { aimApex, boxContains, bridgeContains, type MenuBox, type MenuPoint } from "../submenuTriangle";
 import { actions } from "../store";
 import type { Account, Message, Person } from "../types";
 import { Avatar } from "./Avatar";
@@ -45,6 +46,31 @@ type PreviewState = {
   anchor: DOMRect;
   returnFocus: HTMLElement | null;
 };
+
+type PreviewBridge = {
+  email: string;
+  apex: MenuPoint;
+  from: MenuBox;
+  to: MenuBox;
+  pending: {
+    email: string;
+    person: Person;
+    isSelf: boolean;
+    row: HTMLElement;
+    returnFocus: HTMLElement | null;
+  } | null;
+};
+
+function snapshotBox(rect: DOMRect): MenuBox {
+  return {
+    left: rect.left,
+    top: rect.top,
+    right: rect.right,
+    bottom: rect.bottom,
+    width: rect.width,
+    height: rect.height,
+  };
+}
 
 function fallbackName(email: string): string {
   const local = email.split("@")[0] ?? email;
@@ -113,6 +139,11 @@ export function RecipientName({
   const suppressedPreviewEmail = useRef<string | null>(null);
   const focusWithin = useRef(false);
   const previewFocus = useRef(false);
+  const previewRef = useRef<PreviewState | null>(null);
+  previewRef.current = preview;
+  const lastPointer = useRef<MenuPoint | null>(null);
+  const bridge = useRef<PreviewBridge | null>(null);
+  const bridgeRestTimer = useRef<number | null>(null);
   const popId = useId();
   const previewId = useId();
   const open = rect !== null && clarity.sections.length > 0;
@@ -139,8 +170,15 @@ export function RecipientName({
     previewTimer.current = null;
   };
 
+  const clearBridge = () => {
+    bridge.current = null;
+    if (bridgeRestTimer.current != null) window.clearTimeout(bridgeRestTimer.current);
+    bridgeRestTimer.current = null;
+  };
+
   const hidePreviewNow = () => {
     clearPreviewTimer();
+    clearBridge();
     setPreview(null);
   };
 
@@ -161,8 +199,8 @@ export function RecipientName({
     clearCloseTimer();
     closeTimer.current = window.setTimeout(() => {
       closeTimer.current = null;
-      if (!focusWithin.current) hideNow();
-    }, 140);
+      if (!focusWithin.current && !bridge.current) hideNow();
+    }, previewRef.current ? 420 : 140);
   };
 
   const showPreviewNow = (
@@ -175,6 +213,7 @@ export function RecipientName({
     if (suppressedPreviewEmail.current === email.toLowerCase()) return;
     clearCloseTimer();
     clearPreviewTimer();
+    clearBridge();
     const popRect = popRef.current?.getBoundingClientRect();
     const rowRect = row.getBoundingClientRect();
     // Anchor to the whole recipients list, not the row inside it, so the
@@ -214,14 +253,73 @@ export function RecipientName({
   };
 
   const schedulePreviewHide = () => {
+    if (bridge.current) return;
     clearPreviewTimer();
     previewTimer.current = window.setTimeout(() => {
       previewTimer.current = null;
+      if (bridge.current) return;
       // A keyboard-focused row owns its preview even if the pointer wandered
       // over another row/card and then left.
       if (previewFocus.current && restoreFocusedPreview()) return;
       if (!previewFocus.current) setPreview(null);
-    }, 180);
+    }, 420);
+  };
+
+  const armBridgeRest = () => {
+    if (bridgeRestTimer.current != null) window.clearTimeout(bridgeRestTimer.current);
+    bridgeRestTimer.current = window.setTimeout(() => {
+      bridgeRestTimer.current = null;
+      const active = bridge.current;
+      const point = lastPointer.current;
+      if (!active?.pending || !point) return;
+      // Resting on the crossed row means the pointer chose that row after
+      // all; only then does its preview replace the card being aimed at.
+      if (!boxContains(snapshotBox(active.pending.row.getBoundingClientRect()), point)) return;
+      const pending = active.pending;
+      clearBridge();
+      showPreviewNow(pending.email, pending.person, pending.isSelf, pending.row, pending.returnFocus);
+    }, 420);
+  };
+
+  /**
+   * Safe-triangle hover intent: the card's buttons sit well below its row, so
+   * the natural diagonal path crosses sibling rows. While the pointer stays
+   * inside the triangle from the previewed row to the card, crossed rows do
+   * not steal or hide the preview.
+   */
+  const bridgeHoldsFor = (
+    email: string,
+    person: Person,
+    isSelf: boolean,
+    row: HTMLElement,
+    returnFocus: HTMLElement | null,
+    point: MenuPoint,
+  ): boolean => {
+    const current = previewRef.current;
+    if (!current || current.email.toLowerCase() === email.toLowerCase()) return false;
+    const card = document.getElementById(previewId);
+    const currentRow = Array.from(
+      popRef.current?.querySelectorAll<HTMLElement>("[data-rc-row]") ?? [],
+    ).find((candidate) => candidate.dataset.rcEmail?.toLowerCase() === current.email.toLowerCase());
+    if (!card || !currentRow) return false;
+    const from = snapshotBox(currentRow.getBoundingClientRect());
+    const to = snapshotBox(card.getBoundingClientRect());
+    const apex = aimApex(point, lastPointer.current, from);
+    if (!bridgeContains(point, apex, from, to)) {
+      clearBridge();
+      return false;
+    }
+    bridge.current = {
+      email: current.email,
+      apex,
+      from,
+      to,
+      pending: { email, person, isSelf, row, returnFocus },
+    };
+    clearCloseTimer();
+    clearPreviewTimer();
+    armBridgeRest();
+    return true;
   };
 
   const isInsideOwn = (target: EventTarget | null): boolean => {
@@ -273,6 +371,7 @@ export function RecipientName({
       await copyText(email);
       setCopiedEmail(email.toLowerCase());
       if (copiedTimer.current != null) window.clearTimeout(copiedTimer.current);
+      if (bridgeRestTimer.current != null) window.clearTimeout(bridgeRestTimer.current);
       copiedTimer.current = window.setTimeout(() => setCopiedEmail(null), 1600);
       pushActionToast({ verb: "Email copied", detail: email, undoable: false });
     } catch {
@@ -366,6 +465,59 @@ export function RecipientName({
     },
     [],
   );
+
+  // While a bridge is armed the pointer may be outside both popovers (the
+  // gap, or over crossed rows), so track it at the window: entering the card
+  // or returning to the previewed row keeps the preview, leaving the
+  // triangle releases it to whatever row is under the pointer.
+  useEffect(() => {
+    if (!preview) return;
+    const onMove = (event: PointerEvent) => {
+      const point = { x: event.clientX, y: event.clientY };
+      lastPointer.current = point;
+      const active = bridge.current;
+      if (!active) return;
+      const card = document.getElementById(previewId);
+      if (card && boxContains(snapshotBox(card.getBoundingClientRect()), point)) {
+        clearBridge();
+        clearCloseTimer();
+        clearPreviewTimer();
+        return;
+      }
+      if (bridgeContains(point, active.apex, active.from, active.to)) {
+        armBridgeRest();
+        return;
+      }
+      const pending = active.pending;
+      clearBridge();
+      const under = document.elementFromPoint(point.x, point.y);
+      const row = under instanceof Element ? under.closest<HTMLElement>("[data-rc-row]") : null;
+      const email = row?.dataset.rcEmail;
+      if (row && email && popRef.current?.contains(row)) {
+        if (email.toLowerCase() !== previewRef.current?.email.toLowerCase()) {
+          const target =
+            pending && pending.email.toLowerCase() === email.toLowerCase()
+              ? pending
+              : {
+                  email,
+                  person: personFor(email),
+                  isSelf: self.has(email.toLowerCase()),
+                  row,
+                  returnFocus: row.querySelector<HTMLElement>("[data-rc-person]"),
+                };
+          schedulePreview(target.email, target.person, target.isSelf, target.row, target.returnFocus);
+        }
+        return;
+      }
+      schedulePreviewHide();
+      hideSoon();
+    };
+    window.addEventListener("pointermove", onMove, true);
+    return () => window.removeEventListener("pointermove", onMove, true);
+    // personFor/self/schedule* read current refs and props each render; the
+    // listener rebinds whenever the previewed person changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preview?.email, previewId]);
 
   const onSenderKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -527,6 +679,9 @@ export function RecipientName({
                 visibility: placed ? undefined : "hidden",
               }}
               onMouseEnter={show}
+              onMouseMove={(event) => {
+                lastPointer.current = { x: event.clientX, y: event.clientY };
+              }}
               onMouseLeave={() => {
                 schedulePreviewHide();
                 hideSoon();
@@ -572,13 +727,16 @@ export function RecipientName({
                         title={`Open contact page for ${person.name}`}
                         onMouseEnter={(event) => {
                           const row = event.currentTarget;
-                          schedulePreview(
-                            email,
-                            person,
-                            isSelf,
-                            row,
-                            row.querySelector<HTMLElement>("[data-rc-person]"),
-                          );
+                          const returnFocus = row.querySelector<HTMLElement>("[data-rc-person]");
+                          if (
+                            bridgeHoldsFor(email, person, isSelf, row, returnFocus, {
+                              x: event.clientX,
+                              y: event.clientY,
+                            })
+                          ) {
+                            return;
+                          }
+                          schedulePreview(email, person, isSelf, row, returnFocus);
                         }}
                         onMouseLeave={() => {
                           if (suppressedPreviewEmail.current === email.toLowerCase()) {
@@ -692,6 +850,7 @@ export function RecipientName({
             hidePreviewNow();
           }}
           onPointerEnter={() => {
+            clearBridge();
             clearCloseTimer();
             clearPreviewTimer();
           }}

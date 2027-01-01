@@ -75,6 +75,8 @@ import { VERTICAL_LAYOUT } from "../verticalLayout";
 import { useVerticalLayout } from "../verticalSession";
 import { Avatar } from "./Avatar";
 import hubspotIcon from "../assets/hubspot.webp";
+import gohighlevelIcon from "../assets/gohighlevel.svg";
+import { refreshGoHighLevelStatus, useGoHighLevel } from "../gohighlevelStore";
 import { refreshHubSpotApi, useHubSpot } from "../hubspotStore";
 import { isUiPreviewEnv } from "../uiPreview";
 import { ContextMenu, MenuDivider, MenuItem, MenuSubmenu, restoreContextMenuFocus } from "./ContextMenu";
@@ -564,6 +566,7 @@ const SIDEBAR_KEYS = [
   "settingsOpen",
   "spacesOpen",
   "hubspotOpen",
+  "gohighlevelOpen",
   "conversations",
   "messages",
   "accountUnread",
@@ -1351,9 +1354,13 @@ export const Sidebar = memo(function Sidebar() {
   useEffect(() => {
     void loadSpaces();
     refreshHubSpotApi();
+    void refreshGoHighLevelStatus();
     // UI preview screenshots: ?hubspotEmails=home|search|detail opens the page.
     if (isUiPreviewEnv() && new URLSearchParams(window.location.search).has("hubspotEmails")) {
       actions().openHubSpotEmails();
+    }
+    if (isUiPreviewEnv() && new URLSearchParams(window.location.search).has("gohighlevel")) {
+      actions().openGoHighLevel();
     }
   }, []);
   const hubspot = useHubSpot();
@@ -1362,6 +1369,11 @@ export const Sidebar = memo(function Sidebar() {
   const hubSpotAvailable = hubspot.historyEnabled || isUiPreviewEnv();
   // Settings › Sidebar can hide the row even while CRM history stays on.
   const showHubSpotEmails = hubSpotAvailable && shown("external:hubspot");
+  const gohighlevel = useGoHighLevel();
+  // Same opt-in as contact-page history; independent of logging sent mail.
+  const goHighLevelAvailable = gohighlevel.historyEnabled || isUiPreviewEnv();
+  const showGoHighLevel = goHighLevelAvailable && shown("external:gohighlevel");
+  const showExternal = showHubSpotEmails || showGoHighLevel;
   const addSpace = () => {
     spacesActions.create();
     actions().openSpaces();
@@ -1467,7 +1479,7 @@ export const Sidebar = memo(function Sidebar() {
     (item) => item.id,
   )
     .filter((item) => item.id === "box:sent" || sidebarRowShown(shown(item.id)))
-    .map((item) => (state.spacesOpen || state.hubspotOpen ? { ...item, active: false } : item));
+    .map((item) => (state.spacesOpen || state.hubspotOpen || state.gohighlevelOpen ? { ...item, active: false } : item));
   /** Hide a row. The toast is the way back, plus Settings › Sidebar. */
   const hideRow = (stopId: string) => {
     const page = sidebarPage(stopId);
@@ -1477,6 +1489,7 @@ export const Sidebar = memo(function Sidebar() {
     const home = navAfterHiding(resolved, stopId, defaultInboxNav(prefs.inboxSortMode));
     if (stopId === "group:spaces") actions().closeSpaces();
     if (stopId === "external:hubspot") actions().closeHubSpotEmails();
+    if (stopId === "external:gohighlevel") actions().closeGoHighLevel();
     if (home) actions().selectNav(home);
     pushActionToast({
       verb: `${page.label} hidden from sidebar`,
@@ -1524,7 +1537,7 @@ export const Sidebar = memo(function Sidebar() {
   // section head (or Alt+Arrow on it) to reorder. Hidden sections keep
   // their slot in the saved order (mergeSidebarOrder on commit).
   const visibleSectionIds = orderSidebarSections(prefs.sidebarSectionOrder).filter((id) =>
-    id === "external" ? showHubSpotEmails : shown(`group:${id}`),
+    id === "external" ? showExternal : shown(`group:${id}`),
   );
   const sectionClass = (id: string) => {
     const edge =
@@ -1550,7 +1563,7 @@ export const Sidebar = memo(function Sidebar() {
       return true;
     },
   });
-  const externalSection = showHubSpotEmails ? (
+  const externalSection = showExternal ? (
               <section className={sectionClass("external")} data-sidebar-nav-group="external" data-reorder-group="sections" data-reorder-id="external">
                 <GroupHeading
                   id="external"
@@ -1562,6 +1575,7 @@ export const Sidebar = memo(function Sidebar() {
                 />
                 {collapsed.external ? null : (
                 <SidebarMenu>
+                  {showHubSpotEmails ? (
                   <NavRow
                     stopId="external:hubspot"
                     group="external"
@@ -1573,6 +1587,20 @@ export const Sidebar = memo(function Sidebar() {
                     onClick={() => actions().openHubSpotEmails()}
                     mark={<img className="sidebar-hubspot-mark" src={hubspotIcon} alt="" aria-hidden />}
                   />
+                  ) : null}
+                  {showGoHighLevel ? (
+                  <NavRow
+                    stopId="external:gohighlevel"
+                    group="external"
+                    active={state.gohighlevelOpen}
+                    icon="allMail"
+                    label="GoHighLevel"
+                    count={0}
+                    interactive={interactive}
+                    onClick={() => actions().openGoHighLevel()}
+                    mark={<img className="sidebar-hubspot-mark" src={gohighlevelIcon} alt="" aria-hidden />}
+                  />
+                  ) : null}
                 </SidebarMenu>
                 )}
               </section>
@@ -1663,7 +1691,7 @@ export const Sidebar = memo(function Sidebar() {
                         key={label.id}
                         stopId={`label:${label.id}`}
                         group="labels"
-                        active={!state.spacesOpen && !state.hubspotOpen && state.nav.kind === "label" && state.nav.id === label.id}
+                        active={!state.spacesOpen && !state.hubspotOpen && !state.gohighlevelOpen && state.nav.kind === "label" && state.nav.id === label.id}
                         icon="tag"
                         label={labelLeaf(label.name)}
                         title={labelDisplayPath(label.name)}

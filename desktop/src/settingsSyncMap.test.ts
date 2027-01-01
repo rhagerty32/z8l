@@ -257,6 +257,7 @@ test("plugin mapping covers every plugin both directions", () => {
     "z8l-hubspot": JSON.stringify({ bccAddress: "bcc@hubspot.com", trackingEnabled: false, historyEnabled: true, portalId: "1234567", uiDomain: "https://app-eu1.hubspot.com/contacts/1234567" }),
     "z8l-linear": JSON.stringify({ defaultTeamId: "team-1" }),
     "z8l.gohighlevelLogOnSend": "1",
+    "z8l.gohighlevelHistoryEnabled": "1",
   };
   const rows = macPluginsToCanonical(snapshot, {
     enabled: { grok: true, muse: true, hubspot: true, slack: true, linear: true, ticktick: true, gohighlevel: true },
@@ -279,6 +280,7 @@ test("plugin mapping covers every plugin both directions", () => {
   assert.equal(byId.ticktick.settings.send, true);
   assert.equal(byId.gohighlevel.settings.locationId, "loc-1");
   assert.equal(byId.gohighlevel.settings.logOnSend, true);
+  assert.equal(byId.gohighlevel.settings.historyEnabled, true);
 
   const grokBack = canonicalPluginToMac(byId.grok, snapshot);
   assert.equal(JSON.parse(grokBack[0].value ?? "").grokBot.postUrl, "https://grok.example/hook");
@@ -298,6 +300,13 @@ test("plugin mapping covers every plugin both directions", () => {
   assert.equal(legacyBack.historyEnabled, true);
   assert.equal(JSON.parse(canonicalPluginToMac(byId.linear, snapshot)[0].value ?? "").defaultTeamId, "team-1");
   assert.equal(canonicalPluginToMac(byId.gohighlevel, snapshot)[0].value, "1");
+  assert.deepEqual(canonicalPluginToMac(byId.gohighlevel, snapshot)[1], {
+    key: "z8l.gohighlevelHistoryEnabled",
+    value: "1",
+  });
+  // Legacy GHL row without historyEnabled must not turn history off.
+  const legacyGhl = { ...byId.gohighlevel, settings: { logOnSend: true } };
+  assert.equal(canonicalPluginToMac(legacyGhl, snapshot).length, 1);
   assert.deepEqual(canonicalPluginToMac(byId.slack, snapshot), []);
   assert.deepEqual(canonicalPluginToMac(byId.ticktick, snapshot), []);
 });

@@ -40584,6 +40584,57 @@ a.contact-page-link:hover {
   gap: 14px;
 }
 
+/* GoHighLevel page (#140): contact rows in the HubSpot rail shape. */
+.ghl-contact-rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0 -12px;
+}
+.ghl-contact-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.ghl-contact-row:hover {
+  background: var(--hover);
+}
+.ghl-contact-row.is-selected {
+  background: var(--bg-sidebar);
+}
+.ghl-contact-row:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: -2px;
+}
+.ghl-contact-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.ghl-contact-row-title {
+  font-size: var(--type-body);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ghl-contact-row-sub,
+.ghl-contact-row-tags {
+  font-size: var(--type-caption);
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Searching replaces Tracked in the rail: the tabs and the Tracked section
    use the settings grid-row reveal so one slides in as the other collapses
    away, instead of both snapping. Negative top margins cancel the flex gap

@@ -1538,7 +1538,7 @@ function GoHighLevelCard() {
         <div className="settings-field-label settings-field-label-sub">
           <strong>
             CRM email history
-            <InfoTip text="Read-only GoHighLevel conversation email on contact pages, fetched on demand. Needs conversations.readonly and conversations/message.readonly on the Private Integration." />
+            <InfoTip text="Read-only GoHighLevel conversation email on contact pages and the GoHighLevel page under External, fetched on demand. Needs conversations.readonly and conversations/message.readonly on the Private Integration." />
           </strong>
         </div>
         <label className="ticktick-include">
@@ -1547,7 +1547,7 @@ function GoHighLevelCard() {
             checked={gohighlevel.historyEnabled}
             onChange={(event) => setGoHighLevelHistoryEnabled(event.target.checked)}
           />
-          <span>Show GoHighLevel email history on contact pages</span>
+          <span>Show GoHighLevel email history and add GoHighLevel to External</span>
         </label>
         <p className="plugin-note is-plain">
           Heads up: the Private Integration token is a sub-account credential. Anyone with it can

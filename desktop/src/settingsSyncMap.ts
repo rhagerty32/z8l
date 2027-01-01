@@ -88,6 +88,7 @@ export const SYNCED_MAC_KEYS = [
   "z8l-hubspot",
   "z8l-linear",
   "z8l.gohighlevelLogOnSend",
+  "z8l.gohighlevelHistoryEnabled",
   ...GENERIC_PREFS.map((row) => row.local),
 ] as const;
 
@@ -668,6 +669,7 @@ export function macPluginsToCanonical(snapshot: LocalSnapshot, extras: PluginExt
       settings: {
         locationId: extras.ghlLocationId ?? "",
         logOnSend: extras.ghlLogOnSend ?? snapshot["z8l.gohighlevelLogOnSend"] === "1",
+        historyEnabled: snapshot["z8l.gohighlevelHistoryEnabled"] === "1",
         leadLookup: true,
         pipelineBadge: true,
         autoLog: extras.ghlLogOnSend ?? snapshot["z8l.gohighlevelLogOnSend"] === "1",
@@ -742,7 +744,15 @@ export function canonicalPluginToMac(row: PluginConfigRow, snapshot: LocalSnapsh
     return [{ key: "z8l-linear", value: JSON.stringify({ defaultTeamId: asString(settings.defaultTeamId) || asString(settings.teamId) }) }];
   }
   if (row.plugin_id === "gohighlevel") {
-    return [{ key: "z8l.gohighlevelLogOnSend", value: settings.logOnSend === true || settings.autoLog === true ? "1" : "0" }];
+    const writes: MacWrite[] = [
+      { key: "z8l.gohighlevelLogOnSend", value: settings.logOnSend === true || settings.autoLog === true ? "1" : "0" },
+    ];
+    // Older rows predate the history opt-in; only apply it when present so
+    // a legacy row can't silently turn CRM history off.
+    if (typeof settings.historyEnabled === "boolean") {
+      writes.push({ key: "z8l.gohighlevelHistoryEnabled", value: settings.historyEnabled ? "1" : "0" });
+    }
+    return writes;
   }
   return [];
 }

@@ -192,6 +192,7 @@ export const SIDEBAR_PAGES: SidebarPage[] = [
   // later). Each source is its own page so Settings › Sidebar can show/hide
   // it independently; the sidebar groups them under one External head.
   { id: "external:hubspot", label: "HubSpot", icon: "imbox", detail: "Contacts, companies, deals, and logged email from HubSpot.", group: "external", defaultOn: true },
+  { id: "external:gohighlevel", label: "GoHighLevel", icon: "imbox", detail: "Contacts and conversation email from GoHighLevel.", group: "external", defaultOn: true },
   { id: "group:labels", label: "Labels", icon: "tag", detail: "", group: "other", defaultOn: true },
   { id: "group:spaces", label: "Spaces", icon: "spaces", detail: "Mail grouped by people and domains.", group: "other", defaultOn: true },
 ];

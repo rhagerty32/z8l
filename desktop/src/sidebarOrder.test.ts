@@ -105,6 +105,13 @@ test("external inboxes default on and hide like any other page", () => {
   assert.deepEqual(setSidebarItem({}, "external:hubspot", false), { "external:hubspot": false });
   assert.equal(sidebarItemOn({ "external:hubspot": false }, "external:hubspot"), false);
   assert.deepEqual(sanitizeSidebarItems({ "external:hubspot": false }), { "external:hubspot": false });
+  const gohighlevel = sidebarPage("external:gohighlevel");
+  assert.equal(gohighlevel?.group, "external");
+  assert.equal(gohighlevel?.defaultOn, true);
+  assert.equal(sidebarItemOn({}, "external:gohighlevel"), true);
+  assert.deepEqual(sanitizeSidebarItems({ "external:gohighlevel": false }), {
+    "external:gohighlevel": false,
+  });
 });
 
 test("Inbox can never be turned off", () => {

@@ -340,6 +340,8 @@ export type AppState = {
   spacesOpen: boolean;
   /** HubSpot page open: it replaces the thread list and reader, like Spaces. */
   hubspotOpen: boolean;
+  /** GoHighLevel page open: replaces thread list and reader, like HubSpot. */
+  gohighlevelOpen: boolean;
   /** Contact page open for this address: it replaces the thread pane, list stays. Null when closed. */
   contactPageEmail: string | null;
   uiPreview: boolean;
@@ -449,6 +451,7 @@ let state: AppState = {
   settingsSection: "general",
   spacesOpen: false,
   hubspotOpen: false,
+  gohighlevelOpen: false,
   contactPageEmail: null,
   uiPreview: false,
   oauthConfigured: false,
@@ -4671,6 +4674,7 @@ export function actions() {
         composing: false,
         spacesOpen: false,
         hubspotOpen: false,
+        gohighlevelOpen: false,
         contactPageEmail: null,
         todoLingerId: nav.kind === "todo" ? state.todoLingerId : null,
       });
@@ -4892,16 +4896,25 @@ export function actions() {
 
     /** Show Spaces in place of the thread list and reader. The mail view comes back on the next nav. */
     openSpaces() {
-      set({ spacesOpen: true, hubspotOpen: false, composing: false, settingsOpen: false, contactPageEmail: null });
+      set({ spacesOpen: true, hubspotOpen: false, gohighlevelOpen: false, composing: false, settingsOpen: false, contactPageEmail: null });
     },
 
     /** HubSpot page in place of the thread list and reader. Mail returns on the next nav. */
     openHubSpotEmails() {
-      set({ hubspotOpen: true, spacesOpen: false, composing: false, settingsOpen: false, contactPageEmail: null });
+      set({ hubspotOpen: true, gohighlevelOpen: false, spacesOpen: false, composing: false, settingsOpen: false, contactPageEmail: null });
     },
 
     closeHubSpotEmails() {
       if (state.hubspotOpen) set({ hubspotOpen: false });
+    },
+
+    /** GoHighLevel page in place of the thread list and reader. */
+    openGoHighLevel() {
+      set({ gohighlevelOpen: true, hubspotOpen: false, spacesOpen: false, composing: false, settingsOpen: false, contactPageEmail: null });
+    },
+
+    closeGoHighLevel() {
+      if (state.gohighlevelOpen) set({ gohighlevelOpen: false });
     },
 
     closeSpaces() {
@@ -4912,7 +4925,7 @@ export function actions() {
     openContactPage(email: string) {
       const key = email.trim().toLowerCase();
       if (!key) return;
-      set({ contactPageEmail: key, composing: false, settingsOpen: false, spacesOpen: false, hubspotOpen: false });
+      set({ contactPageEmail: key, composing: false, settingsOpen: false, spacesOpen: false, hubspotOpen: false, gohighlevelOpen: false });
     },
 
     closeContactPage() {

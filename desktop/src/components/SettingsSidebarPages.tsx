@@ -8,6 +8,7 @@ import { settingsFindId } from "../settingsKeyboard";
 import { InfoTip } from "./InfoTip";
 import { GeneralSection, PrefSwitch } from "./SettingsGeneral";
 import { useHubSpot } from "../hubspotStore";
+import { useGoHighLevel } from "../gohighlevelStore";
 import { isUiPreviewEnv } from "../uiPreview";
 
 const SENT_INFO = "Hidden: sent mail stays in Inbox. Shown: separate Sent folder.";
@@ -25,10 +26,17 @@ export function SettingsSidebarPages({ state }: { state: AppState }) {
   const mailboxes = SIDEBAR_PAGES.filter((page) => page.group === "mailboxes");
   const other = SIDEBAR_PAGES.filter((page) => page.group === "other");
   const hubspot = useHubSpot();
+  const gohighlevel = useGoHighLevel();
   // Only sources that are actually turned on get a visibility switch; a
   // hidden row here is just the sidebar, the plugin itself stays enabled.
   const external = SIDEBAR_PAGES.filter(
-    (page) => page.group === "external" && (page.id !== "external:hubspot" || hubspot.historyEnabled || isUiPreviewEnv()),
+    (page) =>
+      page.group === "external" &&
+      (page.id === "external:hubspot"
+        ? hubspot.historyEnabled || isUiPreviewEnv()
+        : page.id === "external:gohighlevel"
+          ? gohighlevel.historyEnabled || isUiPreviewEnv()
+          : true),
   );
 
   const isOn = (page: SidebarPage) => (page.id === "box:sent" ? prefs.legacySentMailbox : sidebarItemOn(prefs.sidebarItems, page.id));
@@ -41,6 +49,10 @@ export function SettingsSidebarPages({ state }: { state: AppState }) {
       if (home) actions().selectNav(home);
       if (page.id === "external:hubspot" && state.hubspotOpen) {
         actions().closeHubSpotEmails();
+        actions().selectNav(defaultInboxNav(prefs.inboxSortMode));
+      }
+      if (page.id === "external:gohighlevel" && state.gohighlevelOpen) {
+        actions().closeGoHighLevel();
         actions().selectNav(defaultInboxNav(prefs.inboxSortMode));
       }
     }

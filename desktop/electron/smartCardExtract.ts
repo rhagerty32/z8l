@@ -32,6 +32,24 @@ function money(text: string): string {
   return text.match(/\$\d[\d,]*(?:\.\d{2})?/)?.[0] ?? "";
 }
 
+/** Forecast / threshold alerts carry dollar amounts, but they are not bills or receipts. */
+const BUDGET_ALERT =
+  /\b(?:budget\s+notification|forecasted\s+(?:cost|amount|spend)|alert\s+threshold|budgeted\s+amount|budget\s+exceeding|usage\s+threshold)\b/i;
+
+/** Contract boilerplate lists "receipt" with order/acceptance. That is not a payment document. */
+const LEGAL_RECEIPT =
+  /\b(?:order,\s*receipt,\s*acceptance|acknowledge(?:ment)?\s+of\s+receipt|upon\s+receipt|in\s+its\s+receipt|receipt\s+of\s+(?:this|the))\b/i;
+
+/** Phrases that mean this mail is the payment document itself. */
+const RECEIPT_DOCUMENT =
+  /\b(?:your\s+(?:e-?)?receipt|e-?receipt|receipt\s*(?:#|no\.?|number|from|for)|payment\s+receipt|purchase\s+receipt|order\s+receipt|this\s+is\s+your\s+receipt)\b/i;
+
+function looksLikeReceipt(text: string): boolean {
+  if (RECEIPT_DOCUMENT.test(text)) return true;
+  if (!/\breceipt\b/i.test(text)) return false;
+  return !LEGAL_RECEIPT.test(text);
+}
+
 /**
  * Reads a bill, receipt, or booking from the email text.
  * Every amount, date, and name on the card is a string from that email.
@@ -41,8 +59,9 @@ export function extractSmartCardHard(input: HardExtractionInput): HardExtraction
   const amount = money(text);
   const vendor = senderName(input.from);
   if (!vendor || !amount) return null;
+  if (BUDGET_ALERT.test(text)) return null;
   if (/\b(bill|statement|amount due|balance due)\b/i.test(text)) return billFromText(text, vendor, amount);
-  if (/\breceipt\b/i.test(text)) return receiptFromText(text, vendor, amount);
+  if (looksLikeReceipt(text)) return receiptFromText(text, vendor, amount);
   if (/\b(booking confirmed|tour booking|reservation confirmed)\b/i.test(text)) return travelFromText(input, vendor);
   return null;
 }

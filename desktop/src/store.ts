@@ -4609,6 +4609,7 @@ export function actions() {
           if (snapshot.signingIn && !snapshot.google) void api.googleCancel();
           return;
         }
+        if (snapshot.google && !snapshot.signingIn) authErrorBeforeSignIn = null;
         applySnapshot(snapshot);
         if (snapshot.google) track("feature_used", { feature: "onboarding", result: "google_sign_in_completed" });
       } catch (error) {

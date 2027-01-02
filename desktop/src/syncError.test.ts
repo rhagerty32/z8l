@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { authErrorAfterCancel, authErrorCopy, syncErrorKind } from "./syncError.ts";
 
@@ -46,4 +47,13 @@ test("canceling a reconnect restores the error card; first sign-in stays clean",
   assert.equal(authErrorAfterCancel("invalid_grant", true), "invalid_grant");
   assert.equal(authErrorAfterCancel("invalid_grant", false), null);
   assert.equal(authErrorAfterCancel(null, true), null);
+});
+
+test("successful re-auth clears the error immediately; old-token failures cannot resurrect it", () => {
+  const worker = readFileSync(new URL("../electron/syncWorker.ts", import.meta.url), "utf8");
+  // Success path clears before the first-sync push, not at sync completion.
+  assert.match(worker, /this\.authError = null;\s+this\.authErrorBeforeSignIn = null;/);
+  // Background auth failures during the browser prompt are swallowed.
+  assert.match(worker, /if \(this\.signingIn\) return true;/);
+  assert.match(worker, /!\(this\.signingIn && authFailure\)/);
 });

@@ -759,6 +759,9 @@ class SyncWorker {
       root instanceof GoogleAuthError ||
       (root instanceof GmailAPIError && (root.isUnauthorized || (root.status === 403 && !root.isQuotaExceeded)));
     if (!auth) return false;
+    // During a reconnect the old token keeps failing in the background; those
+    // failures must not resurrect the error card the sign-in is fixing.
+    if (this.signingIn) return true;
     if (this.authError !== messageOf(root)) {
       this.authError = messageOf(root);
       this.push();
@@ -977,6 +980,11 @@ class SyncWorker {
       this.ensureAccountPerson(session);
       this.persist();
       this.signingIn = false;
+      // Re-auth succeeded: the expired-sign-in error is done now, not when
+      // the first full sync finishes. Background failures against the old
+      // token may have re-set it while the browser prompt was open.
+      this.authError = null;
+      this.authErrorBeforeSignIn = null;
       if (firstConnect) this.onGoogleConnected?.();
       // The token is saved, so the window now shows this account. Say "Syncing…" from this push on,
       // before the queued sync starts.
@@ -6237,7 +6245,7 @@ class SyncWorker {
     const authFailure =
       root instanceof GoogleAuthError ||
       (root instanceof GmailAPIError && (root.isUnauthorized || (root.status === 403 && !root.isQuotaExceeded)));
-    if (userVisible || authFailure) this.authError = messageOf(root);
+    if ((userVisible || authFailure) && !(this.signingIn && authFailure)) this.authError = messageOf(root);
     console.log("[z8l] sync failed:", messageOf(root));
   }
 

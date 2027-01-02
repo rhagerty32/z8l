@@ -178,6 +178,51 @@ test("a coffee mention is not a sample receipt", () => {
   assert.notEqual(card?.kind, "receipt");
 });
 
+test("a cafe receipt with a receipt number is still a receipt card", () => {
+  const card = parseSmartCard({
+    from: "Little Owl Coffee <receipts@littleowl.example>",
+    subject: "Your receipt from Little Owl Coffee",
+    body: "Your receipt from Little Owl Coffee. Latte $5.00. Tax $0.40. Total $5.40. Receipt #1842.",
+  });
+  assert.equal(card?.kind, "receipt");
+  if (card?.kind !== "receipt") return;
+  assert.equal(card.amount, "$5.00");
+  assert.equal(card.monogram.name, "Little Owl Coffee");
+});
+
+test("a cloud budget alert is not a receipt, even with a legal-footer receipt word", () => {
+  const card = parseSmartCard({
+    from: "budgets@costalerts.example.test",
+    subject: "Cloud Budgets: Account 000000000000 has a budget exceeding your alert threshold",
+    body: [
+      "Cloud Budget Notification",
+      "January 01, 2027",
+      "Account: 000000000000",
+      "Budget Name: Example Monthly Cost Budget",
+      "You requested that we alert you when the forecasted cost associated with your Example Monthly Cost Budget budget exceeds $1,000.00 for the current month. The month forecasted cost associated with this budget is $2,000.00.",
+      "Budget Name  Budget Type  Budgeted Amount  Alert Type  Alert Threshold  FORECASTED Amount",
+      "Example Monthly Cost Budget  Cost  $1,000.00  FORECASTED  > $1,000.00  $2,000.00",
+      "Go to the Cloud Budgets dashboard",
+      "This message was produced and distributed by Example Cloud, Inc. Example Cloud will not be bound by any term, condition or other provision which is different from or in addition to the provisions of the Customer Agreement and which is submitted in any order, receipt, acceptance, confirmation, correspondence or otherwise.",
+    ].join("\n"),
+  });
+  assert.equal(card, null);
+});
+
+test("legal boilerplate that lists receipt with order and acceptance is not a receipt card", () => {
+  const card = parseSmartCard({
+    from: "alerts@notify.example.test",
+    subject: "Service notice for account 000000000000",
+    body: [
+      "A usage report is attached for your records.",
+      "Charges this period were $12.00.",
+      "This notice is submitted in any order, receipt, acceptance, confirmation, correspondence or otherwise.",
+    ].join("\n"),
+  });
+  assert.notEqual(card?.kind, "receipt");
+  assert.notEqual(card?.kind, "bill");
+});
+
 test("reads Gemini meeting notes as a notes card", () => {
   const card = parseSmartCard({
     from: "Gemini <gemini-notes@google.com>",

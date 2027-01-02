@@ -1124,6 +1124,67 @@ test("a Word forward keeps the opening paragraphs and peels the nested card", ()
   assert.doesNotMatch(maya?.html ?? "", /\bSent:/);
 });
 
+test("a cloud budget notification keeps its forecast table in the bubble", () => {
+  const html = `
+    <html>
+      <body>
+        <table style="width:100%; font-family: Helvetica, Arial,sans-serif;">
+          <tr>
+            <td align="right">
+              <img height="35" src="https://cdn.example.test/cloud-logo.png" alt="cloudlogo">
+            </td>
+          </tr>
+        </table>
+        <table style="width:100%; font-family: Helvetica, Arial,sans-serif;">
+          <tr>
+            <td>Cloud Budget Notification</td>
+            <td align="right">January 01, 2027</td>
+          </tr>
+          <tr><td>Account: <i>000000000000</i></td></tr>
+          <tr><td>Budget Name: <i>Example Monthly Cost Budget</i></td></tr>
+        </table>
+        <table style="width:100%; font-family: Helvetica, Arial,sans-serif;">
+          <tr>
+            <td>You requested that we alert you when the <b>forecasted cost</b> associated with your <i>Example Monthly Cost Budget</i> budget <b>exceeds $1,000.00</b> for the current month. The month <b>forecasted cost</b> associated with this budget is <b>$2,000.00</b>.</td>
+          </tr>
+        </table>
+        <table style="border-collapse: collapse; width:100%; max-width: 800px; font-family: Helvetica, Arial,sans-serif;">
+          <tr align="left" bgcolor="#CCCCCC">
+            <td style="border: 1px solid #CCCCCC; padding:5px 10px;">Budget Name</td>
+            <td style="border: 1px solid #CCCCCC; padding:5px 10px;">Budget Type</td>
+            <td style="border: 1px solid #CCCCCC; padding:5px 10px;">Budgeted Amount</td>
+            <td style="border: 1px solid #CCCCCC; padding:5px 10px;">Alert Type</td>
+            <td style="border: 1px solid #CCCCCC; padding:5px 10px;">Alert Threshold</td>
+            <td style="border: 1px solid #CCCCCC; padding:5px 10px;">FORECASTED Amount</td>
+          </tr>
+          <tr align="left">
+            <td style="border: 1px solid #CCCCCC; padding:10px;">Example Monthly Cost Budget</td>
+            <td style="border: 1px solid #CCCCCC; padding:10px;">Cost</td>
+            <td style="border: 1px solid #CCCCCC; padding:10px;">$1,000.00</td>
+            <td style="border: 1px solid #CCCCCC; padding:10px;">FORECASTED</td>
+            <td style="border: 1px solid #CCCCCC; padding:10px;">&gt; $1,000.00</td>
+            <td style="border: 1px solid #CCCCCC; padding:10px;">$2,000.00</td>
+          </tr>
+        </table>
+        <p>This message was produced and distributed by Example Cloud, Inc. Example Cloud will not be bound by any term which is submitted in any order, receipt, acceptance, confirmation, correspondence or otherwise.</p>
+      </body>
+    </html>
+  `;
+  const message = {
+    id: "budget-alert",
+    from: "budgets@costalerts.example.test",
+    body: "Cloud Budget Notification. Forecasted cost exceeds $1,000.00. Forecasted amount $2,000.00.",
+    htmlBody: html,
+    rawHtmlBody: html,
+  } as Message;
+  const subject = "Cloud Budgets: Account 000000000000 has a budget exceeding your alert threshold";
+  const bubble = messageBubbleHtml(message, { hideSignature: true, senderName: "budgets" });
+  assert.match(bubble, /Example Monthly Cost Budget/);
+  assert.match(bubble, /z8l-grid/);
+  assert.match(bubble, /FORECASTED Amount/);
+  assert.equal(messageUsesRichPreview(message, subject), false);
+});
+
 test("plain shared text drops the signature and the extra outlook breaks", () => {
   const plain = messageBubblePlain(
     {

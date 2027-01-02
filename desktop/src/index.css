@@ -41920,3 +41920,105 @@ button.hubspot-activity-chip.is-copy:hover {
 [data-slot="tooltip-content"] {
   box-shadow: var(--surface-float-shadow);
 }
+
+/* Google auth error: a calm card in the account surface language, not a raw dump. */
+.account-auth-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  max-width: 640px;
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--border));
+  border-radius: 10px;
+  background:
+    linear-gradient(color-mix(in srgb, var(--danger) 6%, transparent), color-mix(in srgb, var(--danger) 6%, transparent)),
+    var(--bg-elev);
+  box-shadow: 0 1px 2px #00000008;
+  animation: account-auth-error-in 240ms ease-out;
+}
+.account-auth-error.is-compact { margin-top: 12px; }
+@keyframes account-auth-error-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .account-auth-error { animation: none; }
+}
+.account-auth-error-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--danger) 13%, transparent);
+  color: color-mix(in srgb, var(--danger) 78%, var(--text));
+}
+.account-auth-error-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+  padding-top: 1px;
+}
+.account-auth-error-copy strong {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+.account-auth-error-copy > span {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.account-auth-error-copy .account-auth-error-code {
+  font-size: 11px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.account-auth-error .primary-chip {
+  flex: none;
+  align-self: center;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.account-status-dot.is-error {
+  border-radius: 999px;
+  background: var(--danger);
+}
+.account-profile-status.is-error {
+  color: color-mix(in srgb, var(--danger) 72%, var(--text));
+  font-weight: 560;
+}
+
+/* Equal 14px above/below the auth card: the revoke line already carries
+   22px below it, and the next section pads 4px on top. */
+.account-page + .account-auth-error,
+.account-revoke + .account-auth-error {
+  margin-top: -8px;
+}
+.settings-accounts-body > .account-auth-error {
+  margin-bottom: 10px;
+}
+
+.account-auth-error-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  align-self: center;
+}
+.account-auth-error-actions .primary-chip { align-self: auto; }
+.account-auth-error-actions .ghost-chip {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  white-space: nowrap;
+}

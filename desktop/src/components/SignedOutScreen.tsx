@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { actions, useAppPick } from "../store";
 import { getTheme, subscribeTheme } from "../theme";
 import { ParticleRays } from "./ParticleRays";
+import { authErrorCopy } from "../syncError";
 
 const SIGNED_OUT_KEYS = ["signingIn", "authError"] as const;
 /** Let the particle-rays click ripple play before the browser takes focus. */
@@ -116,7 +117,7 @@ export function SignedOutScreen() {
         </div>
         {state.authError && !busy ? (
           <p className="signed-out-error" role="alert">
-            {state.authError}
+            <strong>{authErrorCopy(state.authError).title}.</strong> {authErrorCopy(state.authError).detail}
           </p>
         ) : null}
       </div>

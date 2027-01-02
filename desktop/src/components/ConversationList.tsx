@@ -1,4 +1,5 @@
 import { inviteRowTitle } from "../invites/inviteFormat";
+import { authErrorCopy } from "../syncError";
 import { esignDocumentTitle, presentEsignList } from "../esign/parse";
 import { EsignListStatus } from "../esign/SignatureCard";
 import { otpCodeForThread } from "../../electron/otpNotice";
@@ -1898,7 +1899,7 @@ function beginRowSplitDrag(
   );
 }
 
-type EmptyActionKind = "compose" | "inbox" | "accounts" | "retry" | "clearSearch";
+type EmptyActionKind = "compose" | "inbox" | "accounts" | "retry" | "reconnect" | "clearSearch";
 
 function emptyHint(kind?: EmptyActionKind) {
   if (kind === "accounts") {
@@ -1912,6 +1913,11 @@ function emptyHint(kind?: EmptyActionKind) {
   if (kind === "retry") {
     return (
       <SurfaceHint label="Retry" onClick={() => void actions().resync()} />
+    );
+  }
+  if (kind === "reconnect") {
+    return (
+      <SurfaceHint label="Reconnect" onClick={() => void actions().connectGoogle()} />
     );
   }
   if (kind === "compose") {
@@ -1940,9 +1946,8 @@ function emptyHint(kind?: EmptyActionKind) {
 }
 
 function refreshErrorTitle(authError: string | null | undefined): string {
-  const reason = authError?.replace(/\s+/g, " ").trim() ?? "";
-  if (!reason || reason.length > 64) return "Couldn’t refresh mail";
-  return reason;
+  if (!authError) return "Couldn’t refresh mail";
+  return authErrorCopy(authError).title;
 }
 
 function isAuthExpired(authError: string | null | undefined): boolean {
@@ -1986,7 +1991,7 @@ function emptyView(
       title: refreshErrorTitle(state.authError),
       tone: "error",
       art: isAuthExpired(state.authError) ? "auth-expired" : "refresh-error",
-      action: "retry",
+      action: isAuthExpired(state.authError) ? "reconnect" : "retry",
     };
   }
 

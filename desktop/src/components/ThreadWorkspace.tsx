@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type RefObject } fr
 import { useAppPrefs } from "../appPrefs";
 import { messageUsesRichPreview } from "../emailHtml";
 import { actions, useAppPick, type AppState } from "../store";
-import { syncErrorKind } from "../syncError";
+import { authErrorCopy, syncErrorKind } from "../syncError";
 import { htmlPreview } from "../uiPreview";
 import { applyLayoutVars, isMultiLayout, zoneKey, type ThreadLayout } from "../threadLayout";
 import { setSplitDropTarget, useSplitDrag } from "../threadSplitDrag";
@@ -208,7 +208,13 @@ function FirstSyncError({ authError }: { authError: string }) {
         >
           {details ? "Hide details" : "View details"}
         </button>
-        {details ? <p className="first-sync-error-details">{authError}</p> : null}
+        {details ? (
+          <p className="first-sync-error-details">
+            {authErrorCopy(authError).code
+              ? `Error code: ${authErrorCopy(authError).code}`
+              : authErrorCopy(authError).detail}
+          </p>
+        ) : null}
       </div>
     </section>
   );

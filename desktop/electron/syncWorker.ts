@@ -466,6 +466,7 @@ class SyncWorker {
     }
   }
   private signingIn = false;
+  private authErrorBeforeSignIn: string | null = null;
   private signInGeneration = 0;
   private authError: string | null = null;
   /** Last completed mail sync's outcome; lastSyncedAt lives on the cache. */
@@ -947,6 +948,7 @@ class SyncWorker {
       this.push();
       return this.bootstrap();
     }
+    this.authErrorBeforeSignIn = this.authError;
     this.authError = null;
     this.signingIn = true;
     const generation = this.signInGeneration;
@@ -994,6 +996,8 @@ class SyncWorker {
     } catch (error) {
       this.signingIn = false;
       if (isCanceled(error)) {
+        // Abandoned reconnect: back to the error card, not a clean slate.
+        if (tokenStore.load()) this.authError = this.authErrorBeforeSignIn;
         this.push();
         return this.bootstrap();
       }
@@ -1055,6 +1059,7 @@ class SyncWorker {
     cancelGoogleSignIn();
     this.signingIn = false;
     if (this.authError && /canceled|cancelled/i.test(this.authError)) this.authError = null;
+    if (!this.authError && tokenStore.load()) this.authError = this.authErrorBeforeSignIn;
     // Always send a snapshot. A no-op push would leave the welcome screen stuck on Waiting.
     broadcastToWindows("z8l:snapshot", this.bootstrap());
   }

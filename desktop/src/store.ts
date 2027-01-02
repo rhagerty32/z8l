@@ -1,5 +1,6 @@
 import { startTransition, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { startupMark, startupMeasure } from "./startupMarks.ts";
+import { authErrorAfterCancel } from "./syncError";
 import { forwardChildrenByParent } from "./forwardChildren.ts";
 import { forwardSendAttachments } from "./forwardAttachments";
 import { forwardChildSortTimes } from "./forwardUnreadSort.ts";
@@ -3252,6 +3253,7 @@ let mailSeq = 0;
 /** Bumped on every Connect / Cancel so a late snapshot cannot revive a canceled sign-in. */
 let googleSignInAttempt = 0;
 let suppressCanceledSignIn = false;
+let authErrorBeforeSignIn: string | null = null;
 
 function isCanceledSignInMessage(message: string | null | undefined): boolean {
   return Boolean(message && /canceled|cancelled/i.test(message));
@@ -3426,6 +3428,12 @@ function applySnapshot(boot: Bootstrap, resetSelection = false) {
   if (suppressCanceledSignIn && !boot.google) {
     flags.signingIn = false;
     if (isCanceledSignInMessage(boot.authError)) flags.authError = null;
+  } else if (suppressCanceledSignIn && boot.google && !boot.signingIn) {
+    flags.signingIn = false;
+    if (!boot.authError || isCanceledSignInMessage(boot.authError)) {
+      flags.authError = authErrorAfterCancel(authErrorBeforeSignIn, true);
+    }
+    suppressCanceledSignIn = false;
   } else if (!boot.signingIn) {
     suppressCanceledSignIn = false;
   }
@@ -4593,6 +4601,7 @@ export function actions() {
       }
       const attempt = ++googleSignInAttempt;
       suppressCanceledSignIn = false;
+      authErrorBeforeSignIn = state.authError;
       set({ ...inSettings, signingIn: true, authError: null });
       try {
         const snapshot = await api.googleSignIn();
@@ -4615,7 +4624,10 @@ export function actions() {
     cancelGoogle() {
       googleSignInAttempt += 1;
       suppressCanceledSignIn = true;
-      set({ signingIn: false, authError: null });
+      set({
+        signingIn: false,
+        authError: authErrorAfterCancel(authErrorBeforeSignIn, Boolean(state.google)),
+      });
       void desktopAPI()?.googleCancel();
     },
 

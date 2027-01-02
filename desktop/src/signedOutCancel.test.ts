@@ -8,7 +8,7 @@ test("canceling Google sign-in clears Waiting immediately and ignores a late sna
   const store = read("./store.ts");
   const cancel = store.slice(store.indexOf("cancelGoogle()"), store.indexOf("async disconnectGoogle()"));
   assert.match(cancel, /signingIn: false/);
-  assert.match(cancel, /authError: null/);
+  assert.match(cancel, /authError: authErrorAfterCancel\(authErrorBeforeSignIn, Boolean\(state\.google\)\)/);
   assert.match(store, /suppressCanceledSignIn/);
   assert.match(store, /boot\.seq < mailSeq/);
 });

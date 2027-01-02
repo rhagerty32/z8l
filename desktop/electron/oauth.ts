@@ -566,7 +566,18 @@ async function postToken(body: URLSearchParams): Promise<TokenResponse> {
     "Google sign-in",
   );
   if (!response.ok) {
-    throw new GoogleAuthError(`Google token exchange failed: ${response.text || response.status}`);
+    // Never surface Google's raw payload; keep only the machine code so the
+    // renderer can show human copy with a reconnect action.
+    let code = "";
+    try {
+      const parsed = JSON.parse(response.text) as { error?: unknown };
+      if (typeof parsed.error === "string" && /^[a-z0-9_.-]+$/i.test(parsed.error)) code = parsed.error;
+    } catch { /* non-JSON body: status only */ }
+    throw new GoogleAuthError(
+      code === "invalid_grant"
+        ? "Google sign-in expired (invalid_grant). Reconnect Google to resume syncing."
+        : `Google sign-in failed${code ? ` (${code})` : ` (HTTP ${response.status})`}. Try again.`,
+    );
   }
   let payload: Partial<TokenResponse>;
   try {

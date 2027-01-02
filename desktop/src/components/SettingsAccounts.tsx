@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { CircleUser } from "lucide-react";
+import { CircleUser, KeyRound, TriangleAlert } from "lucide-react";
 import { spacesActions } from "../spaces/spacesStore";
 import { patchAppPrefs, useAppPrefs } from "../appPrefs";
 import { desktopAPI } from "../desktopApi";
 import { DriveFolderPickDialog } from "./DriveFolderBrowser";
 import { missingGoogleClientMessage } from "../oauthSetupCopy";
+import { authErrorCopy } from "../syncError";
 import { actions, type AppState } from "../store";
 import { settingsFindId } from "../settingsKeyboard";
 import { accountAvatarPerson } from "../format";
@@ -37,7 +38,7 @@ import chevronIconDark from "../assets/account/chevron-dark.svg";
 import menuCheckIcon from "../assets/account/menu-check.svg";
 import menuCheckIconDark from "../assets/account/menu-check-dark.svg";
 
-type AccountAction = "connect" | "cancel" | "disconnect" | "resync";
+type AccountAction = "connect" | "cancel" | "disconnect" | "resync" | "reconnect";
 
 const PERMISSION_ICONS: Record<AccountPermissionId, string> = {
   mail: gmailIcon,
@@ -58,14 +59,17 @@ function googleAccountPerson(state: AppState, google: NonNullable<AppState["goog
 function visibleActions(state: AppState): AccountAction[] {
   if (state.uiPreview) return [];
   if (state.signingIn && !state.google) return ["cancel"];
-  if (state.google) return ["resync", "disconnect"];
+  if (state.google) {
+    if (state.signingIn) return ["cancel", "resync", "disconnect"];
+    return state.authError ? ["reconnect", "resync", "disconnect"] : ["resync", "disconnect"];
+  }
   return ["connect"];
 }
 
 export function SettingsAccounts({ state }: { state: AppState }) {
   const google = state.google;
   const preview = state.uiPreview;
-  const signing = state.signingIn && !preview && !google;
+  const signing = state.signingIn && !preview;
   const paneRef = useRef<HTMLDivElement>(null);
   const actionRefs = useRef(new Map<AccountAction, HTMLButtonElement>());
   const [focused, setFocused] = useState<AccountAction | null>(null);
@@ -173,10 +177,8 @@ export function SettingsAccounts({ state }: { state: AppState }) {
           </section>
         )}
 
-        {state.authError ? (
-          <p className="status-callout is-danger" role="alert">
-            {state.authError}
-          </p>
+        {state.authError || (state.signingIn && google && !preview) ? (
+          <AuthErrorCard state={state} focused={focused} bindAction={bindAction} />
         ) : null}
         {!state.authError && state.electron && !state.oauthConfigured && !preview ? (
           <p className="status-callout is-danger" role="alert">
@@ -191,6 +193,61 @@ export function SettingsAccounts({ state }: { state: AppState }) {
         <SettingsTransfer preview={preview} />
       </div>
     </div>
+  );
+}
+
+function AuthErrorCard({
+  state,
+  focused,
+  bindAction,
+}: {
+  state: AppState;
+  focused: AccountAction | null;
+  bindAction: (id: AccountAction) => {
+    "data-account-action": AccountAction;
+    ref: (el: HTMLButtonElement | null) => void;
+    onFocus: () => void;
+  };
+}) {
+  const copy = authErrorCopy(state.authError ?? "invalid_grant");
+  const busy = state.signingIn;
+  const Icon = copy.kind === "expired" ? KeyRound : TriangleAlert;
+  return (
+    <section className="account-auth-error" role="alert">
+      <span className="account-auth-error-icon" aria-hidden>
+        <Icon size={16} strokeWidth={1.8} />
+      </span>
+      <div className="account-auth-error-copy">
+        <strong>{copy.title}</strong>
+        <span>{busy ? "Finish signing in in your browser — or cancel if that tab is gone." : copy.detail}</span>
+        {copy.code && !busy ? <span className="account-auth-error-code">Error code: {copy.code}</span> : null}
+      </div>
+      {copy.action && !state.uiPreview ? (
+        <div className="account-auth-error-actions">
+          {busy ? (
+            <button
+              className={focused === "cancel" ? "ghost-chip is-selected" : "ghost-chip"}
+              type="button"
+              {...bindAction("cancel")}
+              onClick={() => actions().cancelGoogle()}
+            >
+              Cancel
+            </button>
+          ) : null}
+          <button
+            className={focused === "reconnect" ? "primary-chip is-selected" : "primary-chip"}
+            type="button"
+            {...(busy ? {} : bindAction("reconnect"))}
+            disabled={busy}
+            onClick={() =>
+              void (copy.action === "reconnect" ? actions().connectGoogle() : actions().resync())
+            }
+          >
+            {busy ? "Waiting on Google…" : copy.actionLabel}
+          </button>
+        </div>
+      ) : null}
+    </section>
   );
 }
 
@@ -234,7 +291,8 @@ function GoogleAccountCard({
   const permissions = accountPermissionRows(scopes);
   const missing = permissions.filter((row) => !row.granted && row.id !== "mail");
   const reloadScopes = () => setScopesTick((tick) => tick + 1);
-  const status = preview ? "Preview" : state.syncLabel ? "Syncing" : "Synced";
+  const authCopy = state.authError ? authErrorCopy(state.authError) : null;
+  const status = preview ? "Preview" : state.signingIn && google ? "Reconnecting…" : authCopy ? (authCopy.kind === "expired" ? "Reconnect needed" : "Sync paused") : state.syncLabel ? "Syncing" : "Synced";
 
   useEffect(() => {
     if (preview) {
@@ -322,8 +380,12 @@ function GoogleAccountCard({
           <span className="account-profile-sep" aria-hidden>
             ·
           </span>
-          <img className="account-status-dot" src={statusDot} width={5} height={5} alt="" />
-          <span className="account-profile-status">{status}</span>
+          {authCopy ? (
+            <span className="account-status-dot is-error" aria-hidden />
+          ) : (
+            <img className="account-status-dot" src={statusDot} width={5} height={5} alt="" />
+          )}
+          <span className={authCopy ? "account-profile-status is-error" : "account-profile-status"}>{status}</span>
         </div>
         {google && !preview ? (
           <div className="account-profile-actions">
@@ -401,9 +463,15 @@ function GoogleAccountCard({
       </p>
 
       {error ? (
-        <p className="status-callout is-danger" role="alert">
-          {error}
-        </p>
+        <div className="account-auth-error is-compact" role="alert">
+          <span className="account-auth-error-icon" aria-hidden>
+            <TriangleAlert size={15} strokeWidth={1.8} />
+          </span>
+          <div className="account-auth-error-copy">
+            <strong>{authErrorCopy(error).title}</strong>
+            <span>{authErrorCopy(error).detail}</span>
+          </div>
+        </div>
       ) : null}
     </div>
   );
@@ -590,9 +658,15 @@ function DriveFolderSetting({ preview }: { preview: boolean }) {
         {picking ? <DriveFolderPickDialog onUse={choose} onClose={() => setPicking(false)} /> : null}
       </div>
       {error ? (
-        <p className="status-callout is-danger" role="alert">
-          {error}
-        </p>
+        <div className="account-auth-error is-compact" role="alert">
+          <span className="account-auth-error-icon" aria-hidden>
+            <TriangleAlert size={15} strokeWidth={1.8} />
+          </span>
+          <div className="account-auth-error-copy">
+            <strong>{authErrorCopy(error).title}</strong>
+            <span>{authErrorCopy(error).detail}</span>
+          </div>
+        </div>
       ) : null}
     </>
   );

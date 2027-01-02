@@ -15,8 +15,17 @@ export const TOAST_LEAVE_MS = 160;
 
 export const TOAST_SIDEBAR_SELECTOR = '[data-slot="sidebar-inner"]';
 export const TOAST_ACCOUNT_SELECTOR = "[data-sidebar-account]";
-/** Queued-send row (Unsend / Send now) above the account chip. */
-export const TOAST_SEND_QUEUE_SELECTOR = ".sidebar-send-queue";
+/**
+ * Bottom-left status bars stacked in the sidebar footer above the account
+ * chip: indexing and syncing (.sidebar-sync, incl. "Indexing complete"),
+ * the sending row (Unsend / Send now), the update card, and the mailbox
+ * typeahead pill. A sidebar toast docks above the topmost one present, so
+ * each bar that appears pushes the toast up instead of sliding under it.
+ */
+export const TOAST_FOOTER_BAR_SELECTOR =
+  ".sidebar-sync, .sidebar-send-queue:not(.is-floating), .sidebar-update, .sidebar-typeahead";
+/** Floating sending pill centered on the thread list while the sidebar is closed. */
+export const TOAST_FLOATING_SEND_SELECTOR = ".sidebar-send-queue.is-floating.is-visible";
 export const TOAST_THREAD_SELECTOR = ".thread-pane:not(.is-inactive), .compose-new";
 export const TOAST_HEADER_SELECTOR = ".thread-header, .compose-new-header";
 export const TOAST_LIST_SELECTOR = ".mail-main .list-pane";
@@ -30,9 +39,14 @@ export type ToastDockOptions = {
   sidebarOpen?: boolean;
   /** Keep a toast on the host it first used. */
   lock?: ToastPlace;
-  /** Queued-send row in the sidebar footer; the toast docks above it so
-      Unsend / Send now stay clickable during the undo buffer. */
-  sendQueue?: Box | null;
+  /** Status bars in the sidebar footer (indexing / syncing / sending /
+      update / typeahead). The toast docks above the topmost bar present:
+      no bars → above the account chip as before, one bar → above it,
+      two or three bars → above the whole stack. */
+  obstacles?: readonly (Box | null | undefined)[];
+  /** Floating sending pill over the thread list (sidebar closed); a list
+      toast docks above it so Unsend / Send now stay clickable. */
+  floatingSend?: Box | null;
 };
 
 export type ToastFrame = {
@@ -103,20 +117,36 @@ function sidebarDock(
   sidebar: Box,
   account: Box | null,
   viewport: { width: number; height: number },
-  sendQueue?: Box | null,
+  obstacles: readonly (Box | null | undefined)[] = [],
 ): ToastFrame {
   let bottomEdge = account && account.top > sidebar.top && account.top < sidebar.bottom ? account.top : sidebar.bottom;
-  // The queued-send row sits just above the account chip; docking at the
-  // chip would cover its Unsend / Send now buttons with the toast card
-  // (a click meant for Send now would land on the toast Undo instead).
-  if (sendQueue && sendQueue.top > sidebar.top && sendQueue.top < bottomEdge) {
-    bottomEdge = sendQueue.top;
+  // The status bars stack above the account chip (indexing, then syncing,
+  // then sending, then the update card). Docking at the chip would cover
+  // them with the toast card — and a click meant for Send now would land
+  // on the toast Undo instead — so the toast sits above the topmost bar.
+  for (const bar of obstacles) {
+    if (!bar) continue;
+    if (bar.right <= sidebar.left || bar.left >= sidebar.right) continue;
+    if (bar.top > sidebar.top && bar.top < bottomEdge) bottomEdge = bar.top;
   }
   return bottomDock(sidebar, viewport, TOAST_SIDEBAR_MAX_WIDTH_PX, "sidebar", bottomEdge);
 }
 
-function listDock(list: Box, viewport: { width: number; height: number }): ToastFrame {
-  return bottomDock(list, viewport, TOAST_LIST_MAX_WIDTH_PX, "list", list.bottom, "center");
+function listDock(list: Box, viewport: { width: number; height: number }, floatingSend?: Box | null): ToastFrame {
+  // With the sidebar closed the sending pill floats centered at the bottom
+  // of the thread list, exactly where a list toast would land; dock above
+  // it while it is visible so the two never overlap.
+  let bottomEdge = list.bottom;
+  if (
+    floatingSend &&
+    floatingSend.right > list.left &&
+    floatingSend.left < list.right &&
+    floatingSend.top > list.top &&
+    floatingSend.top < bottomEdge
+  ) {
+    bottomEdge = floatingSend.top;
+  }
+  return bottomDock(list, viewport, TOAST_LIST_MAX_WIDTH_PX, "list", bottomEdge, "center");
 }
 
 function threadDock(thread: Box, header: Box | null, viewport: { width: number; height: number }): ToastFrame {
@@ -159,11 +189,11 @@ export function toastDockFrame(
 ): ToastFrame {
   const sidebarOpen = options.sidebarOpen !== false;
   const sidebarHost = sidebarOpen && sidebarIsToastHost(sidebar, viewport) && sidebar ? sidebar : null;
-  if (options.lock === "list" && listIsToastHost(list, viewport) && list) return listDock(list, viewport);
+  if (options.lock === "list" && listIsToastHost(list, viewport) && list) return listDock(list, viewport, options.floatingSend);
   if (options.lock === "thread" && threadIsToastHost(thread, viewport) && thread) return threadDock(thread, header, viewport);
-  if (options.lock === "sidebar" && sidebarHost) return sidebarDock(sidebarHost, account, viewport, options.sendQueue);
-  if (sidebarHost) return sidebarDock(sidebarHost, account, viewport, options.sendQueue);
-  if (listIsToastHost(list, viewport) && list) return listDock(list, viewport);
+  if (options.lock === "sidebar" && sidebarHost) return sidebarDock(sidebarHost, account, viewport, options.obstacles);
+  if (sidebarHost) return sidebarDock(sidebarHost, account, viewport, options.obstacles);
+  if (listIsToastHost(list, viewport) && list) return listDock(list, viewport, options.floatingSend);
   if (threadIsToastHost(thread, viewport) && thread) return threadDock(thread, header, viewport);
   return fallbackDock();
 }

@@ -10,7 +10,8 @@ import {
   TOAST_LEAVE_MS,
   TOAST_LIST_MAX_WIDTH_PX,
   TOAST_LIST_SELECTOR,
-  TOAST_SEND_QUEUE_SELECTOR,
+  TOAST_FLOATING_SEND_SELECTOR,
+  TOAST_FOOTER_BAR_SELECTOR,
   TOAST_SIDEBAR_MAX_WIDTH_PX,
   TOAST_SIDEBAR_MIN_WIDTH_PX,
   TOAST_SIDEBAR_SELECTOR,
@@ -130,13 +131,51 @@ test("ActionToasts measures the sidebar instead of the composer corner", () => {
   assert.match(TOAST_HEADER_SELECTOR, /thread-header/);
 });
 
-test("a queued-send row pushes the sidebar toast above Unsend / Send now", () => {
-  const sendQueue = { top: 716, right: 208, bottom: 744, left: 8 };
-  const frame = toastDockFrame(sidebar, account, thread, header, viewport, list, { sendQueue });
-  assert.equal(frame.place, "sidebar");
-  assert.equal(frame.bottom, viewport.height - sendQueue.top + TOAST_GAP_PX);
-  // Without the row the toast docks at the account chip as before.
-  const plain = toastDockFrame(sidebar, account, thread, header, viewport, list, { sendQueue: null });
-  assert.equal(plain.bottom, viewport.height - account.top + TOAST_GAP_PX);
-  assert.match(TOAST_SEND_QUEUE_SELECTOR, /sidebar-send-queue/);
+test("status bars push the sidebar toast above the whole stack (#152)", () => {
+  // Footer stack, top to bottom: indexing, syncing, sending, account chip.
+  const indexing = { top: 640, right: 208, bottom: 676, left: 8 };
+  const syncing = { top: 680, right: 208, bottom: 712, left: 8 };
+  const sending = { top: 716, right: 208, bottom: 744, left: 8 };
+  const dock = (obstacles: (typeof indexing | null)[]) =>
+    toastDockFrame(sidebar, account, thread, header, viewport, list, { obstacles });
+
+  // No bars: the normal spot above the account chip, unchanged.
+  assert.equal(dock([]).bottom, viewport.height - account.top + TOAST_GAP_PX);
+  assert.equal(dock([null, undefined as never]).bottom, viewport.height - account.top + TOAST_GAP_PX);
+  // One bar: above it. Two bars: above both. Three: above the stack.
+  assert.equal(dock([sending]).bottom, viewport.height - sending.top + TOAST_GAP_PX);
+  assert.equal(dock([syncing, sending]).bottom, viewport.height - syncing.top + TOAST_GAP_PX);
+  assert.equal(dock([indexing, syncing, sending]).bottom, viewport.height - indexing.top + TOAST_GAP_PX);
+  // Order of measurement does not matter, and every step moves up.
+  assert.equal(dock([sending, indexing, syncing]).bottom, dock([indexing, syncing, sending]).bottom);
+  assert.ok(dock([sending]).bottom! < dock([syncing, sending]).bottom!);
+  assert.ok(dock([syncing, sending]).bottom! < dock([indexing, syncing, sending]).bottom!);
+  // A bar outside the sidebar horizontally is not an obstacle.
+  const elsewhere = { top: 600, right: 900, bottom: 640, left: 700 };
+  assert.equal(dock([elsewhere]).bottom, viewport.height - account.top + TOAST_GAP_PX);
+  assert.match(TOAST_FOOTER_BAR_SELECTOR, /\.sidebar-sync/);
+  assert.match(TOAST_FOOTER_BAR_SELECTOR, /\.sidebar-send-queue:not\(\.is-floating\)/);
+});
+
+test("the floating sending pill pushes a list toast above it (#152)", () => {
+  const off = { top: 44, right: -8, bottom: 800, left: -216 };
+  const pill = { top: 736, right: 338, bottom: 788, left: 90 };
+  const frame = toastDockFrame(off, null, thread, header, viewport, list, {
+    sidebarOpen: false,
+    floatingSend: pill,
+  });
+  assert.equal(frame.place, "list");
+  assert.equal(frame.bottom, viewport.height - pill.top + TOAST_GAP_PX);
+  const plain = toastDockFrame(off, null, thread, header, viewport, list, { sidebarOpen: false });
+  assert.equal(plain.bottom, viewport.height - list.bottom + TOAST_GAP_PX);
+  assert.match(TOAST_FLOATING_SEND_SELECTOR, /is-floating\.is-visible/);
+});
+
+test("the toast frame animates its bottom offset as bars come and go (#152)", () => {
+  const css = readFileSync(join(srcRoot, "index.css"), "utf8");
+  assert.match(css, /\.action-toasts \{[\s\S]*?transition:\s*bottom 240ms var\(--ease-out\)/);
+  const source = readFileSync(join(srcRoot, "components/ActionToasts.tsx"), "utf8");
+  assert.match(source, /TOAST_FOOTER_BAR_SELECTOR/);
+  assert.match(source, /TOAST_FLOATING_SEND_SELECTOR/);
+  assert.match(source, /obstacles:/);
 });

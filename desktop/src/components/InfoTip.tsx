@@ -73,6 +73,7 @@ export function InfoTip({ text }: { text: string }) {
             <span
               id={tipId}
               role="tooltip"
+              className="info-tip"
               style={{
                 position: "fixed",
                 zIndex: 100,
@@ -80,15 +81,20 @@ export function InfoTip({ text }: { text: string }) {
                 ...(below ? { top: rect.bottom + 8 } : { bottom: window.innerHeight - rect.top + 8 }),
                 width,
                 padding: "8px 10px",
+                border: "1px solid var(--surface-float-border)",
                 borderRadius: 8,
-                background: "var(--text)",
-                color: "var(--bg)",
+                // Shared floating surface (#153): same colors as toasts,
+                // popovers, and the Stats heatmap tip in the resolved
+                // app theme. Never invert --text/--bg here — that painted
+                // this tip white in dark mode.
+                background: "var(--surface-float)",
+                color: "var(--surface-float-fg)",
                 fontSize: 12,
                 fontWeight: 400,
                 lineHeight: 1.45,
                 whiteSpace: "normal",
                 pointerEvents: "none",
-                boxShadow: "0 8px 24px rgb(0 0 0 / 0.22)",
+                boxShadow: "var(--surface-float-shadow)",
               }}
             >
               {text}

@@ -20,7 +20,8 @@ import {
   TOAST_HEADER_SELECTOR,
   TOAST_LEAVE_MS,
   TOAST_LIST_SELECTOR,
-  TOAST_SEND_QUEUE_SELECTOR,
+  TOAST_FLOATING_SEND_SELECTOR,
+  TOAST_FOOTER_BAR_SELECTOR,
   TOAST_SIDEBAR_SELECTOR,
   TOAST_THREAD_SELECTOR,
   lockedToastPlace,
@@ -77,7 +78,10 @@ function measureToastFrame(lock?: ToastPlace): ToastFrame {
     {
       sidebarOpen: getAppPrefs().sidebarOpen,
       lock,
-      sendQueue: readBox(document.querySelector(TOAST_SEND_QUEUE_SELECTOR)),
+      // Indexing / syncing / sending bars (plus update card and typeahead)
+      // stack in the sidebar footer; the toast docks above the topmost.
+      obstacles: [...(sidebar?.querySelectorAll(TOAST_FOOTER_BAR_SELECTOR) ?? [])].map(readBox),
+      floatingSend: readBox(document.querySelector(TOAST_FLOATING_SEND_SELECTOR)),
     },
   );
 }

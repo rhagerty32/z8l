@@ -95,6 +95,18 @@
     0 32px 64px rgb(0 0 0 / 0.20);
   --shadow: var(--shadow-popover);
   --shadow-peek: 0 1px 2px rgba(0, 0, 0, 0.2), 8px 0 32px rgba(0, 0, 0, 0.4), 0 12px 28px rgba(0, 0, 0, 0.28);
+  /* One floating surface for every toast, tooltip, popover, menu, and
+     dropdown (#153). Derived from the base tokens, so it follows the
+     app's resolved light/dark mode (data-theme, or system when unset)
+     and custom-theme palettes, which override --bg-elev/--text/--border.
+     Never invert these (a --text background is white in dark mode) and
+     never hardcode a surface color in a component rule. Defined once:
+     var() resolves against the resolved-mode values on :root. */
+  --surface-float: var(--bg-elev);
+  --surface-float-fg: var(--text);
+  --surface-float-border: color-mix(in srgb, var(--border) 80%, var(--text) 8%);
+  --surface-float-shadow: var(--shadow-popover);
+  --surface-float-hover: var(--point);
   --font: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
   --radius: 8px;
@@ -15311,10 +15323,11 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   z-index: 4;
   width: 168px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid var(--surface-float-border);
   border-radius: 10px;
-  background: #0f1419;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  background: var(--surface-float);
+  color: var(--surface-float-fg);
+  box-shadow: var(--surface-float-shadow);
   transform: translateX(-50%);
   pointer-events: none;
 }
@@ -15331,7 +15344,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .video-player-peek em {
   display: block;
   padding: 4px 0 6px;
-  color: #fff;
+  color: var(--surface-float-fg);
   font-size: 11px;
   font-style: normal;
   font-variant-numeric: tabular-nums;
@@ -15358,8 +15371,9 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   overflow: hidden;
   border: 1px solid transparent;
   border-radius: 999px;
-  background: rgba(15, 20, 25, 0.92);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.4);
+  background: var(--surface-float);
+  color: var(--surface-float-fg);
+  box-shadow: var(--surface-float-shadow);
   opacity: 0;
   transform: translateX(-50%);
   pointer-events: none;
@@ -15371,7 +15385,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 .video-player-volume.is-open .video-player-volume-pop {
   height: 112px;
   padding: 12px 0 10px;
-  border-color: rgba(255, 255, 255, 0.12);
+  border-color: var(--surface-float-border);
   opacity: 1;
   pointer-events: auto;
 }
@@ -15438,10 +15452,11 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   flex-direction: column;
   min-width: 58px;
   padding: 3px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--surface-float-border);
   border-radius: 10px;
-  background: rgba(15, 20, 25, 0.94);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.4);
+  background: var(--surface-float);
+  color: var(--surface-float-fg);
+  box-shadow: var(--surface-float-shadow);
 }
 
 .video-player-speed-menu button {
@@ -15451,7 +15466,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
   border: 0;
   border-radius: 7px;
   background: transparent;
-  color: #fff;
+  color: var(--surface-float-fg);
   font: inherit;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -15461,7 +15476,7 @@ html[data-fork-dir="back"] ::view-transition-new(z8l-thread) {
 
 .video-player-speed-menu button:hover,
 .video-player-speed-menu button.is-active {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--surface-float-hover);
 }
 
 .video-player.is-compact .video-player-speed-menu {
@@ -33825,7 +33840,7 @@ button.pks-disclosure:focus-visible,
   box-shadow: none;
 }
 
-/* One frame per toast, in the left sidebar above the account chip, or centered at the bottom of the thread list when that sidebar is closed. Collapsed, older ones sit behind the newest. Hover opens the pile. */
+/* One frame per toast, in the left sidebar above the account chip, or centered at the bottom of the thread list when that sidebar is closed. Collapsed, older ones sit behind the newest. Hover opens the pile. The bottom offset transitions so indexing / syncing / sending bars appearing or clearing under a visible toast push it up (or let it settle back) smoothly instead of jumping; the toast-on-toast stack motion lives on .action-toast itself. */
 .action-toasts {
   position: fixed;
   z-index: 55;
@@ -33833,6 +33848,7 @@ button.pks-disclosure:focus-visible,
   right: var(--toast-right, auto);
   bottom: var(--toast-bottom, 12px);
   left: var(--toast-left, 12px);
+  transition: bottom 240ms var(--ease-out);
   display: flex;
   justify-content: flex-end;
   width: var(--toast-width, 220px);
@@ -33984,6 +34000,10 @@ button.pks-disclosure:focus-visible,
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .action-toasts {
+    transition: none;
+  }
+
   .action-toast,
   .action-toast.is-leaving {
     transition: none;
@@ -39810,7 +39830,7 @@ a.contact-page-link:hover {
   min-height: 40px;
   padding: 6px 16px;
   border-top: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
-  background: #1c1c1d;
+  background: var(--surface-float);
 }
 
 .account-drive-save > span {
@@ -39862,10 +39882,11 @@ a.contact-page-link:hover {
   gap: 1px;
   min-width: 180px;
   padding: 4px;
-  border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
+  border: 1px solid var(--surface-float-border);
   border-radius: 8px;
-  background: #1c1c1d;
-  box-shadow: 0 8px 24px #00000073;
+  background: var(--surface-float);
+  color: var(--surface-float-fg);
+  box-shadow: var(--surface-float-shadow);
 }
 
 .account-drive-menu-item {
@@ -39884,7 +39905,7 @@ a.contact-page-link:hover {
 }
 
 .account-drive-menu-item.is-on {
-  background: #232324;
+  background: var(--surface-float-hover);
 }
 
 .account-drive-menu-check {
@@ -39907,19 +39928,6 @@ a.contact-page-link:hover {
 }
 
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme]) .account-drive-save {
-    background: var(--bg-card);
-  }
-
-  :root:not([data-theme]) .account-drive-menu {
-    background: var(--bg-elev);
-    box-shadow: 0 8px 24px #0000001f;
-  }
-
-  :root:not([data-theme]) .account-drive-menu-item.is-on {
-    background: #eceae4;
-  }
-
   :root:not([data-theme]) .account-theme-icon-light {
     display: block;
   }
@@ -39929,34 +39937,12 @@ a.contact-page-link:hover {
   }
 }
 
-:root[data-theme="light"] .account-drive-save {
-  background: var(--bg-card);
-}
-
-:root[data-theme="light"] .account-drive-menu {
-  background: var(--bg-elev);
-  box-shadow: 0 8px 24px #0000001f;
-}
-
-:root[data-theme="light"] .account-drive-menu-item.is-on {
-  background: #eceae4;
-}
-
 :root[data-theme="light"] .account-theme-icon-light {
   display: block;
 }
 
 :root[data-theme="light"] .account-theme-icon-dark {
   display: none;
-}
-
-:root[data-theme="dark"] .account-drive-save,
-:root[data-theme="dark"] .account-drive-menu {
-  background: #1c1c1d;
-}
-
-:root[data-theme="dark"] .account-drive-menu-item.is-on {
-  background: #232324;
 }
 
 :root[data-theme="dark"] .account-theme-icon-light {
@@ -41826,4 +41812,111 @@ button.hubspot-activity-chip.is-copy:hover {
   .hubspot-record-tabs .hubspot-search-tab-label {
     font-size: 12px;
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* One floating surface (#153): every toast, tooltip, popover, menu,   */
+/* and dropdown paints from the shared --surface-float tokens, so      */
+/* they all match in light, dark, follow-system, and custom themes.    */
+/* Component rules above own layout, padding, radius, and motion;      */
+/* this rule owns the surface colors. Add new floating surfaces to     */
+/* this list instead of giving them their own background. Modals keep  */
+/* the deeper --shadow-modal but share the surface colors.             */
+/* ------------------------------------------------------------------ */
+.action-toast,
+.menu,
+.slash-menu,
+.recipient-typeahead,
+.reply-mode-popover,
+.snooze-popover,
+.sched-cal-popover,
+.person-popover,
+.thread-face-tip,
+.rc-pop,
+.mention-tip,
+.menu-note-tip,
+.settings-help-tip,
+.sidebar-sync-tip,
+.stats-tip,
+.info-tip,
+.composer-size-popover,
+.composer-color-popover,
+.composer-link-popover,
+.composer-hubspot-popover,
+.slack-send-popover,
+.review-popover,
+.review-field-menu,
+.review-suggest,
+.rw-menu,
+.rw-suggest,
+.rw-zone-pop,
+.label-color-picker,
+.react-picker,
+.drive-access-popover,
+.raw-headers-popover-card,
+.sig-add-pop,
+.sig-mark-chip,
+.go-hint,
+.thread-find-bar,
+.account-drive-menu,
+.video-player-peek,
+.video-player-speed-menu,
+.video-player-volume-pop,
+[data-slot="tooltip-content"],
+.command-palette,
+.keyboard-help,
+.attach-preview-card,
+.theme-hex-picker,
+.grok-bot-modal,
+.settings-modal,
+.telemetry-modal,
+.theme-editor-modal,
+.drive-folder-modal,
+.filter-delete-card {
+  background: var(--surface-float);
+  color: var(--surface-float-fg);
+  border-color: var(--surface-float-border);
+}
+
+.action-toast,
+.menu,
+.slash-menu,
+.recipient-typeahead,
+.reply-mode-popover,
+.snooze-popover,
+.sched-cal-popover,
+.person-popover,
+.thread-face-tip,
+.rc-pop,
+.mention-tip,
+.menu-note-tip,
+.settings-help-tip,
+.sidebar-sync-tip,
+.stats-tip,
+.info-tip,
+.composer-size-popover,
+.composer-color-popover,
+.composer-link-popover,
+.composer-hubspot-popover,
+.slack-send-popover,
+.review-popover,
+.review-field-menu,
+.review-suggest,
+.rw-menu,
+.rw-suggest,
+.rw-zone-pop,
+.label-color-picker,
+.react-picker,
+.drive-access-popover,
+.raw-headers-popover-card,
+.sig-add-pop,
+.sig-mark-chip,
+.go-hint,
+.thread-find-bar,
+.account-drive-menu,
+.video-player-peek,
+.video-player-speed-menu,
+.video-player-volume-pop,
+[data-slot="tooltip-content"] {
+  box-shadow: var(--surface-float-shadow);
 }

@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/cover-dark.png">
-  <img alt="z8l: the app icon and wordmark beside a Gmail thread shown as one conversation, with the reply composer and its Review Window button underneath" src="docs/readme/cover-light.png" width="100%">
+  <img alt="z8l: the app icon and wordmark beside a Gmail thread shown as one conversation with inline attachment previews, and the reply composer underneath" src="docs/readme/cover-light.png" width="100%">
 </picture>
 
 # z8l
@@ -15,7 +15,7 @@
 [![Release](https://img.shields.io/github/v/release/rhagerty32/z8l?color=3D7A59&label=release)](https://github.com/rhagerty32/z8l/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-3D7A59)](LICENSE)
 
-[Install](#install) · [Connect Gmail](#connect-gmail) · [Shortcuts](#shortcuts) · [Integrations](#integrations) · [Build](#build-and-checks) · [Contributing](#contributing) · [License](#license)
+[Features](#features) · [Install](#install) · [Connect Gmail](#connect-gmail) · [Shortcuts](#shortcuts) · [Integrations](#integrations) · [Build](#build-and-checks) · [Contributing](#contributing) · [License](#license)
 
 </div>
 
@@ -26,7 +26,7 @@
 <td width="50%" valign="top">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/card-conversation-dark.png">
-  <img alt="A thread shown as one conversation: Jordan, Maya and Priya’s messages stacked with their attachments" src="docs/readme/card-conversation-light.png" width="100%">
+  <img alt="A thread shown as one conversation: messages from Maya Chen and Priya Shah with a spreadsheet and a photo attached" src="docs/readme/card-conversation-light.png" width="100%">
 </picture>
 
 ### One conversation
@@ -36,59 +36,74 @@ Quoted history folds away, so a long reply-all chain reads like a chat. Pick Spi
 <td width="50%" valign="top">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/card-palette-dark.png">
-  <img alt="The command bar open over a thread, listing Reply, Reply all, Forward, Archive and more" src="docs/readme/card-palette-light.png" width="100%">
+  <img alt="The command bar open over the inbox, listing Reply, Reply all, Forward, Archive and more" src="docs/readme/card-palette-light.png" width="100%">
 </picture>
 
 ### ⌘K for everything
 
-The command bar searches mail and about 75 commands at once. All 107 shortcuts can be rebound in **Settings → Shortcuts**, which flags conflicts as you type.
+The command bar searches mail and 189 commands at once. All 157 shortcuts can be rebound in **Settings → Shortcuts**, which flags conflicts as you type.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/card-review-dark.png">
-  <img alt="The composer with Review Window on: group Founders, a one-hour delay, and a note that it sends around 5:28 PM unless someone holds it" src="docs/readme/card-review-light.png" width="100%">
+  <img alt="The composer with the floating Review Window popover open above its footer: group Founders, a one-hour delay, and a note that it sends around 6:34 PM MT unless someone holds it" src="docs/readme/card-review-light.png" width="100%">
 </picture>
 
-### Review Window
+### Review Window & Scheduled Send
 
-Press ⇧⌘↵ and a teammate gets a window to read your email before it goes out. They can hold it or send it early, and quiet hours keep it from going out at 2 AM. Needs the included Worker.
+Open the floating Review Window popover from the composer footer, or press ⇧⌘↵, so a teammate can read your email before it goes out. They can hold it or send it early, and quiet hours keep it from going out at 2 AM. Press ⌥⌘↵ to schedule a send. Needs the included Worker.
 </td>
 <td width="50%" valign="top">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/card-slack-dark.png">
-  <img alt="The Send to Slack popover with a note field, an include attachments toggle and a channel list" src="docs/readme/card-slack-light.png" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/card-plugins-dark.png">
+  <img alt="Plugin settings listing Grok Bot, Muse, HubSpot, Slack, Linear, TickTick and GoHighLevel, beside a thread’s Plugins menu with the same integrations" src="docs/readme/card-plugins-light.png" width="100%">
 </picture>
 
-### Send to Slack
+### Plugins
 
-Share a thread to any channel or DM from the thread header, with a note and its attachments. It posts as you, using your own Slack app.
+Send a thread to Slack with a note and attachments, create a pre-filled Linear issue, make a TickTick task, or pass it to a Grok Bot webhook or a Muse inbox.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/card-hubspot-dark.png">
-  <img alt="The HubSpot menu in the composer with tracking on and a contact, company and deal attached" src="docs/readme/card-hubspot-light.png" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/card-external-dark.png">
+  <img alt="The External inbox showing a tracked HubSpot deal for Harbor & Co. and a tracked GoHighLevel contact, Sam Lee, with their email conversation" src="docs/readme/card-external-light.png" width="100%">
 </picture>
 
-### Log to HubSpot
+### HubSpot, GoHighLevel & External
 
-Turn on tracking from the composer (⌥⌘U) and the email is logged with a hidden BCC. Search and attach the contact, company and deal before you send.
+Keep HubSpot and GoHighLevel records and email history together in External. Track outgoing HubSpot mail from the composer (⌥⌘U) with a hidden BCC, and attach the contact, company and deal before you send.
 </td>
 <td width="50%" valign="top">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/card-sort-dark.png">
-  <img alt="The sidebar with Inbox, Feed and Paper Trail above the mailboxes, next to the inbox list" src="docs/readme/card-sort-light.png" width="100%">
+  <img alt="The sidebar with All Mail, Inbox, To do, Gmail categories and other mailboxes, next to the inbox list" src="docs/readme/card-sort-light.png" width="100%">
 </picture>
 
-### Inbox, Feed, Paper Trail
+### Your sidebar
 
-People land in Inbox, newsletters in Feed, receipts in Paper Trail. Sorting runs on your Mac, and so does search, operators included.
+By default, the sidebar shows All Mail, Inbox, To do, the Gmail categories (Updates, Social, Promotions and Forums), then Drafts, Archive, Spam, Trash, Snoozed and Scheduled. Below them are External (when you enable CRM history), Spaces and Labels. Show or hide items in **Settings → Sidebar**, including a separate Sent folder, and drag items in the sidebar to reorder them.
 </td>
 </tr>
 </table>
+
+## Features
+
+1. **Conversation-first threads**: Every email thread strips quoted history and signatures into a clean chat-style conversation, with Spine, Envelope or Digest layouts, a thread-start header, large inline attachment previews, and a built-in media viewer.
+2. **Command bar (⌘K) and rebindable shortcuts**: One command bar searches mail and 189 commands at once. All 157 keyboard shortcuts can be rebound in Settings, which detects conflicts as you type.
+3. **Local semantic and keyword search**: z8l indexes your mail on your Mac and combines full-text keyword matching with local vector embeddings. Search corrects typos and extracts answers locally.
+4. **Spaces**: Group related threads, people, files, and rules into project workspaces with a shared timeline and optional cloud-synced sharing.
+5. **Smart cards**: Twelve types of automated email, from GitHub, Linear, Figma, Google Drive, flights, hotels, orders, receipts, bills, travel, newsletters, and notes, render as structured summary cards instead of walls of HTML.
+6. **On-device Apple Intelligence**: Generate thread summaries, draft replies, and dictate directly into the composer on your Mac, without sending mail to third-party AI servers.
+7. **Review Window and scheduled send**: Press ⇧⌘↵ to open the floating Review Window popover so a teammate can inspect, hold, or release an outgoing email during a configurable delay, with quiet hours.
+8. **CRM and External inbox**: Track outgoing mail with hidden BCC, attach contacts, companies, and deals from the composer, and browse CRM history, records, and external threads for HubSpot and GoHighLevel.
+9. **Calendar invites**: Meeting invitations render as native cards with provider marks, formatted times, and RSVP controls inside the conversation.
+10. **Send to your other apps**: Push any thread to Slack (with a note and attachments), a pre-filled Linear issue, a TickTick task, a Grok Bot webhook, or a Muse inbox.
+11. **Encrypted sync**: Pair devices, including your iPhone, by QR code over your local network and sync app state through an encrypted operation log with snapshot recovery.
+12. **Sign-in codes and inbox triage**: Copy verification codes from incoming mail in one click, with optional auto-archive. Manage mail with Waiting, To Do, snooze, one-click unsubscribe, and undo/redo (⌘Z / ⇧⌘Z).
 
 ### Also in the box
 
@@ -160,7 +175,7 @@ Press **?** in the app for the full sheet.
 | Log to HubSpot | ⌥⌘U |
 | Undo · Redo | ⌘Z · ⇧⌘Z |
 | Go to (then I, F, P…) | G |
-| Inbox · Feed · Paper Trail | ⌘2 · ⇧⌘3 · ⌘5 |
+| Inbox · Social · Updates | ⌘2 · ⇧⌘3 · ⌘5 |
 | New message | ⌘N |
 | Settings | ⌘, |
 
@@ -171,12 +186,13 @@ All of these are optional and off until you set them up.
 | Integration | What you need |
 | --- | --- |
 | **Slack** | A Slack app with user-token scopes and the redirect `http://127.0.0.1:53821/slack/oauth`. Put `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET` in `desktop/.env`, then **Settings → Plugins → Slack → Connect** |
+| **Linear** | A Linear OAuth app with the redirect `http://127.0.0.1:53821/linear/oauth`. Put `LINEAR_CLIENT_ID` in `desktop/.env` and deploy the `linear-oauth` Edge Function (see [supabase/README.md](supabase/README.md)), then connect Linear in **Settings → Plugins** |
 | **HubSpot** | Your HubSpot BCC address, plus a private app token (contacts, companies and deals read, emails write) in **Settings → Plugins** |
+| **GoHighLevel** | A Private Integration Token from your GoHighLevel sub-account and its Location ID in **Settings → Plugins → GoHighLevel** |
 | **Review Window and Send later** | Deploy the Supabase Edge Function `scheduled-mail` and its `pg_cron` job (see `supabase/README.md`). The app finds it from `Z8L_SUPABASE_URL` |
 | **Grok Bot** | A routine webhook URL and its key in **Settings → Plugins** (z8l sends the key as `Authorization: Bearer`). The page has the setup message to copy and a **Send test** button |
 | **Muse** | Deploy the `muse-inbox` Edge Function (see `supabase/README.md`). In **Settings → Plugins → Muse**, create the inbox, then paste the setup message into Muse |
 | **TickTick** | In TickTick web, open **Settings → Account → API Token**. Paste the token in **Settings → Plugins → TickTick** |
-| **Jev tone chips** | A TypeSafe key in **Settings → Plugins** (or `TYPESAFE_API_KEY`). Without one, threads stay in plain time order |
 
 ## Build and checks
 
